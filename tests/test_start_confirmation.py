@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -387,3 +388,38 @@ async def test_failing_queue_job_is_logged_once_not_every_round(clock, tmp_path,
         for _ in range(5):
             await e.svc.schedule_tick()
         assert sum("Start queue: job" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_timelapse_choice_goes_from_the_send_to_the_start_command_and_racks_are_named(web):  # noqa: F811
+    """Feedback 24 (2026-12-07): a choice to record a timelapse, off unless ticked. And the print dialog gets
+    what it needs to put the printers under their racks."""
+    from app.adapters.base import RemoteFile, StartSpec
+    from app.adapters.bambu.codec import project_file
+    svc, factory, jobs, c, tmp = web
+    kw = dict(name="a.gcode.3mf", subtask_name="a", plate_param="Metadata/plate_1.gcode", md5="0" * 32, feeder="external")
+    assert project_file("1", **kw)["print"]["timelapse"] is False
+    assert project_file("1", timelapse=True, **kw)["print"]["timelapse"] is True
+    assert StartSpec(remote=RemoteFile("sdcard", "a", "a", 1), marker="m").timelapse is False
+    with c:
+        login(c, "ola", "operatør-passord-1")
+        _wait_nozzle(c)
+        fid = int(_upload(c, tmp).headers["location"].rsplit("/", 1)[1])
+        d = c.get(f"/api/print-options?files={fid}").json()
+        assert isinstance(d["rack_order"], list) and "timelapse" in d
+        assert all("rack_id" in p and "vendor" in p for p in d["printers"])
+        r = c.post("/api/requests", json={"file_ids": [fid], "printers": ["core"], "timelapse": True},
+                   headers={"X-CSRF-Token": d["csrf"]})
+        assert r.status_code == 200, r.text
+        rid = r.json()["requests"][0]
+        assert jobs.db.one("SELECT timelapse FROM print_requests WHERE id = ?", (rid,))["timelapse"] == 1
+        end = time.time() + 3
+        row = None
+        while time.time() < end and row is None:
+            row = jobs.db.one("SELECT timelapse FROM jobs WHERE request_id = ?", (rid,))
+            time.sleep(0.05)
+        assert row is not None and row["timelapse"] == 1
+    js = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "print.js").read_text(encoding="utf-8")
+    # Anything but a plain true leaves it off
+    q = (Path(__file__).resolve().parents[1] / "app" / "web" / "queues.py").read_text(encoding="utf-8")
+    assert '"timelapse": data.get("timelapse") is True' in q
+    assert "data-rack-all" in js and "selectable(p)" in js and "if (timelapse) b.timelapse = true;" in js

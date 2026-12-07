@@ -38,6 +38,7 @@ from app.hms import HmsCatalog, HmsImportError, device_of
 from app.i18n import DEFAULT_LANG, LANGS, Msg, Translator, pick_lang
 from app.models import BY_MODEL, PROFILES, READ_ONLY, display_model, read_only_model
 from app.printers import (
+    BAMBU_SERIAL_LEN,
     DEFAULT_FEEDER,
     MODELS,
     PrinterInput,
@@ -1615,8 +1616,17 @@ def create_app(
             return
         await manager.upsert(r.to_config(row))
 
+    def serial_odd(vendor: str, serial: Any) -> bool:
+        """A Bambu Lab serial number has 15 characters. Another length is allowed, but worth a warning: with a
+        wrong serial number the printer accepts the login and never sends status."""
+        s = str(serial or "").strip()
+        return vendor == "bambu" and bool(s) and len(s) != BAMBU_SERIAL_LEN
+
     def form_ctx(printer: Dict[str, Any]) -> Dict[str, Any]:
-        return {"printer": printer, "racks": [r for r in racks.list() if not r.simulated]}
+        s = str(printer.get("serial") or "").strip()
+        return {"printer": printer, "racks": [r for r in racks.list() if not r.simulated],
+                "serial_warn": ({"n": len(s), "want": BAMBU_SERIAL_LEN}
+                                if serial_odd(str(printer.get("vendor") or ""), s) else None)}
 
     @app.get("/admin/printers", response_class=HTMLResponse)
     async def admin_printers(request: Request) -> HTMLResponse:
@@ -1951,6 +1961,8 @@ def create_app(
         audit(request, s, "printer_created", pid)
         await apply_to_manager(pid)
         bump_layout()
+        if serial_odd(vendor, data.get("serial")):
+            return RedirectResponse(f"/admin/printers/{pid}/edit", status_code=303)  # saved; the page shows the warning
         return RedirectResponse("/admin/printers", status_code=303)
 
     def base_hours_from(data: Dict[str, Any]) -> Optional[float]:
@@ -1968,7 +1980,9 @@ def create_app(
 
     @app.get("/admin/printers/{pid}/edit", response_class=HTMLResponse)
     async def edit_printer(request: Request, pid: str) -> HTMLResponse:
-        s = require(request, "admin")
+        # Operators may change a printer's settings too (operator 2026-12-07). Adding, deleting, turning off
+        # and accepting a new certificate stay with the administrator.
+        s = require(request, "operator")
         row = require_repo().get(pid)
         if row is None:
             return HTMLResponse("Not found", status_code=404)
@@ -1977,7 +1991,7 @@ def create_app(
 
     @app.post("/admin/printers/{pid}", response_class=HTMLResponse)
     async def update_printer(request: Request, pid: str) -> Response:
-        s = require(request, "admin")
+        s = require(request, "operator")
         r = require_repo()
         data = await form_with_csrf(request, s)
         row = r.get(pid)
@@ -2000,7 +2014,9 @@ def create_app(
               "secret changed" if data.get("access_code") or data.get("password") else None)
         await apply_to_manager(pid)
         bump_layout()
-        return RedirectResponse("/admin/printers", status_code=303)
+        if serial_odd(row["vendor"], data.get("serial")):
+            return RedirectResponse(f"/admin/printers/{pid}/edit", status_code=303)  # saved; the page shows the warning
+        return RedirectResponse("/admin/printers" if s.user.has_role("admin") else "/", status_code=303)
 
     @app.post("/admin/printers/{pid}/delete")
     async def delete_printer(request: Request, pid: str) -> Response:

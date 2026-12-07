@@ -16,6 +16,10 @@ How files get from the archive to a printer, and the safeguards around every sta
 
 Opened from the archive (card or selection), the file page and the printer panel ("Send job", with the printer ticked). It shows the file or alternatives, and the choice **Specific printers** or **Any free [model]** (model and racks). Printers of another model are hidden behind "X others hidden — show all". What each printer card shows (IP, nozzle, material, rack) is set per user. For files with one filament the material can be overridden (`jobs.material_override`); with several filaments the slot table replaces it ([multi-filament.md](multi-filament.md)). Data from `GET /api/print-options`, sent to `POST /api/requests`.
 
+When printers stand in racks, the list has a heading per rack, in the wall's order. The box in the heading ticks every printer in that rack that can take the job now; a printer that is printing, disconnected or blocked cannot be ticked, with or without the heading, and is left out. The heading says how many that is ("5 of 8 can take it now"), and shows a dash when only some are ticked.
+
+"Record a timelapse" is one box under the list, shown when a Bambu Lab printer fits the file, and off every time the dialog opens. It is stored on the send and the job (`timelapse`) and goes out as `timelapse` in the printer's start command. It has no meaning for a Prusa printer. Not yet tried on a printer.
+
 ## Sending
 
 - "Send to printer" makes one job per chosen printer. "Any free printer that fits" picks the first free printer at once, in the order of rack and position. If none is free, the app says so and does not wait.

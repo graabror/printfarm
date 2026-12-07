@@ -19,6 +19,14 @@ A tile (M and larger, not in TV view) shows at most one safe action, the one tha
 
 "…" means the action needs a confirmation. The XL tile also has "Cancel print …" at the bottom left, well away from Pause and Resume, always with a confirmation. The label is always "Cancel print", never "Stop" or "Cancel" alone.
 
+The head of the panel has a gear that opens the printer's settings page (`/admin/printers/<id>/edit`). It is shown to operators and administrators, and not on simulated printers. An operator can change everything on that page, also the address, the serial number and the access code; the values of the secrets are never shown. Adding, deleting and turning off a printer, and accepting a changed certificate, are for administrators.
+
+## Connected, but silent
+
+A connection is not status. Until the first status message of a connection the panel says "No status yet", and a keep-alive answer does not change that. A printer that has been connected for 30 seconds (`NO_STATUS_AFTER_S`) without one status message is an attention case: the tile shows "No connection", the cause is "Sends no status", and the panel says what to check. For a Bambu printer that is the serial number: it is part of the address the printer sends to, so with a wrong one the printer accepts the login and the app hears nothing. Some firmware rejects the subscription instead, and that is shown as a rejected login.
+
+The printer's settings page warns when a Bambu serial number does not have 15 characters. It is saved all the same.
+
 ## Racks, levels and order
 
 A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1 = the bottom shelf, empty = the rack has no levels) and at a place (`printers.position`, the order on that level, from the left). `RackRepo.place` keeps every level close: a printer put in at a place moves the others along, and the level it left is closed up, so the places are always 1..n. The level is at most 20.

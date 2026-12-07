@@ -686,6 +686,7 @@ def register(
                 text += f" {float(pct['value']):.0f} %"
             row = {"id": pid, "name": cfg.name, "model": cfg.model, "nozzle": _nozzle_of(pid),
                    "material": loaded_material(pid), "rack": reqs.rack_name(cfg.rack_id) if cfg.rack_id else None,
+                   "rack_id": cfg.rack_id or None, "vendor": cfg.vendor,
                    "state": text, "fits": f is not None, "file_id": f["id"] if f else None,
                    "file": f["original_name"] if f else None, "warnings": [], "reason": None}
             if with_ip:
@@ -734,7 +735,11 @@ def register(
                        "source": f["profile"].get("format") == "source",
                        "thumb": file_view(f, lang)["thumb"]} for f in files],
             "printers": printers, "models": sorted(models), "racks": [{"id": r[0], "name": r[1]} for r in racks],
-            "materials": mats, "csrf": s.csrf}, headers={"Cache-Control": "no-store"})
+            "materials": mats, "csrf": s.csrf,
+            # The wall's order of racks, for the rack headings in the dialog; and whether the choice to record
+            # a timelapse has anything to act on (Bambu only).
+            "rack_order": reqs.rack_order(),
+            "timelapse": any(p["vendor"] == "bambu" and p["fits"] for p in printers)}, headers={"Cache-Control": "no-store"})
 
     @app.get("/files/{file_id}/thumb.png")
     async def file_thumb(request: Request, file_id: int) -> Response:

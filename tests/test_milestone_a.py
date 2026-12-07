@@ -387,3 +387,37 @@ def test_floor_plan_api(tmp_path):
         saved = c.get("/api/floor").json()
         assert saved["labels"] == [{"text": "Inngang", "x": 400, "y": 0}]
         assert saved["racks"] == {rid: {"x": 3, "y": 4, "rot": 90}}
+
+
+def test_connected_but_silent_printer_is_attention_and_says_what_to_check(clock):
+    """Operator 2026-12-07: a printer that accepts the login and then sends nothing (a Bambu printer registered
+    with a wrong serial number) stood as "Connected · Updated now" with every field unknown, and nobody was
+    told. After half a minute it is an attention case, and the panel says what to check."""
+    m, f = make_manager(clock)
+    sink = m.sink_for("p1s")
+    sink.session_started()
+    v = m.view("p1s")
+    assert (v["connection"], v["freshness"], v["no_status"]) == ("CONNECTED", "NO_DATA", False)
+    assert classify(v)["attention"] is False                 # the first half minute: nothing is wrong yet
+    clock.advance(31)
+    sink.alive()                                             # the keep-alive is answered: still no status
+    v = m.view("p1s")
+    assert v["no_status"] is True and v["freshness"] == "NO_DATA"
+    assert v["connection_detail"] == "conn.detail.no_status_serial"
+    cl = classify(v)
+    assert (cl["cls"], cl["attention"], cl["reasons"]) == ("off", True, ["attn.no_status"])
+    tr = Translator()
+    t = tile(v, tr, "en")
+    assert t["attention_text"] == ["Sends no status"]
+    assert t["d"]["connection_detail"] == "Connected, but the printer sends no status. Check the serial number."
+    assert t["d"]["freshness"] == "No status yet"
+    assert m.view("core")["connection_detail"] != "conn.detail.no_status_serial"
+    sink.update(StatusDelta(state="IDLE"))                   # the first status message: an ordinary printer
+    v = m.view("p1s")
+    assert (v["freshness"], v["no_status"], v["connection_detail"]) == ("FRESH", False, None)
+    assert classify(v)["attention"] is False
+    # Another make has no serial number in the address: the text does not send the reader there.
+    other = m.sink_for("core")
+    other.session_started()
+    clock.advance(31)
+    assert m.view("core")["connection_detail"] == "conn.detail.no_status"

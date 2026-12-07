@@ -320,6 +320,7 @@
  "attn.conn_cert_mismatch": "Certificate changed",
  "attn.error": "Error",
  "attn.off": "No connection",
+ "attn.no_status": "Sends no status",
  "attn.paused_error": "Paused with error",
  "attn.stale": "Status is out of date",
  "attn.uncertain": "Start outcome unclear",
@@ -348,6 +349,8 @@
  "conn.detail.cert": "The printer certificate has changed since registration. An administrator must approve the new one.",
  "conn.detail.closed": "The connection was closed.",
  "conn.detail.internal": "Unexpected adapter error. See the server log.",
+ "conn.detail.no_status": "Connected, but the printer sends no status. Check the printer and its settings here.",
+ "conn.detail.no_status_serial": "Connected, but the printer sends no status. Check the serial number.",
  "conn.detail.protocol": "The printer answered with something the app does not understand.",
  "conn.detail.unreachable": "No connection to the printer.",
  "count.attention": "Needs attention",
@@ -585,6 +588,7 @@
  "printer.read_only_help": "The app only reads status. Files and start commands are blocked (production printers).",
  "printer.serial": "Serial number",
  "printer.serial_help": "Shown on the printer under Settings → Device.",
+ "printer.serial_warn": "Saved with {n} characters. A Bambu Lab serial number has {want}: check it against the printer.",
  "printer.short_name": "Short name",
  "printer.stale": "Status is out of date after (seconds, optional)",
  "printer.username": "PrusaLink username",
@@ -1678,6 +1682,10 @@
  "print.show_all": "Show all",
  "print.model": "Model",
  "print.rack": "Rack",
+ "print.rack_all": "Every printer in {rack} that can take the job",
+ "print.rack_can": "{n} of {m} can take it now",
+ "print.no_rack": "Not in a rack",
+ "print.timelapse": "Record a timelapse (Bambu Lab)",
  "print.any_rack": "All racks",
  "print.any_help": "The app sends to the first free printer that fits and has no warning.",
  "print.material_title": "Material",
@@ -2059,5 +2067,6 @@
  "racks.moved": "{name} moved.",
  "printer.level": "Level",
  "rack.err.level": "The level must be 1–20.",
- "detail.level": "level {n}"
+ "detail.level": "level {n}",
+ "detail.settings": "Printer settings"
 }

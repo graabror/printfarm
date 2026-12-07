@@ -435,7 +435,8 @@ def slots_mapping(slots: Any, model: str = "") -> Dict[str, Any]:
 
 
 def project_file(seq: str, *, name: str, subtask_name: str, plate_param: str, md5: str, feeder: str,
-                 url_template: str = SDCARD_URL_TEMPLATE, slots: Any = None, model: str = "") -> Dict[str, Any]:
+                 url_template: str = SDCARD_URL_TEMPLATE, slots: Any = None, model: str = "",
+                 timelapse: bool = False) -> Dict[str, Any]:
     return {"print": {
         "sequence_id": seq,
         "command": "project_file",
@@ -445,7 +446,7 @@ def project_file(seq: str, *, name: str, subtask_name: str, plate_param: str, md
         "md5": md5,
         "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
         "bed_type": "auto",
-        "timelapse": False,
+        "timelapse": bool(timelapse),
         "bed_levelling": True,
         "flow_cali": False,
         "vibration_cali": False,

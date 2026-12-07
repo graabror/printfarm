@@ -566,6 +566,11 @@ SCHEMA = [
     """
     ALTER TABLE printers ADD COLUMN level INTEGER;
     """,
+    # 35: record a timelapse on this send (Bambu). Off unless the operator ticks it in the print dialog.
+    """
+    ALTER TABLE print_requests ADD COLUMN timelapse INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN timelapse INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

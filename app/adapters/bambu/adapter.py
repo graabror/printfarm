@@ -178,7 +178,7 @@ class BambuLanAdapter(PrinterAdapter):
             payload = project_file(seq, name=spec.remote.name, subtask_name=subtask,
                                    plate_param=spec.plate_param, md5=spec.gcode_md5, feeder=spec.feeder,
                                    url_template=self.url_template, slots=spec.slots,
-                                   model=self.config.model)
+                                   model=self.config.model, timelapse=spec.timelapse)
         except ValueError as exc:
             raise StartRejected(str(exc)) from exc
         fut: "asyncio.Future[dict]" = asyncio.get_event_loop().create_future()

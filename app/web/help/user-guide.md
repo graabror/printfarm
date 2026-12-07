@@ -36,8 +36,8 @@ Whoever installed printfarm chose who must log in: nobody, only people outside t
 | Role | Can |
 |---|---|
 | **Viewer** | See status |
-| **Operator** | Also send files to printers, control prints and keep the stock |
-| **Administrator** | Also add printers and users and change the settings |
+| **Operator** | Also send files to printers, control prints, keep the stock and change a printer's settings |
+| **Administrator** | Also add and delete printers and users and change the app's settings |
 
 An administrator adds people under **Settings › Users**, and sets a new password there for someone who has forgotten theirs. The first administrator is made during installation. If that was skipped, or the only administrator's password is lost, run one of these on the printfarm machine:
 
@@ -127,7 +127,7 @@ A file stays in the archive and can be printed as many times as you like. Folder
 1. Tick the file and choose **Print**.
 2. Choose where it goes:
    - **Any free printer**: the app picks the first idle printer the file fits.
-   - **Specific printers**: tick one or more. Each gets its own copy.
+   - **Specific printers**: tick one or more. Each gets its own copy. The box beside a rack's name ticks every printer in that rack that can take the job now.
 3. Press **Print**.
 
 Only printers the file fits are shown. A file made for another model or nozzle is not sent to the wrong printer.

@@ -45,3 +45,9 @@ def test_credits_keep_within_the_page_and_the_portrait_is_text_only():
     assert set("".join(portrait)) <= set(" .·:-=+*%#@")
     about = (WEB / "templates" / "about.html").read_text(encoding="utf-8")
     assert "<img" not in about and '{% include "_creator_ascii.txt" %}' in about
+
+
+def test_printer_panel_has_a_shortcut_to_the_printer_settings_for_operators():
+    """Operator 2026-12-07: from the printer panel on the wall, one press to the printer's settings."""
+    js = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    assert "canOperate && !p.simulated" in js and '/edit" aria-label="\' + esc(t("detail.settings"))' in js

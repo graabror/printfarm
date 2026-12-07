@@ -2,6 +2,14 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.5 (2026-12-07)
+
+- The print dialog groups the printers by rack, and each rack has one box that ticks every printer in it that can take the job now.
+- The print dialog has a box "Record a timelapse" for Bambu Lab printers. It is off unless ticked, as before. Not yet tried on a printer.
+- A printer that is connected but sends no status is no longer shown as "Connected · Updated now". After 30 seconds it comes under Attention with "Sends no status", and the panel says what to check; for a Bambu printer that is the serial number.
+- The printer's settings page warns when a Bambu Lab serial number does not have 15 characters. It is saved all the same.
+- The printer panel on the Status page has a shortcut to the printer's settings page. Operators can now open that page and change a printer's settings; adding and deleting printers is still for administrators.
+
 ## 1.0.4 (2026-12-07)
 
 - Racks have levels. A printer stands on a level of its rack (1 is the bottom shelf) and at a place in the row. Settings › Racks shows each rack shelf by shelf; move a printer by dragging it, by tapping it and then where it goes, or with the arrow keys. A level has no gaps: the others move along.

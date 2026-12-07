@@ -20,6 +20,7 @@ DEFAULT_STALE_S = {"bambu_lan": 45.0, "prusalink": 10.0, "sim": 30.0}
 
 HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 SERIAL_RE = re.compile(r"^[0-9A-Z]{8,20}$")
+BAMBU_SERIAL_LEN = 15  # what Bambu Lab uses; another length is allowed, with a warning on the form
 ACCESS_CODE_RE = re.compile(r"^[0-9A-Za-z]{8}$")
 
 # Feeder setup: one documented setup per printer. The default for Bambu is the external spool (the operator's

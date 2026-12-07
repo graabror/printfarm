@@ -23,6 +23,7 @@
     <label>{{ t('printer.serial') }}
       <input name="serial" required value="{{ printer.serial or '' }}" pattern="[0-9A-Za-z]{8,20}">
       <small>{{ t('printer.serial_help') }}</small>
+      {% if serial_warn %}<small class="warn-note" role="alert">{{ t('printer.serial_warn', n=serial_warn.n, want=serial_warn.want) }}</small>{% endif %}
     </label>
     <label>{{ t('printer.access_code') }}
       <input name="access_code" type="password" {% if not editing %}required{% endif %} pattern="[0-9A-Za-z]{8}" autocomplete="new-password">
@@ -80,7 +81,7 @@
     {% endif %}
     <div class="actions">
       <button type="submit" class="btn primary">{{ t('act.save') }}</button>
-      <a class="btn" href="/admin/printers">{{ t('act.cancel') }}</a>
+      <a class="btn" href="{{ '/admin/printers' if user.has_role('admin') else '/' }}">{{ t('act.cancel') }}</a>
     </div>
   </form>
 </section>

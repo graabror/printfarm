@@ -30,6 +30,8 @@ log = logging.getLogger("printfarm.manager")
 # Connection details are translation keys (see app/web/i18n). The view translates them.
 DETAIL_AUTH = "conn.detail.auth"
 DETAIL_CERT = "conn.detail.cert"
+DETAIL_NO_STATUS = "conn.detail.no_status"
+DETAIL_NO_STATUS_SERIAL = "conn.detail.no_status_serial"  # Bambu: the serial number is part of the address
 DETAIL_UNREACHABLE = "conn.detail.unreachable"
 DETAIL_PROTOCOL = "conn.detail.protocol"
 DETAIL_CLOSED = "conn.detail.closed"
@@ -113,7 +115,7 @@ class _Sink:
         if not self._current():
             return
         self._snap.touch(self._m.clock(), self._m.wall())
-        if self._m._last_freshness.get(self._id) != self._m._freshness(self._id):
+        if self._m._changed(self._id):
             self._m._publish(self._id)
 
 
@@ -308,12 +310,19 @@ class StatusManager:
 
     def check_freshness(self) -> None:
         for pid in list(self.configs):
-            if self._last_freshness.get(pid) != self._freshness(pid):
+            if self._changed(pid):
                 self._publish(pid)
 
     # --- view and events ----------------------------------------------
     def _freshness(self, pid: str) -> Freshness:
         return self._snapshots[pid].freshness(self.clock(), self.configs[pid].stale_after_s)
+
+    def _mark(self, pid: str) -> tuple:
+        return (self._freshness(pid), self._snapshots[pid].no_status(self.clock()))
+
+    def _changed(self, pid: str) -> bool:
+        """Has what is shown changed with time alone (out of date, or connected and silent for too long)?"""
+        return self._last_freshness.get(pid) != self._mark(pid)
 
     def snapshot(self, pid: str) -> PrinterSnapshot:
         return self._snapshots[pid]
@@ -326,6 +335,7 @@ class StatusManager:
         snap = self._snapshots[pid]
         now = self.clock()
         age = None if snap.last_contact_mono is None else max(0.0, now - snap.last_contact_mono)
+        silent = snap.no_status(now)
         return {
             "id": cfg.id,
             "name": cfg.name,
@@ -338,7 +348,9 @@ class StatusManager:
             "short_name": cfg.short_name,
             "read_only": cfg.read_only,
             "connection": snap.connection.value,
-            "connection_detail": snap.connection_detail,
+            "connection_detail": ((DETAIL_NO_STATUS_SERIAL if cfg.vendor == "bambu" else DETAIL_NO_STATUS) if silent
+                                  else snap.connection_detail),
+            "no_status": silent,
             "freshness": snap.freshness(now, cfg.stale_after_s).value,
             "stale_after_s": cfg.stale_after_s,
             "last_contact_age_s": age,
@@ -364,7 +376,7 @@ class StatusManager:
     def _publish(self, pid: str) -> None:
         if pid not in self._snapshots:
             return
-        self._last_freshness[pid] = self._freshness(pid)
+        self._last_freshness[pid] = self._mark(pid)
         self._broadcast(self.view(pid))
 
     def add_listener(self, fn: Callable[[str, PrinterSnapshot], None]) -> None:

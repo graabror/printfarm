@@ -514,6 +514,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, .btn:focus-vi
 .pd-badges { margin: 6px 0 0; display: flex; gap: 6px; flex-wrap: wrap; }
 .pd-close { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--hover); color: var(--muted); font-size: var(--fs-l); line-height: 1; cursor: pointer; }
 .pd-close:hover { color: var(--ink); }
+a.pd-gear { display: grid; place-items: center; text-decoration: none; }
 .pd-status { display: flex; gap: 12px; align-items: flex-start; }
 .pd-status-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
 .pd-thumb { width: 72px; height: 72px; object-fit: contain; border-radius: var(--r-ctrl); background: var(--thumb-bg); flex: none; }
@@ -838,6 +839,13 @@ body[data-wall] .act-stack { display: none; }
 .print-row { display: flex; justify-content: space-between; align-items: center; }
 .print-cards { display: grid; gap: 8px; }
 .print-card { display: grid !important; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-surface); background: var(--bg); cursor: pointer; }
+/* A heading per rack in the print dialog, with one box for the whole rack; and the dialog's own small choices. */
+.print-rack { display: flex !important; align-items: center; gap: 10px; margin-top: 6px; padding: 4px 12px; min-height: 44px; cursor: pointer; }
+.print-rack:first-child { margin-top: 0; }
+.print-rack input { width: 22px; height: 22px; flex: none; }
+.print-rack .muted { margin-left: auto; font-size: var(--fs-s); }
+.print-opt { display: flex !important; align-items: center; gap: 10px; margin-top: 10px; min-height: 44px; cursor: pointer; }
+.print-opt input { width: 22px; height: 22px; flex: none; }
 .print-card.on { border-color: var(--print); background: var(--print-bg); }
 .print-card.off { cursor: default; opacity: 0.6; }
 .print-card input { width: 22px; height: 22px; }

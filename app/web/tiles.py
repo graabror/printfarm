@@ -155,6 +155,11 @@ def classify(view: Dict[str, Any], *, start_uncertain: bool = False, maintenance
     elif conn != "CONNECTED":
         cls = "off"
         reasons.append("attn.off")
+    elif view.get("no_status"):
+        # The login went through, but the printer sends nothing: as far as the operator is concerned there is
+        # no contact, and the panel says what to check.
+        cls = "off"
+        reasons.append("attn.no_status")
     elif state in ("FAILED", "STOPPED") and not real_error:
         # Stopped without finishing (cancelled): idle. The warning at the next send mentions it
         # (docs/features/queue-and-start.md, K1).

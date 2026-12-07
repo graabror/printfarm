@@ -1000,7 +1000,8 @@ class JobService:
             remote = RemoteFile(**job["remote"])
             profile = FileProfile.from_dict(job["profile"])
             spec = StartSpec(remote=remote, marker=job["marker"], plate_param=profile.plate_param,
-                             gcode_md5=profile.gcode_md5, feeder=plan.feeder, slots=plan.slots or None)
+                             gcode_md5=profile.gcode_md5, feeder=plan.feeder, slots=plan.slots or None,
+                             timelapse=bool(job.get("timelapse")))
             # Stored BEFORE sending. The unique index stops a new active start for the same printer.
             try:
                 extra = {"slots": json.dumps([r.to_json() for r in plan.slots])} if plan.slots else {}

@@ -131,7 +131,8 @@ def register(
                 continue
             ok.append({"pid": pid, "name": name, "file": fx, "warnings": requests.warnings(pid, fx, material, man),
                        "slots": [r.to_json() for r in rows] if rows else None})
-        return {"file": files[0], "files": files, "ok": ok, "blocked": blocked, "material": material}
+        return {"file": files[0], "files": files, "ok": ok, "blocked": blocked, "material": material,
+                "timelapse": data.get("timelapse") is True}
 
     # Warnings where the details change by themselves (Bambu turns error codes on and off): only the kind of
     # warning counts in the key
@@ -155,7 +156,8 @@ def register(
         return requests.send(plan["file"]["id"], [w["pid"] for w in plan["ok"]], user=user,
                              material=plan["material"], override=warn, source=source,
                              per_printer={w["pid"]: w["file"]["id"] for w in plan["ok"]},
-                             slots={w["pid"]: w["slots"] for w in plan["ok"] if w.get("slots")})
+                             slots={w["pid"]: w["slots"] for w in plan["ok"] if w.get("slots")},
+                             timelapse=bool(plan.get("timelapse")))
 
     def send_data(f: Any) -> Dict[str, Any]:
         return {"file_id": f.get("file_id"), "file_ids": [str(v) for v in f.getlist("file_ids")], "copies": f.get("copies", "1"), "mode": f.get("mode", "printers"),

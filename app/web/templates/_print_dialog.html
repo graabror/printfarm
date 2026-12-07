@@ -1,6 +1,6 @@
 {# The print dialog (docs/features/queue-and-start.md). The content is built by /static/js/print.js. #}
 <dialog id="printDlg" class="pf-dialog print-dlg" aria-labelledby="printTitle"
-  {% for k in ('job', 'alternatives', 'specific', 'any', 'any_model', 'pick', 'select_all', 'none_fit', 'hidden', 'show_all', 'model', 'rack', 'any_rack', 'any_help', 'material_title', 'material_help', 'material_original', 'unknown', 'send', 'send_n', 'loading', 'failed', 'refused', 'login', 'no_answer', 'sent', 'ready', 'offline', 'gets', 'changed', 'slots_title', 'slots_help', 'slot_pick', 'slot_file') %}data-l-{{ k }}="{{ t('print.' ~ k) }}" {% endfor %}>
+  {% for k in ('job', 'alternatives', 'specific', 'any', 'any_model', 'pick', 'select_all', 'none_fit', 'hidden', 'show_all', 'model', 'rack', 'any_rack', 'any_help', 'material_title', 'material_help', 'material_original', 'unknown', 'send', 'send_n', 'loading', 'failed', 'refused', 'login', 'no_answer', 'sent', 'ready', 'offline', 'gets', 'changed', 'slots_title', 'slots_help', 'slot_pick', 'slot_file', 'rack_all', 'rack_can', 'no_rack', 'timelapse') %}data-l-{{ k }}="{{ t('print.' ~ k) }}" {% endfor %}>
   <div class="print-head">
     <h3 id="printTitle">{{ t('print.title') }}</h3>
     <button type="button" class="btn link" data-print-close aria-label="{{ t('act.close') }}">×</button>

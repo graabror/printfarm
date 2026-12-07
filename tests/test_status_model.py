@@ -39,6 +39,14 @@ def test_freshness():
     s = PrinterSnapshot("x")
     assert s.freshness(0, 10) is Freshness.NO_DATA
     s.start_session(0, W)
+    # Connected is not status: until the first status message there is nothing to call fresh, and after half
+    # a minute of silence a person is told (operator 2026-12-07).
+    assert s.freshness(10, 10) is Freshness.NO_DATA
+    assert not s.no_status(30) and s.no_status(30.1)
+    s.touch(40, W)                                   # a keep-alive answer changes nothing
+    assert s.freshness(41, 10) is Freshness.NO_DATA and s.no_status(41)
+    s.apply(StatusDelta(state="IDLE"), 0, W)
+    assert not s.no_status(100)
     assert s.freshness(10, 10) is Freshness.FRESH
     assert s.freshness(10.1, 10) is Freshness.STALE
     s.set_connection(Connection.DISCONNECTED)

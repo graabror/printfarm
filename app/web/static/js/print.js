@@ -33,6 +33,8 @@
   var data = null, mode = "printers", showAll = false, picked = {}, confirmStep = null, confirmKey = null;
   // Multi-filament (docs/features/multi-filament.md): slots the operator has chosen, printer → {filament: slot}
   var chosen = {};
+  // Record a timelapse of this send (Bambu). Off each time the dialog opens.
+  var timelapse = false;
   // Counter for each time the dialog is opened: answers that arrive after the dialog has been opened again
   // are ignored (ChatGPT review 2026-12-01, item 5).
   var openSeq = 0;
@@ -67,6 +69,35 @@
       statusChip(p) +
       '<input type="checkbox" data-pid="' + esc(p.id) + '"' + (on ? " checked" : "") + (can ? "" : " disabled") +
       ' aria-label="' + esc(p.name) + '"></label>';
+  }
+  // The printers under a heading per rack, in the wall's order of racks. The heading has one box that ticks
+  // every printer in the rack that can take the job now (operator 2026-12-07). With no racks at all the list
+  // is as before.
+  function groupsOf(list) {
+    var by = {}, keys = [];
+    list.forEach(function (p) {
+      var k = p.rack_id || "";
+      if (!by[k]) { by[k] = { id: k, name: p.rack, list: [] }; keys.push(k); }
+      by[k].list.push(p);
+    });
+    var order = data.rack_order || [];
+    keys.sort(function (a, b) {
+      var ia = a ? order.indexOf(a) : 1e6, ib = b ? order.indexOf(b) : 1e6;
+      return (ia < 0 ? 1e5 : ia) - (ib < 0 ? 1e5 : ib);
+    });
+    return keys.map(function (k) { return by[k]; });
+  }
+  function rackGroups(list) {
+    var gs = groupsOf(list);
+    if (gs.length < 2 && !(gs[0] && gs[0].id)) return list.map(printerCard).join("");
+    return gs.map(function (g) {
+      var can = g.list.filter(selectable), on = can.filter(function (p) { return picked[p.id]; }).length;
+      var title = g.id ? L("rack") + " " + g.name : L("no_rack");
+      return '<label class="print-rack"><input type="checkbox" data-rack-all="' + esc(g.id) + '"' + (can.length && on === can.length ? " checked" : "") +
+        (can.length ? "" : " disabled") + (on && on < can.length ? ' data-some="1"' : "") +
+        ' aria-label="' + esc(L("rack_all", { rack: title })) + '"><b>' + esc(title) + '</b><span class="muted">' +
+        esc(L("rack_can", { n: can.length, m: g.list.length })) + "</span></label>" + g.list.map(printerCard).join("");
+    }).join("");
   }
   function dot(color) {
     return '<svg class="sw" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">' +
@@ -118,7 +149,9 @@
       var other = data.printers.filter(function (p) { return p.status === "other"; });
       html += '<div class="print-row"><span class="muted">' + esc(L("pick")) + "</span>" +
         '<button type="button" class="btn link" data-all>' + esc(L("select_all")) + "</button></div>";
-      html += '<div class="print-cards">' + fit.map(printerCard).join("") + (showAll ? other.map(printerCard).join("") : "") + "</div>";
+      html += '<div class="print-cards">' + rackGroups(showAll ? fit.concat(other) : fit) + "</div>";
+      if (data.timelapse)
+        html += '<label class="print-opt"><input type="checkbox" data-timelapse' + (timelapse ? " checked" : "") + "> " + esc(L("timelapse")) + "</label>";
       var withSlots = data.printers.filter(function (p) { return picked[p.id] && selectable(p) && p.slots && p.slots.length; });
       if (withSlots.length)
         html += '<section class="print-slots-sec"><p class="muted print-lbl">' + esc(L("slots_title")) + "</p>" +
@@ -144,6 +177,8 @@
       "</select></label></details>";
     body.innerHTML = html;
     paint(body);
+    // Some of the rack ticked: the box shows a dash (a property, not an attribute)
+    Array.prototype.forEach.call(body.querySelectorAll("[data-some]"), function (c) { c.indeterminate = true; });
     count();
   }
   function count() {
@@ -152,7 +187,7 @@
     send.disabled = mode !== "any" && !n;
   }
   function open(ids, printer) {
-    data = null; picked = {}; chosen = {}; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null;
+    data = null; picked = {}; chosen = {}; timelapse = false; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null;
     var seq = ++openSeq;
     err.textContent = "";
     lock(false);  // a send from an earlier opened dialog may have left the buttons disabled
@@ -184,6 +219,7 @@
       b.racks = r ? [r] : [];
     } else {
       b.printers = Object.keys(picked).filter(function (k) { return picked[k]; });
+      if (timelapse) b.timelapse = true;
       var sl = {};
       b.printers.forEach(function (pid) { if (chosen[pid] && Object.keys(chosen[pid]).length) sl[pid] = chosen[pid]; });
       if (Object.keys(sl).length) b.slots = sl;
@@ -258,6 +294,16 @@
     }
   });
   dlg.addEventListener("change", function (e) {
+    var tl = e.target.closest("input[data-timelapse]");
+    if (tl) { timelapse = tl.checked; return; }
+    var ra = e.target.closest("input[data-rack-all]");
+    if (ra) {
+      var rid = ra.getAttribute("data-rack-all");
+      data.printers.forEach(function (p) {
+        if ((p.rack_id || "") === rid && selectable(p) && (showAll || p.status !== "other")) picked[p.id] = ra.checked;
+      });
+      render(); return;
+    }
     var c = e.target.closest("input[data-pid]");
     if (c) { picked[c.getAttribute("data-pid")] = c.checked; render(); return; }
     var sel = e.target.closest("select[data-slot-pid]");

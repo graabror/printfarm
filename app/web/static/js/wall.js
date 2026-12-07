@@ -1080,6 +1080,9 @@
     var head = '<header class="pd-head">' + modelVisual(p, 48, "pd-model") + '<div><h3 id="pdTitle" tabindex="-1">' + esc(p.name) + "</h3>" +
       '<p class="pd-sub">' + esc(d.vendor + " " + p.model) + " · " + where + "</p>" +
       (badges ? '<p class="pd-badges">' + badges + "</p>" : "") + "</div>" +
+      // A shortcut to the printer's own settings page, for operators and administrators (operator 2026-12-07).
+      (canOperate && !p.simulated ? '<a class="pd-close pd-gear" href="/admin/printers/' + encodeURIComponent(id) + '/edit" aria-label="' + esc(t("detail.settings")) +
+        '" title="' + esc(t("detail.settings")) + '">\u2699\uFE0E</a>' : "") +
       '<button type="button" class="pd-close" data-act="close" aria-label="' + esc(t("detail.close")) + '">×</button></header>';
 
     // 2. Status: state, job, progress, and the cause when something needs a person

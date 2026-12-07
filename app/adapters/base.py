@@ -91,6 +91,7 @@ class StartSpec:
     gcode_md5: Optional[str] = None  # Bambu
     feeder: Optional[str] = None  # Bambu: "external" | "ams:0".."ams:15"
     slots: Optional[Tuple[Any, ...]] = None  # Bambu, flerfilament: SlotRow per filament (app/domain/slots.py)
+    timelapse: bool = False  # Bambu: record a timelapse of this print (ticked in the print dialog)
 
 
 @dataclass(frozen=True)

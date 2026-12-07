@@ -319,3 +319,54 @@ def test_admin_sets_a_new_password_for_a_user_and_the_user_is_logged_out(setup):
         assert login(user, "ola", "the-old-password").status_code != 303
         assert login(user, "ola", "the-new-password").status_code == 303
     assert "password_reset" in [row["action"] for row in svc.db.all("SELECT action FROM audit_log")]
+
+
+def test_operator_can_change_a_printers_settings_but_not_add_or_delete(setup):
+    """Operator 2026-12-07: the gear in the printer panel is for operators too, and they may change everything
+    on the printer's page. Adding, deleting and turning off a printer stay with the administrator."""
+    svc, manager, admin = setup
+    user = TestClient(create_app(manager, svc.auth, svc.repo, start_manager=False))
+    svc.auth.create_user("kari", "operator-password", "operator")
+    with admin, user:
+        login(admin)
+        form = admin.get("/admin/printers/new?vendor=bambu")
+        admin.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(form.text)})
+        (row,) = svc.repo.list()
+        pid = row["id"]
+        assert login(user, "kari", "operator-password").status_code == 303
+        edit = user.get(f"/admin/printers/{pid}/edit")
+        assert edit.status_code == 200 and "ABCD1234" not in edit.text  # the secret is never shown
+        assert 'href="/"' in edit.text.split('class="actions"')[-1]      # cancel goes back to the wall
+        csrf = csrf_of(edit.text)
+        r = user.post(f"/admin/printers/{pid}", data={**BAMBU, "serial": "TESTSERIAL00002", "access_code": "", "csrf": csrf},
+                      follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/"
+        assert svc.repo.get(pid)["serial"] == "TESTSERIAL00002"
+        assert svc.repo.secret(pid) == {"access_code": "ABCD1234"}       # an empty field keeps the secret
+        for path in (f"/admin/printers/{pid}/delete", f"/admin/printers/{pid}/toggle", "/admin/printers"):
+            assert user.post(path, data={**BAMBU, "csrf": csrf}, follow_redirects=False).status_code in (403, 404), path
+        assert user.get("/admin/printers", follow_redirects=False).status_code in (403, 404)
+        assert len(svc.repo.list()) == 1
+
+
+def test_bambu_serial_of_another_length_is_saved_with_a_warning(setup):
+    """Operator 2026-12-07: a serial number with one character missing was accepted without a word. Bambu Lab
+    uses 15 characters; another length is saved, and the page says so."""
+    svc, manager, c = setup
+    with c:
+        login(c)
+        form = c.get("/admin/printers/new?vendor=bambu")
+        r = c.post("/admin/printers", data={**BAMBU, "serial": "TESTSERIAL0001", "csrf": csrf_of(form.text)},
+                   follow_redirects=False)
+        (row,) = svc.repo.list()
+        assert r.status_code == 303 and r.headers["location"] == f"/admin/printers/{row['id']}/edit"
+        page = c.get(r.headers["location"]).text
+        assert "Saved with 14 characters. A Bambu Lab serial number has 15" in page
+        r = c.post(f"/admin/printers/{row['id']}", data={**BAMBU, "access_code": "", "csrf": csrf_of(page)},
+                   follow_redirects=False)                    # BAMBU has 15 characters
+        assert r.headers["location"] == "/admin/printers"
+        assert "A Bambu Lab serial number has" not in c.get(f"/admin/printers/{row['id']}/edit").text
+        form = c.get("/admin/printers/new?vendor=prusa")
+        c.post("/admin/printers", data={**PRUSA, "csrf": csrf_of(form.text)})
+        prusa = next(x for x in svc.repo.list() if x["vendor"] == "prusa")
+        assert "A Bambu Lab serial number has" not in c.get(f"/admin/printers/{prusa['id']}/edit").text

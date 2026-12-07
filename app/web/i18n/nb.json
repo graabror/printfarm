@@ -320,6 +320,7 @@
  "attn.conn_cert_mismatch": "Sertifikat endret",
  "attn.error": "Feil",
  "attn.off": "Ingen kontakt",
+ "attn.no_status": "Sender ingen status",
  "attn.paused_error": "Pauset med feil",
  "attn.stale": "Statusen er utdatert",
  "attn.uncertain": "Uavklart startutfall",
@@ -348,6 +349,8 @@
  "conn.detail.cert": "Skriverens sertifikat er endret siden registrering. En administrator må godkjenne det nye.",
  "conn.detail.closed": "Forbindelsen ble lukket.",
  "conn.detail.internal": "Uventet feil i adapteren. Se serverloggen.",
+ "conn.detail.no_status": "Tilkoblet, men skriveren sender ingen status. Sjekk skriveren og innstillingene for den her.",
+ "conn.detail.no_status_serial": "Tilkoblet, men skriveren sender ingen status. Sjekk serienummeret.",
  "conn.detail.protocol": "Skriveren svarte med noe appen ikke forstår.",
  "conn.detail.unreachable": "Ingen kontakt med skriveren.",
  "count.attention": "Trenger tilsyn",
@@ -585,6 +588,7 @@
  "printer.read_only_help": "Appen leser bare status. Filer og startkommandoer sperres (produksjonsskrivere).",
  "printer.serial": "Serienummer",
  "printer.serial_help": "Vises på skriveren under Innstillinger → Enhet.",
+ "printer.serial_warn": "Lagret med {n} tegn. Et serienummer fra Bambu Lab har {want}: sjekk det mot skriveren.",
  "printer.short_name": "Kort navn",
  "printer.stale": "Grense for utdatert status (sekunder, valgfritt)",
  "printer.username": "PrusaLink-brukernavn",
@@ -1678,6 +1682,10 @@
  "print.show_all": "Vis alle",
  "print.model": "Modell",
  "print.rack": "Reol",
+ "print.rack_all": "Alle skrivere i {rack} som kan ta jobben",
+ "print.rack_can": "{n} av {m} kan ta den nå",
+ "print.no_rack": "Ikke i et rack",
+ "print.timelapse": "Ta opp timelapse (Bambu Lab)",
  "print.any_rack": "Alle reoler",
  "print.any_help": "Appen sender til den første ledige skriveren som passer og ikke har varsel.",
  "print.material_title": "Materiale",
@@ -2059,5 +2067,6 @@
  "racks.moved": "{name} er flyttet.",
  "printer.level": "Etasje",
  "rack.err.level": "Etasjen må være 1–20.",
- "detail.level": "etasje {n}"
+ "detail.level": "etasje {n}",
+ "detail.settings": "Innstillinger for skriveren"
 }

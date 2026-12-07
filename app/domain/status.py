@@ -14,6 +14,10 @@ from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 
 
+# How long a connected printer may be silent before the app says so (operator 2026-12-07).
+NO_STATUS_AFTER_S = 30.0
+
+
 class Connection(str, enum.Enum):
     UNKNOWN = "UNKNOWN"  # never attempted
     CONNECTING = "CONNECTING"
@@ -136,12 +140,19 @@ class PrinterSnapshot:
     # Increases for each received status message with fields (not for pure signs of life). Used to decide
     # whether status was received *after* an event, regardless of the clock resolution.
     updates: int = 0
+    # The same, counted from the start of this connection, and when the connection started. A printer can
+    # accept the login and answer the keep-alive without ever sending status (a Bambu printer registered
+    # with a wrong serial number: the app then listens on an address nothing is sent to).
+    session_updates: int = 0
+    session_mono: Optional[float] = None
 
     def start_session(self, now_mono: float, now_wall: datetime) -> None:
         self.session += 1
         self.fields = {}
         self.connection = Connection.CONNECTED
         self.connection_detail = None
+        self.session_updates = 0
+        self.session_mono = now_mono
         self.touch(now_mono, now_wall)
 
     def touch(self, now_mono: float, now_wall: datetime) -> None:
@@ -155,6 +166,7 @@ class PrinterSnapshot:
             else:
                 self.fields[key] = FieldValue(value, now_mono)
         self.updates += 1
+        self.session_updates += 1
         self.touch(now_mono, now_wall)
 
     def set_connection(self, connection: Connection, detail: Optional[str] = None) -> None:
@@ -166,9 +178,16 @@ class PrinterSnapshot:
             return Freshness.NO_DATA
         if self.connection != Connection.CONNECTED:
             return Freshness.STALE
+        if self.session_mono is not None and not self.session_updates:
+            return Freshness.NO_DATA  # connected, but no status in this connection: a keep-alive is not status
         if now_mono - self.last_contact_mono > stale_after_s:
             return Freshness.STALE
         return Freshness.FRESH
+
+    def no_status(self, now_mono: float, after_s: float = NO_STATUS_AFTER_S) -> bool:
+        """Connected for a while without a single status message: something a person must look at."""
+        return (self.connection == Connection.CONNECTED and self.session_mono is not None
+                and not self.session_updates and now_mono - self.session_mono > after_s)
 
     def get(self, key: str) -> "Reported":
         fv = self.fields.get(key)
