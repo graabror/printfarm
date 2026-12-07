@@ -1,0 +1,95 @@
+{# The file panel in the archive (operator 2026-12-01, approved sketch): like the printer panel on the status wall. Summary and
+   actions at the top, the rest under "More". files.js inserts this into <aside id="fileDrawer">. #}
+{% set is_source = f.profile.format == 'source' %}
+{% set in_panel = true %}
+{% set fitting = printers | selectattr('fits') | list %}
+<div class="pd-head fp-head">
+  <h3 id="fpTitle">{{ f.original_name }}</h3>
+  <button type="button" class="pd-close" data-fp-close aria-label="{{ t('act.close') }}">×</button>
+</div>
+{% if f.thumb %}<img class="fp-thumb" src="{{ f.thumb }}" alt="" width="200" height="200">{% endif %}
+<p class="muted fp-profile">{% if f.profile_error_text %}<span class="chip bad">{{ f.profile_error_text }}</span>{% else %}{{ t('files.profile_line', model=f.model_name, nozzle=f.nozzle or '?', materials=f.materials) }}{% endif %} · {{ f.size_text }}</p>
+{% include "_filaments.html" %}
+{% if slice_source %}<p class="note">{{ t('slice.source') }}: <a href="/files/{{ slice_source.id }}" data-fp-open="{{ slice_source.id }}">{{ slice_source.original_name }}</a></p>{% endif %}
+
+{% if user.has_role('operator') and not is_source %}
+<section class="fp-sec">
+  {% if fitting or version_ids | length > 1 %}
+  <div class="print-launch">
+    <button type="button" class="btn primary" data-print-files="{{ version_ids | join(',') }}"{% if send_to %} data-print-printer="{{ send_to.id }}"{% endif %}>{{ t('print.open') }}</button>
+    <span class="muted">{{ t('print.ready_count', n=fitting | selectattr('ready') | list | length, total=fitting | length) }}{% if version_ids | length > 1 %} · {{ t('print.versions', n=version_ids | length) }}{% endif %}</span>
+  </div>
+  {% else %}
+  <p class="empty">{{ t('files.no_fitting') }}</p>
+  {% if no_fit_summary %}<p class="note">{{ no_fit_summary }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if versions %}
+<section class="fp-sec">
+  <h4>{{ t('files.versions_title') }}</h4>
+  <ul class="reasons">{% for v in versions %}<li><a href="/files/{{ v.id }}" data-fp-open="{{ v.id }}">{{ v.original_name }}</a> <span class="muted">{{ v.model_name }} · {{ v.nozzle or '?' }} mm · {{ v.materials }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if file_jobs %}
+<section class="fp-sec">
+  <h4>{{ t('files.panel_last_prints') }}</h4>
+  <ul class="reasons">{% for j in file_jobs[:3] %}<li><a href="/jobs/{{ j.id }}">{{ j.printer_name }}</a> · {{ j.state_label }}{% if j.ended_at or j.updated_at %} <span class="muted"><time datetime="{{ j.ended_at or j.updated_at }}" data-local="datetime">{{ (j.ended_at or j.updated_at)[:16].replace('T', ' ') }} UTC</time></span>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if user.has_role('operator') %}
+<section class="fp-sec fp-actions">
+  <details class="fp-inline">
+    <summary class="btn">{{ t('files.panel_rename') }}</summary>
+    <form method="post" action="/files/{{ f.id }}/rename" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="panel" value="1">
+      <label>{{ t('files.col_name') }} <input name="name" required maxlength="200" value="{{ f.original_name }}"></label>
+      <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+    </form>
+  </details>
+  <details class="fp-inline">
+    <summary class="btn">{{ t('files.move') }}</summary>
+    <form method="post" action="/files/{{ f.id }}/move" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="panel" value="1">
+      <label>{{ t('files.move_to') }}
+        <select name="folder_id">
+          <option value="" {% if f.folder_id is none %}selected{% endif %}>{{ t('files.root') }}</option>
+          {% for d in folders %}<option value="{{ d.id }}" {% if d.id == f.folder_id %}selected{% endif %}>{{ d.path }}</option>{% endfor %}
+        </select>
+      </label>
+      <div class="actions"><button type="submit" class="btn primary">{{ t('files.move') }}</button></div>
+    </form>
+  </details>
+  <form method="post" action="/files/{{ f.id }}/delete" class="inline" data-confirm="{{ t('files.panel_delete_confirm', name=f.original_name) }}" data-confirm-ok="{{ t('files.to_trash') }}" data-confirm-cancel="{{ t('files.panel_keep') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="panel" value="1">
+    <button type="submit" class="btn danger" {% if in_use %}disabled title="{{ t('file.err.in_use') }}"{% endif %}>{{ t('files.to_trash') }}</button>
+  </form>
+</section>
+{% endif %}
+
+<details class="fp-more">
+  <summary class="btn">{{ t('files.panel_more') }}</summary>
+  <div class="fp-more-body">
+    {% include "_file_slice.html" %}
+    {% if user.has_role('operator') and not is_source %}{% include "_file_notfit.html" %}{% endif %}
+    <section class="fp-sec">
+      <h4>{{ t('detail.details') }}</h4>
+      <dl class="kv">
+        <dt>{{ t('files.col_added') }}</dt><dd><time datetime="{{ f.created_at }}" data-local="datetime">{{ f.created_at[:16].replace('T', ' ') }} UTC</time></dd>
+        <dt>{{ t('files.added_by') }}</dt><dd>{{ f.created_by | who }}</dd>
+        <dt>{{ t('files.sort_size') }}</dt><dd class="tnum">{{ f.size }} B</dd>
+        <dt>SHA-256</dt><dd><code class="fp-sha">{{ f.sha256 }}</code></dd>
+      </dl>
+    </section>
+    {% if file_jobs | length > 3 %}
+    <section class="fp-sec">
+      <h4>{{ t('files.jobs') }}</h4>
+      <ul class="reasons">{% for j in file_jobs %}<li><a href="/jobs/{{ j.id }}">#{{ j.id }}</a> {{ j.printer_name }} · {{ j.state_label }}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+    <p><a href="/files/{{ f.id }}">{{ t('files.panel_full_page') }} →</a></p>
+  </div>
+</details>

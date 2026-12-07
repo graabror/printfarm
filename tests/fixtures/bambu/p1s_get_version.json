@@ -1,0 +1,1 @@
+{"info": {"command": "get_version", "sequence_id": "0", "module": [{"name": "ota", "sw_ver": "01.08.01.00", "sn": "SERIAL-ANON"}, {"name": "rv1126", "sw_ver": "00.00.00.00"}]}}

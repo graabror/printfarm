@@ -1,0 +1,143 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('update.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('update.title') }}</h2>
+<p class="note">{{ t('update.help_pull') if pull_mode else t('update.help') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p class="chip ok big" role="status">{{ notice }}</p>{% endif %}
+
+<section class="panel">
+  <dl class="kv">
+    <dt>{{ t('update.running') }}</dt><dd><code>{{ here_info.version }}</code></dd>
+    <dt>{{ t('update.setup') }}</dt><dd>{{ t('update.kind.' ~ here_info.kind) }} · {{ here_info.arch }}</dd>
+    {% if helper %}
+    <dt>{{ t('update.last') }}</dt>
+    <dd><span class="chip {{ 'ok' if helper.state == 'ok' else 'busy' if helper.state == 'running' else 'bad' }}">{{ t('update.state.' ~ helper.state) }}</span>
+      <code>{{ helper.version }}</code> <span class="muted tnum">{{ (helper.at or '')[:16].replace('T', ' ') }} UTC</span>
+      {% if helper.detail %}<br><span class="muted small">{{ helper.detail }}</span>{% endif %}</dd>
+    {% endif %}
+  </dl>
+  {% if here_info.kind == 'dev' %}<p class="muted small">{{ t('update.why.dev') }}</p>{% endif %}
+</section>
+
+{# Update channels (app/release_feed.py): off by default, so the app asks nothing outside the house. #}
+<section class="panel" aria-labelledby="up-feed">
+  <h3 id="up-feed">{{ t('update.feed.title') }}</h3>
+  <p class="muted small">{{ t('update.feed.help') }}</p>
+  <form method="post" action="/admin/update/channel" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>{{ t('update.feed.channel') }}</legend>
+      {% for c in channels %}
+      <label class="check"><input type="radio" name="channel" value="{{ c }}" {% if c == channel %}checked{% endif %}>
+        {{ t('update.feed.ch.' ~ c) }} <small>{{ t('update.feed.ch.' ~ c ~ '_help') }}</small></label>
+      {% endfor %}
+    </fieldset>
+    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
+  </form>
+  {% if channel != 'off' %}
+  {% if feed.error %}<p class="chip bad" role="status">{{ feed.error }}</p>
+  {% elif feed.new %}
+  <p role="status"><span class="chip busy big">{{ t('update.feed.new', version=feed.new.version) }}</span>
+    {% if feed.new.page %}<a href="{{ feed.new.page }}" target="_blank" rel="noopener noreferrer">{{ t('update.changelog') }}</a>{% endif %}</p>
+  {% if feed.have %}<p class="muted small">{{ t('update.feed.have') }}</p>
+  {% elif feed.can_download %}
+  <form method="post" action="/admin/update/download" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn primary">{{ t('update.feed.download') }}</button>
+    <span class="muted small">{{ t('update.feed.download_help', mb=(feed.new.asset.size / 1048576) | round | int) }}</span>
+  </form>
+  {% elif pull_mode %}<p class="muted small">{{ t('update.feed.pull') }}</p>
+  {% else %}<p class="muted small">{{ t('update.feed.no_file', kind=t('update.kind.' ~ here_info.kind), arch=here_info.arch) }}</p>
+  {% endif %}
+  {% elif feed.at %}<p class="chip ok" role="status">{{ t('update.feed.newest') }}</p>
+  {% endif %}
+  <form method="post" action="/admin/update/check" class="actions spaced">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('update.feed.check') }}</button>
+    {% if feed.at %}<span class="muted small tnum">{{ t('update.feed.checked', at=feed.at) }}</span>{% endif %}
+  </form>
+  {% endif %}
+</section>
+
+{% if pull_mode %}
+{# Set up from ghcr.io (compose.ghcr.yaml, PRINTFARM_UPDATE_MODE=pull): updated like other apps, not with packages. #}
+<section class="panel" aria-labelledby="up-pull">
+  <h3 id="up-pull">{{ t('update.pull_title') }}</h3>
+  <p>{{ t('update.pull_help') }}</p>
+  <pre><code>docker compose pull
+docker compose up -d</code></pre>
+  <p class="muted small">{{ t('update.pull_backup') }}</p>
+</section>
+{% else %}
+{% if request_info %}
+<section class="panel" role="status">
+  <h3>{{ t('update.waiting_title', version=request_info.version) }}</h3>
+  <p>{{ t('update.waiting') }}</p>
+  <form method="post" action="/admin/update/cancel" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('update.cancel') }}</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="up-ready">
+  <h3 id="up-ready">{{ t('update.ready') }}</h3>
+  {% if blockers %}<p class="muted">{{ t('update.blocked', names=blockers | join(', ')) }}</p>{% endif %}
+  {% if not candidates %}<p class="empty">{{ t('update.none') }}</p>{% endif %}
+  <ul class="fb-list">
+    {% for c in candidates %}
+    <li class="fb-item">
+      {% if c.error %}
+      <p><code>{{ c.file }}</code> <span class="chip bad">{{ c.error }}</span></p>
+      {% else %}
+      <p><strong><code>{{ c.version }}</code></strong> · {{ t('update.kind.' ~ c.kind) }} · {{ c.arch }}
+        {% if c.why_not %}<span class="chip">{{ c.why_not }}</span>{% else %}<span class="chip ok">{{ t('update.signed') }}</span>{% endif %}</p>
+      {% if c.changelog %}<details><summary>{{ t('update.changelog') }}</summary><p class="fb-text-shown">{{ c.changelog }}</p></details>{% endif %}
+      {% endif %}
+      <div class="actions">
+        {% if not c.error and not c.why_not %}
+        <form method="post" action="/admin/update/install" class="inline"
+              data-confirm="{{ t('update.confirm', version=c.version) }}{% if printing %} {{ t('update.confirm_printing', n=printing) }}{% endif %}" data-confirm-ok="{{ t('update.install') }}" data-confirm-cancel="{{ t('act.cancel') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ c.file }}">
+          <button type="submit" class="btn primary" {% if blockers or request_info %}disabled{% endif %}>{{ t('update.install') }} …</button>
+        </form>
+        {% endif %}
+        <form method="post" action="/admin/update/remove" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ c.file }}">
+          <button type="submit" class="btn link">{{ t('update.remove') }}</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if old %}
+  <form method="post" action="/admin/update/remove-old" class="actions spaced"
+        data-confirm="{{ t('update.remove_old_confirm', n=old) }}" data-confirm-ok="{{ t('update.remove_old') }}" data-confirm-cancel="{{ t('act.cancel') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('update.remove_old') }} ({{ old }})</button>
+    <span class="muted small">{{ t('update.remove_old_help') }}</span>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="up-add">
+  <h3 id="up-add">{{ t('update.add') }}</h3>
+  <form method="post" action="/admin/update/upload" enctype="multipart/form-data" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('update.file') }}<input type="file" name="bundle" accept=".tar" required>
+      <small>{{ t('update.file_help') }}</small></label>
+    <div class="actions"><button type="submit" class="btn">{{ t('update.upload') }}</button></div>
+  </form>
+  {% if usb %}
+  <form method="post" action="/admin/update/usb" class="actions spaced">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('update.usb') }}</button>
+  </form>
+  {% else %}<p class="muted small">{{ t('update.usb_off') }}</p>{% endif %}
+  {% if found %}
+  <ul>{% for f in found %}<li><code>{{ f.file }}</code>{% if f.error %} <span class="chip bad">{{ f.error }}</span>{% else %} <span class="chip ok">{{ t('update.signed') }}</span>{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

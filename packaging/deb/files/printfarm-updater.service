@@ -1,0 +1,8 @@
+[Unit]
+Description=printfarm: install an approved update
+# Do not stop the helper when printfarm.service is restarted during the update.
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/printfarm/bin/printfarm-updater

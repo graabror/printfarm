@@ -1,0 +1,500 @@
+"""Design check: the interface follows the Apple line from docs/features/design-rules.md.
+
+The tests read the style sheet, the templates, the scripts and the texts and fail when a change breaks the
+rules: system font, no emoji as icons, two radii, colours only as tokens with a light and dark variant,
+readable contrast (WCAG AA), 44 px touch area, tabular numbers, calm motion and shadow only on layers.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "app" / "web"
+CSS = (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
+TEMPLATES = sorted((WEB / "templates").glob("*.html"))
+SCRIPTS = sorted((WEB / "static" / "js").glob("*.js"))
+I18N = sorted((WEB / "i18n").glob("*.json"))
+
+
+def _strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def _rules(css: str) -> List[Tuple[str, str, str]]:
+    """(media, selector, declarations) for each rule. One level of @media is enough for this style sheet."""
+    css = _strip_comments(css)
+    out: List[Tuple[str, str, str]] = []
+    i, media = 0, ""
+    depth_media = None
+    buf = ""
+    while i < len(css):
+        c = css[i]
+        if c == "{":
+            head = buf.strip()
+            buf = ""
+            if head.startswith("@media") or head.startswith("@supports"):
+                media, depth_media = head, True
+            elif head.startswith("@keyframes"):
+                end = _matching(css, i)
+                i = end + 1
+                continue
+            else:
+                end = css.index("}", i)
+                out.append((media, head, css[i + 1:end]))
+                i = end + 1
+                continue
+        elif c == "}":
+            if depth_media:
+                media, depth_media = "", None
+            buf = ""
+        else:
+            buf += c
+        i += 1
+    return out
+
+
+def _matching(s: str, start: int) -> int:
+    depth = 0
+    for j in range(start, len(s)):
+        if s[j] == "{":
+            depth += 1
+        elif s[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return j
+    raise ValueError("ubalansert css")
+
+
+RULES = _rules(CSS)
+
+
+def _decls(body: str) -> Dict[str, str]:
+    d = {}
+    for part in body.split(";"):
+        if ":" in part:
+            k, v = part.split(":", 1)
+            d[k.strip()] = v.strip()
+    return d
+
+
+def _tokens(selector_pred, media_pred=lambda m: True) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for media, sel, body in RULES:
+        if selector_pred(sel) and media_pred(media):
+            out.update({k: v for k, v in _decls(body).items() if k.startswith("--")})
+    return out
+
+
+LIGHT = _tokens(lambda s: s == ":root", lambda m: m == "")
+DARK_MEDIA = _tokens(lambda s: s == ':root:not([data-theme="light"])',
+                     lambda m: "prefers-color-scheme: dark" in m and "prefers-contrast" not in m)
+DARK_FORCED = _tokens(lambda s: s == ':root[data-theme="dark"]', lambda m: "prefers-contrast" not in m)
+# Increased contrast (design review finding 5)
+MORE_LIGHT = _tokens(lambda s: s == ":root", lambda m: "prefers-contrast" in m and "dark" not in m)
+MORE_DARK = _tokens(lambda s: s == ':root:not([data-theme="light"])', lambda m: "prefers-contrast" in m and "dark" in m)
+
+
+# --- typografi ----------------------------------------------------------------------------
+def test_system_font_only():
+    """Only the system font. No downloaded fonts (works without WAN and looks like the rest of the system)."""
+    assert "system-ui" in LIGHT["--sans"] and "-apple-system" in LIGHT["--sans"]
+    assert "@font-face" not in CSS and "@import" not in CSS
+    for media, sel, body in RULES:
+        for k, v in _decls(body).items():
+            if k in ("font-family", "font"):
+                # The family comes only from the tokens; no own font names in the rules.
+                named = re.sub(r"var\(--(sans|mono)\)", "", v)
+                assert not re.search(r"[\"',]|\b(serif|sans-serif|monospace|Arial|Helvetica)\b", named), (sel, v)
+
+
+def test_monospace_only_for_technical_values():
+    """Names and numbers are shown in the system font. Monospace is reserved for `code`/`.mono` (SHA-256,
+    markers).
+    """
+    users = [sel for media, sel, body in RULES if "var(--mono)" in body and not sel.startswith("--")]
+    assert users == ["code, .mono"], users
+
+
+def test_no_all_caps_or_tracking():
+    """No small caps. Tracking only as Apple's small optical adjustments (|x| ≤ 0.02em)."""
+    for media, sel, body in RULES:
+        d = _decls(body)
+        assert d.get("text-transform") in (None, "none"), sel
+        ls = d.get("letter-spacing")
+        if ls:
+            m = re.fullmatch(r"(-?[\d.]+)em", ls)
+            assert m and abs(float(m.group(1))) <= 0.02, (sel, ls)
+
+
+def test_tabular_numbers_in_data():
+    """Times, percentages and temperatures do not jump when they change."""
+    tab = [sel for media, sel, body in RULES if "tabular-nums" in body]
+    joined = " ".join(tab)
+    for needed in (".tile", ".table td", ".kv dd", ".count b", ".qcount b"):
+        assert needed.split()[0] in joined, needed
+
+
+# --- ikoner ----------------------------------------------------------------------------------
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U00002B00-\U00002BFF\U0001F000-\U0001F2FF⏩-⏺⌚⌛️]")
+
+
+@pytest.mark.parametrize("path", TEMPLATES + SCRIPTS + I18N, ids=lambda p: p.name)
+def test_no_emoji_as_icons(path):
+    """Emoji look different on Mac, iPhone, Windows and TV. The icons are built-in SVG line icons."""
+    text = path.read_text(encoding="utf-8")
+    hits = sorted(set(EMOJI.findall(text)))
+    assert not hits, f"{path.name}: {hits}"
+
+
+def test_line_icons_share_stroke():
+    """All line icons: the same stroke, follow the text colour and are hidden from screen readers."""
+    svgs = []
+    for p in TEMPLATES + SCRIPTS:
+        svgs += re.findall(r"<svg\b[^>]*>", p.read_text(encoding="utf-8"))
+    assert svgs
+    for s in svgs:
+        assert 'stroke="currentColor"' in s and 'stroke-width="1.8"' in s, s
+        assert 'aria-hidden="true"' in s, s
+
+
+# --- form ------------------------------------------------------------------------------------
+def test_two_radii():
+    """12 px for surfaces and 8 px for controls (via tokens). Otherwise only circle, pill and thin strokes (≤ 3
+    px).
+    """
+    assert LIGHT["--r-surface"] == "12px" and LIGHT["--r-ctrl"] == "8px"
+    for media, sel, body in RULES:
+        v = _decls(body).get("border-radius")
+        if v is None:
+            continue
+        ok = (v in ("var(--r-surface)", "var(--r-ctrl)", "50%", "999px", "0")
+              or (re.fullmatch(r"(\d)px", v) and int(v[:-2]) <= 3))
+        assert ok, (sel, v)
+
+
+def test_shadow_only_on_layers():
+    """Shadow only on layers that lie over something else (panel, menu, message), not on cards and tiles."""
+    layers = (".drawer", ".toast", ".menu", ".sheet", "dialog", ".selbar")  # .selbar: handlingslinjen for valgte (steg 5b)
+    for media, sel, body in RULES:
+        v = _decls(body).get("box-shadow")
+        if not v or v == "none" or "inset" in v or v.startswith("0 0 0 "):
+            continue  # rings (focus, attention) are not shadows
+        assert any(l in sel for l in layers), (sel, v)
+
+
+# --- farge -----------------------------------------------------------------------------------
+def test_colors_are_tokens():
+    """Colours are defined only as tokens on :root. Rules use var(--…)."""
+    for media, sel, body in RULES:
+        if sel.startswith(":root"):
+            continue
+        for k, v in _decls(body).items():
+            if k == "box-shadow":
+                continue  # shadow colour for layers (see above)
+            assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", v), (sel, k, v)
+
+
+def test_every_token_has_dark_variant():
+    color_tokens = {k for k, v in LIGHT.items() if v.startswith("#")}
+    assert color_tokens
+    assert DARK_MEDIA == DARK_FORCED, "mørk modus via system og valgt mørk modus må være like"
+    fixed = {"--thumb-bg", "--thumb-ink", "--scrim"}  # thumbnails always stand on a light surface
+    missing = sorted(color_tokens - set(DARK_MEDIA) - fixed)
+    assert not missing, missing
+
+
+def _lum(hex_: str) -> float:
+    h = hex_.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    rgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+# (text, background, minimum). The status text on the tiles is small, so it must hold 4.5:1.
+PAIRS = [
+    ("--ink", "--bg", 4.5), ("--ink", "--panel", 4.5), ("--muted", "--bg", 4.5), ("--muted", "--panel", 4.5),
+    ("--accent", "--panel", 4.5), ("--accent-ink", "--accent", 4.5),
+    ("--print", "--print-bg", 4.5), ("--error", "--error-bg", 4.5), ("--done", "--done-bg", 4.5),
+    ("--pause", "--pause-bg", 4.5), ("--idle", "--idle-bg", 4.5), ("--attn", "--attn-bg", 4.5),
+    ("--ink", "--print-bg", 4.5), ("--ink", "--error-bg", 4.5), ("--ink", "--attn-bg", 4.5),
+    ("--panel", "--attn", 4.5),  # tallet i Tilsyn-merket
+    ("--bg", "--ink", 4.5), ("--accent-on-ink", "--ink", 4.5),  # the confirmation (inverted surface) and "Undo"
+    ("--pause", "--panel", 4.5),  # "Force start"
+    ("--panel", "--error", 4.5),  # filled "Cancel print" in the dialog
+    ("--off", "--off-bg", 3.0),  # the dot and the dashed edge of a disconnected tile: not text
+    ("--muted", "--off-bg", 4.5),  # the state text on a disconnected tile
+    ("--field-line", "--panel", 3.0),  # the edge of a form field
+]
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("bg", ["--print-bg", "--error-bg", "--done-bg", "--pause-bg", "--idle-bg", "--off-bg", "--panel", "--bg"])
+def test_wall_muted_text_is_aaa(theme, bg):
+    """The TV wall is read at a distance: muted text holds 7:1 (AAA) on all tile colours (UI assessment item 12).
+    """
+    tokens = dict(LIGHT)
+    if theme == "dark":
+        tokens.update(DARK_MEDIA)
+    assert contrast(tokens["--muted-wall"], tokens[bg]) >= 7.0
+    assert any(sel == "body[data-wall]" and "var(--muted-wall)" in body for _, sel, body in RULES)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("fg,bg,minimum", PAIRS, ids=[f"{a}/{b}" for a, b, _ in PAIRS])
+def test_contrast_wcag_aa(theme, fg, bg, minimum):
+    tokens = dict(LIGHT)
+    if theme == "dark":
+        tokens.update(DARK_MEDIA)
+    ratio = contrast(tokens[fg], tokens[bg])
+    assert ratio >= minimum, f"{theme}: {fg} {tokens[fg]} på {bg} {tokens[bg]} = {ratio:.2f}:1 < {minimum}"
+
+
+# --- touch and motion ---------------------------------------------------------------------
+def test_touch_targets_44pt():
+    coarse = _tokens(lambda s: s == ":root", lambda m: "pointer: coarse" in m)
+    assert coarse.get("--ctrl-h") == "44px"
+    # Small controls that are not .btn get a 44 px height on touch screens (UI assessment item 11).
+    coarse_rules = " ".join(sel + "{" + body for media, sel, body in RULES if "pointer: coarse" in media)
+    for needed in (".seg a", ".qcount", ".btn.link", "label.check", ".pick-hit", ".pd-close"):
+        assert needed in coarse_rules, needed
+    assert re.search(r"\.pick-hit\s*\{[^}]*min-width:\s*44px", coarse_rules)
+    btn = [_decls(b) for m, s, b in RULES if s.startswith(".btn, button.btn")]
+    assert any(d.get("min-height") == "var(--ctrl-h)" for d in btn)
+
+
+def test_motion_respects_reduced_motion():
+    """Motion only in response to events, and never when the user has asked for reduced motion."""
+    animated = [sel for media, sel, body in RULES if "prefers-reduced-motion" not in media
+                and re.search(r"(^|;)\s*(animation|transition)\s*:", body) and "none" not in _decls(body).get("animation", "x")]
+    calmed = " ".join(sel for media, sel, body in RULES if "prefers-reduced-motion: reduce" in media)
+    for sel in animated:
+        assert sel in calmed, f"{sel} mangler prefers-reduced-motion"
+    for m in re.finditer(r"animation:[^;]*?\b(infinite)\b", _strip_comments(CSS)):
+        pytest.fail("uendelig animasjon tar oppmerksomheten fra det som krever handling")
+
+
+def test_i18n_files_are_valid_and_aligned():
+    """The same text keys in all languages, so no page shows raw keys."""
+    keys = {p.name: set(json.loads(p.read_text(encoding="utf-8"))) for p in I18N}
+    base = keys["nb.json"]
+    for name, ks in keys.items():
+        assert ks == base, (name, sorted(base ^ ks)[:10])
+
+
+def test_clock_is_always_24_hours():
+    """The operator wants the 24-hour clock everywhere, whatever the language in the browser."""
+    for p in SCRIPTS:
+        src = p.read_text(encoding="utf-8")
+        assert "toLocaleString(" not in src, p.name
+        for call in re.findall(r"toLocaleTimeString\([^;]*", src):
+            assert 'hourCycle: "h23"' in call, (p.name, call)
+        assert not re.search(r"hour12:\s*true", src), p.name
+
+
+def test_help_texts_are_short():
+    """Short, action-oriented help texts (UI assessment item 13): at most 140 characters in English and
+    Norwegian.
+    """
+    for name in ("en.json", "nb.json"):
+        d = json.loads((WEB / "i18n" / name).read_text(encoding="utf-8"))
+        long = [k for k, v in d.items() if (k.endswith("help") or k.endswith("_help")) and len(v) > 140]
+        assert not long, (name, long)
+
+
+# --- designgjennomgang 2026-11-24 (apple-design), funn 1–10 ---------------------------------------
+def test_done_is_not_the_action_color():
+    """Finding 4: blue means action. "Finished" has its own colour in both themes."""
+    assert LIGHT["--done"] != LIGHT["--accent"] and DARK_MEDIA["--done"] != DARK_MEDIA["--accent"]
+    assert DARK_FORCED["--done"] == DARK_MEDIA["--done"]
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_more_contrast_makes_muted_text_aaa(theme):
+    """Finding 5: with increased contrast muted text holds 7:1 against the surfaces."""
+    tokens = dict(LIGHT)
+    if theme == "dark":
+        tokens.update(DARK_MEDIA)
+        tokens.update(MORE_DARK)
+    else:
+        tokens.update(MORE_LIGHT)
+    for bg in ("--bg", "--panel"):
+        assert contrast(tokens["--muted"], tokens[bg]) >= 7.0, (theme, bg)
+
+
+def test_type_scale_has_six_rem_steps():
+    """Finding 6: all font sizes come from the scale (rem), are relative (em) or inherit.
+        Exceptions: the placeholder glyph for images and axis text in SVG (user units that scale with the graph).
+    """
+    steps = {k: v for k, v in LIGHT.items() if k.startswith("--fs-") and k != "--fs-body"}
+    assert sorted(float(v[:-3]) * 16 for v in steps.values()) == [11, 13, 15, 17, 22, 28]
+    allowed_raw = {"2.4rem", "10px"}
+    for media, sel, body in RULES:
+        d = _decls(body)
+        size = d.get("font-size")
+        if size is None and "font" in d:
+            size = next((w.split("/")[0] for w in d["font"].split() if w[0].isdigit() and not w.isdigit() or w.startswith("var(--fs")), None)
+        if not size:
+            continue
+        ok = size.startswith("var(--fs-") or size.endswith("em") and not size.endswith("rem") or size == "inherit" \
+            or size in allowed_raw
+        assert ok, (sel, size)
+
+
+def test_body_text_follows_browser_size():
+    """Findings 6 and 7: the body text is in rem (16 px on phones), and fields on touch screens are at least 16
+    px.
+    """
+    assert any(sel == "body" and "var(--fs-body)" in body for _, sel, body in RULES)
+    phone = _tokens(lambda s: s == ":root", lambda m: "max-width: 700px" in m)
+    assert phone.get("--fs-body") == "1rem"
+    coarse = [body for media, sel, body in RULES if "pointer: coarse" in media and "select" in sel]
+    assert coarse and all("var(--fs-m)" in b or "16px" in b for b in coarse)
+
+
+def test_phone_has_bottom_tab_bar():
+    """Finding 2: Status, Attention (with a number), Files and Jobs are visible at the bottom on phones, not
+    behind "Menu".
+    """
+    phone = " ".join(sel + "{" + body for media, sel, body in RULES if "max-width: 700px" in media)
+    assert ".nav{" in phone.replace(" ", "") and "position:fixed" in phone.replace(" ", "") and "bottom:0" in phone.replace(" ", "")
+    assert "#topmenu > :not(.nav)" in phone
+
+
+def test_panel_is_a_labelled_dialog_and_moves_focus():
+    """Finding 3: the panel is a dialog with a heading, focus is moved in and back."""
+    index = (WEB / "templates" / "index.html").read_text(encoding="utf-8")
+    assert 'id="drawer"' in index and 'role="dialog"' in index and 'aria-labelledby="pdTitle"' in index
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    assert 'id="pdTitle" tabindex="-1"' in wall and "drawerReturn" in wall and "aria-modal" in wall
+
+
+def test_fit_wall_shows_everything_at_once():
+    """Operator 2026-11-26 (replaces finding 1): "Everything on one screen" shows all the printers at the same
+    time, without groups
+        that rotate. The font adapts to both the width and the height, and the cards are equally wide.
+    """
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    css = (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    assert "fitPages" not in wall and "wall.fit_page" not in wall
+    assert "scrollWidth <= window.innerWidth" in wall and "scrollHeight <= window.innerHeight" in wall
+    assert ".fitgrid { display: grid; grid-template-columns: repeat(var(--cols, 8), 13em)" in css
+    assert ".fitgrid .tile-wrap { height: 8.3em; }" in css  # all cards equally tall
+    assert "function warnMark" in wall and ".tile .warnmark" in css  # errors as "!" with the text in the tooltip
+
+
+def _png_alpha_bounds(path):
+    """The visible area (alpha > 20) in an RGBA PNG without interlacing. Pure Python, no image library."""
+    import struct
+    import zlib
+    data = path.read_bytes()
+    pos, idat, w = 8, b"", 0
+    while pos < len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, ctype = struct.unpack(">IIBB", chunk[:10])
+            assert depth == 8 and ctype == 6, "forventer 8-bit RGBA"
+        elif kind == b"IDAT":
+            idat += chunk
+        pos += 12 + n
+    raw, bpp, stride = zlib.decompress(idat), 4, w * 4
+    rows, prev, i = [], bytearray(stride), 0
+    for _ in range(h):
+        f, line = raw[i], bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b, c = prev[x], prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    ys = [y for y, r in enumerate(rows) if any(r[x * 4 + 3] > 20 for x in range(w))]
+    xs = [x for x in range(w) if any(r[x * 4 + 3] > 20 for r in rows)]
+    return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+
+def test_model_photos_have_the_same_visible_size():
+    """Review 2026-11-25, finding 20: the images fill the box equally (largest side 212 of 224 px, ±5 %)."""
+    for p in sorted((WEB / "static" / "img" / "printers").glob("*.png")):
+        bw, bh = _png_alpha_bounds(p)
+        assert abs(max(bw, bh) - 212) <= 11, (p.name, bw, bh)
+
+
+def test_model_mark_size_and_place_per_card_size():
+    """Findings 6, 21–24: one box for photo and line drawing; S and TV silhouette, M 20 px, L/XL in the image
+    box, muted without contact.
+    """
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    assert 'modelVisual(p, 20, "form-ico form-badge")' in wall and '"thumb model-big" + dim' in wall
+    assert 'modelVisual(p, size === "XL" ? 32 : 24, "jb-model")' in wall
+    css = " ".join(sel + "{" + body for _, sel, body in RULES).replace(" ", "")
+    assert 'body[data-size="S"].tile.form-line' in css and 'body[data-size="M"]:not([data-wall]).tile.form-badge' in css
+    assert ".tile.thumb.mbadge.dim{opacity:0.4;filter:grayscale(1);" in css
+
+
+def test_review_2026_11_25_accessibility_and_coherence():
+    """Findings 9, 25–32: the alarm line, form groups, messages, Attention, modal panel, the TV menu, #live and
+    thumbnail links.
+    """
+    T = lambda n: (WEB / "templates" / n).read_text(encoding="utf-8")  # noqa: E731
+    J = lambda n: (WEB / "static" / "js" / n).read_text(encoding="utf-8")  # noqa: E731
+    index = T("index.html")
+    assert 'id="live" data-state="connecting" role="status"' in index
+    assert 'role="menu"' not in index and 'role="menuitem"' not in J("wall.js")
+    assert 'class="file-thumb" tabindex="-1" aria-hidden="true"' in T("files.html")
+    for n in ("attention.html", "operation.html", "_file_slice.html"):  # slicing moved from file.html (the file panel 2026-12-01)
+        assert "model_mark(" in T(n), n
+    common = J("common.js")
+    assert 'opts.error ? "alert" : "status"' in common and 'el.matches(":hover")' in common
+    assert "setBackgroundInert(modal)" in J("wall.js") and "location.reload(); return;" in J("attention.js")
+    # The file panel is modal on a narrow screen too, and both panels make every level behind them inert.
+    assert 'setModal(matchMedia("(max-width: 480px)").matches)' in J("files.js") and "setModal(false)" in J("files.js")
+    for n in ("wall.js", "files.js"):
+        assert "node = node.parentElement" in J(n), n
+    # The map tells the states apart with a mark, not by colour alone (WCAG 1.4.1).
+    marks = {sel for _, sel, body in RULES if sel.startswith(".map-p.c-") and "content:" in body}
+    for cls in ("print", "pause", "error", "done", "off", "unknown", "maint", "access"):
+        assert any(f".map-p.c-{cls}::after" in sel for sel in marks), cls
+    assert any(sel == "fieldset" and "border: 0" in body for _, sel, body in RULES)
+
+
+def test_model_mark_helper_matches_wall():
+    from app.web.model_icons import model_mark
+    assert "<svg" in model_mark("CORE One")  # no picture of its own in the installation: the drawing
+    assert "<svg" in model_mark("MK4S") and 'data-px="24"' in model_mark("MK4S", px=24)
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    from app.web.model_icons import FORM_PATHS
+    for d in FORM_PATHS.values():
+        assert d in wall  # the same drawings as the wall
+
+
+def test_wall_reloads_on_new_version():
+    """Operator 2026-11-26: the wall reloads itself when the server runs a new version, but not in the middle of
+    a
+        dialog or an open panel.
+    """
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    app_py = (WEB / "app.py").read_text(encoding="utf-8")
+    assert '"build": APP_VERSION' in app_py and app_py.count('"build": APP_VERSION') >= 2  # snapshot and heartbeat
+    assert "location.reload()" in wall and 'dialog[open]' in wall and "beat(sn.health, sn.build)" in wall

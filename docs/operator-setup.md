@@ -1,0 +1,98 @@
+# Operator: setting up local access
+
+The app connects directly to the printers over the local network. This document shows how to turn on local access and register the printers **without access codes or passwords ending up in Git, logs or test data**.
+
+> Menu names can vary with the firmware version. Record deviations in [compat-matrix.md](compat-matrix.md).
+
+## 1. First start-up
+
+```bash
+./scripts/start-sim.sh
+```
+
+Create the first administrator. The password is typed hidden and must have at least 10 characters:
+
+```bash
+.venv/bin/python -m app.cli create-admin --username admin
+```
+
+Log in at <http://127.0.0.1:8000>. Under **Users** you can create more users:
+
+| Role | Access |
+|---|---|
+| Viewer | See status |
+| Operator | In addition send files to printers, cancel sends, control prints and keep the stock |
+| Administrator | In addition register printers and users |
+
+If you have forgotten the password:
+
+```bash
+.venv/bin/python -m app.cli reset-password --username admin
+```
+
+Simulated printers are shown in addition to the real ones as long as `PRINTFARM_SIM_FLEET` is set, and it is set by default in the start script. To see only real printers:
+
+```bash
+PRINTFARM_SIM_FLEET= ./scripts/start-sim.sh
+```
+
+## 2. Where the secrets are
+
+| What | Where | In Git? |
+|---|---|---|
+| Access code (Bambu), PrusaLink password | `data/printfarm.sqlite3`, encrypted | No, `data/` is ignored |
+| Encryption key | `data/secret.key`, file permissions 0600 | No |
+| Serial number | The database, unencrypted. Masked in the display and the log | No |
+
+- Secrets are typed only into the app's form. They are never shown again, and an empty field when editing means "keep".
+- The log filter replaces known secrets with `***` and masks serial numbers.
+- Never take a screenshot of the printer's network menu for issues, chat or Git.
+- Back up `data/secret.key` and the database **separately**. Without the key the secrets cannot be read, not even by the app.
+
+## 3. Bambu Lab P1S
+
+1. Give the printer a fixed IP address, for example with a DHCP reservation in the router.
+2. Go to **Settings → Network** (WLAN/LAN) on the printer's screen:
+   - Turn on **LAN Only Mode**. Note that cloud features and Bambu Handy then do not work.
+   - Turn on **Developer Mode**. It is needed for third-party access on newer firmware.
+   - Read the **access code** (Access Code, 8 characters).
+3. Read the **serial number** under **Settings → Device**. The app uses it for the MQTT topics `device/<serial number>/report` and `.../request`.
+4. Go to **Printers → New Bambu Lab** in the app. Fill in the name, model P1S, IP address, serial number and access code.
+5. On the first connection the app stores the printer's TLS certificate, or more precisely its SHA-256 fingerprint. The fingerprint is shown under Printers.
+   - If the certificate changes later, the app shows **Certificate changed** and does not connect.
+   - Only if you know the cause, for example a firmware update or a reset, press **Accept new certificate**.
+
+6. **The feeder for PETG** is the external spool by default. If PETG is in the AMS, choose the slot under **Printers → Edit**. The app asks the printer to use exactly this feeder.
+
+Ports the app needs from the server to the printer:
+- TCP 8883 for MQTT over TLS (status and start)
+- TCP 990 for FTPS (transfer), plus the printer's passive data ports. FTPS uses the same certificate as MQTT, and the app checks the fingerprint on both
+
+## 4. Prusa CORE One
+
+1. Give the printer a fixed IP address, either via Ethernet (**Settings → Network → ETH**) or Wi-Fi.
+2. Go to **Settings → Network → PrusaLink** on the printer. Turn on PrusaLink and read the **user name and password**.
+3. Go to **Printers → New Prusa** in the app. Fill in the name, model CORE One, IP address, user name and password.
+4. Insert a USB stick. The app puts files there and starts them from there. Feeder: one extruder, so PETG is loaded on the printer.
+
+Port: TCP 80 (HTTP with Digest authentication).
+
+## 5. Development: registration from a local file
+
+For development and troubleshooting the printers can be in `secrets/printers.local.json`. The folder is ignored by Git and has file permissions 0600. The file is registered or updated like this:
+
+```bash
+.venv/bin/python -m app.cli import-printers secrets/printers.local.json
+```
+
+Restart the app afterwards. The command never prints secrets.
+
+## 6. Troubleshooting
+
+| The app shows | Probable cause |
+|---|---|
+| Login rejected | Wrong access code or password. On Bambu it can also be the wrong serial number, or Developer Mode is off |
+| Disconnected / No connection | Wrong IP, the printer is off, a firewall, or VLAN routing from the server |
+| Certificate changed | A firmware update, a reset, or another device on the same IP |
+| Connected, but stale | The printer answers, but does not send status. Record the firmware and report the deviation |
+| The printer answered with something the app does not understand | The firmware deviates from the known protocol. Record the firmware and report the deviation |

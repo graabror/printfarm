@@ -1,0 +1,101 @@
+{% extends "settings_base.html" %}
+{% from "_notify_form.html" import notify_form with context %}
+{% block title %}{{ t('nav.settings') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/settings.js" defer></script>{% endblock %}
+{% block settings %}
+<h2>{{ t('settings.general') }}</h2>
+<section class="panel narrow">
+  <h3>{{ t('settings.account') }}</h3>
+  {% if anonymous %}
+  <p>{{ t('settings.device_access') }}</p>
+  <div class="actions"><a class="btn" href="/login">{{ t('settings.login_user') }}</a></div>
+  {% else %}
+  <p>{{ user.username }} <span class="muted">({{ role_label(user.role) }})</span></p>
+  <form method="post" action="/logout" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('nav.logout') }}</button>
+  </form>
+  {% endif %}
+</section>
+<section class="panel narrow">
+  <h3>{{ t('pref.theme') }}</h3>
+  <div class="seg" role="group" aria-label="{{ t('pref.theme') }}" id="themes">
+    <button type="button" data-theme-choice="system">{{ t('pref.system') }}</button><button type="button" data-theme-choice="light">{{ t('pref.light') }}</button><button type="button" data-theme-choice="dark">{{ t('pref.dark') }}</button>
+  </div>
+  <p class="note">{{ t('settings.theme_help') }}</p>
+</section>
+{% if HAS_JOBS %}
+<section class="panel narrow" aria-labelledby="act-title">
+  <h3 id="act-title">{{ t('activity.title') }}</h3>
+  <label class="check"><input type="checkbox" id="actToggle" checked> {{ t('activity.toggle') }}</label>
+  <p class="note">{{ t('activity.toggle_help') }}</p>
+</section>
+<section class="panel narrow" aria-labelledby="pf-title">
+  <h3 id="pf-title">{{ t('print.fields_title') }}</h3>
+  <div id="printFields">
+    {% for k, label in (('nozzle', t('print.field_nozzle')), ('material', t('print.field_material')), ('rack', t('print.field_rack')), ('ip', t('print.field_ip'))) %}<label class="check"><input type="checkbox" name="{{ k }}"> {{ label }}</label>{% endfor %}
+  </div>
+  <p class="note">{{ t('print.fields_help') }}</p>
+</section>
+{% endif %}
+{% if nf and user.has_role('operator') %}
+<section class="panel narrow" id="notify" aria-labelledby="nf-title">
+  <h3 id="nf-title">{{ t('notify.mine') }}</h3>
+  <p class="note">{{ t('notify.mine_help') }}</p>
+  {{ notify_form('/settings/notify', nf, csrf, lang, nf.target.url) }}
+</section>
+{% endif %}
+<section class="panel narrow" id="device" aria-labelledby="dev-title">
+  <h3 id="dev-title">{{ t('device.title') }}</h3>
+  <p class="note">{{ t('device.help') }}</p>
+  <form class="form" id="deviceForm" data-saved="{{ t('device.saved') }}" data-denied="{{ t('device.denied') }}" data-unsupported="{{ t('device.unsupported') }}" data-reset-confirm="{{ t('device.reset_confirm') }}">
+    <label>{{ t('device.start_page') }}
+      <select name="start">
+        {% for k, label in (('status', t('nav.status')), ('attention', t('nav.attention')), ('files', t('nav.files')), ('queues', t('nav.queues')), ('jobs', t('nav.jobs'))) %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+      </select></label>
+    <fieldset class="plain">
+      <legend>{{ t('device.notify') }}</legend>
+      <label class="check"><input type="checkbox" name="notify"> {{ t('device.notify_on') }}</label>
+      <p class="muted small" id="notifyState"></p>
+      <label class="check"><input type="checkbox" name="ev_attention"> {{ t('device.ev.attention') }}</label>
+      <label class="check"><input type="checkbox" name="ev_done"> {{ t('device.ev.done') }}</label>
+      <label class="check"><input type="checkbox" name="ev_failed"> {{ t('device.ev.failed') }}</label>
+      <label class="check"><input type="checkbox" name="ev_maint"> {{ t('device.ev.maint') }}</label>
+      <p class="muted small">{{ t('device.notify_help') }}</p>
+    </fieldset>
+    <fieldset class="plain">
+      <legend>{{ t('device.wall') }}</legend>
+      <label>{{ t('wall.mode') }}
+        <select name="wall"><option value="off">{{ t('wall.mode_off') }}</option><option value="fit">{{ t('wall.mode_fit') }}</option><option value="group">{{ t('wall.mode_group') }}</option><option value="rotate">{{ t('wall.mode_rotate') }}</option></select></label>
+      <label>{{ t('wall.racks') }}
+        <select name="rack"><option value="">{{ t('wall.all_racks') }}</option>{% for r in racks %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></label>
+      <label>{{ t('wall.size') }}
+        <select name="size">{% for z in ('S', 'M', 'L', 'XL') %}<option value="{{ z }}">{{ z }}</option>{% endfor %}</select></label>
+    </fieldset>
+    <div class="actions">
+      <button type="button" class="btn" data-dev="tv">{{ t('device.as_tv') }}</button>
+      <button type="button" class="btn" data-dev="zoom">{{ t('device.reset_zoom') }}</button>
+      <button type="button" class="btn link danger" data-dev="reset">{{ t('device.reset') }}</button>
+    </div>
+  </form>
+</section>
+<section class="panel narrow">
+  <h3>{{ t('pref.language') }}</h3>
+  <div class="seg" role="group" aria-label="{{ t('pref.language') }}">
+    {% for code, name in LANGS.items() %}<a href="/lang/{{ code }}?next=/settings" {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+  </div>
+  {% if user and user.has_role('admin') %}
+  <form method="post" action="/settings/lang-switch" class="lang-switch-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>{{ t('pref.switch_title') }}</legend>
+      <p class="small muted">{{ t('pref.switch_help') }}</p>
+      {% for code, name in LANGS.items() %}
+      <label class="check"><input type="checkbox" name="langs" value="{{ code }}" {% if code in lang_switch %}checked{% endif %}> {{ name }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

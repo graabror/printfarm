@@ -1,0 +1,73 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "printfarm-sim",
+      "runtimeExecutable": "./scripts/start-sim.sh",
+      "runtimeArgs": [],
+      "port": 8000
+    },
+    {
+      "name": "printfarm-sim-side",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PRINTFARM_PORT=8010",
+        "PRINTFARM_DATA_DIR=data/sim-side",
+        "./scripts/start-sim.sh"
+      ],
+      "port": 8010
+    },
+    {
+      "name": "printfarm-real",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PRINTFARM_SIM_FLEET=",
+        "./scripts/start-sim.sh"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "design-preview",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8002",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "docs/design"
+      ],
+      "port": 8002
+    },
+    {
+      "name": "printfarm-trial-install",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PRINTFARM_DATA_DIR=data/trial-install",
+        "PRINTFARM_SIM_FLEET=",
+        "PRINTFARM_REQUIRE_LOGIN=off",
+        ".venv/bin/python",
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8030"
+      ],
+      "port": 8030
+    },
+    {
+      "name": "printfarm-sim-clean",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PRINTFARM_PORT=8020",
+        "PRINTFARM_DATA_DIR=data/sim-clean",
+        "PRINTFARM_REQUIRE_LOGIN=off",
+        "./scripts/start-sim.sh"
+      ],
+      "port": 8020
+    }
+  ]
+}

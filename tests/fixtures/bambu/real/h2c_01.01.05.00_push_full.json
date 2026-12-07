@@ -1,0 +1,647 @@
+{
+ "print": {
+  "2D": {
+   "bs": {
+    "bi": [
+     {
+      "clock_in": false,
+      "est_time": 0,
+      "idx": 0,
+      "print_then": false,
+      "proc_list": [],
+      "step_type": 1,
+      "tool_info": {
+       "color": "",
+       "diameter": 0.800000011920929,
+       "id": 8978432
+      },
+      "type": 137
+     }
+    ],
+    "total_time": 0
+   },
+   "cond": 14,
+   "cur_stage": {
+    "clock_in_time": 0,
+    "idx": 0,
+    "left_time": 0,
+    "process": 0,
+    "state": 0
+   },
+   "first_confirm": false,
+   "makeable": false,
+   "material": {
+    "cur_id_list": [],
+    "state": 0,
+    "tar_id": "",
+    "tar_name": ""
+   },
+   "pm": 0
+  },
+  "3D": {
+   "layer_num": 1,
+   "print_cali_option": 0,
+   "total_layer_num": 137
+  },
+  "ams": {
+   "ams": [
+    {
+     "dry_time": 0,
+     "humidity": "4",
+     "humidity_raw": "25",
+     "id": "0",
+     "info": "1003",
+     "temp": "22.7",
+     "tray": [
+      {
+       "id": "0",
+       "state": 10
+      },
+      {
+       "bed_temp": "0",
+       "bed_temp_type": "0",
+       "cali_idx": -1,
+       "cols": [
+        "057748FF"
+       ],
+       "ctype": 0,
+       "drying_temp": "0",
+       "drying_time": "0",
+       "id": "1",
+       "nozzle_temp_max": "270",
+       "nozzle_temp_min": "220",
+       "remain": -1,
+       "state": 11,
+       "tag_uid": "0000000000000000",
+       "total_len": 330000,
+       "tray_color": "057748FF",
+       "tray_diameter": "1.75",
+       "tray_id_name": "",
+       "tray_info_idx": "GFG99",
+       "tray_sub_brands": "",
+       "tray_type": "PETG",
+       "tray_uuid": "00000000000000000000000000000000",
+       "tray_weight": "0",
+       "xcam_info": "000000000000000000000000"
+      },
+      {
+       "id": "2",
+       "state": 10
+      },
+      {
+       "id": "3",
+       "state": 10
+      }
+     ]
+    }
+   ],
+   "ams_exist_bits": "1",
+   "ams_exist_bits_raw": "1",
+   "cali_id": 255,
+   "cali_stat": 0,
+   "insert_flag": true,
+   "power_on_flag": false,
+   "tray_exist_bits": "2",
+   "tray_is_bbl_bits": "2",
+   "tray_now": "0",
+   "tray_pre": "0",
+   "tray_read_done_bits": "2",
+   "tray_reading_bits": "0",
+   "tray_tar": "0",
+   "unbind_ams_stat": 0,
+   "version": 7099
+  },
+  "ams_rfid_status": 0,
+  "ams_status": 768,
+  "ap_err": 0,
+  "aux": "2001004",
+  "aux_part_fan": false,
+  "batch_id": 0,
+  "bed_target_temper": 100.0,
+  "bed_temper": 100.0,
+  "big_fan1_speed": "0",
+  "big_fan2_speed": "0",
+  "cali_version": 0,
+  "canvas_id": 0,
+  "care": [
+   {
+    "id": "ls",
+    "info": "8701864"
+   },
+   {
+    "id": "ld",
+    "info": "641864"
+   },
+   {
+    "id": "lr",
+    "info": "8701864"
+   },
+   {
+    "id": "hr",
+    "info": "641864"
+   }
+  ],
+  "cfg": "5846D291",
+  "command": "push_status",
+  "cooling_fan_speed": "0",
+  "design_id": "0",
+  "device": {
+   "airduct": {
+    "modeCur": 1,
+    "modeFunc": 1,
+    "modeList": [
+     {
+      "ctrl": [
+       16,
+       32,
+       48
+      ],
+      "modeId": 0,
+      "off": [
+       96
+      ]
+     },
+     {
+      "ctrl": [
+       16
+      ],
+      "modeId": 1,
+      "off": [
+       32,
+       48
+      ]
+     },
+     {
+      "ctrl": [
+       48
+      ],
+      "modeId": 2,
+      "off": []
+     }
+    ],
+    "modeVisable": 7,
+    "parts": [
+     {
+      "func": 0,
+      "id": 16,
+      "range": 6553600,
+      "state": 0,
+      "tar_state": 0
+     },
+     {
+      "func": 1,
+      "id": 32,
+      "range": 6553600,
+      "state": 0,
+      "tar_state": 0
+     },
+     {
+      "func": 2,
+      "id": 48,
+      "range": 6553600,
+      "state": 0,
+      "tar_state": 0
+     },
+     {
+      "func": 4,
+      "id": 96,
+      "range": 6553600,
+      "state": 100,
+      "tar_state": 100
+     }
+    ],
+    "subFunc": 0,
+    "subMode": -1,
+    "subVisable": 0,
+    "version": 1
+   },
+   "bed": {
+    "info": {
+     "temp": 6553700
+    },
+    "state": 2
+   },
+   "bed_temp": 6553700,
+   "cam": {
+    "laser": {
+     "cond": 252,
+     "state": 0
+    },
+    "timelapse_path": ""
+   },
+   "ctc": {
+    "info": {
+     "temp": 3276850
+    },
+    "state": 2
+   },
+   "ext_tool": {
+    "calib": 2,
+    "low_prec": true,
+    "mount": 0,
+    "mount_3d": 1,
+    "th_temp": 0,
+    "type": "F000"
+   },
+   "extruder": {
+    "info": [
+     {
+      "filam_bak": [],
+      "hnow": 0,
+      "hpre": 0,
+      "htar": 0,
+      "id": 0,
+      "info": 1641,
+      "snow": 65535,
+      "spre": 65535,
+      "star": 255,
+      "stat": 0,
+      "temp": 1638472
+     },
+     {
+      "filam_bak": [],
+      "hnow": 1,
+      "hpre": 1,
+      "htar": 1,
+      "id": 1,
+      "info": 1118,
+      "snow": 65024,
+      "spre": 65024,
+      "star": 65024,
+      "stat": 197376,
+      "temp": 17039620
+     }
+    ],
+    "state": 33042
+   },
+   "fan": 409600,
+   "fire_ext": {
+    "bot_err": 0,
+    "cd": 0,
+    "cd_init": 15,
+    "connect_flag": 0,
+    "drill_flag": 0,
+    "history": [],
+    "remain_time": 0,
+    "rm_init": 33,
+    "state": 0
+   },
+   "holder": {
+    "info": 1,
+    "job": 0,
+    "pos": 3,
+    "stat": 0,
+    "step": [
+     0
+    ]
+   },
+   "laser": {
+    "power": 0
+   },
+   "nozzle": {
+    "exist": 2555907,
+    "info": [
+     {
+      "color_m": "2C000000",
+      "diameter": 0.8,
+      "fila_id": ",",
+      "id": 0,
+      "sn": "SERIAL00000000",
+      "stat": 0,
+      "tm": 350,
+      "type": "HH01",
+      "wear": 0.0
+     },
+     {
+      "color_m": "00000000",
+      "diameter": 0.8,
+      "fila_id": "",
+      "id": 1,
+      "sn": "SERIAL00000000",
+      "stat": 0,
+      "tm": 0,
+      "type": "HH01",
+      "wear": 0.0
+     },
+     {
+      "color_m": "161616FF",
+      "diameter": 0.4,
+      "fila_id": "GFG99",
+      "id": 17,
+      "sn": "SERIAL00000000",
+      "stat": 0,
+      "tm": 350,
+      "type": "HS01",
+      "wear": 0.0
+     },
+     {
+      "color_m": "F98C36FF",
+      "diameter": 0.4,
+      "fila_id": "GFA00",
+      "id": 16,
+      "sn": "SERIAL00000000",
+      "stat": 0,
+      "tm": 350,
+      "type": "HS01",
+      "wear": 0.0
+     },
+     {
+      "color_m": "2C000000",
+      "diameter": 0.6,
+      "fila_id": ",",
+      "id": 21,
+      "sn": "SERIAL00000000",
+      "stat": 0,
+      "tm": 350,
+      "type": "HS01",
+      "wear": 0.0
+     },
+     {
+      "color_m": "FFFFFFFF",
+      "diameter": 0.6,
+      "fila_id": "GFL99",
+      "id": 18,
+      "sn": "SERIAL00000000",
+      "stat": 0,
+      "tm": 350,
+      "type": "HH01",
+      "wear": 0.0
+     }
+    ],
+    "src_id": 20,
+    "state": 0,
+    "tar_id": 20
+   },
+   "plate": {
+    "base": 0,
+    "cali2d_id": "",
+    "cur_id": "00000",
+    "mat": 0,
+    "tar_id": ""
+   },
+   "type": 1
+  },
+  "err": "0",
+  "fail_reason": "0",
+  "fan_gear": 0,
+  "file": "job_name.gcode.3mf",
+  "force_upgrade": false,
+  "fun": "10023FF18FFF9CB7",
+  "fun2": "E",
+  "gcode_file": "job_name.gcode.3mf",
+  "gcode_file_prepare_percent": "100",
+  "gcode_state": "RUNNING",
+  "heatbreak_fan_speed": "14",
+  "hms": [],
+  "home_flag": -1066973809,
+  "hw_switch_state": 2,
+  "info": {
+   "temp": 3276850
+  },
+  "ipcam": {
+   "agora_service": "disable",
+   "brtc_service": "enable",
+   "bs_state": 0,
+   "cap_pic_enable": "invalid",
+   "ipcam_dev": "",
+   "ipcam_record": "disable",
+   "laser_preview_res": 6,
+   "mode_bits": 2,
+   "resolution": "1080p",
+   "rtsp_url": "",
+   "timelapse": "disable",
+   "tl_store_hpd_type": 2,
+   "tl_store_path_type": 2,
+   "tutk_server": ""
+  },
+  "job": {
+   "cur_stage": {
+    "idx": 0,
+    "state": 2
+   },
+   "stage": [
+    {
+     "clock_in": false,
+     "color": [
+      "",
+      ""
+     ],
+     "diameter": [
+      0.800000011920929,
+      0.800000011920929
+     ],
+     "est_time": 0,
+     "heigh": 0.0,
+     "idx": 0,
+     "platform": "",
+     "print_then": false,
+     "proc_list": [],
+     "tool": [
+      "HH00",
+      "HH00"
+     ],
+     "type": 2
+    }
+   ]
+  },
+  "job_attr": 18,
+  "job_id": "0",
+  "lan_task_id": "0",
+  "layer_num": 1,
+  "lights_report": [
+   {
+    "mode": "on",
+    "node": "chamber_light"
+   },
+   {
+    "mode": "flashing",
+    "node": "work_light"
+   },
+   {
+    "mode": "on",
+    "node": "chamber_light2"
+   }
+  ],
+  "mapping": [
+   65024,
+   1
+  ],
+  "mc_action": 0,
+  "mc_err": 0,
+  "mc_percent": 2,
+  "mc_print_error_code": "0",
+  "mc_print_stage": "2",
+  "mc_print_sub_stage": 0,
+  "mc_remaining_time": 1508,
+  "mc_stage": 2,
+  "model_id": "0",
+  "msg": 0,
+  "net": {
+   "conf": 16,
+   "info": [
+    {
+     "ip": 0,
+     "mask": 0
+    },
+    {
+     "ip": 0,
+     "mask": 0
+    }
+   ]
+  },
+  "nozzle_diameter": "0.8",
+  "nozzle_target_temper": 260.0,
+  "nozzle_temper": 260.0,
+  "nozzle_type": "HH01-0.8",
+  "online": {
+   "ahb": true,
+   "ext": true,
+   "version": 18
+  },
+  "percent": 2,
+  "plate_cnt": 1,
+  "plate_id": 1,
+  "plate_idx": 1,
+  "prepare_per": 100,
+  "print_error": 0,
+  "print_gcode_action": 0,
+  "print_real_action": 0,
+  "print_type": "local",
+  "profile_id": "0",
+  "project_id": "0",
+  "queue": 0,
+  "queue_est": 0,
+  "queue_number": 0,
+  "queue_sts": 0,
+  "queue_total": 0,
+  "remain_time": 1508,
+  "s_obj": [],
+  "sdcard": true,
+  "sequence_id": "2021",
+  "spd_lvl": 2,
+  "spd_mag": 100,
+  "stat": "1678208070",
+  "state": 4,
+  "stg": [
+   64,
+   13,
+   74,
+   72,
+   4,
+   54,
+   39,
+   8,
+   14,
+   49,
+   1,
+   3
+  ],
+  "stg_cur": 0,
+  "subtask_id": "0",
+  "subtask_name": "job_name",
+  "task_id": "0",
+  "total_layer_num": 137,
+  "upgrade_state": {
+   "ahb_new_version_number": "",
+   "ams_new_version_number": "",
+   "consistency_request": false,
+   "dis_state": 0,
+   "err_code": 0,
+   "ext_new_version_number": "",
+   "force_upgrade": false,
+   "idx": 18,
+   "idx2": 404176200,
+   "lower_limit": "00.00.00.00",
+   "message": "",
+   "module": "",
+   "new_version_state": 0,
+   "ota_new_version_number": "",
+   "progress": "0",
+   "sequence_id": 0,
+   "sn": "SERIAL00000000",
+   "status": "IDLE",
+   "upgrade_fail_list": [],
+   "upgrade_type": "unknown"
+  },
+  "upload": {
+   "file_size": 0,
+   "finish_size": 0,
+   "message": "Good",
+   "oss_url": "",
+   "progress": 0,
+   "sequence_id": "0903",
+   "speed": 0,
+   "status": "idle",
+   "task_id": "0",
+   "time_remaining": 0,
+   "trouble_id": ""
+  },
+  "ver": "20010",
+  "vir_slot": [
+   {
+    "bed_temp": "0",
+    "bed_temp_type": "0",
+    "cali_idx": -1,
+    "cols": [
+     "161616FF"
+    ],
+    "ctype": 0,
+    "drying_temp": "0",
+    "drying_time": "0",
+    "id": "254",
+    "nozzle_temp_max": "280",
+    "nozzle_temp_min": "240",
+    "remain": 0,
+    "tag_uid": "0000000000000000",
+    "total_len": 330000,
+    "tray_color": "161616FF",
+    "tray_diameter": "1.75",
+    "tray_id_name": "",
+    "tray_info_idx": "GFB98",
+    "tray_sub_brands": "",
+    "tray_type": "ASA",
+    "tray_uuid": "00000000000000000000000000000000",
+    "tray_weight": "0",
+    "xcam_info": "000000000000000000000000"
+   },
+   {
+    "bed_temp": "0",
+    "bed_temp_type": "0",
+    "cali_idx": -1,
+    "cols": [
+     "898989FF"
+    ],
+    "ctype": 0,
+    "drying_temp": "0",
+    "drying_time": "0",
+    "id": "255",
+    "nozzle_temp_max": "280",
+    "nozzle_temp_min": "240",
+    "remain": 0,
+    "tag_uid": "0000000000000000",
+    "total_len": 330000,
+    "tray_color": "898989FF",
+    "tray_diameter": "1.75",
+    "tray_id_name": "",
+    "tray_info_idx": "GFB98",
+    "tray_sub_brands": "",
+    "tray_type": "ASA",
+    "tray_uuid": "00000000000000000000000000000000",
+    "tray_weight": "0",
+    "xcam_info": "000000000000000000000000"
+   }
+  ],
+  "wifi_signal": "-66dBm",
+  "xcam": {
+   "allow_skip_parts": false,
+   "buildplate_marker_detector": false,
+   "cfg": 589831,
+   "first_layer_inspector": true,
+   "halt_print_sensitivity": "medium",
+   "print_halt": true,
+   "printing_monitor": true,
+   "spaghetti_detector": true
+  },
+  "xcam_status": "0"
+ }
+}

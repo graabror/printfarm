@@ -1,0 +1,17 @@
+#!/bin/sh
+# printfarm <command>: the command line (create-admin, reset-password, backup, restore, export-config,
+# import-config, import-printers). Runs as the user printfarm with the same environment as the service.
+set -eu
+if [ "$(id -u)" = 0 ]; then
+  exec runuser -u printfarm -- "$0" "$@"
+fi
+if [ "$(id -un)" != printfarm ]; then
+  echo "Run it with sudo: sudo printfarm $*" >&2
+  exit 1
+fi
+set -a
+. /etc/printfarm/printfarm.env
+set +a
+export PRINTFARM_BUILD="@BUILD@"
+cd /opt/printfarm
+exec /opt/printfarm/python/bin/python3 -I -m app.cli "$@"

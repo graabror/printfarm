@@ -1,0 +1,37 @@
+# The tests, on every push to main and dev and on every pull request. The same command as on a developer's
+# machine: python -m pytest (docs/release-checklist.md). Nothing is built, uploaded or published here.
+name: Tests
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11"]   # the oldest we support, and the one in the Docker image (Debian 12)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install the locked dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run the tests
+        run: python -m pytest

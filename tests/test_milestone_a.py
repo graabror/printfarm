@@ -1,0 +1,339 @@
+"""Milestone A: tile model, access, racks, plate cleared, Bambu error codes and translations."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import Database
+from app.domain.status import Connection, PrinterError, StatusDelta
+from app.hms import HmsCatalog, HmsImportError, hms_code, parse_file
+from app.i18n import LANGS, Msg, Translator
+from app.racks import RackError, RackRepo
+from app.web.access import AccessPolicy, normalize_mode
+from app.web.app import create_app
+from app.web.tiles import classify, tile
+from tests.conftest import Services, csrf_of, login, make_manager
+
+ROOT = Path(__file__).resolve().parent.parent
+I18N = ROOT / "app" / "web" / "i18n"
+TR = Translator(None)
+
+
+def view(state=None, conn="CONNECTED", fresh="FRESH", errors=None, **fields):
+    f = {k: {"known": False, "value": None} for k in (
+        "state", "raw_state", "progress_pct", "remaining_s", "job_name", "errors", "firmware", "nozzle_diameter",
+        "nozzle_temp", "nozzle_target", "bed_temp", "bed_target", "chamber_temp", "filament", "trays")}
+    if state is not None:
+        f["state"] = {"known": True, "value": state}
+    if errors is not None:
+        f["errors"] = {"known": True, "value": errors}
+    for k, v in fields.items():
+        f[k] = {"known": True, "value": v}
+    return {"id": "x", "name": "P1S_1-01", "vendor": "bambu", "model": "P1S", "simulated": False,
+            "connection": conn, "connection_detail": None, "freshness": fresh, "last_contact_age_s": 1.0,
+            "session": 1, "fields": f, "rack_id": None, "position": None, "short_name": "1-01"}
+
+
+# --- classification and "needs attention" --------------------------------------------------
+@pytest.mark.parametrize("v,kw,cls,attn", [
+    (view("PRINTING"), {}, "print", False),
+    (view("PREPARING"), {}, "print", False),
+    (view("PAUSED"), {}, "pause", False),
+    (view("PAUSED", errors=[{"code": "HMS_X", "severity": "error"}]), {}, "error", True),
+    (view("FINISHED"), {}, "idle", False),
+    (view("FINISHED"), {}, "idle", False),  # finished is idle: the plate is assessed at the next send (docs/features/queue-and-start.md)
+    (view("IDLE"), {"start_uncertain": True}, "idle", True),
+    (view("ERROR"), {}, "error", True),
+    (view("ATTENTION"), {}, "error", True),
+    (view(None, conn="DISCONNECTED"), {}, "off", True),
+    (view(None, conn="AUTH_FAILED"), {}, "access", True),  # B3: needs a person
+    (view(None, conn="CERT_MISMATCH"), {}, "access", True),
+    (view("PRINTING", fresh="STALE"), {}, "print", True),
+    (view(None), {}, "unknown", False),
+])
+def test_classification_and_attention(v, kw, cls, attn):
+    c = classify(v, **kw)
+    assert (c["cls"], c["attention"]) == (cls, attn), c
+
+
+def test_tile_texts_temperatures_filament_and_unknowns():
+    v = view("PRINTING", progress_pct=50.0, remaining_s=3720, nozzle_temp=250.4, nozzle_target=250.0,
+             bed_temp=70.0, bed_target=0.0, filament={"source": "ams:1", "type": "PETG", "color": "#1f6feb"})
+    d = tile(v, TR, "nb", now=0)
+    assert d["d"]["remaining"] == "1 t 2 min" and d["d"]["progress"] == "50 %"
+    assert d["d"]["nozzle_temp"] == "250 / 250 °C" and d["d"]["bed_temp"] == "70 °C"  # target 0 = off
+    assert d["d"]["filament"] == "PETG · AMS 1, spor 2" and d["color"] == "#1f6feb"
+    assert d["d"]["firmware"] == "ukjent" and d["d"]["chamber"] == ""
+    assert d["eta_ts"] == 3720  # rounded to the minute
+    assert tile(v, TR, "en", now=0)["d"]["filament"] == "PETG · AMS 1, slot 2"
+
+
+def test_error_text_from_imported_hms_and_override(tmp_path):
+    db = Database(":memory:")
+    hms = HmsCatalog(db)
+    hms.import_files([("hms_en_093.json", json.dumps({"ver": 1, "data": {
+        "device_hms": {"en": [{"ecode": "0700600000020001", "intro": "The AMS A Slot 1 is overloaded."}]},
+        "device_error": {"en": [{"ecode": "07008010", "intro": "The AMS assist motor is overloaded."}]}}}).encode())],
+        "test", "upload")
+    tr = Translator(db)
+    v = view("PAUSED", errors=[{"code": "HMS_0700_6000_0002_0001", "severity": "warning", "message": None},
+                               {"code": "PRINT_ERROR_0700_8010", "severity": "error", "message": None}])
+    items = tile(v, tr, "nb", hms=hms, device="093")["errors"]
+    assert [i["text"] for i in items] == ["The AMS A Slot 1 is overloaded.", "The AMS assist motor is overloaded."]
+    tr.set_override("nb", "hms.PRINT_ERROR_0700_8010", "AMS-hjelpemotoren er overbelastet.", "t", "now")
+    assert tile(v, tr, "nb", hms=hms, device="093")["errors"][1]["text"] == "AMS-hjelpemotoren er overbelastet."
+    assert tile(v, tr, "en", hms=hms, device="093")["errors"][1]["text"] == "The AMS assist motor is overloaded."
+
+
+def _hms_file(errors):
+    return json.dumps({"ver": 2, "data": {"device_hms": {"en": []}, "device_error": {
+        "en": [{"ecode": c, "intro": t} for c, t in errors.items()]}}}).encode()
+
+
+def test_error_texts_are_per_model(tmp_path):
+    """Beta report #17: the same code can mean something else on another model. The printer gets the text for its
+    model; without
+        a file for the model only a text all the models agree on is shown, otherwise none (only the code).
+    """
+    from app.hms import device_of
+    db = Database(":memory:")
+    hms = HmsCatalog(db)
+    r = hms.import_files([
+        ("hms_en_093.json", _hms_file({"0500C010": "USB flash drive exception.", "0300400C": "The task was canceled."})),
+        ("hms_en_26A.json", _hms_file({"0500C010": "MicroSD Card exception.", "0300400C": "The task was canceled."})),
+        ("hms_de_093.json", _hms_file({"0500C010": "USB-Fehler"})),
+        ("hms_en_31B.json", _hms_file({"07008010": "Only on H2C."}))], "t", "upload")
+    assert r["files"] == 3 and r["devices"] == ["093", "26A", "31B"] and hms.devices() == ["093", "26A", "31B"]
+    assert hms.text("PRINT_ERROR_0500_C010", "en", device="093") == "USB flash drive exception."
+    assert hms.text("PRINT_ERROR_0500_C010", "en", device="26A") == "MicroSD Card exception."
+    assert hms.text("PRINT_ERROR_0500_C010", "en", device="01P") is None  # P1S: no file, the models disagree
+    assert hms.text("PRINT_ERROR_0300_400C", "en", device="01P") == "The task was canceled."  # all agree
+    assert hms.text("PRINT_ERROR_0700_8010", "en", device="01P") is None  # only one model has the code
+    assert hms.text("PRINT_ERROR_0700_8010", "en", any_device=True) == "Only on H2C."  # for text search
+    assert device_of("01P00C000000000") == "01P" and device_of(None) is None
+    assert not hms.legacy()
+
+
+def test_hms_code_format_and_bad_files():
+    assert hms_code("0700600000020001") == "HMS_0700_6000_0002_0001"
+    assert hms_code("07008010") == "PRINT_ERROR_0700_8010"
+    assert hms_code("xyz") is None
+    with pytest.raises(HmsImportError):
+        parse_file("hms_action_093.json", json.dumps({"data": [{"ecode": "1"}]}).encode())
+    with pytest.raises(HmsImportError):
+        parse_file("other.json", b"{}")
+    with pytest.raises(HmsImportError):
+        HmsCatalog(Database(":memory:")).import_files([("hms_de_093.json", b"{}")], "t", "upload")
+
+
+# --- tilgang -------------------------------------------------------------------------
+def req(ip, cookies=None):
+    return SimpleNamespace(client=SimpleNamespace(host=ip), cookies=cookies or {}, headers={}, state=SimpleNamespace())
+
+
+def test_access_modes(services):
+    off = AccessPolicy(services.auth, mode="off")
+    i = off.identify(req("10.20.1.5"), "pf_session")
+    assert i.session is not None and i.anonymous and i.session.user.has_role("admin")
+    assert i.origin == "local:10.20.1.5" and i.actor.startswith("device:")
+    remote = AccessPolicy(services.auth, mode="remote")
+    assert remote.identify(req("10.20.1.5"), "pf_session").session is not None
+    assert remote.identify(req("203.0.113.9"), "pf_session").session is None  # utenfra: innlogging kreves
+    allm = AccessPolicy(services.auth, mode="all")
+    assert allm.identify(req("10.20.1.5"), "pf_session").session is None
+    assert normalize_mode("0") == "off" and normalize_mode("1") == "all"
+    with pytest.raises(ValueError):
+        normalize_mode("kanskje")
+
+
+def test_anonymous_device_csrf_is_stable_per_device(services):
+    p = AccessPolicy(services.auth, mode="off", csrf_secret=b"k" * 32)
+    a = p.identify(req("10.0.0.1", {"pf_device": "abcdefgh1234"}), "pf_session")
+    b = p.identify(req("10.0.0.1", {"pf_device": "abcdefgh1234"}), "pf_session")
+    c = p.identify(req("10.0.0.1", {"pf_device": "zzzzzzzz9999"}), "pf_session")
+    assert a.session.csrf == b.session.csrf != c.session.csrf
+
+
+def test_no_login_mode_works_end_to_end_and_logs_device(clock, services):
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False,
+                     access=AccessPolicy(services.auth, mode="off"))
+    with TestClient(app) as c:
+        page = c.get("/admin/racks")
+        assert page.status_code == 200 and "pf_device=" in page.headers.get("set-cookie", "")
+        r = c.post("/admin/racks", data={"name": "RACK_1A", "csrf": csrf_of(page.text)}, follow_redirects=False)
+        assert r.status_code == 303
+        assert c.post("/admin/racks", data={"name": "RACK_X", "csrf": "feil"}).status_code == 403
+    row = services.db.one("SELECT actor, device, origin FROM audit_log WHERE action = 'rack_created'")
+    # The test client has the host name "testclient" (no IP), which counts as outside.
+    assert row["actor"].startswith("device:") and row["device"] and row["origin"] == "remote:testclient"
+
+
+# --- racks and placement ------------------------------------------------------------
+def test_racks_create_place_swap_and_delete(services):
+    from app.printers import PrinterInput
+    racks = RackRepo(services.db)
+    rid = racks.create("RACK_1A", None, True)
+    with pytest.raises(RackError):
+        racks.create("rack_1a", None, False)  # the same name regardless of upper/lower case
+    ids = [services.repo.create(PrinterInput(name=f"P{i}", vendor="prusa", model="CORE One", host=f"10.0.0.{i}",
+                                             username="m", password="p")) for i in (1, 2)]
+    racks.place(ids[0], rid, None, "4-01")
+    racks.place(ids[1], rid, None, "4-02")
+    pos = {r["id"]: r["position"] for r in services.repo.list()}
+    assert (pos[ids[0]], pos[ids[1]]) == (1, 2)
+    racks.place(ids[1], rid, 1, "4-02")  # drop on place 1 → swaps
+    pos = {r["id"]: r["position"] for r in services.repo.list()}
+    assert (pos[ids[0]], pos[ids[1]]) == (2, 1)
+    with pytest.raises(RackError):
+        racks.place(ids[0], rid, None, "ugyldig navn!")
+    racks.delete(rid)
+    assert all(r["rack_id"] is None for r in services.repo.list())
+
+
+def test_placement_change_does_not_reconnect(clock):
+    m, f = make_manager(clock)
+    m.update_placement("p1s", "rack-1", 3, "1-03")
+    v = m.view("p1s")
+    assert (v["rack_id"], v["position"], v["short_name"]) == ("rack-1", 3, "1-03")
+
+
+# --- plate cleared ------------------------------------------------------------------------
+# --- translations -------------------------------------------------------------------------
+def code_keys():
+    keys = set()
+    for p in (ROOT / "app").rglob("*.py"):
+        keys |= set(re.findall(r'Msg\("([a-z_.0-9]+)"', p.read_text(encoding="utf-8")))
+    for p in (ROOT / "app" / "web" / "templates").glob("*.html"):
+        keys |= set(re.findall(r"""\bt\(\s*'([a-z_.0-9]+)'""", p.read_text(encoding="utf-8")))
+    for p in (ROOT / "app" / "web" / "static" / "js").glob("*.js"):
+        keys |= set(re.findall(r'\bt\("([a-z_.0-9]+)"', p.read_text(encoding="utf-8")))
+    return keys
+
+
+@pytest.mark.parametrize("lang", list(LANGS))
+def test_every_key_used_in_code_exists_in_every_language(lang):
+    data = json.loads((I18N / f"{lang}.json").read_text(encoding="utf-8"))
+    missing = sorted(k for k in code_keys() if k not in data and not k.endswith("."))  # prefikser: se neste test
+    assert not missing, missing
+
+
+def test_dynamic_key_families_complete():
+    from app.domain import jobs as J
+    from app.domain.status import Connection as C, Freshness, PrintState
+    en = json.loads((I18N / "en.json").read_text(encoding="utf-8"))
+    for lang in LANGS:
+        data = json.loads((I18N / f"{lang}.json").read_text(encoding="utf-8"))
+        need = [f"state.{s.value}" for s in PrintState] + [f"conn.{c.value}" for c in C] + \
+               [f"fresh.{f.value}" for f in Freshness] + [f"cls.{c}" for c in ("print", "pause", "error", "idle", "off", "access", "unknown")] + \
+               [f"job.state.{s}" for s in (J.VALIDATED, J.REJECTED, J.UPLOADING, J.UPLOADED, J.UPLOAD_FAILED, J.START_REQUESTED,
+                                           J.START_ACKED, J.START_REJECTED, J.START_UNCERTAIN, J.START_OBSERVED, J.NOT_STARTED, J.CANCELLED)] + \
+               [f"role.{r}" for r in ("viewer", "operator", "admin")] + [f"users.login_mode.{m}" for m in ("off", "remote", "all")] + \
+               ["attn.off", "attn.conn_auth_failed", "attn.conn_cert_mismatch", "attn.error", "attn.paused_error", "attn.stale", "attn.uncertain"]
+        assert not [k for k in need if k not in data], (lang, [k for k in need if k not in data])
+        # The same parameters in all languages as in English
+        for k, v in data.items():
+            if k in en:
+                assert set(re.findall(r"\{(\w+)\}", v)) == set(re.findall(r"\{(\w+)\}", en[k])), (lang, k)
+
+
+def test_messages_render_per_language_and_overrides_win():
+    db = Database(":memory:")
+    tr = Translator(db)
+    m = Msg("job.block.not_idle", state="PRINTING")
+    assert tr.text(m, "en") == "The printer is not idle (state PRINTING)."
+    assert tr.text(m.to_json(), "nb") == "Skriveren er ikke ledig (tilstand PRINTING)."
+    tr.set_override("nb", "job.block.not_idle", "Opptatt: {state}", "admin", "now")
+    assert tr.text(m, "nb") == "Opptatt: PRINTING" and tr.text(m, "en").startswith("The printer")
+    tr.set_override("nb", "job.block.not_idle", "", "admin", "now")
+    assert tr.text(m, "nb").startswith("Skriveren er ikke ledig")
+    assert tr.text("gammel norsk tekst", "en") == "gammel norsk tekst"  # history from before A
+    nested = Msg("job.ev.start_uncertain", reason=Msg("start.err.no_ack").to_json())
+    assert tr.text(nested, "nb").startswith("Skriveren kvitterte ikke")
+
+
+def test_translation_admin_page_overrides_live_text(clock, services):
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    with TestClient(app) as c:
+        login(c)
+        page = c.get("/admin/translations?tl=nb&q=count.attention")
+        assert "count.attention" in page.text
+        c.post("/admin/translations", data={"tl": "nb", "key": "count.attention", "text": "Se hit!",
+                                            "csrf": csrf_of(page.text), "back": "/admin/translations"})
+        c.get("/lang/nb")
+        assert '"count.attention": "Se hit!"' in c.get("/").text
+        bad = c.post("/admin/translations", data={"tl": "nb", "key": "finnes.ikke", "text": "x", "csrf": csrf_of(page.text)})
+        assert bad.status_code == 400
+
+
+def test_hms_admin_upload_and_lookup(clock, services):
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    doc = json.dumps({"ver": 7, "data": {"device_hms": {"en": [{"ecode": "0300010000010007", "intro": "Heatbed abnormal."}]},
+                                         "device_error": {"en": []}}}).encode()
+    with TestClient(app) as c:
+        login(c)
+        page = c.get("/admin/hms")
+        r = c.post("/admin/hms", data={"csrf": csrf_of(page.text), "folder": ""},
+                   files=[("files", ("hms_en_093.json", doc, "application/json"))])
+        assert r.status_code == 200 and "Imported 1 codes" in r.text
+        found = c.get("/admin/hms?code=HMS_0300_0100_0001_0007").text
+        assert "Heatbed abnormal." in found
+
+
+
+
+def test_empty_job_name_is_flagged_so_the_card_shows_nothing():
+    """2026-11-28: a CORE One on Finished reports an empty job name. The card must not say "no job"."""
+    from app.web.tiles import tile as build_tile
+    from app.i18n import Translator
+    v = view("FINISHED")
+    v["fields"]["job_name"] = {"known": True, "value": "", "age_s": 0}
+    t = build_tile(v, Translator(None), "en")
+    assert t["no_job"] is True and t["d"]["job"] == "no job"  # the panel's details can still say it
+
+
+def test_job_name_on_card_without_marker_and_shortened_in_the_middle():
+    """The cards 2026-11-29: the app's marker and the file extension are not shown. Long names are shortened in
+    the middle (in the browser).
+    """
+    from app.domain.activity import clean_name, short_name
+    assert clean_name("100829_O1-1__pet_g_Spectrum_p1s_150_opti_pf4f2333c6") == "100829_O1-1__pet_g_Spectrum_p1s_150_opti"
+    assert clean_name("lokk_pf8c004592.gcode.3mf") == "lokk"
+    assert clean_name("benchy_pfwhatever.3mf") == "benchy_pfwhatever"  # only the app's marker (8 hex digits)
+    assert short_name("a" * 60, 40) == "a" * 28 + "…" + "a" * 11
+    d = tile(view("FINISHED", job_name="100832_O1-1__pet_g_ONE__3000_optimized_0.4n_0.2mm_PETG_COREONE_2h30m.bgcode"),
+             TR, "nb")["d"]
+    # Shortened in the middle by the browser according to how wide the card is (wall.js, fitMiddle)
+    assert d["job"] == d["job_full"] == "100832_O1-1__pet_g_ONE__3000_optimized_0.4n_0.2mm_PETG_COREONE_2h30m"
+
+
+def test_floor_plan_api(tmp_path):
+    """Floor plan (operator 2026-12-01): everyone reads the map, only the administrator stores it; unknown racks
+    and
+        values outside the frame are washed out.
+    """
+    svc = Services(str(tmp_path / "db.sqlite3"))
+    from tests.conftest import FakeClock
+    m, _ = make_manager(FakeClock())
+    rid = RackRepo(svc.auth.db).create("Reol 1")
+    with TestClient(create_app(m, svc.auth, svc.repo)) as c:
+        login(c)
+        page = c.get("/").text
+        assert 'data-size="MAP"' in page
+        d = c.get("/api/floor").json()
+        assert d == {"racks": {}, "labels": [], "can_edit": True}
+        body = {"racks": {"finnes-ikke": {"x": 1, "y": 1, "rot": 0}, rid: {"x": 3, "y": 4, "rot": 90}},
+                "labels": [{"text": "Inngang", "x": 9999, "y": -5}, {"text": "  "}]}
+        assert c.post("/api/floor", json=body).status_code == 403  # without CSRF
+        r = c.post("/api/floor", json=body, headers={"X-CSRF-Token": csrf_of(page)})
+        assert r.status_code == 200
+        saved = c.get("/api/floor").json()
+        assert saved["labels"] == [{"text": "Inngang", "x": 400, "y": 0}]
+        assert saved["racks"] == {rid: {"x": 3, "y": 4, "rot": 90}}

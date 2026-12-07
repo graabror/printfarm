@@ -1,0 +1,7 @@
+#!/bin/sh
+# Starts printfarm (used by printfarm.service). The environment comes from /etc/printfarm/printfarm.env.
+set -eu
+export PRINTFARM_BUILD="@BUILD@"
+cd /opt/printfarm
+# PRINTFARM_PORT can be several ports, for example 8000,80 (app/serve.py).
+exec /opt/printfarm/python/bin/python3 -I -m app.serve

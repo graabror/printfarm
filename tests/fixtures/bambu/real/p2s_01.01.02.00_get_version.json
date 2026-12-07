@@ -1,0 +1,68 @@
+{
+ "info": {
+  "command": "get_version",
+  "module": [
+   {
+    "flag": 0,
+    "hw_ver": "N/A",
+    "loader_ver": "00.00.00.00",
+    "name": "ota",
+    "product_name": "Bambu Lab P2S",
+    "sn": "SERIAL00000000",
+    "sw_ver": "01.01.02.00",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AHB-N703",
+    "loader_ver": "00.00.08.14",
+    "name": "ahb",
+    "product_name": "Filament Buffer - for P2",
+    "sn": "SERIAL00000000",
+    "sw_ver": "01.00.11.61",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "TH03",
+    "loader_ver": "00.00.00.10",
+    "name": "th",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "02.01.20.83",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "SMC01",
+    "loader_ver": "00.00.06.03",
+    "name": "smc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "02.00.13.93",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "MC06",
+    "loader_ver": "00.01.02.14",
+    "name": "mc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "01.01.70.23",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AP02",
+    "loader_ver": "00.00.02.03",
+    "name": "ap2",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.14.85",
+    "visible": false
+   }
+  ],
+  "sequence_id": "1"
+ }
+}

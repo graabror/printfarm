@@ -1,0 +1,36 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('remote.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('remote.title') }}</h2>
+<p class="note">{{ t('remote.help') }}</p>
+
+<section class="panel narrow" aria-labelledby="rm-state">
+  <h3 id="rm-state">{{ t('remote.state') }}</h3>
+  <p><span class="chip {{ 'ok' if remote_on else 'bad' }}">{{ t('remote.on') if remote_on else t('remote.off') }}</span></p>
+  <form method="post" action="/admin/remote" class="inline"{% if remote_on %} data-confirm="{{ t('remote.off_confirm') }}" data-confirm-ok="{{ t('remote.turn_off') }}" data-confirm-danger{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ 0 if remote_on else 1 }}">
+    <button type="submit" class="btn{{ ' danger' if remote_on else ' primary' }}">{{ t('remote.turn_off') if remote_on else t('remote.turn_on') }}</button>
+  </form>
+  {% if here_remote %}<p class="error-text">{{ t('remote.you_are_remote') }}</p>{% endif %}
+  <dl class="kv">
+    <dt>{{ t('remote.login_mode') }}</dt><dd>{{ t('remote.mode.' ~ mode) }}</dd>
+    <dt>{{ t('remote.local_nets') }}</dt><dd class="tnum">{{ local_nets | join(', ') }}</dd>
+    <dt>{{ t('remote.remote_nets') }}</dt><dd class="tnum">{{ remote_nets | join(', ') if remote_nets else '–' }}</dd>
+    <dt>{{ t('remote.forwarded') }}</dt><dd>{{ t('remote.yes') if trust_forwarded else t('remote.no') }}</dd>
+    <dt>{{ t('remote.your_address') }}</dt><dd class="tnum">{{ here_ip }} ({{ t('remote.from_remote') if here_remote else t('remote.from_local') }})</dd>
+  </dl>
+  {% if mode == 'off' %}<p class="error-text">{{ t('remote.mode_off_warning') }}</p>{% endif %}
+</section>
+
+<section class="panel" aria-labelledby="rm-log">
+  <h3 id="rm-log">{{ t('remote.logins') }}</h3>
+  {% if not logins %}<p class="empty">{{ t('remote.no_logins') }}</p>{% else %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">{{ t('remote.when') }}</th><th scope="col">{{ t('remote.user') }}</th><th scope="col">{{ t('remote.address') }}</th><th scope="col">{{ t('remote.result') }}</th></tr></thead>
+    <tbody>{% for l in logins %}
+      <tr><td class="tnum"><time datetime="{{ l.at }}" data-local="datetime">{{ l.at[:16].replace('T', ' ') }} UTC</time></td><td>{{ (l.actor or '–') | who }}</td><td class="tnum">{{ l.detail }}</td>
+      <td><span class="chip {{ 'ok' if l.action == 'login' else 'bad' }}">{{ t('remote.ok') if l.action == 'login' else t('remote.failed') }}</span></td></tr>
+    {% endfor %}</tbody>
+  </table></div>{% endif %}
+</section>
+{% endblock %}

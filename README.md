@@ -1,0 +1,153 @@
+# printfarm
+
+A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
+
+Version 1.0.3. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
+
+> **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
+
+## What it does
+
+- **Status wall:** every printer in racks, with tile sizes S/M/L/XL and a full-screen wall view for a TV. Unknown data is shown as unknown, never guessed.
+- **Files and jobs:** a file archive with a file check (model, nozzle and material against the printer). A file sent to a printer starts when the printer is ready; the app warns first when something suggests it is not, for example a finished part that may still be on the plate. A confirmed transfer is a different state from a confirmed start, and an unresolved start is reconciled against the printer's own status.
+- **Queue:** a send waits in the queue until it has started. Start rules stagger the starts, and the queue holds a printer and asks for a person when something goes wrong.
+- **Slicing:** optional slicer service with OrcaSlicer, for files that do not fit the printer they are sent to.
+- **Running the farm:** stock (filament and spare parts), backups, signed updates installed from the app, notifications inside the local network and power relays.
+
+Which printer models are tested, assumed or read-only: [docs/compat-matrix.md](docs/compat-matrix.md).
+
+## Install
+
+Three ways. Pick the one that fits the machine, and paste one line.
+
+### 1. Linux with internet
+
+For a PC or a Raspberry Pi 4 or 5 with Ubuntu 24.04 or 26.04, Debian 12 or 13, or Raspberry Pi OS 64-bit. Open Terminal on the machine and paste:
+
+```bash
+wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh
+```
+
+Step by step, and what to do if it stops: [docs/operations/install-linux.md](docs/operations/install-linux.md).
+
+### 2. Docker Compose
+
+For a machine that has Docker. Linux and Mac, in Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh | sh
+```
+
+Windows, in PowerShell (not yet tried on a Windows machine):
+
+```powershell
+irm https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.ps1 | iex
+```
+
+Step by step, and other ports and folders: [docs/operations/install-docker.md](docs/operations/install-docker.md).
+
+### 3. USB stick, without internet
+
+For a machine that is not online, with the same systems as in way 1. Download [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) on any machine that is online, copy it to a USB stick, insert the stick in the printfarm machine, open Terminal there and paste:
+
+```bash
+sudo sh /media/*/*/printfarm-installer.sh
+```
+
+Step by step, with a guide to print: [docs/operations/install-usb.md](docs/operations/install-usb.md).
+
+### Afterwards
+
+Each way ends by printing the address where printfarm answers, for example `http://printfarm.local` or `http://192.168.1.50:8000`. Open it in a browser and add printers under Settings › Printers. The [user guide](app/web/help/user-guide.md) takes it from there.
+
+- Updates: [docs/operations/update.md](docs/operations/update.md). Changes per version: [CHANGELOG.md](CHANGELOG.md).
+- Every setting: [docs/operations/configuration.md](docs/operations/configuration.md).
+- Day-to-day operation, rolling back and removing: [docs/operations/deb.md](docs/operations/deb.md) for ways 1 and 3, [docs/operations/docker.md](docs/operations/docker.md) for way 2.
+- The `.deb` package by hand, and Docker from files without a network: the same two pages. All files are on the [Releases](https://github.com/graabror/printfarm/releases) page.
+
+Login is controlled by `PRINTFARM_REQUIRE_LOGIN`:
+- `off` (default): no login on the closed network. Actions are logged with device and network.
+- `remote`: login is required only from outside.
+- `all`: login is required for everyone.
+
+## Development
+
+The app uses simulated printers by default.
+
+```bash
+./scripts/start-sim.sh
+```
+
+The first run creates `.venv` and installs the locked dependencies from `requirements.txt` (this needs the network once). Create the first administrator:
+
+```bash
+.venv/bin/python -m app.cli create-admin
+```
+
+Then open <http://127.0.0.1:8000>.
+
+Demo with 96 simulated printers in 6 racks:
+
+```bash
+PRINTFARM_SIM_FLEET=config/demo-fleet.json PRINTFARM_DATA_DIR=/tmp/pf-demo ./scripts/start-sim.sh
+```
+
+Optional environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PRINTFARM_SIM_FLEET` | `config/sim-fleet.json` | The file with simulated printers. Set it to an empty value to run without them |
+| `PRINTFARM_DATA_DIR` | `data/` | Database and key file (never in Git) |
+| `PRINTFARM_SECRET_KEY_FILE` | `data/secret.key` | Encryption key for the printer secrets |
+| `PRINTFARM_COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
+| `PRINTFARM_HOST` | `127.0.0.1` | Listen address. Use `0.0.0.0` to reach the app from other machines on the LAN |
+| `PRINTFARM_PORT` | `8000` | Port, or several separated by commas (`8000,80`) |
+
+### Tests
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+```bash
+.venv/bin/python -m pytest
+```
+
+The tests run against simulated printers and fake protocol servers (TLS-MQTT and FTPS for Bambu Lab, PrusaLink with Digest). Load test:
+
+```bash
+.venv/bin/python scripts/loadtest.py --printers 700 --clients 10 --seconds 60
+```
+
+### Structure
+
+```
+app/domain/      status model, printer manager, jobs, queue, stock, statistics
+app/adapters/    one adapter per protocol: bambu/ (MQTT, FTPS), prusalink/ (HTTP), sim/ (simulated printers)
+app/files/       file profile from .gcode.3mf, .bgcode and .gcode, and the check against the printer
+app/web/         FastAPI, Jinja templates, local CSS and JavaScript, translations in i18n/
+app/orca_gate.py the gate in front of the full OrcaSlicer (optional, Docker only)
+app/cli.py       the command line (sudo printfarm …)
+slicer/          the optional slicer service (OrcaSlicer)
+packaging/       .deb, Docker images, USB installer, signed update packages
+docs/            operations, compatibility, design and plans
+```
+
+### Project documents
+
+- For users: [app/web/help/user-guide.md](app/web/help/user-guide.md), [docs/operations/configuration.md](docs/operations/configuration.md)
+- Before a release: [docs/release-checklist.md](docs/release-checklist.md)
+- What printfarm is and its fixed requirements: [docs/requirements.md](docs/requirements.md). What is open: [docs/roadmap.md](docs/roadmap.md)
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md)
+- Terms: [docs/glossary.md](docs/glossary.md)
+- Operator tests: [docs/operations/checklist.md](docs/operations/checklist.md)
+
+The repository is in English.
+
+## Licence
+
+printfarm is free software under the GNU Affero General Public License, version 3 or later: [LICENSE](LICENSE). What it is built with is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+printfarm is not affiliated with Bambu Lab or Prusa Research. Their names are used only to say which printers it talks to.
+
+Bug reports and requests: <https://github.com/graabror/printfarm/issues>.

@@ -1,0 +1,21 @@
+name: An idea or a change
+description: A new function, or something that should work differently
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The situation on the farm, not the solution. Who does what, and where does it stop?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you suggest
+  - type: checkboxes
+    id: start
+    attributes:
+      label: Does it touch how a print is started, queued or stopped?
+      options:
+        - label: "Yes: then it is discussed here before any code is written"

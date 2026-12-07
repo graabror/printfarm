@@ -1,0 +1,20 @@
+{# - Shared line icons (UI assessment item 7): the same stroke, follow the text colour, hidden from screen readers. - #}
+{% macro icon(name, size=16) -%}
+<svg class="ico" aria-hidden="true" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+{%- if name == 'trash' %}<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>
+{%- elif name == 'upload' %}<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v4h14v-4"/>
+{%- elif name == 'folder' %}<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/>
+{%- elif name == 'archive' %}<path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4"/>
+{%- elif name == 'clock' %}<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>
+{%- elif name == 'cube' %}<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Zm0 0v9m0 0 8-4.5M12 12 4 7.5"/>
+{%- elif name == 'grid' %}<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>
+{%- elif name == 'alert' %}<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16h.01"/>
+{%- elif name == 'warn' %}<path d="M12 4 2.8 19.5h18.4L12 4Z"/><path d="M12 10v4M12 17h.01"/>
+{%- elif name == 'info' %}<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>
+{%- elif name == 'list' %}<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>
+{%- elif name == 'filter' %}<path d="M4 6h16M7 12h10M10 18h4"/>
+{%- elif name == 'printer' %}<path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/>
+{%- elif name == 'file' %}<path d="M14 3H6v18h12V7l-4-4Zm0 0v4h4"/>
+{%- elif name == 'tv' %}<rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 17v3"/>
+{%- endif %}</svg>
+{%- endmacro %}

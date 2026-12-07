@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('files.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% macro keep(extra={}) -%}
+{%- set p = {'folder': folder_id if folder_id is not none else '', 'q': flt.q, 'model': flt.model, 'material': flt.material, 'nozzle': flt.nozzle, 'time': flt.time, 'sort': flt.sort, 'order': flt.order, 'view': flt.view, 'printer': send_to.id if send_to else ''} -%}
+{%- for k, v in extra.items() %}{% set _ = p.update({k: v}) %}{% endfor -%}
+/files?{% for k, v in p.items() if v not in (none, '') %}{{ k }}={{ v | urlencode }}{% if not loop.last %}&amp;{% endif %}{% endfor %}
+{%- endmacro %}
+{% block main %}
+{% set view = flt.view or 'grid' %}
+{% set pp = ('printer=' ~ (send_to.id | urlencode)) if send_to else '' %}
+<div class="panel-head">
+  <h2>{{ t('files.title') }}</h2>
+  <div class="actions">
+    {# Operator 2026-12-06: the link to the full OrcaSlicer is here too, not only on a failed slice job. It is shown only when an administrator has added the address (Settings › Slicing). In the page head, since the toolbar below is full. #}
+    {% if user.has_role('operator') and slice_gui_url %}<a class="btn" href="{{ slice_gui_url }}" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a>{% endif %}
+    <a class="btn" href="/files/trash">{{ icon('trash') }} {{ t('files.trash') }}{% if stats.trash %} ({{ stats.trash }}){% endif %}</a>
+  </div>
+  {# Where to save in OrcaSlicer so the file shows up here (operator 2026-12-07) #}
+  {% if user.has_role('operator') and slice_gui_url and orca_mirror %}<p class="small muted orca-hint">{{ t('files.orca_hint') }}</p>{% endif %}
+</div>
+{# Statuslinje (docs/features/queue-and-start.md) #}
+<div class="panel files-statbar" role="group" aria-label="{{ t('files.stats_label') }}">
+  <span>{{ icon('file') }} {{ t('files.stat_files') }} <b>{{ stats.files }}</b></span>
+  <span>{{ icon('folder') }} {{ t('files.stat_folders') }} <b>{{ stats.folders }}</b></span>
+  <span>{{ icon('archive') }} {{ t('files.stat_size') }} <b>{{ stats.size_text }}</b></span>
+  <span class="files-free">{{ t('files.stat_free') }} <b>{{ stats.free_text }}</b></span>
+</div>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p class="note" role="status">{{ notice }}</p>{% endif %}
+{% if send_to %}<p class="send-to" role="status">{{ t('files.send_to_banner', printer=send_to.name) }} <a href="{{ keep({'printer': ''}) }}">{{ t('files.send_to_clear') }}</a></p>{% endif %}
+
+<div class="files-layout">
+  <aside class="panel files-tree" aria-label="{{ t('files.folders') }}">
+    <div class="tree-head"><h3>{{ t('files.folders') }}</h3>
+      {% if tree %}<select id="treeSort" aria-label="{{ t('files.tree_sort') }}"><option value="name">{{ t('files.tree_by_name') }}</option><option value="count">{{ t('files.tree_by_count') }}</option></select>
+      <button type="button" class="btn link" id="treeCollapse">{{ t('files.tree_collapse') }}</button>{% endif %}</div>
+    <ul class="folder-tree" id="folderTree">
+      <li><a href="/files{% if pp %}?{{ pp }}{% endif %}" {% if folder_id is none and not searching %}aria-current="page"{% endif %}>{{ icon('archive') }} {{ t('files.root') }}</a></li>
+      {% for d in tree %}
+      <li class="depth-{{ [d.depth + 1, 6] | min }}" data-id="{{ d.id }}" data-parent="{{ d.parent_id or '' }}" data-depth="{{ d.depth }}" data-count="{{ d.count }}" data-name="{{ d.name | lower }}">{% if d.has_children %}<button type="button" class="tree-tog" aria-expanded="true" aria-label="{{ t('files.tree_toggle', name=d.name) }}">▾</button>{% else %}<span class="tree-tog-gap"></span>{% endif %}<a href="/files?folder={{ d.id }}{% if pp %}&amp;{{ pp }}{% endif %}" {% if d.id == folder_id and not searching %}aria-current="page"{% endif %}>{{ icon('folder') }} {{ d.name }}</a> <span class="muted">{{ d.count or '' }}</span></li>
+      {% endfor %}
+    </ul>
+    {% if user.has_role('operator') %}
+    {# Finding 52: "New folder" as a button that opens the field, not a form that is always open #}
+    <details class="spaced new-folder-side">
+      <summary class="btn link">+ {{ t('files.new_folder') }}</summary>
+      <form method="post" action="/folders" class="form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if folder_id is not none %}<input type="hidden" name="parent_id" value="{{ folder_id }}">{% endif %}
+        <label>{{ t('files.folder_name') }} <input name="name" required maxlength="80"></label>
+        <div class="actions"><button type="submit" class="btn">{{ t('files.create_folder') }}</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </aside>
+
+  <div class="files-main">
+    <p class="note files-crumbs">
+      <a href="/files{% if pp %}?{{ pp }}{% endif %}">{{ t('files.root') }}</a>{% for c in crumbs %} / <a href="/files?folder={{ c.id }}{% if pp %}&amp;{{ pp }}{% endif %}">{{ c.name }}</a>{% endfor %}
+      {% if searching %} · {{ t('files.search_all') }}{% endif %}
+    </p>
+
+    {% set n_filters = (1 if flt.model else 0) + (1 if flt.material else 0) + (1 if flt.nozzle else 0) + (1 if flt.time else 0) %}
+    <form method="get" action="/files" class="files-toolbar{% if n_filters %} open{% endif %}" id="filesToolbar">
+      {% if folder_id is not none %}<input type="hidden" name="folder" value="{{ folder_id }}">{% endif %}
+      {% if flt.view %}<input type="hidden" name="view" value="{{ flt.view }}">{% endif %}
+      {% if send_to %}<input type="hidden" name="printer" value="{{ send_to.id }}">{% endif %}
+      <input type="search" name="q" value="{{ flt.q }}" placeholder="{{ t('files.search') }}" aria-label="{{ t('files.search') }}">
+      <button type="button" class="btn filter-btn" aria-expanded="{{ 'true' if n_filters else 'false' }}" aria-controls="filesToolbar">{{ t('files.filter') }}{% if n_filters %} ({{ n_filters }}){% endif %}</button>
+      <select name="model" aria-label="{{ t('files.filter_model') }}">
+        <option value="">{{ t('files.all_models') }}</option>
+        {% for m in model_choices %}<option value="{{ m.key }}" {% if m.key == flt.model %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
+      </select>
+      <select name="material" aria-label="{{ t('files.filter_material') }}">
+        <option value="">{{ t('files.all_materials') }}</option>
+        {% for m in material_choices %}<option value="{{ m }}" {% if m == flt.material %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+      <select name="nozzle" aria-label="{{ t('files.filter_nozzle') }}">
+        <option value="">{{ t('files.all_nozzles') }}</option>
+        {% for n in nozzle_choices %}<option value="{{ n }}" {% if n == flt.nozzle %}selected{% endif %}>{{ n }} mm</option>{% endfor %}
+      </select>
+      <select name="time" aria-label="{{ t('files.filter_time') }}">
+        <option value="">{{ t('files.all_times') }}</option>
+        {% for k, label in (('short', t('files.time_short')), ('mid', t('files.time_mid')), ('long', t('files.time_long'))) %}<option value="{{ k }}" {% if k == flt.time %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <select name="sort" aria-label="{{ t('files.sort') }}">
+        {% for k, label in (('date', t('files.sort_date')), ('name', t('files.sort_name')), ('size', t('files.sort_size')), ('time', t('files.sort_time')), ('prints', t('files.sort_prints'))) %}<option value="{{ k }}" {% if k == flt.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <select name="order" aria-label="{{ t('files.order') }}">
+        <option value="desc" {% if flt.order == 'desc' %}selected{% endif %}>↓ {{ t('files.order_desc') }}</option>
+        <option value="asc" {% if flt.order == 'asc' %}selected{% endif %}>↑ {{ t('files.order_asc') }}</option>
+      </select>
+      <button type="submit" class="btn" data-autofilter-btn>{{ t('files.apply') }}</button>
+      {% if searching %}<a class="btn link" href="{{ keep({'q': '', 'model': '', 'material': '', 'nozzle': '', 'time': ''}) }}">{{ t('files.clear') }}</a>{% endif %}
+      {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button>{% endif %}
+      <span class="files-views"{% if not flt.view %} data-view-auto{% endif %}>
+        <a class="btn {% if view == 'grid' %}primary{% endif %}" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
+        <a class="btn {% if view == 'list' %}primary{% endif %}" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
+      </span>
+    </form>
+
+    {% if user.has_role('operator') %}
+    {# Feedback 10: upload as a button in the toolbar that opens a dialog, instead of a field above the list #}
+    <dialog id="uploadDlg" class="pf-dialog" aria-labelledby="uploadTitle">
+      <form method="post" action="/files" enctype="multipart/form-data" class="form" data-once>
+        <h3 id="uploadTitle">{{ t('files.upload_title') }}</h3>
+        <p class="note">{{ t('files.upload_help') }}</p>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if folder_id is not none %}<input type="hidden" name="folder_id" value="{{ folder_id }}">{% endif %}
+        {% if send_to %}<input type="hidden" name="printer" value="{{ send_to.id }}">{% endif %}
+        <label>{{ t('jobs.file') }} <input type="file" name="file" accept=".3mf,.bgcode,.gcode,.stl,.obj,.step,.stp" required></label>
+        <div class="actions"><button type="button" class="btn" data-dialog-close>{{ t('dialog.cancel') }}</button><button type="submit" class="btn primary">{{ t('jobs.upload') }}</button></div>
+      </form>
+    </dialog>
+    {% endif %}
+
+    {% if folders or user.has_role('operator') %}
+    <div class="folder-chips">
+      {% for d in folders %}<a class="btn" href="/files?folder={{ d.id }}{% if pp %}&amp;{{ pp }}{% endif %}">{{ icon('folder') }} {{ d.name }}</a>{% endfor %}
+      {% if user.has_role('operator') %}
+      <details class="mobile-only new-folder">
+        <summary class="btn">{{ t('files.new_folder') }}</summary>
+        <form method="post" action="/folders" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if folder_id is not none %}<input type="hidden" name="parent_id" value="{{ folder_id }}">{% endif %}
+          <label>{{ t('files.folder_name') }} <input name="name" required maxlength="80"></label>
+          <div class="actions"><button type="submit" class="btn">{{ t('files.create_folder') }}</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if not files %}
+    <p class="empty files-list">{{ t('files.none_fit_printer', printer=send_to.name) if send_to else (t('files.no_match') if searching else t('files.empty')) }}</p>
+    {% else %}
+    <form method="post" action="/files/bulk" id="bulkForm" class="files-list" data-l-ready-n="{{ t('files.ready_n', n='{n}') }}" data-l-ready-none="{{ t('files.ready_none') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if folder_id is not none %}<input type="hidden" name="here" value="{{ folder_id }}">{% endif %}
+      {% if user.has_role('operator') %}
+      <div class="bulk-bar">
+        <label class="check"><input type="checkbox" id="selectAll"> {{ t('files.select_all') }}</label>
+        <span class="muted" id="selCount" role="status" data-template="{{ t('files.selected', n='§') }}"></span>
+        {# The print dialog with the selected files as alternatives (docs/features/queue-and-start.md). The printer follows along (A2). #}
+        <button type="button" class="btn print-go" id="bulkPrint" data-needs-selection-show disabled data-print-files=""
+                {% if send_to %}data-print-printer="{{ send_to.id }}"{% endif %}
+                data-label-one="{{ t('files.print_selected_one') }}" data-label-many="{{ t('files.print_alternatives', n='§') }}">{{ t('files.print_selected_one') }}</button>
+        <button type="submit" class="btn" name="action" value="group" data-needs-selection data-needs-selection-show disabled>{{ t('files.group') }}</button>
+        <button type="submit" class="btn" name="action" value="ungroup" data-needs-selection data-needs-selection-show disabled>{{ t('files.ungroup') }}</button>
+        <select name="folder_id" aria-label="{{ t('files.move_to') }}" data-needs-selection-show>
+          <option value="">{{ t('files.root') }}</option>
+          {% for d in all_folders %}<option value="{{ d.id }}">{{ d.path }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn" name="action" value="move" data-needs-selection data-needs-selection-show disabled>{{ t('files.move') }}</button>
+        <button type="submit" class="btn danger" name="action" value="delete" data-needs-selection data-needs-selection-show disabled>{{ t('files.to_trash') }}</button>
+        <button type="button" class="btn link" id="selClear" data-needs-selection-show>{{ t('files.clear_selection') }}</button>
+      </div>
+      {% endif %}
+
+      {% if view == 'grid' %}
+      <div class="file-grid">
+        {% for f in files %}
+        <article class="file-card" data-versions="{{ f.version_ids | join(',') }}">
+          {% if user.has_role('operator') %}<label class="pick-hit"><input type="checkbox" name="ids" value="{{ f.id }}" class="file-pick" aria-label="{{ t('files.select', name=f.original_name) }}"></label>{% endif %}
+          <a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}" class="file-thumb" tabindex="-1" aria-hidden="true">
+            {% if f.thumb %}<img src="{{ f.thumb }}" alt="" loading="lazy">{% else %}{{ icon('cube', 40) }}{% endif %}
+            <span class="file-badge">{{ f.type_label }}</span>
+            {% if f.version_ids | length > 1 %}<span class="file-badge versions">{{ t('print.versions', n=f.version_ids | length) }}</span>{% endif %}
+          </a>
+          <div class="file-info">
+            <a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}" class="file-name" title="{{ f.original_name }}">{{ f.original_name }}</a>
+            {% if f.profile_error_text %}<span class="chip bad">{{ t('files.unreadable') }}</span>
+            {% else %}<div class="file-meta muted"><span>{{ f.size_text }}</span>{% if f.time_text %}<span>{{ icon('clock', 13) }} {{ f.time_text }}</span>{% endif %}</div>
+            <div class="file-meta muted"><span>{{ icon('printer', 13) }} {{ f.model_name }}</span><span>{{ f.nozzle or '?' }} mm</span><span>{{ f.materials }}</span></div>{% endif %}
+            {% if f.created_by == 'OrcaSlicer (browser)' %}<span class="chip">{{ t('files.from_orca') }}</span>{% endif %}
+            {% if f.prints %}<span class="file-printed">{{ t('files.printed', n=f.prints) }}</span>{% endif %}
+            {% if f.ready_n is not none %}<span class="chip file-ready {{ 'ok' if f.ready_n else 'off' }}" data-ready-for="{{ f.id }}">{{ t('files.ready_n', n=f.ready_n) if f.ready_n else t('files.ready_none') }}</span>{% endif %}
+          </div>
+          {% if user.has_role('operator') and not f.profile_error_text %}<button type="button" class="btn file-print" data-print-files="{{ f.version_ids | join(',') }}"{% if send_to %} data-print-printer="{{ send_to.id }}"{% endif %} aria-label="{{ t('files.print_file', name=f.original_name) }}">{{ icon('printer', 16) }}</button>{% endif %}
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="table-wrap">
+      <table class="table files-table">
+        <thead><tr>{% if user.has_role('operator') %}<th scope="col"><span class="visually-hidden">{{ t('files.select_col') }}</span></th>{% endif %}<th scope="col"><span class="visually-hidden">{{ t('files.col_image') }}</span></th><th>{{ t('files.col_name') }}</th><th>{{ t('files.col_profile') }}</th><th>{{ t('files.col_ready') }}</th><th>{{ t('files.sort_size') }}</th><th>{{ t('files.sort_time') }}</th><th>{{ t('files.sort_prints') }}</th><th>{{ t('files.col_added') }}</th></tr></thead>
+        <tbody>
+          {% for f in files %}
+          <tr>
+            {% if user.has_role('operator') %}<td><label class="pick-hit"><input type="checkbox" name="ids" value="{{ f.id }}" class="file-pick" aria-label="{{ t('files.select', name=f.original_name) }}"></label></td>{% endif %}
+            {# Beta report #11: thumbnail on the left, large image when the mouse hovers (or on focus) #}
+            <td class="file-mini"><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}" tabindex="-1" aria-hidden="true">{% if f.thumb %}<img src="{{ f.thumb }}" alt="" loading="lazy"><span class="file-zoom"><img src="{{ f.thumb }}" alt="" loading="lazy"></span>{% else %}{{ icon('cube', 24) }}{% endif %}</a></td>
+            <td><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}">{{ f.original_name }}</a></td>
+            <td>{% if f.profile_error_text %}<span class="chip bad">{{ t('files.unreadable') }}</span>{% else %}{{ f.model_name }} · {{ f.nozzle or '?' }} mm · {{ f.materials }}{% endif %}</td>
+            <td>{% if f.ready_n is not none %}<span class="chip file-ready {{ 'ok' if f.ready_n else 'off' }}" data-ready-for="{{ f.id }}">{{ t('files.ready_n', n=f.ready_n) if f.ready_n else t('files.ready_none') }}</span>{% endif %}</td>
+            <td>{{ f.size_text }}</td><td>{{ f.time_text }}</td><td>{{ f.prints or '' }}</td>
+            <td class="muted"><time datetime="{{ f.created_at }}" data-local="date">{{ f.created_at[:10] }}</time></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% endif %}
+    </form>
+    {% endif %}
+
+    {% if folder_id is not none and user.has_role('operator') %}
+    <details class="panel spaced files-folder-settings">
+      <summary>{{ t('files.folder_settings') }}</summary>
+      <form method="post" action="/folders/{{ folder_id }}/rename" class="form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>{{ t('files.rename_folder') }} <input name="name" required maxlength="80" value="{{ crumbs[-1].name }}"></label>
+        <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
+      </form>
+      <form method="post" action="/folders/{{ folder_id }}/delete" class="actions" data-confirm="{{ t('files.delete_folder_confirm', name=crumbs[-1].name) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="btn danger">{{ t('files.delete_folder') }}</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{# The file panel (operator 2026-12-01): a click on a file opens it here, like the printer panel on the status wall #}
+<aside class="drawer file-drawer" id="fileDrawer" hidden role="dialog" aria-labelledby="fpTitle"></aside>
+{% endblock %}

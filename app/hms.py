@@ -1,0 +1,182 @@
+"""Texts for Bambu error codes (HMS and print_error), imported from Bambu Studio.
+
+The app does not ship the texts itself: Bambu Studio is AGPL-3.0 and the texts belong to Bambu. The
+administrator imports the files from a local Bambu Studio installation or uploads them (decision 2026-11-23).
+
+File format (verified against Bambu Studio, 2026-11-23): ``hms_<language>_<device>.json`` with
+``data.device_hms.<language>[] = {ecode: "0700600000020001", intro: "..."}`` and
+``data.device_error.<language>[] = {ecode: "07008010", intro: "..."}``.
+
+Codes in the app: ``HMS_0700_6000_0002_0001`` and ``PRINT_ERROR_0700_8010`` (see adapters/bambu/codec.py).
+Display: override on the translation page (``hms.<code>``) → the text for the printer's model → the shared
+text.
+
+Per model (beta report #17, operator 2026-11-27): the suffix in the file name (``093``, ``22E``, ``31B`` …) is
+the first three characters of the serial number. The same code can mean something else on another model (1596
+of 8358 codes in Bambu Studio 2.x). A shared text is stored only when all the model files that have the code
+agree, and at least two have it. If there is no text for the model and no shared text, only the code is shown
+(unknown text), never a text from another model.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Dict, Iterable, Optional, Tuple
+
+from app.auth import now_iso
+from app.db import Database
+from app.i18n import DEFAULT_LANG, Translator
+
+FILE_RE = re.compile(r"^hms_([A-Za-z\-]+)_([A-Za-z0-9]+)\.json$")
+MAX_FILE = 20 * 1024 * 1024
+# Bambu language code → language code in the app (only languages the app can show are stored)
+LANG_MAP = {"en": "en"}
+
+
+class HmsImportError(Exception):
+    pass
+
+
+def hms_code(ecode: str) -> Optional[str]:
+    e = ecode.strip().upper()
+    if re.fullmatch(r"[0-9A-F]{16}", e):
+        return "HMS_" + "_".join(e[i:i + 4] for i in range(0, 16, 4))
+    if re.fullmatch(r"[0-9A-F]{8}", e):
+        return f"PRINT_ERROR_{e[:4]}_{e[4:]}"
+    return None
+
+
+def device_of(serial: Optional[str]) -> Optional[str]:
+    """The model key in Bambu Studio's file name: the first three characters of the serial number."""
+    s = (serial or "").strip().upper()
+    return s[:3] if len(s) >= 3 else None
+
+
+def parse_file(name: str, data: bytes) -> Tuple[str, Dict[str, str], Optional[str]]:
+    """Returns (language, {code: text}, version). Raises HmsImportError on an unknown format."""
+    m = FILE_RE.match(Path(name).name)
+    if not m:
+        raise HmsImportError(f"unexpected file name: {Path(name).name}")
+    lang = m.group(1)
+    if len(data) > MAX_FILE:
+        raise HmsImportError("file too large")
+    try:
+        doc = json.loads(data.decode("utf-8"))
+        payload = doc["data"]
+    except (ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+        raise HmsImportError(f"not a Bambu Studio HMS file ({type(exc).__name__})")
+    if not isinstance(payload, dict):
+        raise HmsImportError("not a Bambu Studio HMS text file")
+    out: Dict[str, str] = {}
+    for section in ("device_hms", "device_error"):
+        entries = (payload.get(section) or {}).get(lang) or []
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            code = hms_code(str(e.get("ecode", "")))
+            text = str(e.get("intro") or "").strip()
+            if code and text and code not in out:
+                out[code] = text[:1000]
+    return lang, out, str(doc.get("ver")) if doc.get("ver") is not None else None
+
+
+class HmsCatalog:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self._cache: Dict[Tuple[str, str], str] = {}
+        self._dev: Dict[Tuple[str, str, str], str] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        self._cache = {(r["code"], r["lang"]): r["text"] for r in self.db.all("SELECT code, lang, text FROM hms_texts")}
+        self._dev = {(r["code"], r["lang"], r["device"]): r["text"]
+                     for r in self.db.all("SELECT code, lang, device, text FROM hms_device_texts")}
+        self._devices = sorted({d for _, _, d in self._dev})
+
+    def count(self) -> int:
+        return len({c for c, _ in self._cache} | {c for c, _, _ in self._dev})
+
+    def devices(self) -> list:
+        """The model keys (the start of the serial number) that have their own texts."""
+        return list(self._devices)
+
+    def legacy(self) -> bool:
+        """Imported before the texts were stored per model: must be imported again."""
+        last = self.last_import()
+        return bool(last) and not last.get("devices")
+
+    def last_import(self) -> Optional[Dict]:
+        r = self.db.one("SELECT * FROM hms_imports ORDER BY id DESC LIMIT 1")
+        return dict(r) if r else None
+
+    def text(self, code: str, lang: str, tr: Optional[Translator] = None, *, device: Optional[str] = None,
+             any_device: bool = False) -> Optional[str]:
+        """Text for the code. ``device`` = the printer's model key (see device_of). ``any_device``: without a
+        model, take the first model text when there is no shared one (only for searching in text, for example
+        the safety monitoring).
+        """
+        if tr is not None:
+            ov = tr.raw(f"hms.{code}", lang)
+            if ov is not None:
+                return ov
+        if device:
+            t = self._dev.get((code, lang, device)) or self._dev.get((code, DEFAULT_LANG, device))
+            if t:
+                return t
+        t = self._cache.get((code, lang)) or self._cache.get((code, DEFAULT_LANG))
+        if t or not any_device:
+            return t
+        for d in self._devices:
+            t = self._dev.get((code, lang, d)) or self._dev.get((code, DEFAULT_LANG, d))
+            if t:
+                return t
+        return None
+
+    def import_files(self, files: Iterable[Tuple[str, bytes]], actor: Optional[str], source: str) -> Dict[str, int]:
+        per_dev: Dict[Tuple[str, str, str], str] = {}
+        n_files, version, skipped = 0, None, 0
+        for name, data in files:
+            try:
+                lang, texts, ver = parse_file(name, data)
+            except HmsImportError:
+                skipped += 1
+                continue
+            app_lang = LANG_MAP.get(lang)
+            if app_lang is None:
+                skipped += 1  # languages the app does not show (de, fr, action, ...)
+                continue
+            device = FILE_RE.match(Path(name).name).group(2).upper()
+            n_files += 1
+            version = max(version or "", ver or "") or version
+            for code, text in texts.items():
+                per_dev.setdefault((code, app_lang, device), text)
+        if not n_files:
+            raise HmsImportError("no usable HMS files (expected hms_en_*.json from Bambu Studio)")
+        seen: Dict[Tuple[str, str], set] = {}
+        for (code, lang, _d), text in per_dev.items():
+            seen.setdefault((code, lang), set()).add(text)
+        count: Dict[Tuple[str, str], int] = {}
+        for (code, lang, _d) in per_dev:
+            count[(code, lang)] = count.get((code, lang), 0) + 1
+        common = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1 and count[k] >= 2}
+        devices = sorted({d for _, _, d in per_dev})
+        with self.db.transaction():
+            self.db.execute("DELETE FROM hms_texts")
+            self.db.execute("DELETE FROM hms_device_texts")
+            self.db.executemany("INSERT INTO hms_texts (code, lang, text) VALUES (?,?,?)",
+                                ((c, l, t) for (c, l), t in common.items()))
+            self.db.executemany("INSERT INTO hms_device_texts (code, lang, device, text) VALUES (?,?,?,?)",
+                                ((c, l, d, t) for (c, l, d), t in per_dev.items()))
+            codes = len({c for c, _, _ in per_dev})
+            self.db.execute("INSERT INTO hms_imports (at, actor, source, files, codes, version, devices) "
+                            "VALUES (?,?,?,?,?,?,?)", (now_iso(), actor, source, n_files, codes, version, ",".join(devices)))
+        self.reload()
+        return {"files": n_files, "codes": codes, "skipped": skipped, "devices": devices}
+
+    def import_dir(self, directory: str, actor: Optional[str]) -> Dict[str, int]:
+        d = Path(directory).expanduser()
+        if not d.is_dir():
+            raise HmsImportError("folder not found")
+        files = [(p.name, p.read_bytes()) for p in sorted(d.glob("hms_*.json")) if p.stat().st_size <= MAX_FILE]
+        return self.import_files(files, actor, str(d))

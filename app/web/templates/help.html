@@ -1,0 +1,18 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('help.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+{# The user guide (app/web/help/user-guide.md), turned into HTML by app/web/helpdoc.py, which escapes everything. #}
+<section class="panel help" id="help" data-start="{{ start }}" data-sections="{{ sections | tojson | forceescape }}" data-l-none="{{ t('help.none') }}">
+  <h2>{{ t('help.title') }}</h2>
+  <p class="note">{{ t('help.intro') }}</p>
+  {% if lang != 'en' %}<p class="note">{{ t('help.english_only') }}</p>{% endif %}
+  <label class="help-search">{{ t('help.search') }} <input type="search" id="helpSearch" class="field" autocomplete="off"></label>
+  <nav class="help-toc" aria-label="{{ t('help.contents') }}">
+    <ol>{% for anchor, title in toc %}<li><a href="#{{ anchor }}">{{ title }}</a></li>{% endfor %}</ol>
+  </nav>
+  <p class="empty" id="helpNone" role="status" hidden></p>
+  <div class="help-body" id="helpBody">{{ guide | safe }}</div>
+  <p class="note">{{ t('help.other_docs') }}</p>
+</section>
+{% endblock %}
+{% block after %}<script src="/static/js/help.js" defer></script>{% endblock %}

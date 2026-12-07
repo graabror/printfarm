@@ -1,0 +1,39 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('about.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/credits.css">
+<script src="/static/js/credits.js" defer></script>{% endblock %}
+{% block settings %}
+<h2>{{ t('about.title') }}</h2>
+<p class="note">{{ t('about.version') }} <span class="mono">{{ app_version }}</span> · {{ t('about.licence') }}</p>
+{# A "created by" screen in the style of the small tools of around 2000. Deliberately outside the design rules
+   (docs/features/design-rules.md): it has its own style sheet, and the music plays only when asked for. #}
+<section class="credits" id="credits" aria-label="{{ t('about.credits') }}">
+  <pre class="credits-banner" aria-hidden="true">
+████   ████   ███  █   █  █████  █████   ███   ████   █   █
+█   █  █   █   █   ██  █    █    █      █   █  █   █  ██ ██
+████   ████    █   █ █ █    █    ████   █████  ████   █ █ █
+█      █  █    █   █  ██    █    █      █   █  █  █   █   █
+█      █   █  ███  █   █    █    █      █   █  █   █  █   █</pre>
+  <p class="credits-line">·:·:· printfarm {{ app_version }} ·:·:·</p>
+  <div class="credits-body">
+    <div class="credits-portrait">
+      <pre class="credits-ascii" role="img" aria-label="{{ t('about.photo_alt') }}">{% include "_creator_ascii.txt" %}</pre>
+    </div>
+    <div class="credits-text">
+      <pre class="credits-nfo">┌──────────────────────────────────┐
+│  created by .......... graabror  │
+│  code .................. Claude  │
+│  released ................ 2026  │
+│  licence ............. AGPL-3.0  │
+│  protection .............. none  │
+│  serial ............ not needed  │
+└──────────────────────────────────┘</pre>
+      <p class="credits-actions">
+        <button type="button" class="credits-btn" id="creditsPlay" data-play="{{ t('about.play') }}" data-stop="{{ t('about.stop') }}" aria-pressed="false">{{ t('about.play') }}</button>
+      </p>
+      <canvas id="creditsBars" class="credits-bars" width="240" height="40" aria-hidden="true"></canvas>
+    </div>
+  </div>
+  <div class="credits-scroll" aria-hidden="true"><p>*** printfarm — a local print farm without the cloud *** greetings to everyone behind Bambuddy, Prusa Connect Local, OrcaSlicer and PrusaLink *** to the operators who sent feedback during the beta *** and to every printer that finished its job overnight *** no printers were harmed in the making of this program *** </p></div>
+</section>
+{% endblock %}

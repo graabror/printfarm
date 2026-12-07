@@ -1,0 +1,82 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('slicer.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('slicer.title') }}</h2>
+<p class="note">{{ t('slicer.help') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if not enabled %}
+<section class="panel narrow"><p>{{ t('slice.not_configured_note') }}</p></section>
+{% else %}
+<section class="panel narrow">
+  <h3>{{ t('slicer.status') }}</h3>
+  {% if problem %}<p class="error" role="alert">{{ problem }}</p>
+  {% elif health %}<dl class="kv">
+    <dt>{{ t('slicer.state') }}</dt><dd>{{ t('slicer.ready') if health.ok else t('slicer.not_ready') }}</dd>
+    {% if health.orca %}<dt>OrcaSlicer</dt><dd>{{ t('slicer.orca.' ~ health.orca.state, version=health.orca.version,
+      pct=((100 * health.orca.done // health.orca.total) if health.orca.total else 0)) }}{% if health.orca.error %}: {{ health.orca.error }}{% endif %}</dd>{% endif %}
+    <dt>{{ t('slicer.binary') }}</dt><dd>{{ health.binary }}{% if health.slicer %} {{ health.slicer }}{% endif %}</dd>
+    <dt>{{ t('slicer.profiles') }}</dt><dd class="tnum">{{ health.profiles }}</dd>
+    <dt>{{ t('slicer.queued') }}</dt><dd class="tnum">{{ health.queued }}</dd>
+  </dl>{% endif %}
+</section>
+{% if rows %}
+<form method="post" action="/admin/slicer/defaults" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for r in rows %}
+  <section class="panel narrow">
+    <h3><span class="with-mark">{{ model_mark(r.model, r.vendor, 24) }}<span>{{ r.model }}</span></span></h3>
+    {% if not r.printer %}<p class="error">{{ t('slice.err.no_printer_profile') }}</p>{% else %}
+    <p class="muted">{{ r.printer }}</p>
+    <label>{{ t('slicer.process') }}
+      <select name="process:{{ r.model }}">{% for p in r.processes %}<option value="{{ p }}" {% if p == r.process %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+    {% for m in r.materials if m.options %}
+    <label>{{ m.m }}
+      <select name="filament:{{ r.model }}:{{ m.m }}">{% for o in m.options %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}</select></label>
+    {% endfor %}
+    {% endif %}
+  </section>
+  {% endfor %}
+  <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+</form>
+{% endif %}
+<section class="panel narrow">
+  <h3>{{ t('slicer.upload_title') }}</h3>
+  <p class="note">{{ t('slicer.upload_help') }}</p>
+  <form method="post" action="/admin/slicer/profile" enctype="multipart/form-data" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('slicer.upload_file') }} <input type="file" name="file" accept=".json,application/json" required></label>
+    <div class="actions"><button type="submit" class="btn">{{ t('slicer.upload') }}</button></div>
+  </form>
+</section>
+{% endif %}
+{# The full OrcaSlicer in the browser: optional and run by the operator. The app only links to it. #}
+<section class="panel narrow" id="slicerGui">
+  <h3>{{ t('slicer.gui.title') }}</h3>
+  {% if gate_on %}
+  {# Behind the gate (docs/design/orca-gui.md, B1): the address is the gate's, and the login is printfarm's #}
+  <p class="note">{{ t('slicer.gui.gate_on') }}</p>
+  <p class="small muted">{{ t('slicer.gui.gate_cert', port=gate_port) }}</p>
+  <p class="warn-note">{{ t('slicer.gui.warning') }}</p>
+  <div class="actions"><a class="btn" href="/orca/open" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a></div>
+  {% else %}
+  <p class="note">{{ t('slicer.gui.intro') }}</p>
+  <p class="note">{{ t('slicer.gui.how') }}</p>
+  <p class="note">{{ t('slicer.gui.setup') }}</p>
+  <form method="post" action="/admin/slicer/gui" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('slicer.gui.url') }}
+      <input type="url" name="gui_url" value="{{ gui_url }}" placeholder="http://server:3000" maxlength="300" inputmode="url" autocomplete="off"></label>
+    <p class="small muted">{{ t('slicer.gui.note') }}</p>
+    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button>
+      {% if gui_url %}<a class="btn" href="{{ gui_url }}" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a>{% endif %}</div>
+  </form>
+  {% endif %}
+  <h4>{{ t('slicer.exchange.title') }}</h4>
+  <p class="small" id="exchangeStatus">{% if not exchange.configured %}{{ t('slicer.exchange.off') }}
+    {% elif not exchange.found %}{{ t('slicer.exchange.missing') }}
+    {% elif not exchange.writable %}{{ t('slicer.exchange.readonly') }}
+    {% else %}{{ t('slicer.exchange.ok', n=exchange.waiting) }}{% endif %}</p>
+  {% if mirror is not none and exchange.found %}<p class="small" id="mirrorStatus">{{ t('slicer.mirror.ok', n=mirror.links) }}</p>
+  <p class="note">{{ t('slicer.mirror.mount') }}</p>{% endif %}
+</section>
+{% endblock %}

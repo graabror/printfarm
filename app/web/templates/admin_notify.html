@@ -1,0 +1,11 @@
+{% extends "settings_base.html" %}
+{% from "_notify_form.html" import notify_form with context %}
+{% block title %}{{ t('notify.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('notify.title') }}</h2>
+<p class="note">{{ t('notify.admin_help') }}</p>
+<section class="panel narrow" aria-labelledby="nf-shared">
+  <h3 id="nf-shared">{{ t('notify.shared') }}</h3>
+  {{ notify_form('/admin/notify', nf, csrf, lang, nf.target.url) }}
+</section>
+{% endblock %}

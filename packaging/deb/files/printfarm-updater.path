@@ -1,0 +1,10 @@
+# Starts the update helper when the app has approved an update (docs/operations/update.md).
+[Unit]
+Description=printfarm: watch for an approved update
+
+[Path]
+PathExists=/var/lib/printfarm/updates/approved/request.json
+Unit=printfarm-updater.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="{{ 'nb' if lang == 'nb' else lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
+  <script src="/static/js/theme.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/common.js" defer></script>
+  {% if HAS_JOBS %}<script src="/static/js/print.js" defer></script>{% endif %}
+  <script src="/static/js/feedback.js" defer></script>
+  {% block head %}{% endblock %}
+</head>
+<body data-l-pw-show="{{ t('pw.show') }}" data-l-pw-hide="{{ t('pw.hide') }}" {% block body_attrs %}{% endblock %}>
+  <header class="top">
+    <h1 class="brand"><a href="/">{{ t('app.title') }}</a></h1>
+    <button type="button" class="btn menu-btn" id="menuBtn" aria-expanded="false" aria-controls="topmenu">{{ t('nav.menu') }}</button>
+    <div class="topmenu" id="topmenu">
+    {% if user %}
+    {% set path = here.split('?')[0] %}
+    {% set in_settings = path.startswith('/settings') or path.startswith('/admin') or path in ('/log', '/feedback', '/firmware') %}
+    <nav class="nav" aria-label="{{ t('nav.label') }}">
+      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ t('nav.status') }}</a>
+      <a href="/attention" class="nav-attn" {% if path == '/attention' %}aria-current="page"{% endif %}>{{ t('nav.attention') }}<span class="badge" id="navAttn" {% if not attention_count %}hidden{% endif %} aria-label="{{ t('nav.attention_count', n=attention_count) }}">{{ attention_count }}</span></a>
+      {% if HAS_JOBS %}<a href="/files" {% if path.startswith('/files') or path.startswith('/operations') %}aria-current="page"{% endif %}>{{ t('nav.files') }}</a>
+      <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}>{{ t('nav.jobs') }}</a>{% endif %}
+      <a href="/stock" class="nav-stock" {% if path.startswith('/stock') %}aria-current="page"{% endif %}>{{ t('nav.stock') }}</a>
+      <a href="/stats" {% if path.startswith('/stats') %}aria-current="page"{% endif %}>{{ t('nav.stats') }}</a>
+    </nav>
+{% if feedback_on %}    <button type="button" class="nav-feedback btn link" id="feedbackBtn" data-csrf="{{ csrf }}"
+      data-l-title="{{ t('feedback.title') }}" data-l-help="{{ t('feedback.help') }}" data-l-text="{{ t('feedback.text') }}"
+      data-l-bug="{{ t('feedback.kind.bug') }}" data-l-idea="{{ t('feedback.kind.idea') }}" data-l-other="{{ t('feedback.kind.other') }}"
+      data-l-shot="{{ t('feedback.include_shot') }}" data-l-send="{{ t('feedback.send') }}" data-l-cancel="{{ t('dialog.cancel') }}"
+      data-l-attached="{{ t('feedback.attached') }}" data-l-busy="{{ t('feedback.busy') }}" data-l-failed="{{ t('feedback.failed') }}" data-l-mine="{{ t('mine.link') }}">{{ t('feedback.button') }}</button>{% endif %}
+    {% if lang_switch %}<div class="seg nav-lang" role="group" aria-label="{{ t('pref.language') }}">
+      {% for code in lang_switch %}<a href="/lang/{{ code }}?next={{ here }}" title="{{ LANGS[code] }}" aria-label="{{ LANGS[code] }}" lang="{{ code }}" hreflang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ LANG_SHORT[code] }}</a>{% endfor %}
+    </div>{% endif %}
+    <a class="nav-settings{% if lang_switch %} after-lang{% endif %}" href="/settings" {% if in_settings %}aria-current="page"{% endif %}>
+      <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7.4-2.1.1-1.4-.1-1.4 2-1.6-2-3.4-2.4 1a8 8 0 0 0-2.4-1.4L14.2 2h-4.4l-.4 2.7A8 8 0 0 0 7 6.1l-2.4-1-2 3.4 2 1.6-.1 1.4.1 1.4-2 1.6 2 3.4 2.4-1a8 8 0 0 0 2.4 1.4l.4 2.7h4.4l.4-2.7a8 8 0 0 0 2.4-1.4l2.4 1 2-3.4-2-1.6Z"/></svg>
+      <span>{{ t('nav.settings') }}</span>
+    </a>
+    {% if not anonymous %}
+    <form method="post" action="/logout" class="inline nav-logout" title="{{ user.username }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="btn link">{{ t('nav.logout') }}</button>
+    </form>
+    {% endif %}
+    {% else %}
+    <div class="prefs">
+      <div class="seg" role="group" aria-label="{{ t('pref.language') }}">
+        {% for code, name in LANGS.items() %}<a href="/lang/{{ code }}?next={{ here }}" title="{{ name }}" aria-label="{{ name }}" lang="{{ code }}" hreflang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ LANG_SHORT[code] }}</a>{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    </div>
+  </header>
+  {% if flash %}
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span>{{ flash.text }}</span>
+    {% if flash.undo_restore and user and user.has_role('operator') %}
+    <form method="post" action="/files/bulk" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="restore">
+      {% for i in flash.undo_restore %}<input type="hidden" name="ids" value="{{ i }}">{% endfor %}
+      <button type="submit" class="btn link toast-undo">{{ t('flash.undo') }}</button>
+    </form>
+    {% endif %}
+    {% if flash.undo_stock and user and user.has_role('operator') %}
+    <form method="post" action="/stock/undo" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="move" value="{{ flash.undo_stock }}">
+      <input type="hidden" name="back" value="{{ back or '/stock' }}">
+      <button type="submit" class="btn link toast-undo">{{ t('flash.undo') }}</button>
+    </form>
+    {% endif %}
+    <button type="button" class="btn link toast-close" aria-label="{{ t('act.close') }}">×</button>
+  </div>
+  {% endif %}
+  {% if user and HAS_JOBS and user.has_role('operator') %}{% include "_print_dialog.html" %}{% endif %}
+  {% if user and HAS_JOBS %}{# What the app does in the background (operator 2026-11-28). Not in TV view. #}
+  <div class="act-stack" id="actStack" data-l-show="{{ t('activity.show') }}" data-l-close="{{ t('act.close') }}"></div>{% endif %}
+  <span id="pfL" hidden data-ok="{{ t('dialog.ok') }}" data-cancel="{{ t('dialog.cancel') }}" data-close="{{ t('act.close') }}"></span>
+  <main class="wrap">
+    {% block main %}{% endblock %}
+  </main>
+  {% block after %}{% endblock %}
+</body>
+</html>

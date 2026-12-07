@@ -1,0 +1,278 @@
+"""Control of a running print from the app: pause, resume and cancel (docs/features/tiles-and-control.md).
+
+The rules:
+- Only printers with fresh status, connected, not read-only, and where the adapter supports the action.
+- One control request at a time per printer.
+- An acknowledgement is not an effect. The effect is read from the printer's status. If it does not show
+  within 30 s, a
+  warning is given, and the app keeps watching for 5 more minutes. The command is never resent automatically.
+- A cancel from the app is marked on the app's job (``stop_requested_by``), so that the outcome becomes
+  CANCELLED also when
+  the printer reports FAILED (P2S and H2S).
+
+Which actions are shown (the tile and the panel) is decided here, so the rules can be tested without a
+browser.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional
+
+from app.adapters.base import ControlRejected, ControlUncertain
+from app.auth import now_iso
+from app.domain.status import Connection, Freshness, PrintState, errors_list
+from app.i18n import Msg
+
+log = logging.getLogger(__name__)
+
+WARN_AFTER_S = 30.0
+GIVE_UP_AFTER_S = 300.0 + WARN_AFTER_S
+
+ACTIVE = (PrintState.PRINTING.value, PrintState.PREPARING.value)
+PAUSED = PrintState.PAUSED.value
+RUNNING_OR_PAUSED = ACTIVE + (PAUSED,)
+
+
+class ControlError(Exception):
+    def __init__(self, message: Msg) -> None:
+        super().__init__(message.key)
+        self.message = message
+
+
+@dataclass
+class Pending:
+    action: str
+    user: str
+    since: float
+    warned: bool = False
+    uncertain: bool = False
+    target: Any = None  # K9: wanted value for light (bool) and speed (1–4)
+
+
+TUNING = ("light", "speed")
+SPEED_LEVELS = (1, 2, 3, 4)
+
+
+def _effect_seen(action: str, state: Optional[str]) -> bool:
+    if state is None:
+        return False
+    if action == "pause":
+        return state == PAUSED
+    if action == "resume":
+        return state in ACTIVE
+    return state not in RUNNING_OR_PAUSED  # cancel: FAILED, STOPPED, IDLE or FINISHED
+
+
+class PrinterControl:
+    def __init__(self, db: Any, manager: Any, *, audit: Optional[Callable[..., None]] = None,
+                 eventlog: Any = None, on_job_control: Optional[Callable[[int], None]] = None) -> None:
+        self.on_job_control = on_job_control or (lambda job_id: None)
+        self.db = db
+        self.manager = manager
+        self.audit = audit or (lambda *a, **k: None)
+        self.eventlog = eventlog
+        self.pending: Dict[str, Pending] = {}
+
+    # --- tilstand -------------------------------------------------------------------------
+    def _state(self, pid: str) -> Optional[str]:
+        st = self.manager.snapshot(pid).get("state")
+        return getattr(st.value, "value", st.value) if st.known and st.value is not None else None
+
+    def _job_name(self, pid: str) -> Optional[str]:
+        jn = self.manager.snapshot(pid).get("job_name")
+        return jn.value if jn.known and isinstance(jn.value, str) and jn.value else None
+
+    def _has_error(self, pid: str) -> bool:
+        return bool(errors_list(self.manager.snapshot(pid).get("errors")))
+
+    def _ready(self, pid: str) -> bool:
+        cfg = self.manager.configs.get(pid)
+        return bool(cfg is not None and not cfg.read_only
+                    and self.manager.snapshot(pid).connection == Connection.CONNECTED
+                    and self.manager.freshness(pid) == Freshness.FRESH)
+
+    def supported(self, pid: str) -> tuple:
+        a = self.manager.adapters.get(pid)
+        return tuple(a.capabilities().control) if a is not None else ()
+
+    def available(self, pid: str) -> List[str]:
+        """Actions that can be sent now (pause, resume, stop), in display order."""
+        if pid in self.pending or not self._ready(pid):
+            return []
+        state, sup = self._state(pid), self.supported(pid)
+        out: List[str] = []
+        if state in ACTIVE and "pause" in sup:
+            out.append("pause")
+        if state == PAUSED and "resume" in sup:
+            out.append("resume")
+        if state in RUNNING_OR_PAUSED and "stop" in sup:
+            out.append("stop")
+        return out
+
+    def needs_confirm(self, pid: str, action: str) -> bool:
+        """Cancel always requires confirmation. Resume requires it when the printer itself has paused with an
+        error.
+        """
+        return action == "stop" or (action == "resume" and self._has_error(pid))
+
+    def is_app_job(self, pid: str) -> Optional[Dict[str, Any]]:
+        """The app's job the printer shows now (the marker in the job name), otherwise None."""
+        name = self._job_name(pid)
+        if not name:
+            return None
+        from app.domain.jobs import name_marker  # the same rule as the job service (the name has the content's hash)
+        rows = self.db.all("SELECT id, marker, remote_name FROM jobs WHERE printer_id = ? AND outcome IS NULL "
+                           "AND state = 'START_OBSERVED' ORDER BY id DESC LIMIT 5", (pid,))
+        for r in rows:
+            mk = name_marker(r["remote_name"] or "", r["marker"])
+            if mk and mk in name:
+                return {"id": r["id"], "marker": mk}
+        return None
+
+    def pending_text(self, pid: str) -> Optional[Msg]:
+        p = self.pending.get(pid)
+        if p is None:
+            return None
+        if p.warned:
+            return Msg(f"control.not_confirmed.{p.action}")
+        return Msg(f"control.sent.{p.action}")
+
+    # --- handling -------------------------------------------------------------------------------
+    async def request(self, pid: str, action: str, user: str, *, confirmed: bool = False) -> Msg:
+        cfg = self.manager.configs.get(pid)
+        if cfg is None:
+            raise ControlError(Msg("control.err.unknown"))
+        if cfg.read_only:
+            raise ControlError(Msg("job.block.read_only"))
+        if pid in self.pending:
+            raise ControlError(Msg("control.err.pending"))
+        if action not in self.available(pid):
+            raise ControlError(Msg("control.err.wrong_state"))
+        if self.needs_confirm(pid, action) and not confirmed:
+            raise ControlError(Msg("control.err.confirm"))
+        job = self.is_app_job(pid)
+        if job is not None:
+            self.on_job_control(job["id"])  # before the command, so the stop watch does not react to the pause
+        self.pending[pid] = Pending(action, user, self.manager.clock())
+        if action == "stop" and job is not None:
+            self.db.execute("UPDATE jobs SET stop_requested_by = ?, stop_requested_at = ? WHERE id = ?",
+                            (user, now_iso(), job["id"]))
+        try:
+            await self.manager.adapters[pid].send_control(action, self._job_name(pid))
+        except ControlRejected as exc:
+            self.pending.pop(pid, None)
+            if action == "stop" and job is not None:
+                self.db.execute("UPDATE jobs SET stop_requested_by = NULL, stop_requested_at = NULL WHERE id = ?",
+                                (job["id"],))
+            msg = exc.args[0] if exc.args and isinstance(exc.args[0], Msg) else Msg("control.err.rejected", reason="-")
+            self._log("warning", pid, Msg("log.ev.control_rejected", action=Msg(f"control.action.{action}").to_json(),
+                                          user=user, reason=msg.to_json()))
+            raise ControlError(msg) from exc
+        except ControlUncertain:
+            self.pending[pid].uncertain = True  # the effect is decided by the status
+        except Exception as exc:  # noqa: BLE001  NotSupported o.l.
+            self.pending.pop(pid, None)
+            raise ControlError(Msg("control.err.unknown")) from exc
+        self.audit(user, f"printer_{action}", pid, str(job["id"]) if job else None)
+        self._log("info", pid, Msg("log.ev.control_sent", action=Msg(f"control.action.{action}").to_json(), user=user))
+        if job is not None:
+            self._job_event(job["id"], Msg(f"job.ev.control_{action}", user=user))
+        return Msg(f"flash.control_{action}", name=cfg.name)
+
+    # --- K9: light and speed --------------------------------------------------------------------
+    def tuning_supported(self, pid: str) -> tuple:
+        a = self.manager.adapters.get(pid)
+        return tuple(a.capabilities().extra.get("tuning", ())) if a is not None else ()
+
+    def tuning_state(self, pid: str) -> Dict[str, Any]:
+        """Light (True/False) and speed level (1–4) as the printer reports them. None = unknown."""
+        snap = self.manager.snapshot(pid)
+        lights, speed = snap.get("lights"), snap.get("speed_level")
+        return {"light": (lights.value or {}).get("chamber") if lights.known and isinstance(lights.value, dict) else None,
+                "speed": speed.value if speed.known else None}
+
+    def tuning_available(self, pid: str) -> List[str]:
+        """Light when the printer reports the light. Speed only during a print (the printer accepts it then).
+        """
+        if pid in self.pending or not self._ready(pid):
+            return []
+        sup, cur = self.tuning_supported(pid), self.tuning_state(pid)
+        out = []
+        if "light" in sup and cur["light"] is not None:
+            out.append("light")
+        if "speed" in sup and cur["speed"] is not None and self._state(pid) in RUNNING_OR_PAUSED:
+            out.append("speed")
+        return out
+
+    async def request_tuning(self, pid: str, kind: str, value: Any, user: str) -> Msg:
+        cfg = self.manager.configs.get(pid)
+        if cfg is None:
+            raise ControlError(Msg("control.err.unknown"))
+        if cfg.read_only:
+            raise ControlError(Msg("job.block.read_only"))
+        if pid in self.pending:
+            raise ControlError(Msg("control.err.pending"))
+        if kind not in TUNING or kind not in self.tuning_available(pid):
+            raise ControlError(Msg("control.err.wrong_state"))
+        if kind == "light":
+            if not isinstance(value, bool):
+                raise ControlError(Msg("control.err.unknown"))
+        elif isinstance(value, bool) or value not in SPEED_LEVELS:
+            raise ControlError(Msg("control.err.unknown"))
+        if self.tuning_state(pid)[kind] == value:
+            return Msg(f"flash.tuning_{kind}", name=cfg.name, value=self._value_msg(kind, value).to_json())
+        self.pending[pid] = Pending(kind, user, self.manager.clock(), target=value)
+        try:
+            await self.manager.adapters[pid].send_tuning(kind, value)
+        except ControlRejected as exc:
+            self.pending.pop(pid, None)
+            msg = exc.args[0] if exc.args and isinstance(exc.args[0], Msg) else Msg("control.err.rejected", reason="-")
+            self._log("warning", pid, Msg("log.ev.control_rejected", action=Msg(f"control.action.{kind}").to_json(),
+                                          user=user, reason=msg.to_json()))
+            raise ControlError(msg) from exc
+        except ControlUncertain:
+            self.pending[pid].uncertain = True
+        except Exception as exc:  # noqa: BLE001  NotSupported o.l.
+            self.pending.pop(pid, None)
+            raise ControlError(Msg("control.err.unknown")) from exc
+        self.audit(user, f"printer_{kind}", pid, str(value))
+        self._log("info", pid, Msg("log.ev.tuning_sent", action=Msg(f"control.action.{kind}").to_json(),
+                                   value=self._value_msg(kind, value).to_json(), user=user))
+        return Msg(f"flash.tuning_{kind}", name=cfg.name, value=self._value_msg(kind, value).to_json())
+
+    @staticmethod
+    def _value_msg(kind: str, value: Any) -> Msg:
+        return Msg(f"tuning.light.{'on' if value else 'off'}") if kind == "light" else Msg(f"tuning.speed.{value}")
+
+    # --- follow-up -------------------------------------------------------------------------------
+    def tick(self) -> None:
+        now = self.manager.clock()
+        for pid, p in list(self.pending.items()):
+            if pid not in self.manager.configs:
+                self.pending.pop(pid, None)
+                continue
+            seen = (self.tuning_state(pid)[p.action] == p.target if p.action in TUNING
+                    else _effect_seen(p.action, self._state(pid)))
+            if seen:
+                self.pending.pop(pid, None)
+                self._log("info", pid, Msg("log.ev.control_confirmed", action=Msg(f"control.action.{p.action}").to_json()))
+                continue
+            age = now - p.since
+            if age >= GIVE_UP_AFTER_S:
+                self.pending.pop(pid, None)
+                self._log("warning", pid, Msg("log.ev.control_gave_up", action=Msg(f"control.action.{p.action}").to_json()))
+            elif age >= WARN_AFTER_S and not p.warned:
+                p.warned = True
+                self._log("warning", pid, Msg("log.ev.control_not_confirmed",
+                                              action=Msg(f"control.action.{p.action}").to_json()))
+
+    def _log(self, level: str, pid: str, msg: Msg) -> None:
+        if self.eventlog is not None:
+            self.eventlog.add(level, "printer", msg, printer_id=pid)
+
+    def _job_event(self, job_id: int, msg: Msg) -> None:
+        row = self.db.one("SELECT state FROM jobs WHERE id = ?", (job_id,))
+        if row is not None:
+            self.db.execute("INSERT INTO job_events (job_id, at, state, actor, detail) VALUES (?,?,?,?,?)",
+                            (job_id, now_iso(), row["state"], "system", msg.to_json()))

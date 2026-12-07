@@ -1,0 +1,20 @@
+#!/bin/sh
+# After removal. Data in /var/lib/printfarm is always kept, also on purge (operator 2026-11-25).
+set -e
+
+case "$1" in
+  remove)
+    if [ -d /run/systemd/system ]; then
+      systemctl disable printfarm.service >/dev/null 2>&1 || true
+      systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+    echo "printfarm has been removed. Data and key are kept in /var/lib/printfarm."
+    ;;
+  purge)
+    rm -rf /etc/printfarm
+    echo "printfarm: the settings in /etc/printfarm have been deleted. Data and key are kept in /var/lib/printfarm."
+    echo "Delete them by hand only if you are sure: sudo rm -rf /var/lib/printfarm && sudo deluser printfarm"
+    ;;
+esac
+
+exit 0

@@ -1,0 +1,2511 @@
+"""FastAPI app: status wall (SSE), jobs, racks, translations, Bambu error codes and administration.
+
+Access goes through ``AccessPolicy`` (app/web/access.py): login is a setting, off by default on the closed
+network. All user-visible texts go through ``Translator`` (app/i18n.py).
+"""
+from __future__ import annotations
+
+import html
+from datetime import datetime
+
+import asyncio
+import logging
+import os
+import re
+import json
+import secrets
+import tempfile
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, AsyncIterator, Dict, List, Optional
+from urllib.parse import quote
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.datastructures import UploadFile
+from jinja2 import pass_context
+
+from app.auth import ROLES, AuthError, AuthService, Session, csrf_ok, now_iso
+from app.domain.hours import HoursCounter
+from app.domain.printer_files import FetchError, PrinterFileFetches
+from app.domain.jobs import JobService
+from app.domain.manager import StatusManager
+from app.domain.status import Connection
+from app.hms import HmsCatalog, HmsImportError, device_of
+from app.i18n import DEFAULT_LANG, LANGS, Msg, Translator, pick_lang
+from app.models import BY_MODEL, PROFILES, READ_ONLY, display_model, read_only_model
+from app.printers import (
+    DEFAULT_FEEDER,
+    MODELS,
+    PrinterInput,
+    PrinterRepo,
+    ValidationError,
+    feeder_choices,
+)
+from app.racks import RackError, RackRepo
+from app.secretbox import mask_serial
+from app.camera import CameraService
+from app.temp_history import TempHistory
+from app.web.model_icons import model_mark
+from app.thumbs import JobThumbs
+from app.web.access import DEVICE_COOKIE, AccessPolicy, remote_access_on, set_remote_access
+from app.web.flash import COOKIE as FLASH_COOKIE, read_flash, set_flash
+from app.web import notify_web
+from app.web.tiles import feeder_text, signature
+from app import build_id
+from app.backup import BackupError, Backups
+from app.domain.control import ControlError, PrinterControl
+from app.domain.notify import Notifier
+from app import setup_io, upgrade
+from app import release_feed, setup_files, updates
+from app.domain.feedback import ISSUES_URL, FeedbackStore, clean_client
+from app.domain.maintenance import Maintenance
+from app.power import KINDS as RELAY_KINDS, PowerService, RelayError
+from app.firmware import LATEST as FW_LATEST, FirmwareStore, guess as fw_guess, status as fw_status
+from app.domain.eventlog import SOURCES as LOG_SOURCES, EventLog
+from app.domain.stats import PERIODS as STAT_PERIODS, KEEP_RANGE as STAT_KEEP_RANGE, PrintStats, compute as compute_stats
+from app.web.tiles import tile as build_tile
+
+HERE = Path(__file__).parent
+KEEPALIVE_S = 15.0
+SESSION_COOKIE = "pf_session"
+LOGIN_CSRF_COOKIE = "pf_login_csrf"
+LANG_COOKIE = "pf_lang"
+LANG_SWITCH_KEY = "ui.lang_switch"
+UPDATE_CHANNEL_KEY = "update.channel"
+UPDATE_FEED_KEY = "update.feed"
+# Texts the browser needs (the status wall is drawn in JavaScript).
+JS_I18N_PREFIXES = ("wall.", "tile.", "detail.", "act.", "cls.", "attn.", "count.", "ui.", "nav.attention", "control.",
+                    "attention.open_queue", "flash.maintenance_", "camera.", "time.",
+                    "requests.submit", "tuning.", "printer_files.")
+
+# Everything is loaded from our own host. CSP enforces it in the browser too.
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+    "frame-ancestors 'none'; form-action 'self'"
+)
+
+
+def sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
+
+
+class NeedsLogin(Exception):
+    pass
+
+
+class Forbidden(Exception):
+    pass
+
+
+HIDDEN_SETTINGS = frozenset({"firmware", "power"})
+
+
+def create_app(
+    manager: StatusManager,
+    auth: AuthService,
+    repo: Optional[PrinterRepo] = None,
+    *,
+    cookie_secure: bool = False,
+    background: Optional[List[Any]] = None,
+    start_manager: bool = True,
+    jobs: Optional[JobService] = None,
+    access: Optional[AccessPolicy] = None,
+    translator: Optional[Translator] = None,
+    racks: Optional[RackRepo] = None,
+    hms: Optional[HmsCatalog] = None,
+    coalesce_s: float = 1.0,
+    backups: Optional[Backups] = None,
+    slicer: Optional[Any] = None,
+    notifier: Optional[Notifier] = None,
+) -> FastAPI:
+    db = auth.db
+    access = access or AccessPolicy(auth, mode="all")
+    tr = translator or Translator(db)
+    racks = racks or RackRepo(db)
+    hms = hms or HmsCatalog(db)
+    # Local notifications (step 5b): address and key are encrypted with the same key as the printer secrets.
+    notifier = notifier or Notifier(db, tr, box=repo.box if repo is not None else None)
+    layout = {"version": 0}
+
+    for cfg in manager.configs.values():  # simulated racks live in memory only
+        if cfg.rack_id and cfg.rack_id.startswith("sim:"):
+            racks.add_sim(cfg.rack_id[4:])
+
+    eventlog = EventLog(db, manager)
+    stats = PrintStats(db, manager)  # statistikk (docs/features/statistics.md)
+    APP_VERSION = build_id()
+    feedback_dir = (Path(db.path).parent if db.path != ":memory:" else Path(tempfile.mkdtemp())) / "feedback"
+    feedback = FeedbackStore(db, feedback_dir)
+    camera = CameraService(manager)
+    job_thumbs = JobThumbs(manager, feedback_dir.parent / "job-thumbs", on_ready=manager.republish)
+    temp_history = TempHistory(manager)  # K6: the last 30 min in memory, for the graph in the panel
+    # Automatic slicing (docs/features/slicing.md): client for printfarm-slicer. Off when PRINTFARM_SLICER_URL
+    # is missing.
+    slicing = None
+    if jobs is not None:
+        from app.domain.slicing import SliceService, SlicerClient, SlicerConfig
+        slicing = SliceService(db, jobs.archive, slicer or SlicerClient(SlicerConfig.from_env()),
+                               vendor_of=lambda m: BY_MODEL[m].vendor if m in BY_MODEL else None, audit=auth.audit)
+        from app.domain.orca_exchange import Exchange
+        slicing.exchange = Exchange.from_env(jobs.archive.max_file_bytes)
+        jobs.slicing = slicing
+    # The archive shown in the full OrcaSlicer, and files saved there taken in (app/domain/orca_mirror.py).
+    orca_mirror = None
+    if slicing is not None and slicing.exchange.configured:
+        from app.domain.orca_mirror import Mirror
+        orca_mirror = slicing.mirror = Mirror(slicing.exchange, jobs.archive)
+
+    async def orca_mirror_loop() -> None:
+        failed = False
+        while True:
+            try:  # in a thread: it walks folders and may copy a large file
+                await asyncio.get_running_loop().run_in_executor(None, orca_mirror.run_once)
+                failed = False
+            except Exception:  # noqa: BLE001  the folder belongs to another container: never stop the app for it
+                if not failed:
+                    logging.getLogger(__name__).warning("OrcaSlicer: the archive folder could not be updated", exc_info=True)
+                failed = True
+            await asyncio.sleep(5)
+    maintenance = Maintenance(db, eventlog=eventlog, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
+    power = PowerService(db, getattr(repo, "box", None), eventlog=eventlog,
+                         audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d),
+                         rack_of=lambda pid: manager.configs[pid].rack_id if pid in manager.configs else None)
+    firmware = FirmwareStore(db, feedback_dir.parent / "firmware", audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
+    if jobs is not None:
+        jobs.in_maintenance = maintenance.is_on
+    control = PrinterControl(db, manager, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d), eventlog=eventlog,
+                             on_job_control=jobs.operator_controlled if jobs is not None else None)
+    hours = HoursCounter(db, manager)
+    fetches = PrinterFileFetches(manager, jobs.archive, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d)) \
+        if jobs is not None else None
+    async def nightly_hide() -> None:
+        """Hide finished jobs older than 7 days, every night at 03:30 (operator 2026-11-24)."""
+        while True:
+            now = time.time()
+            lt = time.localtime(now)
+            target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 3, 30, 0, 0, 0, -1))
+            if target <= now:
+                target += 86400
+            await asyncio.sleep(target - now)
+            job_thumbs.prune()  # images of prints started outside the app (finding 40)
+            try:
+                gone = feedback.purge()  # acknowledged feedback older than the chosen number of days
+                if gone:
+                    eventlog.add("info", "app", Msg("log.ev.feedback_purged", n=gone))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app.feedback").warning("Deleting old feedback failed", exc_info=True)
+            try:
+                n = jobs.hide_older(jobs.HIDE_AFTER_DAYS, "system") if jobs is not None else 0
+                if n:
+                    eventlog.add("info", "app", Msg("log.ev.jobs_auto_hidden", n=n))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app.jobs").warning("Automatic hiding of jobs failed", exc_info=True)
+
+    async def nightly_backup() -> None:
+        """Automatic copy at 03:00 local time, without the key. The last 14 are kept (app/backup.py)."""
+        while True:
+            now = time.time()
+            lt = time.localtime(now)
+            target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 3, 0, 0, 0, 0, -1))
+            if target <= now:
+                target += 86400
+            await asyncio.sleep(target - now)
+            try:
+                # Sunday: weekly copy with the file archive. Other nights: settings and history (finding 10).
+                weekly = datetime.now().weekday() == 6
+                path = await asyncio.to_thread(backups.create, ("settings", "history", "files") if weekly
+                                               else ("settings", "history"), kind="weekly" if weekly else "auto",
+                                               live_db=db)
+                eventlog.add("info", "app", Msg("log.ev.backup_auto", name=path.name))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app.backup").error("Automatic backup failed", exc_info=True)
+
+    async def control_loop() -> None:
+        while True:
+            try:
+                before = set(control.pending)
+                control.tick()
+                hours.tick()
+                for pid in before | set(control.pending):
+                    if pid in manager.configs:
+                        manager.refresh(pid)  # the card shows "sent", a warning or a new state
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).warning("Follow-up of a control command failed", exc_info=True)
+            await asyncio.sleep(1.0)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        tasks = []
+        # Background tasks are scheduled first, so that the scenarios' setup runs before the first connection.
+        for factory in background or []:
+            tasks.append(asyncio.ensure_future(factory()))
+        logging.getLogger("app").addHandler(eventlog.handler)
+        tasks.append(asyncio.ensure_future(eventlog.run()))
+        tasks.append(asyncio.ensure_future(stats.run()))
+        tasks.append(asyncio.ensure_future(control_loop()))
+        tasks.append(asyncio.ensure_future(temp_history.run()))
+        tasks.append(asyncio.ensure_future(notifier.run(manager, tile_for)))
+        if slicing is not None and slicing.enabled:
+            tasks.append(asyncio.ensure_future(slicing.run()))
+        if orca_mirror is not None:
+            tasks.append(asyncio.ensure_future(orca_mirror_loop()))
+        if backups is not None:
+            tasks.append(asyncio.ensure_future(nightly_backup()))
+        tasks.append(asyncio.ensure_future(nightly_hide()))  # also deletion of old feedback
+        tasks.append(asyncio.ensure_future(update_feed_loop()))  # does nothing until a channel is chosen
+        tasks.append(asyncio.ensure_future(update_tidy()))
+        if start_manager:
+            await manager.start()
+        if jobs is not None:
+            await jobs.start()
+        try:
+            yield
+        finally:
+            if jobs is not None:
+                await jobs.stop()
+            if fetches is not None:
+                await fetches.stop()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                hours.save()  # telt utskriftstid siden forrige lagring
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app").warning("The operating hours were not stored", exc_info=True)
+            logging.getLogger("app").removeHandler(eventlog.handler)
+            if start_manager:
+                await manager.stop()
+
+    app = FastAPI(title="Print farm", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.temp_history = temp_history
+    app.state.manager = manager
+    app.state.notifier = notifier
+    app.state.eventlog = eventlog
+    app.state.control = control
+    app.state.hours = hours
+    app.state.feedback = feedback
+    app.state.maintenance = maintenance
+    app.state.firmware = firmware
+    app.state.power = power
+    app.state.auth = auth
+    app.state.translator = tr
+    app.state.racks = racks
+    app.state.access = access
+    app.state.hms = hms
+    templates = Jinja2Templates(directory=str(HERE / "templates"))
+    templates.env.globals["HAS_JOBS"] = jobs is not None
+    # Settings pages that are built but not in use yet: left out of the menu until something is done with them
+    # (operator 2026-12-06). The pages still answer on their addresses.
+    templates.env.globals["HIDDEN_SETTINGS"] = HIDDEN_SETTINGS
+    templates.env.globals["LANGS"] = LANGS
+    templates.env.globals["LANG_SHORT"] = {"en": "EN", "nb": "NO", "uk": "УКР"}
+    templates.env.globals["feeder_choices"] = feeder_choices
+    templates.env.globals["read_only_model"] = read_only_model
+    templates.env.globals["display_model"] = display_model
+    templates.env.globals["model_mark"] = model_mark  # finding 26: the model image outside the wall too
+
+    # B5: "device:tdSost" is the system's own name for a device without login. Shown as "this device" or
+    # "device tdSost" in the user's language.
+    DEVICE_RE = re.compile(r"device:([A-Za-z0-9_-]{4,16})")
+    QUEUE_ACTOR_RE = re.compile(r"(?:queue|kø):(\d+)")
+
+    @pass_context
+    def who(ctx: Any, value: Any) -> str:
+        text = "" if value is None else str(value)
+        lang = ctx.get("lang") or "en"
+        q = QUEUE_ACTOR_RE.fullmatch(text)
+        if q:  # the background queue, not an internal id in one language (finding 50)
+            return tr.t("who.queue", lang, id=q.group(1))
+        if "device:" not in text:
+            return text
+        u = ctx.get("user")
+        me = getattr(u, "username", None)
+        return DEVICE_RE.sub(lambda m: tr.t("who.this_device" if m.group(0) == me else "who.device", lang, id=m.group(1)), text)
+    templates.env.filters["who"] = who
+    templates.env.globals["READ_ONLY_MODELS"] = [p.model for p in PROFILES if p.support == READ_ONLY]
+    app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+    # The installation's own pictures of printer models (app/models.py): from the data folder, by fixed names.
+    from app import models as models_mod
+    models_mod.PHOTO_DIR = None if db.path == ":memory:" else Path(db.path).parent / "printer-images"
+
+    @app.get("/printer-images/{name}")
+    async def printer_image(name: str) -> Response:
+        p = models_mod.photo_file(name)
+        if p is None:
+            return Response(status_code=404)
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=3600",
+                                                                "X-Content-Type-Options": "nosniff"})
+
+    # --- remote access (phase 5): central on/off switch for requests from outside ------------------
+    remote_state = {"on": remote_access_on(db)}
+
+    @app.middleware("http")
+    async def remote_gate(request: Request, call_next: Any) -> Any:
+        if not remote_state["on"] and (access.is_remote(access.client_ip(request))
+                                       or access.forwarded_unverified(request)):
+            lang = pick_lang(request.cookies.get(LANG_COOKIE))
+            if request.url.path.startswith("/api/") or request.url.path == "/events":
+                return JSONResponse({"detail": "Remote access is off"}, status_code=403)
+            title = html.escape(tr.t("remote.blocked_title", lang))  # translations can be changed in the app (finding 47)
+            text = html.escape(tr.t("remote.blocked_text", lang))
+            return HTMLResponse(f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>{title}</title>'
+                                f'<h1>{title}</h1><p>{text}</p></html>', status_code=403)
+        return await call_next(request)
+
+    # The largest upload per route (review 2026-11-25, finding 46). Without Content-Length (chunked) the
+    # upload is rejected, so the server never buffers an unlimited body before the limit is checked.
+    file_limit = (jobs.archive.max_file_bytes if jobs is not None else 1 << 30) + (1 << 20)
+    UPLOAD_LIMITS = {"/files": file_limit, "/jobs": file_limit, "/firmware/upload": 3 << 30,
+                     "/admin/backup/check": 50 << 30, "/admin/setup/check": 64 << 20, "/api/feedback": 25 << 20,
+                     "/admin/update/upload": updates.MAX_BUNDLE + (1 << 20)}
+
+    @app.middleware("http")
+    async def upload_limits(request: Request, call_next: Any) -> Any:
+        limit = UPLOAD_LIMITS.get(request.url.path) if request.method == "POST" else None
+        if limit is not None and "multipart/form-data" in request.headers.get("content-type", ""):
+            raw = request.headers.get("content-length")
+            if raw is None or not raw.isdigit():
+                return PlainTextResponse("Length required", status_code=411)
+            if int(raw) > limit:
+                return PlainTextResponse("Too large", status_code=413)
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def host_and_origin_gate(request: Request, call_next: Any) -> Any:
+        """Review 2026-11-25, finding 2: reject foreign host names (DNS rebinding) and changing requests from
+                another origin. With login off the network is the only access control, so this must hold.
+        """
+        if not access.host_allowed(request.headers.get("host", "")):
+            return PlainTextResponse("Unknown host. Add it to PRINTFARM_ALLOWED_HOSTS.", status_code=400)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            site = request.headers.get("sec-fetch-site")
+            if site == "cross-site" or (origin and origin != "null"
+                                        and origin.split("//", 1)[-1].lower() != request.headers.get("host", "").lower()):
+                return PlainTextResponse("Cross-origin request refused.", status_code=403)
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        new_device = getattr(request.state, "new_device", None)
+        if new_device:
+            response.set_cookie(DEVICE_COOKIE, new_device, max_age=10 * 365 * 86400, httponly=True,
+                                samesite="lax", secure=cookie_secure)
+        if request.url.path.startswith("/static"):
+            # Revalidate with ETag, so new versions are used without a forced reload.
+            response.headers["Cache-Control"] = "no-cache"
+        elif request.url.path != "/events":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(NeedsLogin)
+    async def _needs_login(request: Request, _exc: NeedsLogin) -> Response:
+        if request.url.path.startswith("/api/") or request.url.path == "/events":
+            return JSONResponse({"detail": "Login required"}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
+
+    @app.exception_handler(Forbidden)
+    async def _forbidden(request: Request, _exc: Forbidden) -> Response:
+        return HTMLResponse("Forbidden", status_code=403)
+
+    # --- hjelpere -----------------------------------------------------------
+    def lang_of(request: Request) -> str:
+        return pick_lang(request.cookies.get(LANG_COOKIE))
+
+    def require(request: Request, role: str = "viewer") -> Session:
+        ident = access.identify(request, SESSION_COOKIE)
+        request.state.ident = ident
+        if ident.session is None:
+            raise NeedsLogin()
+        if not ident.session.user.has_role(role):
+            raise Forbidden()
+        return ident.session
+
+    def audit(request: Request, s: Session, action: str, target: Optional[str] = None,
+              detail: Optional[str] = None) -> None:
+        ident = getattr(request.state, "ident", None)
+        auth.audit(s.user.username, action, target, detail,
+                   device=ident.device if ident else None, origin=ident.origin if ident else None)
+
+    async def form_with_csrf(request: Request, s: Session) -> Dict[str, str]:
+        form = await request.form()
+        data = {k: str(v) for k, v in form.items()}
+        if not csrf_ok(s.csrf, data.get("csrf")):
+            raise Forbidden()
+        return data
+
+    def err_text(exc: Exception, lang: str) -> str:
+        msgs = getattr(exc, "messages", None)
+        if msgs:
+            return " ".join(tr.text(m, lang) for m in msgs)
+        msg = getattr(exc, "msg", None)
+        return tr.text(msg, lang) if msg is not None else str(exc)
+
+    attn_cache: Dict[str, Any] = {"at": 0.0, "n": 0}
+
+    def attention_count() -> int:
+        if time.monotonic() - attn_cache["at"] > 2.0:
+            attn_cache["n"] = sum(1 for v in manager.views() if tile_for(v, DEFAULT_LANG)["attention"])
+            attn_cache["at"] = time.monotonic()
+        return attn_cache["n"]
+
+    def render(request: Request, name: str, s: Optional[Session], status_code: int = 200, **ctx: Any) -> HTMLResponse:
+        lang = lang_of(request)
+        ident = getattr(request.state, "ident", None)
+        base = {
+            "session": s, "user": s.user if s else None, "csrf": s.csrf if s else "",
+            "anonymous": bool(ident and ident.anonymous), "login_mode": access.mode, "lang": lang,
+            "t": lambda key, **p: tr.t(key, lang, **p),
+            "m": lambda msg: tr.text(msg, lang),
+            "role_label": lambda role: tr.t(f"role.{role}", lang),
+            "feeder_text": lambda src: feeder_text(src, lambda k, **p: tr.t(k, lang, **p)),
+            "attention_count": attention_count() if s else 0,
+            "app_version": APP_VERSION,
+            "feedback_new": feedback.counts()["new"] if s and s.user.has_role("operator") else 0,
+            "feedback_on": feedback.enabled(),
+            "lang_switch": lang_switch(),
+            "flash": flash_ctx(request, lang),
+            "here": quote(str(request.url.path) + (("?" + request.url.query) if request.url.query else ""), safe="/?=&"),
+        }
+        resp = templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status_code)
+        if base["flash"] is not None or request.cookies.get(FLASH_COOKIE):
+            resp.delete_cookie(FLASH_COOKIE, path="/")  # shown once
+        return resp
+
+    def flash_ctx(request: Request, lang: str) -> Optional[Dict[str, Any]]:
+        f = read_flash(request)
+        if f is None:
+            return None
+        return {"text": tr.text(f["msg"], lang), "undo_restore": f["undo_restore"], "undo_stock": f["undo_stock"]}
+
+    # --- language ----------------------------------------------------------------
+    def lang_switch() -> list:
+        """The languages in the switch at the top of every page, or [] when it is off (the default). One setting
+        for the installation, chosen by an administrator under Settings › General: a site where most read
+        English and some read another language gets one click instead of a trip to the settings."""
+        r = db.one("SELECT value FROM settings WHERE key = ?", (LANG_SWITCH_KEY,))
+        codes = [c for c in (r["value"] if r else "").split(",") if c in LANGS]
+        return codes if len(codes) >= 2 else []
+
+    @app.post("/settings/lang-switch")
+    async def lang_switch_save(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        picked = {str(v) for v in (await request.form()).getlist("langs")}
+        codes = [c for c in LANGS if c in picked]
+        if len(codes) < 2:
+            codes = []  # one language is no choice: the switch is off
+        db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                   "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                   "updated_by = excluded.updated_by", (LANG_SWITCH_KEY, ",".join(codes), now_iso(), s.user.username))
+        audit(request, s, "lang_switch", None, ",".join(codes) or "off")
+        return set_flash(RedirectResponse("/settings", status_code=303), Msg("flash.saved"))
+
+    @app.get("/lang/{code}")
+    async def set_lang(request: Request, code: str, next: str = "/") -> Response:
+        target = next if next.startswith("/") and not next.startswith("//") else "/"
+        resp = RedirectResponse(target, status_code=303)
+        if code in LANGS:
+            resp.set_cookie(LANG_COOKIE, code, max_age=10 * 365 * 86400, samesite="lax", secure=cookie_secure)
+        return resp
+
+    # --- innlogging ---------------------------------------------------------
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_form(request: Request) -> Response:
+        if auth.session(request.cookies.get(SESSION_COOKIE)):
+            return RedirectResponse("/", status_code=303)
+        token = secrets.token_urlsafe(24)
+        resp = render(request, "login.html", None, login_csrf=token, has_users=auth.has_users(), error=None)
+        resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
+        return resp
+
+    @app.post("/login", response_class=HTMLResponse)
+    async def login(request: Request) -> Response:
+        form = await request.form()
+        username, password = str(form.get("username", "")), str(form.get("password", ""))
+        cookie_token = request.cookies.get(LOGIN_CSRF_COOKIE, "")
+        token = secrets.token_urlsafe(24)
+        lang = lang_of(request)
+        ip = access.client_ip(request)
+        error, status = None, 200
+        if not cookie_token or not csrf_ok(cookie_token, str(form.get("csrf", ""))):
+            error, status = tr.t("login.err.expired", lang), 400
+        else:
+            try:
+                user = auth.authenticate(username, password, ip)
+            except AuthError as exc:
+                error = err_text(exc, lang)
+                status = 429 if exc.msg.key == "auth.err.locked" else 401
+                auth.audit(username[:64] or None, "login_failed", detail=ip)
+                if access.is_remote(ip):
+                    eventlog.add("warning", "app", Msg("log.ev.remote_login_failed", user=username[:64], ip=ip))
+            else:
+                session_token = auth.start_session(user)
+                auth.audit(user.username, "login", detail=ip)
+                if access.is_remote(ip):
+                    eventlog.add("info", "app", Msg("log.ev.remote_login", user=user.username, ip=ip))
+                resp = RedirectResponse("/", status_code=303)
+                resp.set_cookie(SESSION_COOKIE, session_token, httponly=True, samesite="strict",
+                                secure=cookie_secure, max_age=auth.session_ttl_s)
+                resp.delete_cookie(LOGIN_CSRF_COOKIE)
+                return resp
+        resp = render(request, "login.html", None, status_code=status, login_csrf=token,
+                      has_users=auth.has_users(), error=error, username=username)
+        resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
+        return resp
+
+    @app.post("/logout")
+    async def logout(request: Request) -> Response:
+        s = require(request)
+        await form_with_csrf(request, s)
+        auth.end_session(request.cookies.get(SESSION_COOKIE))
+        audit(request, s, "logout")
+        resp = RedirectResponse("/login" if access.mode == "all" else "/", status_code=303)
+        resp.delete_cookie(SESSION_COOKIE)
+        return resp
+
+    # --- statusvegg -------------------------------------------------------------
+    WHY_SHORT = {"queue.st.printing": "tile.why.printing"}
+
+    def tile_for(view: Dict[str, Any], lang: str) -> Dict[str, Any]:
+        pid = view["id"]
+        uncertain = False
+        thumb = None
+        active = None
+        if jobs is not None:
+            active = jobs.active_start(pid)
+            uncertain = bool(active and active["state"] == "START_UNCERTAIN")
+            job_name = view["fields"]["job_name"]
+            if job_name["known"] and job_name["value"]:
+                thumb = jobs.thumbnail_url_for(pid, job_name["value"])
+        if thumb is None:  # started outside the app: the image is fetched from the printer (K1)
+            thumb = job_thumbs.url_for(view)
+        rk = racks.get(view.get("rack_id"))
+        t = build_tile(view, tr, lang, hms=hms, rack=rk.to_dict() if rk else None, start_uncertain=uncertain,
+                       maintenance=maintenance.is_on(pid), hours=hours.get(pid), device=hms_device(pid))
+        t["thumb"] = thumb
+        t["since_ts"] = eventlog.since(pid, t["state_code"])  # "Finished 14:02"
+        t["camera"] = camera.available(pid)
+        t["queue_text"] = None
+        t["hold_text"] = None
+        t["hold_queue"] = None
+        t["next_text"] = None
+        t["job_id"] = active["id"] if jobs is not None and active else None
+        if jobs is not None:
+            q = jobs.queue_info(pid)
+            if q:
+                t["queue_text"] = queue_text(q, lang)
+            nxt = jobs.requests.next_for(pid)
+            t["next_request"] = None
+            if nxt is not None:
+                t["next_text"] = tr.t("tile.next", lang, file=nxt["file"])
+                # Beta report #18: why the file is waiting, short on the card and in full in the detail panel.
+                why = nxt["why"]
+                t["next_request"] = nxt["request_id"]
+                t["next_file"] = nxt["file"]
+                t["next_any"] = nxt["kind"] != "printer"
+                t["next_why"] = tr.text(why, lang) if why is not None else None
+                short = WHY_SHORT.get(why.key, "tile.why.other") if why is not None else None
+                t["next_why_short"] = tr.t(short, lang, **(why.params or {})) if short else None
+            hold = jobs.requests.hold_for(pid)
+            if hold is not None:
+                t["hold_queue"] = True  # the background queue holds the printer: Release or Force start in Attention
+                # Short reason for the action line, the whole message in the detail panel.
+                short = "attn.wait_signal" if hold.key == "queue.st.wait_signal" else "attn.queue_hold"
+                t["attention"] = True
+                t["attention_text"] = t["attention_text"] + [tr.t(short, lang)]
+                t["hold_text"] = tr.text(hold, lang)
+        add_actions(t, pid, lang)
+        return t
+
+    def waiting_job(pid: str) -> Optional[int]:
+        if jobs is None:
+            return None
+        r = db.one("SELECT id FROM jobs WHERE printer_id = ? AND state = 'UPLOADED' AND outcome IS NULL "
+                   "AND queued_at IS NULL ORDER BY id DESC LIMIT 1", (pid,))
+        return r["id"] if r else None
+
+    def files_supported(pid: str) -> bool:
+        a = manager.adapters.get(pid)
+        return bool(a is not None and a.capabilities().extra.get("files"))
+
+    def add_actions(t: Dict[str, Any], pid: str, lang: str) -> None:
+        """Control (docs/features/tiles-and-control.md): what the panel can do, and at most one safe action on the card."""
+        avail = control.available(pid)
+        pend = control.pending_text(pid)
+        t["control"] = avail
+        t["control_confirm"] = {a: control.needs_confirm(pid, a) for a in avail}
+        t["control_pending"] = tr.text(pend, lang) if pend else None
+        t["tuning"] = control.tuning_available(pid)  # K9: light and speed in the panel
+        t["files"] = bool(t.get("conn") == "CONNECTED" and files_supported(pid))  # K11
+        t["app_job"] = bool(avail and control.is_app_job(pid))
+        t["start_job"] = waiting_job(pid) if t["cls"] == "idle" and not t["read_only"] else None
+        paused_error = t["state_code"] == "PAUSED" and bool(t["errors"])
+        card = None
+        if pend:
+            card = None
+        elif "pause" in avail:
+            card = "pause"
+        elif "resume" in avail and not paused_error:
+            card = "resume"
+        elif paused_error or t.get("hold_queue") or t["cls"] == "error":
+            card = "show_cause"
+        elif t["start_job"]:
+            card = "start"
+        elif jobs is not None and t["cls"] == "idle" and not t["read_only"] and not t["maintenance"] \
+                and not t.get("next_text"):
+            card = "print"  # K13: an idle printer with nothing waiting. "Print" opens the archive for this printer
+        t["card_action"] = card
+
+    def queue_text(q: Dict[str, Any], lang: str) -> str:
+        """"Waiting to start (2 of 7) · in about 4 min" or with the reason when the time is unknown."""
+        head = tr.t("sched.queued", lang, pos=q.get("position", "?"), total=q.get("total", "?"))
+        eta = q.get("eta_s")
+        if eta is not None and eta > 0:
+            return head + " · " + tr.t("sched.eta", lang, min=max(1, round(eta / 60)))
+        if q.get("reason") is not None:
+            return head + " · " + tr.text(q["reason"], lang)
+        return head
+
+    def snapshot(lang: str) -> Dict[str, Any]:
+        return {"racks": [r.to_dict() for r in racks.list()],
+                "tiles": [tile_for(v, lang) for v in manager.views()], "now": time.time(), "health": manager.health(),
+                "build": APP_VERSION}
+
+    def i18n_bundle(lang: str) -> Dict[str, str]:
+        return tr.bundle(lang, JS_I18N_PREFIXES)
+
+    @app.get("/", response_class=HTMLResponse)
+    async def index(request: Request) -> HTMLResponse:
+        s = require(request)
+        lang = lang_of(request)
+        return render(request, "index.html", s, bundle=i18n_bundle(lang),
+                      can_operate=s.user.has_role("operator"), can_admin=s.user.has_role("admin"))
+
+    @app.get("/api/wall")
+    async def api_wall(request: Request) -> JSONResponse:
+        require(request)
+        return JSONResponse(snapshot(lang_of(request)))
+
+    @app.get("/api/printers")
+    async def api_printers(request: Request) -> JSONResponse:
+        require(request)
+        lang = lang_of(request)
+        return JSONResponse([{**tile_for(v, lang), "fields": v["fields"], "connection": v["connection"],
+                              "freshness": v["freshness"], "session": v["session"]} for v in manager.views()])
+
+    @app.get("/healthz")
+    async def healthz() -> JSONResponse:
+        """For Docker and systemd: 503 when the monitoring of the printers has stalled (watchdog, step 5b).
+                ``starting`` is the number of printers where the app is busy with a transfer or start. The installation from
+                USB stick (packaging/usb) waits until it is 0, so an update never interrupts a start.
+        """
+        h = manager.health()
+        return JSONResponse({"status": "ok" if h["ok"] else "stalled", "starting": len(update_blockers())},
+                            status_code=200 if h["ok"] else 503)
+
+    @app.get("/events")
+    async def events(request: Request) -> StreamingResponse:
+        require(request)
+        lang = lang_of(request)
+        sub = manager.subscribe_latest()
+
+        async def stream() -> AsyncIterator[str]:
+            seen_layout = layout["version"]
+            try:
+                yield "retry: 3000\n\n"
+                snap = snapshot(lang)
+                sigs = {t["id"]: signature(t) for t in snap["tiles"]}
+                yield sse("snapshot", snap)
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        await asyncio.wait_for(sub.event.wait(), timeout=KEEPALIVE_S)
+                    except asyncio.TimeoutError:
+                        yield sse("tick", {"now": time.time(), "health": manager.health(), "build": APP_VERSION})
+                        continue
+                    await asyncio.sleep(coalesce_s)  # merge updates within the window
+                    items = sub.take()
+                    if layout["version"] != seen_layout or any(i.get("layout") for i in items):
+                        seen_layout = layout["version"]
+                        snap = snapshot(lang)
+                        sigs = {t["id"]: signature(t) for t in snap["tiles"]}
+                        yield sse("snapshot", snap)
+                        continue
+                    changed, removed = [], []
+                    for v in items:
+                        if v.get("removed"):
+                            removed.append(v["id"])
+                            sigs.pop(v["id"], None)
+                            continue
+                        if v["id"] not in manager.configs:
+                            continue
+                        tl = tile_for(v, lang)
+                        sg = signature(tl)
+                        if sigs.get(tl["id"]) != sg:
+                            sigs[tl["id"]] = sg
+                            changed.append(tl)
+                    if changed or removed:
+                        yield sse("update", {"tiles": changed, "removed": removed, "now": time.time(),
+                                             "health": manager.health()})
+            finally:
+                manager.unsubscribe_latest(sub)
+
+        return StreamingResponse(
+            stream(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    def hms_device(pid: Optional[str]) -> Optional[str]:
+        """The model key for Bambu's error texts (the first three characters of the serial number)."""
+        cfg = manager.configs.get(pid or "")
+        return device_of(cfg.serial) if cfg is not None and cfg.vendor == "bambu" else None
+
+    def reason_error_text(lang: str, code: str = "", pid: Optional[str] = None, message: str = "",
+                          **_: Any) -> Optional[str]:
+        """The printer's reason for a stop: the error code's text, otherwise the printer's own message, without
+        the last full stop (docs/design/start-failure-reason.md). None falls back to "error {code}".
+        """
+        text = hms.text(code, lang, tr, device=hms_device(pid)) if hms is not None and code else None
+        text = text or message
+        return " ".join(text.split()).rstrip(".") if text else None
+
+    tr.dynamic["reason.error"] = reason_error_text
+
+    # --- feedback (roadmap: before the user beta, item 3) ---------------------------------
+    def printer_summary(pid: str) -> Optional[Dict[str, Any]]:
+        """The printer's state as the page showed it. Never the address, serial number or access code."""
+        if pid not in manager.configs:
+            return None
+        t = tile_for(manager.view(pid), "en")
+        return {"name": t["name"], "model": t["model"], "vendor": t["vendor"], "state": t["state_code"],
+                "class": t["cls"], "connection": t["conn"], "fresh": t["fresh"], "progress": t["progress_value"],
+                "attention": t["attention_text"], "errors": [{"code": e["code"], "text": e["text"]} for e in t["errors"]],
+                "read_only": t["read_only"], "simulated": t["simulated"]}
+
+    def who_of(request: Request, s: Session) -> str:
+        """Who a report is from: the user name, or the device when login is off."""
+        ident = getattr(request.state, "ident", None)
+        return s.user.username if not (ident and ident.anonymous) else f"device:{ident.device}" if ident else s.user.username
+
+    @app.post("/api/feedback")
+    async def feedback_send(request: Request) -> JSONResponse:
+        s = require(request)
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        if not feedback.enabled():
+            return JSONResponse({"detail": "Feedback is turned off"}, status_code=404)
+        form = await request.form()
+        try:
+            ids = json.loads(str(form.get("printers") or "[]"))
+            client = json.loads(str(form.get("client") or "{}"))
+        except ValueError:
+            ids, client = [], {}
+        ids = [str(i) for i in ids[:50]] if isinstance(ids, list) else []
+        printers = [p for p in (printer_summary(i) for i in dict.fromkeys(ids)) if p]
+        recent = await asyncio.to_thread(eventlog.query, level="warning", limit=20)
+        errors = [{"at": r["at"], "level": r["level"], "source": r["source"],
+                   "printer": (manager.configs[r["printer_id"]].name if r["printer_id"] in manager.configs else None),
+                   "text": tr.text(r["detail"], "en") if r["detail"] else ""}
+                  for r in recent]
+        shot = form.get("screenshot")
+        data = await shot.read() if isinstance(shot, UploadFile) else None
+        text = str(form.get("text") or "")
+        if not text.strip():
+            return JSONResponse({"ok": False, "message": tr.t("feedback.err.empty", lang_of(request))}, status_code=400)
+        who = who_of(request, s)
+        fid = feedback.add(kind=str(form.get("kind") or "other"), text=text, page=str(form.get("page") or "")[:300],
+                           app_version=APP_VERSION, client=clean_client(client), printers=printers, app_errors=errors,
+                           created_by=who, screenshot=data)
+        audit(request, s, "feedback_sent", str(fid))
+        return JSONResponse({"ok": True, "message": tr.t("feedback.sent", lang_of(request), id=fid)})
+
+    @app.get("/feedback", response_class=HTMLResponse)
+    async def feedback_page(request: Request) -> HTMLResponse:
+        s = require(request, "operator")
+        status = request.query_params.get("status", "new")
+        status = status if status in ("new", "exported", "done", "all") else "new"
+        return render(request, "feedback.html", s, items=feedback.list("" if status == "all" else status),
+                      counts=feedback.counts(), status=status, keep_days=feedback.keep_days(),
+                      issues_url=ISSUES_URL)
+
+    @app.get("/feedback/mine", response_class=HTMLResponse)
+    async def feedback_mine(request: Request) -> HTMLResponse:
+        """Own feedback with acknowledgement, and export for those who are not online."""
+        s = require(request)
+        from datetime import datetime, timedelta
+        keep = feedback.keep_days()
+        items = feedback.mine(who_of(request, s))
+        for f in items:
+            f["delete_on"] = ((datetime.fromisoformat(f["exported_at"]) + timedelta(days=keep)).date().isoformat()
+                              if f.get("exported_at") else None)
+        return render(request, "feedback_mine.html", s, items=items, keep_days=keep)
+
+    @app.post("/feedback/mine/export")
+    async def feedback_mine_export(request: Request) -> Response:
+        s = require(request)
+        await form_with_csrf(request, s)
+        items = feedback.mine(who_of(request, s))
+        if not items:
+            return set_flash(RedirectResponse("/feedback/mine", status_code=303), Msg("flash.feedback_nothing"))
+        data = feedback.export_zip([f["id"] for f in items], APP_VERSION, receipt="self")
+        audit(request, s, "feedback_exported_own", str(len(items)))
+        name = "printfarm-mine-tilbakemeldinger-" + time.strftime("%Y%m%d-%H%M") + ".zip"
+        return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.post("/feedback/enabled")
+    async def feedback_enabled(request: Request) -> Response:
+        """The Feedback button on or off for this installation. Administrators only."""
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        on = data.get("on") == "1"
+        feedback.set_enabled(on, s.user.username)
+        audit(request, s, "feedback_enabled", None, "on" if on else "off")
+        return set_flash(RedirectResponse("/feedback", status_code=303), Msg("flash.saved"))
+
+    # --- the notice at the first start-up (version 1.0): fire hazard, and what the app is not --------------
+    @app.post("/feedback/keep")
+    async def feedback_keep(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            days = int(str(data.get("days", "")).strip())
+        except ValueError:
+            days = feedback.keep_days()
+        feedback.set_keep_days(days, s.user.username)
+        audit(request, s, "feedback_keep_days", None, str(feedback.keep_days()))
+        return set_flash(RedirectResponse("/feedback", status_code=303), Msg("flash.feedback_keep", n=feedback.keep_days()))
+
+    @app.get("/feedback/{fid}/screenshot.png")
+    async def feedback_shot(request: Request, fid: int) -> Response:
+        require(request, "operator")
+        p = feedback.screenshot_path(fid)
+        if p is None:
+            return Response(status_code=404)
+        kind = "image/jpeg" if p.suffix == ".jpg" else "image/png"
+        return Response(p.read_bytes(), media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/feedback/{fid}/done")
+    async def feedback_done(request: Request, fid: int) -> Response:
+        s = require(request, "operator")
+        form = await form_with_csrf(request, s)
+        done = form.get("done", "1") == "1"
+        feedback.mark_done(fid, s.user.username, done)
+        audit(request, s, "feedback_done" if done else "feedback_reopened", str(fid))
+        return set_flash(RedirectResponse(f"/feedback?status={form.get('back') or 'new'}", status_code=303),
+                         Msg("flash.feedback_done" if done else "flash.feedback_reopened"))
+
+    @app.post("/feedback/export")
+    async def feedback_export(request: Request) -> Response:
+        s = require(request, "operator")
+        form = await form_with_csrf(request, s)
+        scope = form.get("scope", "new")
+        items = feedback.list("" if scope == "all" else "new")
+        if not items:
+            return set_flash(RedirectResponse("/feedback", status_code=303), Msg("flash.feedback_nothing"))
+        data = feedback.export_zip([f["id"] for f in items], APP_VERSION)
+        audit(request, s, "feedback_exported", str(len(items)))
+        name = "printfarm-feedback-" + time.strftime("%Y%m%d-%H%M") + ".zip"
+        return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    # --- backup and restore (app/backup.py) -------------------------------------
+    def require_backups() -> Backups:
+        if backups is None:
+            raise Forbidden()
+        return backups
+
+    def backup_page(request: Request, s: Session, *, error: Optional[str] = None, check: Optional[Dict[str, Any]] = None,
+                    token: str = "", staged: Optional[str] = None, status_code: int = 200,
+                    extra: Optional[Dict[str, Any]] = None) -> HTMLResponse:
+        b = require_backups()
+        return render(request, "admin_backup.html", s, items=b.list(), error=error, check=check, token=token,
+                      staged=staged, supervised=os.environ.get("PRINTFARM_SUPERVISED") == "1", status_code=status_code,
+                      upgrade_copies=upgrade.copies(b.data_dir), **(extra or {}))
+
+    @app.get("/admin/backup", response_class=HTMLResponse)
+    async def admin_backup(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        return backup_page(request, s)
+
+    @app.post("/admin/backup/create")
+    async def admin_backup_create(request: Request) -> Response:
+        s = require(request, "admin")
+        b = require_backups()
+        form = await form_with_csrf(request, s)
+        sections = ["settings"] + [x for x in ("history", "files") if form.get(x) == "1"]
+        p1, p2 = form.get("passphrase", ""), form.get("passphrase2", "")
+        if p1 != p2:
+            return backup_page(request, s, error=tr.t("backup.err.mismatch", lang_of(request)), status_code=400)
+        if p1 and len(p1) < 10:
+            return backup_page(request, s, error=tr.t("backup.err.short", lang_of(request)), status_code=400)
+        path = await asyncio.to_thread(b.create, sections, passphrase=p1 or None, kind="manual", live_db=db)
+        audit(request, s, "backup_created", path.name, ",".join(sections) + (",key" if p1 else ""))
+        return set_flash(RedirectResponse("/admin/backup", status_code=303), Msg("flash.backup_created", name=path.name))
+
+    @app.get("/admin/backup/download/{name}")
+    async def admin_backup_download(request: Request, name: str) -> Response:
+        s = require(request, "admin")
+        p = require_backups().path(name)
+        if p is None:
+            return Response(status_code=404)
+        audit(request, s, "backup_downloaded", name)
+        return FileResponse(p, media_type="application/zip", filename=name)
+
+    @app.post("/admin/backup/check", response_class=HTMLResponse)
+    async def admin_backup_check(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        b = require_backups()
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise Forbidden()
+        up = form.get("file")
+        if not isinstance(up, UploadFile):
+            return backup_page(request, s, error=tr.t("backup.err.not_zip", lang_of(request)), status_code=400)
+        token = secrets.token_hex(8)
+        b.folder.mkdir(parents=True, exist_ok=True)
+        dest = b.folder / f"incoming-{token}.upload"
+        with open(dest, "wb") as out:
+            while chunk := await up.read(1 << 20):
+                out.write(chunk)
+        try:
+            info = await asyncio.to_thread(b.inspect, dest, str(form.get("passphrase") or "") or None)
+        except BackupError as exc:
+            dest.unlink(missing_ok=True)
+            return backup_page(request, s, error=tr.t(str(exc), lang_of(request)), status_code=400)
+        info.pop("_key", None)
+        audit(request, s, "backup_checked", info.get("created_at"))
+        return backup_page(request, s, check=info, token=token)
+
+    @app.post("/admin/backup/restore", response_class=HTMLResponse)
+    async def admin_backup_restore(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        b = require_backups()
+        form = await form_with_csrf(request, s)
+        token = form.get("token", "")
+        src = b.folder / f"incoming-{token}.upload"
+        if not token.isalnum() or not src.is_file():
+            return backup_page(request, s, error=tr.t("backup.err.expired", lang_of(request)), status_code=400)
+        try:
+            safety = await asyncio.to_thread(b.stage, src, form.get("passphrase") or None, live_db=db)
+        except BackupError as exc:
+            return backup_page(request, s, error=tr.t(str(exc), lang_of(request)), status_code=400)
+        src.unlink(missing_ok=True)
+        audit(request, s, "backup_restore_staged", safety.name)
+        if os.environ.get("PRINTFARM_SUPERVISED") == "1":
+            # Under Docker (restart: unless-stopped) the app is started again, and the swap is made before the
+            # database is opened.
+            asyncio.get_event_loop().call_later(1.5, os._exit, 0)
+        return backup_page(request, s, staged=safety.name)
+
+    # --- export and import of the setup (step 6, app/setup_io.py) --------------------------------
+    def setup_err(request: Request, s: Session, key: str, status_code: int = 400) -> HTMLResponse:
+        return backup_page(request, s, error=tr.t(key, lang_of(request)), status_code=status_code)
+
+    @app.post("/admin/setup/export")
+    async def admin_setup_export(request: Request) -> Response:
+        s = require(request, "admin")
+        if repo is None:
+            raise Forbidden()
+        form = await form_with_csrf(request, s)
+        p1, p2 = form.get("passphrase", ""), form.get("passphrase2", "")
+        if p1 != p2:
+            return setup_err(request, s, "backup.err.mismatch")
+        try:
+            data = setup_io.export(db, repo.box, passphrase=p1 or None, app_version=APP_VERSION)
+        except setup_io.SetupError as exc:
+            return setup_err(request, s, exc.key)
+        audit(request, s, "setup_exported", None, f"{len(data['printers'])} printers" + (", secrets" if p1 else ""))
+        name = "printfarm-oppsett-" + datetime.now().strftime("%Y%m%d-%H%M") + ".json"
+        return Response(json.dumps(data, ensure_ascii=False, indent=1), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    @app.post("/admin/setup/check", response_class=HTMLResponse)
+    async def admin_setup_check(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        b = require_backups()
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise Forbidden()
+        up = form.get("file")
+        if not isinstance(up, UploadFile):
+            return setup_err(request, s, "setup.err.not_json")
+        raw = await up.read()
+        try:
+            data = setup_io.parse(raw)
+        except setup_io.SetupError as exc:
+            return setup_err(request, s, exc.key)
+        phrase = str(form.get("passphrase") or "") or None
+        info = setup_io.preview(db, data, phrase)
+        if info["secrets"] == "wrong":
+            return setup_err(request, s, "setup.err.phrase_wrong")
+        token = secrets.token_hex(8)
+        b.folder.mkdir(parents=True, exist_ok=True)
+        (b.folder / f"incoming-setup-{token}.upload").write_bytes(raw)
+        audit(request, s, "setup_checked", None, data.get("exported_at"))
+        return backup_page(request, s, extra={"setup_check": info, "setup_token": token})
+
+    @app.post("/admin/setup/import", response_class=HTMLResponse)
+    async def admin_setup_import(request: Request) -> Response:
+        s = require(request, "admin")
+        b = require_backups()
+        if repo is None:
+            raise Forbidden()
+        form = await form_with_csrf(request, s)
+        token = form.get("token", "")
+        src = b.folder / f"incoming-setup-{token}.upload"
+        if not token.isalnum() or not src.is_file():
+            return setup_err(request, s, "backup.err.expired")
+        try:
+            data = setup_io.parse(src.read_bytes())
+            # A copy first, so the import can be undone with a restore (operator 2026-11-25).
+            safety = await asyncio.to_thread(b.create, ["settings", "history"], kind="preimport", live_db=db)
+            result = setup_io.apply(db, repo.box, data, passphrase=form.get("passphrase") or None,
+                                    user=s.user.username)
+        except setup_io.SetupError as exc:
+            return setup_err(request, s, exc.key)
+        except BackupError as exc:
+            return setup_err(request, s, str(exc))
+        src.unlink(missing_ok=True)
+        for pid in result["printer_ids"]:
+            await apply_to_manager(pid)
+        sync_placements()
+        tr.reload_overrides()
+        hms.reload()
+        if jobs is not None:
+            from app.domain.scheduler import load_rules
+            jobs.scheduler.rules = load_rules(db)
+        n = {k: len(v["new"]) + len(v["changed"]) for k, v in result["sections"].items()}
+        audit(request, s, "setup_imported", safety.name, json.dumps(n))
+        return set_flash(RedirectResponse("/admin/backup", status_code=303),
+                         Msg("flash.setup_imported", printers=n["printers"], racks=n["racks"], settings=n["settings"],
+                             users=n["users"], name=safety.name))
+
+    # --- firmware (P6): overview, approved version and local files -----------------------------
+    def firmware_page(request: Request, s: Session, error: Optional[str] = None, status_code: int = 200) -> HTMLResponse:
+        approved = firmware.approved()
+        files = firmware.files()
+        models: Dict[str, Dict[str, Any]] = {}
+        for v in manager.views():
+            cfg = manager.configs[v["id"]]
+            f = v["fields"].get("firmware") or {}
+            cur = f.get("value") if f.get("known") else None
+            last_seen = None
+            if not cur:
+                # Not connected now: the latest version the printer reported (printer_firmware), marked as
+                # last seen.
+                r = db.one("SELECT firmware, last_seen FROM printer_firmware WHERE printer_id = ? ORDER BY last_seen DESC LIMIT 1",
+                           (cfg.id,))
+                if r:
+                    cur, last_seen = r["firmware"], r["last_seen"]
+            appr = (approved.get(cfg.model) or {}).get("version")
+            m = models.setdefault(cfg.model, {"model": cfg.model, "vendor": cfg.vendor, "printers": [],
+                                              "latest": FW_LATEST.get(cfg.model), "approved": approved.get(cfg.model),
+                                              "files": [x for x in files if x["model"] == cfg.model]})
+            m["printers"].append({"id": cfg.id, "name": cfg.name, "current": cur, "status": fw_status(cur, appr),
+                                  "read_only": cfg.read_only, "last_seen": last_seen})
+        for m in models.values():
+            m["printers"].sort(key=lambda p: p["name"].lower())
+            for x in m["files"]:
+                x["missing"] = not firmware.path(x).is_file()
+        known_models = sorted(set(list(models) + list(FW_LATEST)))
+        return render(request, "admin_firmware.html", s, models=sorted(models.values(), key=lambda m: m["model"]),
+                      known_models=known_models, orphan_files=[x for x in files if x["model"] not in models],
+                      error=error, status_code=status_code)
+
+    @app.get("/firmware", response_class=HTMLResponse)
+    async def firmware_get(request: Request) -> HTMLResponse:
+        s = require(request, "operator")
+        return firmware_page(request, s)
+
+    @app.post("/firmware/upload")
+    async def firmware_upload(request: Request) -> Response:
+        s = require(request, "operator")
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise Forbidden()
+        up = form.get("file")
+        lang = lang_of(request)
+        if not isinstance(up, UploadFile) or not up.filename:
+            return firmware_page(request, s, error=tr.t("firmware.err.choose", lang), status_code=400)
+        g = fw_guess(up.filename)
+        model = str(form.get("model") or g["model"] or "").strip()
+        version = str(form.get("version") or g["version"] or "").strip()
+        if not model or not version:
+            return firmware_page(request, s, error=tr.t("firmware.err.model_version", lang), status_code=400)
+        firmware.folder.mkdir(parents=True, exist_ok=True)
+        tmp = firmware.folder / f".upload-{secrets.token_hex(6)}"
+        with open(tmp, "wb") as out:
+            while chunk := await up.read(1 << 20):
+                out.write(chunk)
+        try:
+            await asyncio.to_thread(firmware.add, tmp, up.filename, model, version, s.user.username)
+        except ValueError as exc:
+            tmp.unlink(missing_ok=True)
+            return firmware_page(request, s, error=tr.t(str(exc), lang), status_code=400)
+        return set_flash(RedirectResponse("/firmware", status_code=303), Msg("flash.firmware_uploaded", model=model, version=version))
+
+    @app.get("/firmware/{fid}/download")
+    async def firmware_download(request: Request, fid: int) -> Response:
+        s = require(request, "operator")
+        f = firmware.get(fid)
+        if f is None or not firmware.path(f).is_file():
+            return Response(status_code=404)
+        audit(request, s, "firmware_downloaded", f["model"], f["version"])
+        return FileResponse(firmware.path(f), filename=f["name"], media_type="application/octet-stream")
+
+    @app.post("/firmware/{fid}/delete")
+    async def firmware_delete(request: Request, fid: int) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        firmware.delete(fid, s.user.username)
+        return set_flash(RedirectResponse("/firmware", status_code=303), Msg("flash.firmware_deleted"))
+
+    @app.post("/firmware/approve")
+    async def firmware_approve(request: Request) -> Response:
+        s = require(request, "admin")
+        form = await form_with_csrf(request, s)
+        model = form.get("model", "")
+        if not model:
+            return firmware_page(request, s, status_code=400)
+        firmware.approve(model, form.get("version", ""), s.user.username)
+        return set_flash(RedirectResponse("/firmware", status_code=303),
+                         Msg("flash.firmware_approved", model=model, version=form.get("version") or "–"))
+
+    # --- attention: what needs a person, on its own page ------------------------------------
+    def attention_sig(tiles: List[Dict[str, Any]]) -> str:
+        """The same as attention.js computes: if the list changes, the page is reloaded."""
+        return ";".join(sorted(t["id"] + ":" + "|".join(t["attention_text"]) for t in tiles if t["attention"]))
+
+    @app.get("/attention", response_class=HTMLResponse)
+    async def attention_page(request: Request) -> HTMLResponse:
+        s = require(request)
+        lang = lang_of(request)
+        tiles = [t for t in (tile_for(v, lang) for v in manager.views()) if t["attention"]]
+        tiles.sort(key=lambda t: t["name"].lower())
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for t in tiles:
+            groups.setdefault(t["attention_text"][0] if t["attention_text"] else tr.t("count.attention", lang), []).append(t)
+        rk = {r.id: r.name for r in racks.list()}
+        sig = attention_sig(tiles)
+        return render(request, "attention.html", s, groups=list(groups.items()), total=len(tiles), rack_names=rk, sig=sig,
+                      can_operate=s.user.has_role("operator"), cleared=request.query_params.get("cleared"))
+
+    # --- power relays (P4b, administrator only) ---------------------------------------------
+    async def relay_rows() -> List[Dict[str, Any]]:
+        out = []
+        for r in power.list():
+            row = {k: r[k] for k in ("id", "name", "kind", "host", "channel", "printer_id", "rack_id")}
+            row["target"] = (manager.configs[r["printer_id"]].name if r["printer_id"] in manager.configs
+                             else (racks.get(r["rack_id"]).name if r["rack_id"] and racks.get(r["rack_id"]) else "?"))
+            try:
+                row["status"] = await power.adapter(r).status(int(r["channel"]))
+            except RelayError as exc:
+                row["error"] = str(exc)
+            out.append(row)
+        return out
+
+    async def power_page(request: Request, s: Session, error: Optional[str] = None, status_code: int = 200,
+                         force_rid: Optional[int] = None) -> HTMLResponse:
+        printers = sorted(((p, c.name) for p, c in manager.configs.items()), key=lambda x: x[1].lower())
+        return render(request, "admin_power.html", s, relays=await relay_rows(), kinds=RELAY_KINDS, printers=printers,
+                      rack_list=[r.to_dict() for r in racks.list()], error=error, status_code=status_code,
+                      force_rid=force_rid)
+
+    def printing_behind(rid: int) -> List[str]:
+        """The printers behind the relay that are printing (or preparing or paused) now."""
+        relay = power.get(rid) or {}
+        out = []
+        for pid, cfg in manager.configs.items():
+            if pid != relay.get("printer_id") and not (relay.get("rack_id") and cfg.rack_id == relay.get("rack_id")):
+                continue
+            st = manager.snapshot(pid).get("state")
+            if st.known and getattr(st.value, "value", st.value) in ("PREPARING", "PRINTING", "PAUSED"):
+                out.append(cfg.name)
+        return out
+
+    @app.get("/admin/power", response_class=HTMLResponse)
+    async def admin_power(request: Request) -> HTMLResponse:
+        return await power_page(request, require(request, "admin"))
+
+    @app.post("/admin/power")
+    async def admin_power_add(request: Request) -> Response:
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        target = f.get("target", "")
+        try:
+            power.add(name=f.get("name", ""), kind=f.get("kind", ""), host=f.get("host", ""),
+                      channel=int(f.get("channel") or 0),
+                      printer_id=target[2:] if target.startswith("p:") else None,
+                      rack_id=target[2:] if target.startswith("r:") else None,
+                      password=f.get("password") or None, user=s.user.username)
+        except ValueError as exc:
+            return await power_page(request, s, error=tr.t(str(exc), lang_of(request)), status_code=400)
+        return set_flash(RedirectResponse("/admin/power", status_code=303), Msg("flash.saved"))
+
+    @app.post("/admin/power/{rid}/switch")
+    async def admin_power_switch(request: Request, rid: int) -> Response:
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        on = f.get("on") == "1"
+        busy = [] if on else printing_behind(rid)
+        if busy and f.get("force") != "1":
+            # A block on the server, not only the dialog in the browser (review 2026-11-25, finding 19): a
+            # print in progress is not stopped by a mis-click. The second confirmation sends force=1.
+            return await power_page(request, s, error=tr.t("power.err.printing", lang_of(request),
+                                                           printers=", ".join(busy)),
+                                    status_code=409, force_rid=rid)
+        try:
+            await power.switch(rid, on, s.user.username)
+        except RelayError as exc:
+            return await power_page(request, s, error=tr.t(str(exc), lang_of(request)), status_code=409)
+        return set_flash(RedirectResponse("/admin/power", status_code=303), Msg("flash.relay_on" if on else "flash.relay_off"))
+
+    @app.post("/admin/power/{rid}/delete")
+    async def admin_power_delete(request: Request, rid: int) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        power.delete(rid, s.user.username)
+        return set_flash(RedirectResponse("/admin/power", status_code=303), Msg("flash.relay_deleted"))
+
+    # --- kamera (fase 5) ----------------------------------------------------------------------
+    @app.get("/api/printers/{pid}/temps")
+    async def printer_temps(request: Request, pid: str) -> JSONResponse:
+        """K6: the temperatures of the last 30 minutes (nozzle, bed, chamber; null = unknown)."""
+        require(request)
+        if pid not in manager.configs:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return JSONResponse(temp_history.series(pid), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/printers/{pid}/job-thumb.png")
+    async def printer_job_thumb(request: Request, pid: str) -> Response:
+        require(request)
+        k = request.query_params.get("k", "")
+        if pid not in manager.configs or not re.fullmatch(r"[0-9a-f]{24}", k):
+            return Response(status_code=404)
+        p = job_thumbs.path(k)
+        if not p.exists():
+            return Response(status_code=404)
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/printers/{pid}/camera")
+    async def printer_camera(request: Request, pid: str) -> Response:
+        """One still image. Cached for up to 10 s, so several views share one fetch."""
+        require(request)
+        if pid not in manager.configs:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        snap = await camera.snapshot(pid)
+        at = time.strftime("%H:%M:%S", time.localtime(snap.at))
+        if snap.error or snap.data is None:
+            return JSONResponse({"error": snap.error, "text": tr.t(snap.error or "camera.err.unreachable",
+                                                                  lang_of(request)), "at": at}, status_code=503)
+        return Response(snap.data, media_type=snap.mime, headers={"X-Captured-At": at})
+
+    # --- remote access -----------------------------------------------------------------------
+    async def remote_page(request: Request, s: Session) -> HTMLResponse:
+        rows = db.all("SELECT at, actor, action, detail FROM audit_log WHERE action IN ('login', 'login_failed') "
+                      "ORDER BY id DESC LIMIT 1000")
+        logins = [dict(r) for r in rows if r["detail"] and access.is_remote(r["detail"])][:50]
+        ident = getattr(request.state, "ident", None)
+        return render(request, "admin_remote.html", s, remote_on=remote_state["on"], mode=access.mode,
+                      local_nets=[str(n) for n in access.nets], remote_nets=[str(n) for n in access.remote_nets],
+                      trust_forwarded=access.trust_forwarded, logins=logins,
+                      here_remote=bool(ident and ident.remote), here_ip=access.client_ip(request))
+
+    @app.get("/admin/remote", response_class=HTMLResponse)
+    async def admin_remote(request: Request) -> HTMLResponse:
+        return await remote_page(request, require(request, "admin"))
+
+    @app.post("/admin/remote")
+    async def admin_remote_set(request: Request) -> Response:
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        on = f.get("on") == "1"
+        set_remote_access(db, on, s.user.username)
+        remote_state["on"] = on
+        audit(request, s, "remote_access", None, "on" if on else "off")
+        eventlog.add("warning" if not on else "info", "app",
+                     Msg("log.ev.remote_on" if on else "log.ev.remote_off", user=s.user.username))
+        return set_flash(RedirectResponse("/admin/remote", status_code=303), Msg("flash.saved"))
+
+    @app.post("/api/printers/{pid}/maintenance")
+    async def printer_maintenance(request: Request, pid: str) -> JSONResponse:
+        """"To maintenance" off or on (P1). The body: {"on": true|false}."""
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        if pid not in manager.configs:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        try:
+            on = bool((await request.json()).get("on"))
+        except (ValueError, AttributeError):
+            return JSONResponse({"detail": "bad request"}, status_code=400)
+        maintenance.set(pid, on, s.user.username)
+        manager.refresh(pid)
+        attn_cache["at"] = 0.0
+        lang = lang_of(request)
+        name = manager.configs[pid].name
+        return JSONResponse({"ok": True, "message": tr.t("flash.maintenance_on" if on else "flash.maintenance_off", lang, name=name)})
+
+    @app.post("/api/printers/{pid}/control")
+    async def printer_control(request: Request, pid: str) -> JSONResponse:
+        """Pause, resume or cancel. The body: {"action": "pause|resume|stop", "confirmed": bool}."""
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        lang = lang_of(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        action = str((body or {}).get("action", ""))
+        try:
+            msg = await control.request(pid, action, s.user.username, confirmed=bool((body or {}).get("confirmed")))
+        except ControlError as exc:
+            if pid in manager.configs:
+                manager.refresh(pid)
+            return JSONResponse({"ok": False, "message": tr.text(exc.message, lang)}, status_code=409)
+        manager.refresh(pid)
+        attn_cache["at"] = 0.0
+        return JSONResponse({"ok": True, "message": tr.text(msg, lang)})
+
+    @app.post("/api/printers/{pid}/tuning")
+    async def printer_tuning(request: Request, pid: str) -> JSONResponse:
+        """K9: chamber light and speed. The body: {"kind": "light", "value": true} or {"kind": "speed", "value":
+        3}.
+        """
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        lang = lang_of(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        try:
+            msg = await control.request_tuning(pid, str(body.get("kind", "")), body.get("value"), s.user.username)
+        except ControlError as exc:
+            if pid in manager.configs:
+                manager.refresh(pid)
+            return JSONResponse({"ok": False, "message": tr.text(exc.message, lang)}, status_code=409)
+        manager.refresh(pid)
+        return JSONResponse({"ok": True, "message": tr.text(msg, lang)})
+
+    # --- K11: files on the printer -----------------------------------------------------------------
+    @app.get("/api/printers/{pid}/files")
+    async def printer_files(request: Request, pid: str) -> JSONResponse:
+        """The file list on the printer. Read only, also for read-only printers."""
+        require(request)
+        lang = lang_of(request)
+        if pid not in manager.configs or not files_supported(pid):
+            return JSONResponse({"error": tr.t("printer_files.err.unsupported", lang)}, status_code=404)
+        try:
+            files = await asyncio.wait_for(manager.adapters[pid].list_files(), 30)
+        except Exception as exc:  # noqa: BLE001  shown as text in the panel
+            logging.getLogger(__name__).info("The file list from %s was not fetched (%s)", pid, type(exc).__name__)
+            return JSONResponse({"error": tr.t("printer_files.err.read", lang)}, status_code=503)
+        can_print = (jobs is not None and not manager.configs[pid].read_only)
+        return JSONResponse({"files": files[:500], "more": max(0, len(files) - 500), "can_print": can_print},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/printers/{pid}/files/fetch")
+    async def printer_file_fetch(request: Request, pid: str) -> JSONResponse:
+        """"Print" on a file on the printer: fetch it to the archive in the background. The body: {"name",
+        "display"}.
+                The panel follows the progress and opens the file in the archive with the printer chosen when it has been fetched.
+        """
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        lang = lang_of(request)
+        if fetches is None:
+            return JSONResponse({"ok": False, "message": tr.t("printer_files.err.unsupported", lang)}, status_code=409)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        try:
+            f = fetches.start(pid, str(body.get("name", ""))[:300], str(body.get("display", "") or "")[:300],
+                              s.user.username)
+        except FetchError as exc:
+            return JSONResponse({"ok": False, "message": tr.text(exc.msg, lang)}, status_code=409)
+        return JSONResponse({"ok": True, "fetch": f.to_dict(lambda m: tr.text(m, lang))})
+
+    @app.get("/api/printers/{pid}/files/fetch")
+    async def printer_file_fetch_status(request: Request, pid: str) -> JSONResponse:
+        """The latest fetch for the printer: progress, finished (with file id) or error."""
+        require(request)
+        lang = lang_of(request)
+        f = fetches.for_printer(pid) if fetches is not None else None
+        return JSONResponse({"fetch": f.to_dict(lambda m: tr.text(m, lang)) if f else None},
+                            headers={"Cache-Control": "no-store"})
+
+    # --- actions on selected printers (step 5b) -------------------------------------------
+    BULK_ACTIONS = ("pause", "resume", "maintenance_on", "maintenance_off", "release")
+    BULK_MAX = 2000
+
+    def bulk_applies(pid: str, action: str) -> bool:
+        """Does the action apply to this printer now? The others are skipped (no error)."""
+        if action == "pause":
+            return "pause" in control.available(pid)
+        if action == "resume":  # resume after an error must be confirmed on each printer
+            return "resume" in control.available(pid) and not control.needs_confirm(pid, "resume")
+        if action == "maintenance_on":
+            return not maintenance.is_on(pid)
+        if action == "maintenance_off":
+            return maintenance.is_on(pid)
+        if action == "release":
+            return jobs is not None and jobs.requests.hold_for(pid) is not None
+        return False
+
+    @app.post("/api/printers/bulk")
+    async def printers_bulk(request: Request) -> JSONResponse:
+        """One action on many printers. The body: {"action": ..., "ids": [...]}. Answers with the number done,
+                the number skipped because the action did not apply, and which failed with the reason.
+        """
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        lang = lang_of(request)
+        try:
+            body = await request.json()
+            action = str(body.get("action", ""))
+            ids = [str(x) for x in body.get("ids", [])]
+        except (ValueError, AttributeError, TypeError):
+            return JSONResponse({"detail": "bad request"}, status_code=400)
+        if action not in BULK_ACTIONS or not ids or len(ids) > BULK_MAX:
+            return JSONResponse({"detail": "bad request"}, status_code=400)
+        ids = [pid for pid in dict.fromkeys(ids) if pid in manager.configs]
+        user = s.user.username
+        todo = [pid for pid in ids if bulk_applies(pid, action)]
+        failed: List[Dict[str, str]] = []
+        done = 0
+        gate = asyncio.Semaphore(8)  # pause and resume go to the printers: at most eight at a time
+
+        async def one(pid: str) -> None:
+            nonlocal done
+            name = manager.configs[pid].name
+            try:
+                if action in ("pause", "resume"):
+                    async with gate:
+                        await control.request(pid, action, user, confirmed=action == "resume")
+                elif action in ("maintenance_on", "maintenance_off"):
+                    maintenance.set(pid, action == "maintenance_on", user)
+                elif action == "release":
+                    jobs.requests.release(pid, user)
+                done += 1
+            except ControlError as exc:
+                failed.append({"id": pid, "name": name, "reason": tr.text(exc.message, lang)})
+            except Exception:  # noqa: BLE001 – one printer must not stop the rest
+                logging.getLogger(__name__).warning("Action %s failed for %s", action, pid, exc_info=True)
+                failed.append({"id": pid, "name": name, "reason": tr.t("bulk.err.internal", lang)})
+            finally:
+                manager.refresh(pid)
+
+        await asyncio.gather(*(one(pid) for pid in todo))
+        attn_cache["at"] = 0.0
+        audit(request, s, "bulk_" + action, None, f"{done} of {len(ids)} printers")
+        skipped = len(ids) - len(todo)
+        parts = [tr.t("bulk.done." + action, lang, n=done)]
+        if skipped:
+            parts.append(tr.t("bulk.skipped", lang, n=skipped))
+        if failed:
+            parts.append(tr.t("bulk.failed", lang, list="; ".join(f["name"] + ": " + f["reason"] for f in failed[:5]))
+                         + (" …" if len(failed) > 5 else ""))
+        return JSONResponse({"ok": not failed, "done": done, "skipped": skipped, "failed": failed,
+                             "message": " ".join(parts)})
+
+    @app.post("/attention/control")
+    async def attention_control(request: Request) -> Response:
+        s = require(request, "operator")
+        form = await form_with_csrf(request, s)
+        pid, action = str(form.get("printer_id", "")), str(form.get("action", ""))
+        try:
+            msg = await control.request(pid, action, s.user.username, confirmed=form.get("confirmed") == "1")
+        except ControlError as exc:
+            msg = exc.message
+        if pid in manager.configs:
+            manager.refresh(pid)
+        attn_cache["at"] = 0.0
+        return set_flash(RedirectResponse("/attention", status_code=303), msg) if msg.key.startswith("flash.") else \
+            set_flash(RedirectResponse("/attention", status_code=303), Msg("flash.control_failed", reason=tr.text(msg, lang_of(request))))
+
+    # --- administrasjon: skrivere ------------------------------------------
+    def require_repo() -> PrinterRepo:
+        if repo is None:
+            raise Forbidden()
+        return repo
+
+    def bump_layout() -> None:
+        layout["version"] += 1
+        manager.poke()
+
+    def sync_placements() -> None:
+        if repo is not None:
+            manager.update_placements({r["id"]: (r.get("rack_id"), r.get("position"), r.get("short_name"))
+                                       for r in repo.list()})
+        bump_layout()
+
+    def printer_rows(lang: str) -> List[Dict[str, Any]]:
+        if repo is None:
+            return []
+        rack_names = {r.id: r.name for r in racks.list()}
+        t = lambda k, **p: tr.t(k, lang, **p)  # noqa: E731
+        rows = []
+        for r in repo.list():
+            view = manager.view(r["id"]) if r["id"] in manager.configs else None
+            rows.append({
+                **r,
+                "serial_masked": mask_serial(r["serial"] or ""),
+                "has_secret": repo.has_secret(r["id"]),
+                "feeder_label": feeder_text(r.get("feeder") or DEFAULT_FEEDER[r["vendor"]], t),
+                "firmware": repo.firmware_history(r["id"]),
+                "live": build_tile(view, tr, lang) if view else None,
+                "rack_name": rack_names.get(r.get("rack_id")),
+            })
+        return rows
+
+    def input_from(data: Dict[str, str], vendor: str) -> PrinterInput:
+        stale = data.get("stale_after_s", "").strip()
+        try:
+            stale_v = float(stale) if stale else None
+        except ValueError:
+            raise ValidationError(Msg("printer.err.stale_range"))
+        return PrinterInput(
+            name=data.get("name", ""), vendor=vendor, model=data.get("model", ""),
+            host=data.get("host", ""), serial=data.get("serial"),
+            access_code=data.get("access_code") or None,
+            username=data.get("username") or None, password=data.get("password") or None,
+            feeder=data.get("feeder") or None,
+            stale_after_s=stale_v,
+            read_only=data.get("read_only") == "1",
+        )
+
+    def placement_from(data: Dict[str, str]) -> tuple:
+        pos = (data.get("position") or "").strip()
+        try:
+            position = int(pos) if pos else None
+        except ValueError:
+            raise RackError(Msg("rack.err.position"))
+        return (data.get("rack_id") or None, position, data.get("short_name"))
+
+    async def apply_to_manager(pid: str) -> None:
+        r = require_repo()
+        row = r.get(pid)
+        if row is None or not row["enabled"]:
+            if pid in manager.configs:
+                await manager.remove(pid)
+            return
+        await manager.upsert(r.to_config(row))
+
+    def form_ctx(printer: Dict[str, Any]) -> Dict[str, Any]:
+        return {"printer": printer, "racks": [r for r in racks.list() if not r.simulated]}
+
+    @app.get("/admin/printers", response_class=HTMLResponse)
+    async def admin_printers(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        require_repo()
+        return render(request, "admin_printers.html", s, printers=printer_rows(lang_of(request)))
+
+    # --- selvoppdatering (app/updates.py, steg 10) -----------------------------------------------------
+    data_root = Path(db.path).parent if db.path != ":memory:" else Path(tempfile.mkdtemp())
+    update_store = updates.UpdateStore(data_root)
+    app.state.updates = update_store
+
+    if jobs is not None:
+        jobs.hold_for_update = lambda: update_store.request() is not None  # the queue waits until the new version runs
+
+    def update_blockers() -> List[str]:
+        """Printers where the app is busy with a transfer or start. Prints in progress continue on
+                the printer while the app restarts, so they do not block (operator 2026-11-26).
+        """
+        if jobs is None:
+            return []
+        return [cfg.name for pid, cfg in manager.configs.items() if cfg.transport != "sim" and jobs.active_start(pid)]
+
+    def printing_now() -> int:
+        n = 0
+        for pid, cfg in manager.configs.items():
+            st = manager.snapshot(pid).get("state")
+            if cfg.transport != "sim" and st is not None and st.known and \
+                    getattr(st.value, "value", st.value) in ("PREPARING", "PRINTING", "PAUSED"):
+                n += 1
+        return n
+
+    # Set up from ghcr.io (compose.ghcr.yaml): updated with docker compose pull, not with packages
+    # (docs/operations/ghcr.md)
+    pull_mode = os.environ.get("PRINTFARM_UPDATE_MODE", "").strip().lower() == "pull"
+
+    def refuse_in_pull_mode(request: Request, s: Session) -> Optional[HTMLResponse]:
+        if not pull_mode:
+            return None
+        return update_page(request, s, error=tr.t("update.err.pull_mode", lang_of(request)), status_code=409)
+
+    def update_page(request: Request, s: Session, *, error: Optional[str] = None, notice: Optional[str] = None,
+                    found: Optional[List[Dict[str, Any]]] = None, status_code: int = 200) -> HTMLResponse:
+        lang = lang_of(request)
+        cands = [] if pull_mode else update_store.candidates()
+        for c in cands:
+            for k in ("why_not", "error"):
+                if isinstance(c.get(k), Msg):
+                    c[k] = tr.text(c[k], lang)
+        for f in found or []:
+            if isinstance(f.get("error"), Msg):
+                f["error"] = tr.text(f["error"], lang)
+        fv = feed_view()
+        if isinstance(fv["error"], dict):
+            fv["error"] = tr.t(str(fv["error"].get("key")), lang, **(fv["error"].get("params") or {}))
+        if fv["at"] is not None:
+            fv["at"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(fv["at"]))
+        return render(request, "admin_update.html", s, status_code=status_code, here_info=updates.installed(),
+                      candidates=cands, request_info=update_store.request(), helper=update_store.status(),
+                      blockers=update_blockers(), printing=printing_now(), error=error, notice=notice, found=found,
+                      usb=bool(update_store.usb_dirs), pull_mode=pull_mode,
+                      old=0 if pull_mode else len(update_store.old()), channel=update_channel(),
+                      channels=release_feed.CHANNELS, feed=fv)
+
+    # --- update channels (app/release_feed.py): off until an administrator chooses one -----------------
+    feed = release_feed.Feed()
+    app.state.release_feed = feed
+
+    def setting(key: str) -> str:
+        r = db.one("SELECT value FROM settings WHERE key = ?", (key,))
+        return str(r["value"]) if r else ""
+
+    def save_setting(key: str, value: str, by: str) -> None:
+        db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                   "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                   "updated_by = excluded.updated_by", (key, value, now_iso(), by))
+
+    def update_channel() -> str:
+        c = setting(UPDATE_CHANNEL_KEY)
+        return c if c in release_feed.CHANNELS else "off"
+
+    def feed_state() -> Dict[str, Any]:
+        return release_feed.load_state(setting(UPDATE_FEED_KEY))
+
+    def feed_view() -> Dict[str, Any]:
+        """What the last check found, without a version that has been installed since."""
+        st = feed_state()
+        new = st.get("new") if isinstance(st.get("new"), dict) else None
+        if new and updates.version_cmp(str(new.get("version") or ""), updates.installed()["version"]) <= 0:
+            new = None
+        have = {c.get("version") for c in update_store.candidates()} if new and not pull_mode else set()
+        at = st.get("at")
+        return {"new": new, "error": st.get("error"), "at": at if isinstance(at, (int, float)) else None,
+                "have": bool(new and new.get("version") in have),
+                "can_download": bool(new and new.get("asset") and not pull_mode)}
+
+    async def feed_check(by: str) -> Dict[str, Any]:
+        """Ask for the list of releases now and remember the answer. The request runs in a thread."""
+        channel = update_channel()
+        st: Dict[str, Any] = {"at": time.time(), "channel": channel}
+        try:
+            st["new"] = await asyncio.to_thread(feed.check, channel)
+        except release_feed.FeedError as exc:
+            st["error"] = {"key": exc.msg.key, "params": exc.msg.params}
+        save_setting(UPDATE_FEED_KEY, json.dumps(st), by)
+        return st
+
+    async def update_feed_loop() -> None:
+        """Once a day while a channel is on. Off (the default) means the app never asks."""
+        await asyncio.sleep(120)
+        while True:
+            try:
+                last = feed_state().get("at")
+                if update_channel() != "off" and not (isinstance(last, (int, float)) and time.time() - last < 86400):
+                    await feed_check("system")
+            except Exception:  # noqa: BLE001  looking for a version must never disturb the app
+                logging.getLogger(__name__).warning("Update channel: the check failed", exc_info=True)
+            await asyncio.sleep(1800)
+
+    @app.post("/admin/update/channel", response_class=HTMLResponse)
+    async def admin_update_channel(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        channel = data.get("channel", "")
+        if channel not in release_feed.CHANNELS:
+            return update_page(request, s, error=tr.t("update.feed.err.channel", lang_of(request)), status_code=400)
+        save_setting(UPDATE_CHANNEL_KEY, channel, s.user.username)
+        audit(request, s, "update_channel", None, channel)
+        if channel == "off":
+            save_setting(UPDATE_FEED_KEY, "{}", s.user.username)  # nothing from the net is shown while it is off
+        else:
+            await feed_check(s.user.username)
+        return RedirectResponse("/admin/update", status_code=303)
+
+    @app.post("/admin/update/check", response_class=HTMLResponse)
+    async def admin_update_check(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        if update_channel() == "off":
+            return update_page(request, s, error=tr.t("update.feed.err.off", lang_of(request)), status_code=409)
+        await feed_check(s.user.username)
+        return RedirectResponse("/admin/update", status_code=303)
+
+    @app.post("/admin/update/download", response_class=HTMLResponse)
+    async def admin_update_download(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        if (refused := refuse_in_pull_mode(request, s)) is not None:
+            return refused
+        lang = lang_of(request)
+        new = feed_view()["new"] if update_channel() != "off" else None
+        if not new or not new.get("asset"):
+            return update_page(request, s, error=tr.t("update.feed.err.none", lang), status_code=409)
+        update_store.root.mkdir(parents=True, exist_ok=True)
+        tmp = update_store.root / f"upload-{secrets.token_hex(6)}.tar"
+        try:
+            await asyncio.to_thread(feed.download, new["asset"], tmp)
+            info = await asyncio.to_thread(update_store.add, tmp)  # the signature is checked here, as for an upload
+            await warm_candidates()
+        except (release_feed.FeedError, updates.UpdateError) as exc:
+            return update_page(request, s, error=tr.text(exc.msg, lang), status_code=502)
+        finally:
+            tmp.unlink(missing_ok=True)
+        audit(request, s, "update_downloaded", info["version"], f"{info['kind']} {info['arch']}")
+        return update_page(request, s, notice=tr.t("update.added", lang, version=info["version"]))
+
+    async def warm_candidates() -> None:
+        """Check new packages in a separate thread, so the rest of the app answers meanwhile (measured 2026-12-01).
+        """
+        if not pull_mode:
+            await asyncio.to_thread(update_store.candidates)
+
+    @app.get("/admin/update", response_class=HTMLResponse)
+    async def admin_update(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        await warm_candidates()
+        return update_page(request, s)
+
+    @app.post("/admin/update/upload", response_class=HTMLResponse)
+    async def admin_update_upload(request: Request) -> Response:
+        s = require(request, "admin")
+        if (refused := refuse_in_pull_mode(request, s)) is not None:
+            return refused
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf") or "")):
+            raise Forbidden()
+        up = form.get("bundle")
+        if not isinstance(up, UploadFile) or not up.filename:
+            return update_page(request, s, error=tr.t("update.err.no_file", lang_of(request)), status_code=400)
+        update_store.root.mkdir(parents=True, exist_ok=True)
+        tmp = update_store.root / f"upload-{secrets.token_hex(6)}.tar"
+        try:
+            with open(tmp, "wb") as f:
+                while chunk := await up.read(1 << 20):
+                    f.write(chunk)
+            info = await asyncio.to_thread(update_store.add, tmp)
+            await warm_candidates()
+        except updates.UpdateError as exc:
+            return update_page(request, s, error=tr.text(exc.msg, lang_of(request)), status_code=400)
+        finally:
+            tmp.unlink(missing_ok=True)
+        audit(request, s, "update_uploaded", info["version"], f"{info['kind']} {info['arch']}")
+        return update_page(request, s, notice=tr.t("update.added", lang_of(request), version=info["version"]))
+
+    @app.post("/admin/update/usb", response_class=HTMLResponse)
+    async def admin_update_usb(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        if (refused := refuse_in_pull_mode(request, s)) is not None:
+            return refused
+        found = await asyncio.to_thread(update_store.scan_usb)
+        await warm_candidates()
+        audit(request, s, "update_usb_scan", None, str(len(found)))
+        return update_page(request, s, found=found,
+                           notice=None if found else tr.t("update.usb_none", lang_of(request)))
+
+    @app.post("/admin/update/install", response_class=HTMLResponse)
+    async def admin_update_install(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        if (refused := refuse_in_pull_mode(request, s)) is not None:
+            return refused
+        lang = lang_of(request)
+        name = data.get("file", "")
+        await warm_candidates()
+        cand = next((c for c in update_store.candidates() if c.get("file") == name and "version" in c), None)
+        if cand is None:
+            return update_page(request, s, error=tr.t("update.err.missing", lang), status_code=400)
+        if cand.get("why_not") is not None:
+            return update_page(request, s, error=tr.text(cand["why_not"], lang), status_code=400)
+        busy = update_blockers()
+        if busy:
+            return update_page(request, s, error=tr.t("update.err.busy", lang, names=", ".join(busy)), status_code=409)
+        try:
+            copy = await asyncio.to_thread(require_backups().create, ["settings", "history"], kind="preupdate",
+                                           live_db=db)
+            update_store.approve(name, s.user.username, str(Path(copy).relative_to(data_root)), cand)
+        except (BackupError, updates.UpdateError) as exc:
+            msg = exc.msg if isinstance(exc, updates.UpdateError) else Msg(str(exc))
+            return update_page(request, s, error=tr.text(msg, lang), status_code=400)
+        audit(request, s, "update_approved", cand["version"], name)
+        return update_page(request, s, notice=tr.t("update.approved", lang, version=cand["version"]))
+
+    @app.post("/admin/update/cancel", response_class=HTMLResponse)
+    async def admin_update_cancel(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        req = update_store.request()
+        helper = update_store.status() or {}
+        if req and not (helper.get("state") == "running" and helper.get("version") == req.get("version")):
+            update_store.cancel()
+            audit(request, s, "update_cancelled", req.get("version"))
+        return RedirectResponse("/admin/update", status_code=303)
+
+    @app.post("/admin/update/remove", response_class=HTMLResponse)
+    async def admin_update_remove(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        update_store.remove(data.get("file", ""))
+        audit(request, s, "update_removed", data.get("file"))
+        return RedirectResponse("/admin/update", status_code=303)
+
+    @app.post("/admin/update/remove-old", response_class=HTMLResponse)
+    async def admin_update_remove_old(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        n = await asyncio.to_thread(update_store.remove_old)
+        audit(request, s, "update_removed_old", None, str(n))
+        return update_page(request, s, notice=tr.t("update.removed_old", lang_of(request), n=n))
+
+    async def update_tidy() -> None:
+        """At start-up: update files that are not newer than what now runs are of no use, so the store does not
+        grow by one file per update. Not in development, where the files are somebody's test material."""
+        try:
+            if updates.installed()["kind"] != "dev" and not pull_mode:
+                n = await asyncio.to_thread(update_store.remove_old)
+                if n:
+                    eventlog.add("info", "app", Msg("log.ev.update_tidy", n=n))
+        except Exception:  # noqa: BLE001  tidying must never stop the app from starting
+            logging.getLogger(__name__).warning("Update store: the old files could not be removed", exc_info=True)
+
+    # --- setup of new printers (app/setup_files.py): recipe for Bambu, ini file for USB for Prusa ---------
+    @app.get("/admin/printers/setup", response_class=HTMLResponse)
+    async def printer_setup(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        return render(request, "admin_printer_setup.html", s, form={"link": "eth", "ip_mode": "dhcp"}, error=None)
+
+    @app.post("/admin/printers/setup/prusa.ini", response_class=HTMLResponse)
+    async def printer_setup_ini(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            body = setup_files.prusa_ini(setup_files.from_form(data))
+        except setup_files.SetupFileError as exc:
+            safe = {k: v for k, v in data.items() if k not in ("psk", "csrf")}
+            return render(request, "admin_printer_setup.html", s, status_code=400, form=safe,
+                          error=tr.text(exc.msg, lang_of(request)))
+        audit(request, s, "setup_file_prusa", data.get("hostname") or None, data.get("link"))
+        return Response(body.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{setup_files.FILENAME}"',
+                                 "Cache-Control": "no-store"})
+
+    @app.get("/admin/printers/new", response_class=HTMLResponse)
+    async def new_printer(request: Request, vendor: str = "bambu") -> HTMLResponse:
+        s = require(request, "admin")
+        require_repo()
+        if vendor not in MODELS:
+            vendor = "bambu"
+        return render(request, "printer_form.html", s, vendor=vendor, models=MODELS[vendor],
+                      editing=False, error=None, **form_ctx({}))
+
+    @app.post("/admin/printers", response_class=HTMLResponse)
+    async def create_printer(request: Request) -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        data = await form_with_csrf(request, s)
+        vendor = data.get("vendor", "")
+        if vendor not in MODELS:
+            raise Forbidden()
+        try:
+            placement = placement_from(data)
+            pid = r.create(input_from(data, vendor))
+            try:
+                racks.place(pid, *placement)
+            except RackError:
+                r.delete(pid)
+                raise
+        except (ValidationError, RackError) as exc:
+            safe = {k: v for k, v in data.items() if k not in ("access_code", "password", "csrf")}
+            return render(request, "printer_form.html", s, status_code=400, vendor=vendor, models=MODELS[vendor],
+                          editing=False, error=err_text(exc, lang_of(request)), **form_ctx(safe))
+        audit(request, s, "printer_created", pid)
+        await apply_to_manager(pid)
+        bump_layout()
+        return RedirectResponse("/admin/printers", status_code=303)
+
+    def base_hours_from(data: Dict[str, Any]) -> Optional[float]:
+        """K12: operating hours the printer had before the app began counting. An empty field = unknown."""
+        raw = str(data.get("base_hours", "")).strip().replace(",", ".").replace(" ", "")
+        if not raw:
+            return None
+        try:
+            v = float(raw)
+        except ValueError:
+            raise ValidationError(Msg("printer.err.base_hours")) from None
+        if not 0 <= v <= 1_000_000:
+            raise ValidationError(Msg("printer.err.base_hours"))
+        return round(v, 1)
+
+    @app.get("/admin/printers/{pid}/edit", response_class=HTMLResponse)
+    async def edit_printer(request: Request, pid: str) -> HTMLResponse:
+        s = require(request, "admin")
+        row = require_repo().get(pid)
+        if row is None:
+            return HTMLResponse("Not found", status_code=404)
+        return render(request, "printer_form.html", s, vendor=row["vendor"], models=MODELS[row["vendor"]],
+                      editing=True, error=None, hours_info=hours.get(pid), **form_ctx(row))
+
+    @app.post("/admin/printers/{pid}", response_class=HTMLResponse)
+    async def update_printer(request: Request, pid: str) -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        data = await form_with_csrf(request, s)
+        row = r.get(pid)
+        if row is None:
+            return HTMLResponse("Not found", status_code=404)
+        try:
+            placement = placement_from(data)
+            base_hours = base_hours_from(data)
+            r.update(pid, input_from(data, row["vendor"]))
+            racks.place(pid, *placement)
+        except (ValidationError, RackError) as exc:
+            safe = {**row, **{k: v for k, v in data.items() if k not in ("access_code", "password", "csrf")}}
+            return render(request, "printer_form.html", s, status_code=400, vendor=row["vendor"],
+                          models=MODELS[row["vendor"]], editing=True, error=err_text(exc, lang_of(request)),
+                          hours_info=hours.get(pid), **form_ctx(safe))
+        if "base_hours" in data and base_hours != hours.get(pid)["base_h"]:
+            hours.set_base(pid, base_hours)
+            audit(request, s, "printer_hours_base", pid, "-" if base_hours is None else f"{base_hours:g}")
+        audit(request, s, "printer_updated", pid,
+              "secret changed" if data.get("access_code") or data.get("password") else None)
+        await apply_to_manager(pid)
+        bump_layout()
+        return RedirectResponse("/admin/printers", status_code=303)
+
+    @app.post("/admin/printers/{pid}/delete")
+    async def delete_printer(request: Request, pid: str) -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        await form_with_csrf(request, s)
+        r.delete(pid)
+        audit(request, s, "printer_deleted", pid)
+        if pid in manager.configs:
+            await manager.remove(pid)
+        return RedirectResponse("/admin/printers", status_code=303)
+
+    @app.post("/admin/printers/{pid}/toggle")
+    async def toggle_printer(request: Request, pid: str) -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        await form_with_csrf(request, s)
+        row = r.get(pid)
+        if row is None:
+            return HTMLResponse("Not found", status_code=404)
+        r.set_enabled(pid, not row["enabled"])
+        audit(request, s, "printer_disabled" if row["enabled"] else "printer_enabled", pid)
+        await apply_to_manager(pid)
+        return RedirectResponse("/admin/printers", status_code=303)
+
+    @app.post("/admin/printers/{pid}/accept-cert")
+    async def accept_cert(request: Request, pid: str) -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        await form_with_csrf(request, s)
+        # Only on an actual mismatch: otherwise a mis-click would turn off the certificate check until the
+        # next connection.
+        if pid not in manager.configs or manager.view(pid)["connection"] != Connection.CERT_MISMATCH.value:
+            return HTMLResponse("The certificate has not changed. Nothing to approve.", status_code=409)
+        old = r.fingerprint(pid)
+        r.set_fingerprint(pid, None)  # a new certificate is stored at the next connection
+        audit(request, s, "printer_cert_reset", pid, f"previous: {old}")
+        await apply_to_manager(pid)
+        return RedirectResponse("/admin/printers", status_code=303)
+
+    # --- administrasjon: reoler -----------------------------------------------
+    def rack_page(request: Request, s: Session, error: Optional[str] = None, status_code: int = 200) -> HTMLResponse:
+        rows = repo.list() if repo is not None else []
+        members: Dict[Optional[str], List[Dict[str, Any]]] = {}
+        for p in sorted(rows, key=lambda x: (x.get("position") or 10 ** 6, x["name"].lower())):
+            members.setdefault(p.get("rack_id"), []).append(p)
+        return render(request, "admin_racks.html", s, status_code=status_code,
+                      racks=[r for r in racks.list() if not r.simulated], members=members,
+                      unplaced=members.get(None, []), error=error)
+
+    def rack_form(data: Dict[str, str]) -> tuple:
+        cols = (data.get("cols") or "").strip()
+        try:
+            c = int(cols) if cols else None
+        except ValueError:
+            raise RackError(Msg("rack.err.cols"))
+        return data.get("name", ""), c, False  # "requires Plate cleared" has been removed (docs/features/queue-and-start.md, K1)
+
+    # --- innstillinger (felles side; administrasjon i sidekolonnen) -----------------------------
+    @app.get("/settings", response_class=HTMLResponse)
+    async def settings_page(request: Request) -> HTMLResponse:
+        s = require(request)
+        ident = getattr(request.state, "ident", None)
+        nf = None if (ident is not None and ident.anonymous) else \
+            notify_web.form_ctx(notifier, str(s.user.id), tr, lang_of(request))
+        return render(request, "settings.html", s, racks=[r.to_dict() for r in racks.list()], nf=nf)
+
+    # --- stock (docs/features/stock.md, L1) -------------------------------------------------------------------
+    from app.web import stock_web
+    stock_web.register(app, db=db, require=require, render=render, forbidden=Forbidden, tr=tr, lang_of=lang_of,
+                       audit=audit, models=lambda: sorted({c.model for c in manager.configs.values() if c.model}))
+
+    notify_web.register(app, notifier=notifier, require=require, render=render, forbidden=Forbidden, tr=tr,
+                        lang_of=lang_of, audit=audit,
+                        settings_ctx=lambda request, s: {"racks": [r.to_dict() for r in racks.list()]})
+
+    # --- log: printer changes, job events and app errors -------------------------------------
+    @app.get("/help", response_class=HTMLResponse)
+    async def help_page(request: Request) -> HTMLResponse:
+        """Settings › Help: the user guide from the app package, readable without internet (operator 2026-12-07).
+        It opens at the section about the page the person came from: the page before, or, when that was just
+        another settings page, the last page outside Settings (remembered by common.js in this tab).
+        """
+        s = require(request)
+        from urllib.parse import urlsplit
+        from app.web import helpdoc
+        body, toc = helpdoc.guide()
+        came_from = urlsplit(request.headers.get("referer", "")).path
+        start = "" if came_from.startswith(("/help", "/about")) or not came_from else helpdoc.section_for(came_from)
+        return render(request, "help.html", s, guide=body, toc=toc, start=start, sections=helpdoc.PAGE_SECTIONS)
+
+    @app.get("/about", response_class=HTMLResponse)
+    async def about_page(request: Request) -> HTMLResponse:
+        """Settings › About: the version, the licence and the "created by" screen (operator 2026-12-07)."""
+        s = require(request)
+        return render(request, "about.html", s)
+
+    LOG_PAGE = 100
+
+    @app.get("/log", response_class=HTMLResponse)
+    async def log_page(request: Request, level: str = "", source: str = "", printer: str = "",
+                       page: int = 1) -> HTMLResponse:
+        s = require(request)
+        lang = lang_of(request)
+        level = level if level in ("warning", "error") else ""
+        source = source if source in LOG_SOURCES else ""
+        printer = printer if printer in manager.configs else ""
+        page = max(1, min(page, 1000))
+        eventlog.flush()
+        # Outside the event loop, so a large log does not stop the status wall (finding 34).
+        rows = await asyncio.to_thread(eventlog.query, level=level, source=source, printer=printer,
+                                       limit=LOG_PAGE + 1, offset=(page - 1) * LOG_PAGE)
+        more = len(rows) > LOG_PAGE
+        entries = []
+        for r in rows[:LOG_PAGE]:
+            cfg = manager.configs.get(r["printer_id"] or "")
+            text = tr.text(r["detail"], lang) if r["detail"] else ""
+            code = r["code"] if r["source"] == "printer" else None
+            parsed = Msg.parse(r["detail"]) if r["detail"] else None
+            if isinstance(parsed, Msg) and parsed.key in ("log.ev.error_code", "log.ev.error_cleared"):
+                # Text from imported error codes (or the printer's own message); the code is shown once next
+                # to it.
+                known = hms.text(code or "", lang, tr, device=hms_device(r["printer_id"])) or parsed.params.get("message") or ""
+                if parsed.key == "log.ev.error_code":
+                    text = known or tr.t("log.ev.error_code_unknown", lang)
+                else:
+                    text = tr.t("log.ev.error_cleared_text", lang, text=known) if known else tr.t("log.ev.error_cleared_plain", lang)
+            elif code and code in text:
+                code = None  # the code is already in the text
+            if r["source"] == "job" and not text:
+                text = tr.t(f"job.state.{r['state']}", lang)
+            entries.append({**r, "text": text, "printer_name": cfg.name if cfg else (r["printer_id"] or ""),
+                            "code": code})
+        printers = sorted(((pid, c.name) for pid, c in manager.configs.items()), key=lambda x: x[1].lower())
+        return render(request, "log.html", s, entries=entries, level=level, source=source, printer=printer,
+                      page=page, more=more, printers=printers)
+
+    # --- floor plan (operator 2026-12-01) ------------------------------------------------------
+    # The map of the farm is stored as one setting: the racks' places (grid units) and angle, and text labels.
+    FLOOR_KEY = "floor.layout"
+
+    def floor_layout() -> Dict[str, Any]:
+        r = db.one("SELECT value FROM settings WHERE key = ?", (FLOOR_KEY,))
+        try:
+            d = json.loads(r["value"]) if r else {}
+        except (TypeError, ValueError):
+            d = {}
+        return {"racks": d.get("racks") or {}, "labels": d.get("labels") or []}
+
+    def clean_floor(body: Any) -> Dict[str, Any]:
+        def n(v: Any) -> int:
+            return max(0, min(400, int(v)))
+        known = {r.id for r in racks.list()}
+        out_r = {}
+        for rid, v in ((body or {}).get("racks") or {}).items():
+            if rid in known and isinstance(v, dict):
+                out_r[rid] = {"x": n(v.get("x", 0)), "y": n(v.get("y", 0)), "rot": 90 if int(v.get("rot", 0)) == 90 else 0}
+        out_l = []
+        for v in ((body or {}).get("labels") or [])[:50]:
+            text = str((v or {}).get("text", "")).strip()[:40]
+            if text:
+                out_l.append({"text": text, "x": n(v.get("x", 0)), "y": n(v.get("y", 0))})
+        return {"racks": out_r, "labels": out_l}
+
+    @app.get("/api/floor")
+    async def api_floor(request: Request) -> JSONResponse:
+        s = require(request)
+        return JSONResponse({**floor_layout(), "can_edit": s.user.has_role("admin")}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/floor")
+    async def api_floor_save(request: Request) -> JSONResponse:
+        s = require(request, "admin")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        try:
+            layout = clean_floor(await request.json())
+        except (ValueError, TypeError, AttributeError):
+            return JSONResponse({"ok": False}, status_code=400)
+        db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE "
+                   "SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                   (FLOOR_KEY, json.dumps(layout, ensure_ascii=False), now_iso(), s.user.username))
+        audit(request, s, "floor_saved", None, f"{len(layout['racks'])} reoler, {len(layout['labels'])} merker")
+        return JSONResponse({"ok": True, **layout})
+
+    # --- statistics (operator 2026-11-30) ------------------------------------------------------
+    @app.get("/stats", response_class=HTMLResponse)
+    async def stats_page(request: Request, p: str = "7d", saved: str = "", purged: str = "") -> HTMLResponse:
+        s = require(request)
+        lang = lang_of(request)
+        period = p if p in STAT_PERIODS else "7d"
+        # From the printer table, so also disabled printers are listed with a name (not id)
+        names = {r["id"]: (r["name"], r["model"]) for r in db.all("SELECT id, name, model FROM printers")}
+        names.update({pid: (c.name, c.model) for pid, c in manager.configs.items()})
+
+        def text_for(code: str, pid: Optional[str]) -> Optional[str]:
+            return hms.text(code, lang, tr, device=hms_device(pid)) if hms is not None and code else None
+        data = await asyncio.to_thread(compute_stats, db, period, time.time(), text_for=text_for,
+                                       purged=stats.purged_at(), printer_names=names)
+        return render(request, "stats.html", s, st=data, periods=list(STAT_PERIODS), keep_days=stats.keep_days(),
+                      keep_range=STAT_KEEP_RANGE, saved=bool(saved), purged=bool(purged))
+
+    @app.post("/stats/keep")
+    async def stats_keep(request: Request) -> Response:
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        try:
+            n = stats.set_keep_days(int(f.get("days", "")), s.user.username)
+        except ValueError:
+            return RedirectResponse("/stats", status_code=303)
+        audit(request, s, "stats_keep_days", None, str(n))
+        return RedirectResponse("/stats?saved=1#stats-admin", status_code=303)
+
+    @app.post("/stats/purge")
+    async def stats_purge(request: Request) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        n = stats.purge_all(s.user.username)
+        audit(request, s, "stats_purged", None, str(n))
+        return RedirectResponse("/stats?purged=1#stats-admin", status_code=303)
+
+    # --- start rules (milestone C, part 2) ------------------------------------------------------
+    def start_rules_page(request: Request, s: Session, error: Optional[str] = None, saved: bool = False,
+                         status_code: int = 200) -> HTMLResponse:
+        rules = jobs.scheduler.rules
+        rack_rows = [{"id": r.id, "name": r.name, "rule": rules.groups.get(r.id)} for r in racks.list() if not r.simulated]
+        return render(request, "admin_start_rules.html", s, status_code=status_code, rules=rules, racks=rack_rows,
+                      heating=jobs.scheduler.heating(), error=error, saved=saved)
+
+    @app.get("/admin/start-rules", response_class=HTMLResponse)
+    async def admin_start_rules(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        if jobs is None:
+            return HTMLResponse("Not found", status_code=404)
+        return start_rules_page(request, s)
+
+    @app.post("/admin/start-rules", response_class=HTMLResponse)
+    async def save_start_rules(request: Request) -> Response:
+        s = require(request, "admin")
+        if jobs is None:
+            return HTMLResponse("Not found", status_code=404)
+        data = await form_with_csrf(request, s)
+        lang = lang_of(request)
+        from app.domain.scheduler import GroupRule, StartRules
+        try:
+            def num(key: str, lo: float, hi: float, cast=int):
+                v = cast(data.get(key, "").replace(",", "."))
+                if not lo <= v <= hi:
+                    raise ValueError(key)
+                return v
+            rules = StartRules(
+                batch_on=data.get("batch_on") == "1", batch_n=num("batch_n", 1, 500),
+                batch_gap_min=num("batch_gap_min", 0, 240, float),
+                heat_on=data.get("heat_on") == "1", heat_n=num("heat_n", 1, 500),
+                max_uploads=num("max_uploads", 1, 32),
+                transfer_tries=num("transfer_tries", 1, 20) if data.get("transfer_tries") else jobs.scheduler.rules.transfer_tries,
+                send_expire_min=(num("send_expire_min", 0, 10080, float) if data.get("send_expire_min")
+                                 else jobs.scheduler.rules.send_expire_min))
+            for r in racks.list():
+                if r.simulated:
+                    continue
+                if data.get(f"g_{r.id}_on") == "1" or data.get(f"g_{r.id}_n"):
+                    rules.groups[r.id] = GroupRule(data.get(f"g_{r.id}_on") == "1", num(f"g_{r.id}_n", 1, 500),
+                                                   num(f"g_{r.id}_gap", 0, 240, float))
+        except (ValueError, TypeError):
+            return start_rules_page(request, s, error=tr.t("rules.err.number", lang), status_code=400)
+        jobs.scheduler.set_rules(rules, s.user.username)
+        audit(request, s, "start_rules_changed", None, json.dumps(rules.to_dict())[:500])
+        return start_rules_page(request, s, saved=True)
+
+    @app.get("/admin/racks", response_class=HTMLResponse)
+    async def admin_racks(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        return rack_page(request, s)
+
+    @app.post("/admin/racks", response_class=HTMLResponse)
+    async def create_rack(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            rid = racks.create(*rack_form(data))
+        except RackError as exc:
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        audit(request, s, "rack_created", rid)
+        sync_placements()
+        return RedirectResponse("/admin/racks", status_code=303)
+
+    @app.post("/admin/racks/{rid}", response_class=HTMLResponse)
+    async def update_rack(request: Request, rid: str) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            racks.update(rid, *rack_form(data))
+        except RackError as exc:
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        audit(request, s, "rack_updated", rid)
+        sync_placements()
+        return RedirectResponse("/admin/racks", status_code=303)
+
+    @app.post("/admin/racks/{rid}/move")
+    async def move_rack(request: Request, rid: str) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            racks.move(rid, -1 if data.get("dir") == "up" else 1)
+        except RackError as exc:
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        sync_placements()
+        return RedirectResponse("/admin/racks", status_code=303)
+
+    @app.post("/admin/racks/{rid}/delete")
+    async def delete_rack(request: Request, rid: str) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        try:
+            racks.delete(rid)
+        except RackError as exc:
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        audit(request, s, "rack_deleted", rid)
+        sync_placements()
+        return RedirectResponse("/admin/racks", status_code=303)
+
+    @app.post("/admin/printers/{pid}/place")
+    async def place_printer(request: Request, pid: str) -> Response:
+        """Drag and drop: move the printer to a rack and place. JSON (fetch) or form."""
+        s = require(request, "admin")
+        r = require_repo()
+        is_json = request.headers.get("content-type", "").startswith("application/json")
+        if is_json:
+            if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+                raise Forbidden()
+            body = await request.json()
+            data = {k: ("" if v is None else str(v)) for k, v in (body or {}).items()}
+        else:
+            data = await form_with_csrf(request, s)
+        row = r.get(pid)
+        if row is None:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        try:
+            rack_id, position, _ = placement_from(data)
+            racks.place(pid, rack_id, position, data["short_name"] if "short_name" in data else row.get("short_name"))
+        except RackError as exc:
+            if is_json:
+                return JSONResponse({"detail": err_text(exc, lang_of(request))}, status_code=400)
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        audit(request, s, "printer_placed", pid, f"{rack_id or '-'}:{position or '-'}")
+        sync_placements()
+        if is_json:
+            return JSONResponse({"ok": True})
+        return RedirectResponse("/admin/racks", status_code=303)
+
+    # --- administrasjon: brukere -------------------------------------------
+    @app.get("/admin/users", response_class=HTMLResponse)
+    async def admin_users(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        done = next((u.username for u in auth.users() if str(u.id) == request.query_params.get("pw")), None)
+        return render(request, "admin_users.html", s, users=auth.users(), roles=ROLES, error=None, pw_done=done)
+
+    @app.post("/admin/users", response_class=HTMLResponse)
+    async def create_user(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            u = auth.create_user(data.get("username", ""), data.get("password", ""), data.get("role", ""))
+        except AuthError as exc:
+            return render(request, "admin_users.html", s, status_code=400, users=auth.users(), roles=ROLES,
+                          error=err_text(exc, lang_of(request)))
+        audit(request, s, "user_created", u.username, u.role)
+        return RedirectResponse("/admin/users", status_code=303)
+
+    @app.post("/admin/users/{uid}/toggle", response_class=HTMLResponse)
+    async def toggle_user(request: Request, uid: int) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        target = next((u for u in auth.users() if u.id == uid), None)
+        if target is None:
+            return HTMLResponse("Not found", status_code=404)
+        lang = lang_of(request)
+        error = None
+        if target.id == s.user.id:
+            error = tr.t("users.err.self", lang)
+        elif target.active and target.role == "admin" and auth.active_admins() <= 1:
+            error = tr.t("users.err.last_admin", lang)
+        if error:
+            return render(request, "admin_users.html", s, status_code=400, users=auth.users(), roles=ROLES, error=error)
+        auth.set_active(uid, not target.active)
+        audit(request, s, "user_disabled" if target.active else "user_enabled", target.username)
+        return RedirectResponse("/admin/users", status_code=303)
+
+    @app.post("/admin/users/{uid}/password", response_class=HTMLResponse)
+    async def set_user_password(request: Request, uid: int) -> Response:
+        """An administrator sets a new password for a user. Every session of that user is ended."""
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        target = next((u for u in auth.users() if u.id == uid), None)
+        if target is None:
+            return HTMLResponse("Not found", status_code=404)
+        try:
+            auth.set_password(target.username, data.get("password", ""))
+        except AuthError as exc:
+            return render(request, "admin_users.html", s, status_code=400, users=auth.users(), roles=ROLES,
+                          error=err_text(exc, lang_of(request)))
+        audit(request, s, "password_reset", target.username)
+        return RedirectResponse("/admin/users?pw=" + str(target.id), status_code=303)
+
+    # --- administrasjon: tekster -------------------------------------------------
+    @app.get("/admin/translations", response_class=HTMLResponse)
+    async def admin_translations(request: Request, tl: str = "nb", show: str = "all", q: str = "",
+                                 page: int = 1) -> HTMLResponse:
+        s = require(request, "admin")
+        tl = tl if tl in LANGS else "nb"
+        entries = tr.entries(tl)
+        if show == "missing":
+            entries = [e for e in entries if e["missing"]]
+        elif show == "overridden":
+            entries = [e for e in entries if e["override"] is not None]
+        if q.strip():
+            needle = q.strip().lower()
+            entries = [e for e in entries if any(needle in (x or "").lower()
+                                                 for x in (e["key"], e["en"], e["default"], e["override"]))]
+        per = 50
+        pages = max(1, (len(entries) + per - 1) // per)
+        page = max(1, min(page, pages))
+        return render(request, "admin_translations.html", s, tl=tl, show=show, q=q, page=page, pages=pages,
+                      total=len(entries), entries=entries[(page - 1) * per: page * per],
+                      missing_count=len(tr.missing(tl)))
+
+    @app.post("/admin/translations")
+    async def save_translation(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        lang_code, key = data.get("tl", ""), data.get("key", "")
+        if lang_code not in LANGS or (key not in set(tr.keys()) and not key.startswith("hms.")):
+            return HTMLResponse("Unknown language or key", status_code=400)
+        text = data.get("text", "")
+        tr.set_override(lang_code, key, text[:2000] if text.strip() else None, s.user.username, now_iso())
+        audit(request, s, "translation_overridden" if text.strip() else "translation_reset", f"{lang_code}:{key}")
+        bump_layout()
+        back = data.get("back", "")
+        return RedirectResponse(back if back.startswith("/admin/") else "/admin/translations", status_code=303)
+
+    # --- administrasjon: Bambu-feilkoder ------------------------------------------
+    def hms_page(request: Request, s: Session, *, error: Optional[str] = None, result: Optional[Dict] = None,
+                 status_code: int = 200, code: str = "") -> HTMLResponse:
+        lang = lang_of(request)
+        found = None
+        if code.strip():
+            c = code.strip().upper()
+            found = {"code": c, "en": hms.text(c, "en", any_device=True), "text": hms.text(c, lang, tr, any_device=True),
+                     "override": tr.raw(f"hms.{c}", lang) if lang != "en" else None}
+        farm: Dict[str, set] = {}
+        for c in manager.configs.values():
+            d = device_of(c.serial) if c.vendor == "bambu" else None
+            if d:
+                farm.setdefault(d, set()).add(c.model)
+        have = set(hms.devices())
+        models = [{"device": d, "models": ", ".join(sorted(m)), "ok": d in have} for d, m in sorted(farm.items())]
+        if found is not None:
+            found["per_model"] = [{"device": m["device"], "models": m["models"],
+                                   "text": hms.text(found["code"], lang, tr, device=m["device"])} for m in models]
+        return render(request, "admin_hms.html", s, status_code=status_code, count=hms.count(),
+                      last=hms.last_import(), error=error, result=result, code=code, found=found,
+                      models=models, legacy=hms.legacy())
+
+    @app.get("/admin/hms", response_class=HTMLResponse)
+    async def admin_hms(request: Request, code: str = "") -> HTMLResponse:
+        s = require(request, "admin")
+        return hms_page(request, s, code=code)
+
+    @app.post("/admin/hms", response_class=HTMLResponse)
+    async def import_hms(request: Request) -> Response:
+        s = require(request, "admin")
+        form = await request.form(max_files=40, max_fields=10)
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise Forbidden()
+        lang = lang_of(request)
+        try:
+            uploads = [f for f in form.getlist("files") if isinstance(f, UploadFile) and f.filename]
+            folder = str(form.get("folder", "")).strip()
+            if uploads:
+                files = [(f.filename, await f.read()) for f in uploads]
+                result = hms.import_files(files, s.user.username, "upload")
+            elif folder:
+                result = hms.import_dir(folder, s.user.username)
+            else:
+                return hms_page(request, s, error=tr.t("hms.err.nothing", lang), status_code=400)
+        except HmsImportError as exc:
+            return hms_page(request, s, error=tr.t("hms.err.import", lang, reason=str(exc)), status_code=400)
+        audit(request, s, "hms_imported", None, f"{result['files']} files, {result['codes']} codes")
+        bump_layout()
+        return hms_page(request, s, result=result)
+
+    if jobs is not None:
+        from app.web import jobs as job_routes
+        job_routes.register(app, jobs=jobs, require=require, render=render, forbidden=Forbidden, tr=tr,
+                            lang_of=lang_of, tile_for=tile_for, audit=audit, err_text=err_text,
+                            error_text=lambda code, lang, pid=None: hms.text(code, lang, tr, device=hms_device(pid))
+                            if hms is not None else None)
+        jobs.requests.rack_order = lambda: [r.id for r in racks.list()]
+        from app.web import queues as queue_routes
+        queue_routes.register(app, jobs=jobs, racks=racks, require=require, render=render, forbidden=Forbidden, tr=tr,
+                              lang_of=lang_of, err_text=err_text)
+        from app.web import files as file_routes
+        file_routes.register(app, jobs=jobs, require=require, render=render, forbidden=Forbidden, tr=tr,
+                             lang_of=lang_of, err_text=err_text)
+        from app.web import slicing_admin
+        slicing_admin.register(app, jobs=jobs, require=require, render=render, forbidden=Forbidden, tr=tr,
+                               lang_of=lang_of)
+
+    # The OrcaSlicer gate (docs/design/orca-gui.md): tickets for "Open OrcaSlicer". Off without its key.
+    from app.web import orca as orca_routes
+    app.state.orca_tickets = orca_routes.register(app, auth=auth, access=access, require=require, audit=audit)
+
+    return app

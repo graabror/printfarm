@@ -1,0 +1,77 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('firmware.title') }} · {{ t('app.title') }}{% endblock %}
+{% macro size(n) -%}{% if n >= 1073741824 %}{{ '%.2f' % (n / 1073741824) }} GB{% elif n >= 1048576 %}{{ '%.1f' % (n / 1048576) }} MB{% else %}{{ (n / 1024) | round | int }} KB{% endif %}{%- endmacro %}
+{% block settings %}
+<h2>{{ t('firmware.title') }}</h2>
+<p class="note">{{ t('firmware.help') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+{% for m in models %}
+<section class="panel fw-model" aria-labelledby="fw-{{ loop.index }}">
+  <h3 id="fw-{{ loop.index }}">{{ m.model }}</h3>
+  <dl class="kv">
+    <dt>{{ t('firmware.latest') }}</dt>
+    <dd>{% if m.latest %}<b class="tnum">{{ m.latest.version }}</b>{% if m.latest.released %} <span class="muted">· {{ m.latest.released }}</span>{% endif %}
+      {% if m.latest.note %}<br><span class="muted small">{{ t(m.latest.note) }}</span>{% endif %}{% else %}<span class="muted">{{ t('ui.unknown') }}</span>{% endif %}</dd>
+    <dt>{{ t('firmware.approved') }}</dt>
+    <dd>{% if m.approved %}<b class="tnum">{{ m.approved.version }}</b> <span class="muted small">· {{ m.approved.by_user }}</span>{% else %}<span class="muted">{{ t('firmware.none_approved') }}</span>{% endif %}
+      {% if user.has_role('admin') %}
+      <form method="post" action="/firmware/approve" class="fw-approve">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="model" value="{{ m.model }}">
+        <label class="visually-hidden" for="ap-{{ loop.index }}">{{ t('firmware.approved') }}</label>
+        <input id="ap-{{ loop.index }}" name="version" value="{{ m.approved.version if m.approved else '' }}" list="fw-v-{{ loop.index }}" placeholder="{{ m.latest.version if m.latest else '' }}" size="14">
+        <datalist id="fw-v-{{ loop.index }}">{% if m.latest %}<option value="{{ m.latest.version }}">{% endif %}{% for p in m.printers %}{% if p.current %}<option value="{{ p.current }}">{% endif %}{% endfor %}{% for f in m.files %}<option value="{{ f.version }}">{% endfor %}</datalist>
+        <button type="submit" class="btn">{{ t('firmware.approve') }}</button>
+      </form>
+      {% endif %}</dd>
+  </dl>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('log.col_printer') }}</th><th scope="col">{{ t('firmware.running') }}</th><th scope="col">{{ t('firmware.status') }}</th></tr></thead>
+    <tbody>
+    {% for p in m.printers %}
+      <tr><td>{{ p.name }}{% if p.read_only %} <span class="muted small">· {{ t('detail.read_only') }}</span>{% endif %}</td>
+        <td class="tnum">{{ p.current or t('ui.unknown') }}{% if p.last_seen %} <span class="muted small">· {{ t('firmware.last_seen') }} <time datetime="{{ p.last_seen }}" data-local="datetime">{{ p.last_seen[:10] }}</time></span>{% endif %}</td>
+        <td><span class="chip {{ {'approved': 'ok', 'older': 'busy', 'newer': 'busy'}.get(p.status, '') }}">{{ t('firmware.st.' ~ p.status) }}</span></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if m.files %}
+  <h4 class="fw-files-h">{{ t('firmware.files') }}</h4>
+  <ul class="fw-files">
+    {% for f in m.files %}
+    <li>
+      <span class="tnum"><b>{{ f.version }}</b></span> · {{ f.name }} <span class="muted small">· {{ size(f.size) }} · {{ t('firmware.uploaded_by', user=f.uploaded_by) }} · <code title="SHA-256">{{ f.sha256[:12] }}</code></span>
+      {% if f.missing %}<span class="chip bad">{{ t('firmware.file_missing') }}</span>{% else %}<a class="btn link" href="/firmware/{{ f.id }}/download">{{ t('backup.download') }}</a>{% endif %}
+      {% if user.has_role('admin') %}
+      <form method="post" action="/firmware/{{ f.id }}/delete" class="inline" data-confirm="{{ t('firmware.delete_confirm', name=f.name) }}" data-confirm-ok="{{ t('firmware.delete') }}" data-confirm-danger>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn link danger">{{ t('firmware.delete') }}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="panel" aria-labelledby="fw-up">
+  <h3 id="fw-up">{{ t('firmware.upload_title') }}</h3>
+  <p class="muted">{{ t('firmware.upload_help') }}</p>
+  <form method="post" action="/firmware/upload" enctype="multipart/form-data" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('firmware.file') }} <input type="file" name="file" accept=".zip,.bbf,.bin" required></label>
+    <label>{{ t('detail.model') }}
+      <select name="model"><option value="">{{ t('firmware.from_name') }}</option>
+        {% for k in known_models %}<option value="{{ k }}">{{ k }}</option>{% endfor %}</select></label>
+    <label>{{ t('firmware.version') }} <input name="version" placeholder="{{ t('firmware.from_name') }}" maxlength="40"></label>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('firmware.upload') }}</button></div>
+  </form>
+</section>
+{% if orphan_files %}
+<section class="panel"><h3>{{ t('firmware.other_files') }}</h3>
+  <ul class="fw-files">{% for f in orphan_files %}<li>{{ f.model }} · <b>{{ f.version }}</b> · {{ f.name }} {% if not f.missing %}<a class="btn link" href="/firmware/{{ f.id }}/download">{{ t('backup.download') }}</a>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

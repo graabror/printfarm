@@ -1,0 +1,10 @@
+#!/bin/sh
+# Health check for Docker: /healthz answers 200 when the monitoring of the printers is running, and 503 when it has stalled.
+exec /opt/printfarm/python/bin/python3 -I -c '
+import os, sys, urllib.request
+try:
+    urllib.request.urlopen("http://127.0.0.1:%s/healthz" % os.environ.get("PRINTFARM_PORT", "8000"), timeout=4)
+except Exception as e:
+    print(e)
+    sys.exit(1)
+'

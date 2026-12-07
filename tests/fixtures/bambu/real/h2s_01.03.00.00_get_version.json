@@ -1,0 +1,104 @@
+{
+ "info": {
+  "command": "get_version",
+  "module": [
+   {
+    "flag": 0,
+    "hw_ver": "N/A",
+    "id": 0,
+    "loader_ver": "00.00.00.00",
+    "module_name": "",
+    "name": "ota",
+    "product_name": "Bambu Lab H2S",
+    "sn": "SERIAL00000000",
+    "sw_ver": "01.03.00.00",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AHB03",
+    "id": 0,
+    "loader_ver": "00.00.06.16",
+    "module_name": "",
+    "name": "ahb",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "02.04.11.98",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "N/A",
+    "id": 0,
+    "loader_ver": "00.00.00.00",
+    "module_name": "",
+    "name": "ixmj",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.88.37",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "N/A",
+    "id": 0,
+    "loader_ver": "00.00.00.00",
+    "module_name": "",
+    "name": "mc-sub",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.00.00",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "TH04",
+    "id": 0,
+    "loader_ver": "00.00.01.01",
+    "module_name": "",
+    "name": "th",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "02.00.19.36",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "SMC09",
+    "id": 0,
+    "loader_ver": "00.00.09.26",
+    "module_name": "",
+    "name": "smc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "04.00.13.62",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "MC09",
+    "id": 0,
+    "loader_ver": "04.00.97.09",
+    "module_name": "",
+    "name": "mc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "04.00.97.09",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AP05",
+    "id": 0,
+    "loader_ver": "00.00.01.11",
+    "module_name": "",
+    "name": "ap",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.88.37",
+    "visible": false
+   }
+  ],
+  "sequence_id": "1"
+ }
+}

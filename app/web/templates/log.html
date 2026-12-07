@@ -1,0 +1,68 @@
+{% extends "settings_base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('log.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2 id="log-title">{{ t('log.title') }}</h2>
+<p class="note">{{ t('log.help') }}</p>
+{% macro q(lv=level, src=source, pr=printer, pg=1) -%}
+/log?level={{ lv }}&amp;source={{ src }}&amp;printer={{ pr | urlencode }}{% if pg > 1 %}&amp;page={{ pg }}{% endif %}
+{%- endmacro %}
+<nav class="seg log-levels" aria-label="{{ t('log.level') }}">
+  <a href="{{ q(lv='') }}" {% if not level %}aria-current="true"{% endif %}>{{ t('log.all') }}</a>
+  <a href="{{ q(lv='warning') }}" {% if level == 'warning' %}aria-current="true"{% endif %}>{{ t('log.problems') }}</a>
+  <a href="{{ q(lv='error') }}" {% if level == 'error' %}aria-current="true"{% endif %}>{{ t('log.errors') }}</a>
+</nav>
+<form method="get" action="/log" class="log-filters" aria-label="{{ t('log.filters') }}">
+  <input type="hidden" name="level" value="{{ level }}">
+  <label>{{ t('log.source') }}
+    <select name="source">
+      <option value="">{{ t('log.source_all') }}</option>
+      {% for src in ('printer', 'job', 'app') %}
+      <option value="{{ src }}" {% if source == src %}selected{% endif %}>{{ t('log.source.' ~ src) }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>{{ t('log.printer') }}
+    <select name="printer">
+      <option value="">{{ t('log.printer_all') }}</option>
+      {% for pid, name in printers %}
+      <option value="{{ pid }}" {% if printer == pid %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn">{{ t('log.apply') }}</button>
+  {% if source or printer or level %}<a class="btn link" href="/log">{{ t('log.reset') }}</a>{% endif %}
+</form>
+<section class="panel">
+  {% if not entries %}
+  <p class="empty">{{ t('log.empty_filtered') if (level or source or printer) else t('log.empty') }}</p>
+  {% else %}
+  <div class="table-wrap">
+  <table class="table log-table" aria-labelledby="log-title">
+    <thead><tr>
+      <th scope="col">{{ t('log.col_time') }}</th><th scope="col">{{ t('log.col_level') }}</th>
+      <th scope="col">{{ t('log.col_printer') }}</th><th scope="col">{{ t('log.col_what') }}</th>
+    </tr></thead>
+    <tbody>
+      {% for e in entries %}
+      <tr class="lv-{{ e.level }}">
+        <td class="muted tnum"><time datetime="{{ e.at }}" data-local="datetime">{{ e.at[:16].replace('T', ' ') }} UTC</time></td>
+        <td><span class="lv">{% if e.level == 'error' %}{{ icon('alert', 14) }}{% elif e.level == 'warning' %}{{ icon('warn', 14) }}{% else %}{{ icon('info', 14) }}{% endif %}{{ t('log.level.' ~ e.level) }}</span></td>
+        <td>{% if e.printer_id %}<a href="{{ q(pr=e.printer_id) }}">{{ e.printer_name }}</a>{% else %}<span class="muted">{{ t('log.source.app') }}</span>{% endif %}</td>
+        <td>
+          {% if e.job_id %}<a href="/jobs/{{ e.job_id }}">{{ t('log.job', id=e.job_id) }}</a> · {% endif %}{{ e.text }}
+          {% if e.code %}<span class="muted"> · <code>{{ e.code }}</code></span>{% endif %}
+          {% if e.actor and e.actor != 'system' %}<span class="muted"> · {{ e.actor }}</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <nav class="pager" aria-label="{{ t('log.pages') }}">
+    {% if page > 1 %}<a class="btn" href="{{ q(pg=page - 1) }}">{{ t('log.newer') }}</a>{% endif %}
+    {% if more %}<a class="btn" href="{{ q(pg=page + 1) }}">{{ t('log.older') }}</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

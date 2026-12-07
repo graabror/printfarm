@@ -1,0 +1,29 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: printfarm
+Source: https://github.com/graabror/printfarm
+Comment: The package contains no source code from Bambuddy, Prusa Connect Local or OrcaSlicer. The slicer
+ service (OrcaSlicer, AGPL-3.0) is not included in this package, see docs/design/licence-slicing.md.
+
+Files: opt/printfarm/app/* opt/printfarm/bin/* usr/bin/printfarm
+Copyright: the printfarm authors
+License: AGPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
+ General Public License as published by the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+ implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public
+ License for more details: https://www.gnu.org/licenses/agpl-3.0.txt
+
+Files: opt/printfarm/python/*
+Copyright: Python Software Foundation; python-build-standalone (Gregory Szorc, Astral)
+License: PSF-2.0 and others
+ CPython with its built-in libraries. The licences are in
+ /opt/printfarm/python/lib/python3.12/LICENSE.txt and in each library's *.dist-info.
+
+Files: opt/printfarm/python/lib/python3.12/site-packages/*
+Copyright: the respective authors
+License: MIT, BSD-3-Clause, Apache-2.0, PSF-2.0
+ FastAPI, Starlette, Pydantic, Uvicorn, Jinja2, MarkupSafe, AnyIO, httpx, httpcore, h11, idna,
+ certifi (MPL-2.0), cryptography (Apache-2.0 or BSD-3-Clause), cffi, pycparser, argon2-cffi,
+ python-multipart, click and the typing packages. The licence text for each is in the package's *.dist-info.

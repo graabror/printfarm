@@ -1,0 +1,342 @@
+# Docker Compose: operation, and installing from files
+
+**To install on a machine that is online, use the one line in [install-docker.md](install-docker.md).** It fetches the image from ghcr.io. This page is for the machine afterwards (where things are, daily use, rolling back, the slicer), and for installing from image files on a machine without a network.
+
+The image is available for **amd64** (ordinary PCs, servers and VMs) and **arm64** (Raspberry Pi 4 and 5 with a 64-bit OS). It is based on `debian:12-slim` and carries the same Python 3.12 and app as the [.deb package](deb.md). The machine fetches nothing from the network: the image is loaded from a file, and Compose has `pull_policy: never`.
+
+Needs Docker Engine with Compose v2 (`docker compose`).
+
+## What is delivered
+
+One folder, `printfarm-docker-<version>/`, which can be copied with a USB stick or `scp`:
+
+| File | What |
+|---|---|
+| `printfarm-<version>-amd64.tar` | the image for amd64 |
+| `printfarm-<version>-arm64.tar` | the image for arm64 |
+| `compose.yaml` | the app, and the slicer as an optional profile |
+| `printfarm.env` | operating options (time zone, login, network) |
+| `printfarm-update`, `printfarm-update.path`, `printfarm-update.service` | the helper that installs updates approved in the app ([update.md](update.md)) |
+| `compose.ghcr.yaml` | for running from the image on ghcr.io instead of a file ([ghcr.md](ghcr.md)) |
+| `SHA256SUMS` | checksums for the files above |
+
+## Install from files
+
+On a new machine that is online, the USB installer can do all of this, and install Docker too: put this folder next to `printfarm-installer.sh` on the stick and choose "With Docker" ([usb.md](usb.md), "The Docker way"). It then uses `/opt/printfarm-docker`. By hand:
+
+1. Check the files in the folder:
+
+   ```bash
+   sha256sum -c SHA256SUMS
+   ```
+
+2. Load the image for the machine's architecture (`uname -m`: `x86_64` is amd64, `aarch64` is arm64):
+
+   ```bash
+   docker load -i printfarm-<version>-amd64.tar
+   ```
+
+3. Create the data folder. The app runs as uid 10001 and must own it:
+
+   ```bash
+   mkdir -p data && sudo chown 10001:10001 data
+   ```
+
+4. Start:
+
+   ```bash
+   docker compose up -d
+   ```
+
+The app answers on port 8000, for example `http://192.168.1.50:8000`. The first start creates the database and the key in `./data`.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Database, file archive, images, backups and the key `secret.key` | `./data` next to `compose.yaml` |
+| Operating options | `printfarm.env` |
+| Port on the host | `ports` in `compose.yaml` (`"8000:8000"`, the left number is the host) |
+| The program | in the image, read-only |
+
+Keep the whole folder. `./data` and `printfarm.env` are all you need when the app moves to another machine.
+
+## Daily use
+
+Status and health (`healthy` when the monitoring of the printers is running):
+
+```bash
+docker compose ps
+```
+
+The last lines of the log:
+
+```bash
+docker compose logs --tail 100 printfarm
+```
+
+After a change in `printfarm.env` or `compose.yaml`:
+
+```bash
+docker compose up -d
+```
+
+The command line runs in the container. Create an administrator:
+
+```bash
+docker compose exec printfarm printfarm create-admin
+```
+
+Take a backup (ends up in `./data/backups`):
+
+```bash
+docker compose exec printfarm printfarm backup
+```
+
+Export the setup:
+
+```bash
+docker compose exec printfarm printfarm export-config /data/setup.json --with-secrets
+```
+
+Restoring a backup in the app works as usual: the app exits, and Docker starts it again with the restored data.
+
+## Update
+
+1. Copy the new folder to the machine, and check it with `sha256sum -c SHA256SUMS`.
+2. Load the new image:
+
+   ```bash
+   docker load -i printfarm-<new version>-amd64.tar
+   ```
+
+3. Use the new `compose.yaml` (it has the new version in `image:`). Keep your own `printfarm.env` and `./data`.
+4. Start:
+
+   ```bash
+   docker compose up -d
+   ```
+
+Before the database is updated, the app takes a backup in `./data/backups/pre-upgrade-…` (see [update.md](update.md)). The previous image stays in Docker until you delete it, and you need it if you have to roll back.
+
+## Roll back
+
+1. Stop:
+
+   ```bash
+   docker compose down
+   ```
+
+2. Put the database and the key back from the backup. Replace the folder name with the backup you want to use:
+
+   ```bash
+   sudo cp data/backups/pre-upgrade-<time>-s21-s22/{printfarm.sqlite3,secret.key} data/
+   ```
+
+3. Delete the SQLite side files, and give the files back to uid 10001:
+
+   ```bash
+   sudo rm -f data/printfarm.sqlite3-wal data/printfarm.sqlite3-shm
+   ```
+
+   ```bash
+   sudo chown 10001:10001 data/printfarm.sqlite3 data/secret.key
+   ```
+
+4. Put the previous version in `image:` in `compose.yaml` (or use the previous `compose.yaml`), and start:
+
+   ```bash
+   docker compose up -d
+   ```
+
+If an older version is started without the database being put back, it refuses to start. The container then stays `unhealthy` instead of restarting all the time, and the log says which backup fits (`docker compose logs printfarm`).
+
+## Slicer (optional)
+
+The slicer is OrcaSlicer 2.5.2 (AGPL-3.0) in its own image, `printfarm-slicer`, with the same version number as the app. It is a separate service in `compose.yaml` with the profile `slicer`, and only starts when you ask for it. The app talks to it over the Docker network. Port 8091 is not open to the host.
+
+Files in the folder in addition to the app's:
+
+| File | What |
+|---|---|
+| `printfarm-slicer-<version>-amd64.tar` | the slicer image for amd64 |
+| `printfarm-slicer-<version>-arm64.tar` | the slicer image for arm64 (Raspberry Pi 4 and 5) |
+| `OrcaSlicer-2.5.2-source.tar.gz` | the source code for exactly the OrcaSlicer version in the image |
+
+The image is large: about 460 MB as a file and 1.3 GB after `docker load`. On a Raspberry Pi, slicing can instead run on a more powerful machine on the network (set `PRINTFARM_SLICER_URL` to that machine, see [slicing.md](../features/slicing.md)).
+
+### Enable
+
+1. Load the image (after `sha256sum -c SHA256SUMS`):
+
+   ```bash
+   docker load -i printfarm-slicer-<version>-amd64.tar
+   ```
+
+2. Create the data folder. The slicer also runs as uid 10001:
+
+   ```bash
+   mkdir -p slicer-data && sudo chown 10001:10001 slicer-data
+   ```
+
+3. Set the address and a shared key in `printfarm.env`. The same file is read by both containers:
+
+   ```
+   PRINTFARM_SLICER_URL=http://slicer:8091
+   PRINTFARM_SLICER_KEY=<long random text, for example from openssl rand -hex 32>
+   ```
+
+4. Start both:
+
+   ```bash
+   docker compose --profile slicer up -d
+   ```
+
+Without a key the slicer refuses to start, and the log says what is missing (`docker compose logs slicer`). `docker compose ps` shows `healthy` when OrcaSlicer and the profiles are in place. The app shows the slicer version under Settings › Slicing.
+
+### What is in the image
+
+- `ubuntu:24.04`, locked by digest. OrcaSlicer for Linux is built for Ubuntu 24.04, so the image does not use `debian:12-slim` like the app.
+- The system libraries OrcaSlicer needs (GTK 3, WebKitGTK 4.1, OpenGL, Xvfb and more). They are ordinary Ubuntu packages from snapshot.ubuntu.com at a fixed point in time, locked by version and checksum. The packages' own install scripts are not run.
+- OrcaSlicer in `/opt/orcaslicer`, unchanged from the official AppImage (amd64 and aarch64), unpacked without FUSE.
+- The service `printfarm-slicer` in `/opt/printfarm-slicer`, with the system profiles for Bambu Lab and Prusa from the source code of the same version.
+- Licences in `/opt/printfarm-slicer/licenses`: the AGPL text, `SOURCE-CODE.txt` with version, checksum and where the source code is, and `ubuntu-packages.txt` with all the Ubuntu packages and their source packages.
+
+See the licences in the image:
+
+```bash
+docker compose exec slicer cat /opt/printfarm-slicer/licenses/SOURCE-CODE.txt
+```
+
+### Data and display
+
+- `./slicer-data` has uploaded custom profiles (`user-profiles`) and OrcaSlicer's data folder. The slice jobs are kept temporarily in `/tmp` in the container.
+- The slicer runs without a display. If OrcaSlicer still needs one (messages about `DISPLAY` or GTK in `docker compose logs slicer`), add `PRINTFARM_SLICER_XVFB=1` to `printfarm.env` and run `docker compose --profile slicer up -d`. OrcaSlicer then gets an invisible X display (Xvfb), which is already in the image.
+
+### Remove the slicer
+
+```bash
+docker compose --profile slicer down
+docker image rm printfarm-slicer:<version>
+```
+
+Also remove `PRINTFARM_SLICER_URL` from `printfarm.env`, so the app does not try to slice.
+
+## The full OrcaSlicer in the browser (optional)
+
+The slicer service above has no screen: it runs OrcaSlicer from the command line. The full OrcaSlicer, to fix a model when automatic slicing fails, can run beside printfarm in the same Compose setup. It is the profile `orca-gui` in `compose.yaml`, with two services:
+
+| Service | What it is |
+|---|---|
+| `orca-gui` | The OrcaSlicer image (`lscr.io/linuxserver/orcaslicer` by default). Not part of printfarm and not in our packages: Docker fetches it from its own source, or you load it from a file. It has no port on the host and sits on a network with no way out |
+| `orca-gate` | A small gate from the printfarm image. It is the only way in, on port 8443 with HTTPS, and it follows printfarm's login |
+
+**What the login means.** OrcaSlicer has no login of its own, and its web interface has a terminal that is root inside its container. The gate lets in exactly those printfarm lets in as operators:
+
+- Login required in printfarm: only a logged-in operator gets in, through the button "Open OrcaSlicer". Logging out, or removing the account, closes OrcaSlicer within a minute.
+- No login in printfarm (`PRINTFARM_REQUIRE_LOGIN=off`, or the local network with `remote`): every device on that network gets in, as in printfarm itself.
+- Whoever gets in can do anything inside that one container. It sees only the exchange folder below. It cannot reach printfarm, the printers or the internet.
+
+### Turn it on
+
+```
+mkdir -p orca-gui-data orca-gate-data orca-exchange
+sudo chown 10001:10001 orca-gui-data orca-gate-data orca-exchange
+```
+
+In `printfarm.env`, remove the `#` and fill in the key (`openssl rand -hex 24` makes one):
+
+```
+PRINTFARM_ORCA_GATE_KEY=<at least 24 random characters>
+PRINTFARM_ORCA_GATE_PORT=8443
+PRINTFARM_ORCA_EXCHANGE=/exchange
+```
+
+Then:
+
+```
+docker compose --profile orca-gui up -d
+```
+
+- **The image** is fetched from its source the first time (about 1.3 GB). On a server without a network, load it first: `docker load -i orcaslicer-<arch>.tar`. The build tool `printfarm-stick` can put that file on a USB stick ([usb.md](usb.md), "A stick for a machine without a network").
+- **Another image:** `ORCA_GUI_IMAGE=<image>` in a file `.env` next to `compose.yaml`. It must serve plain HTTP on port 3000 inside the Docker network.
+- **The certificate.** The picture in the browser needs HTTPS, so the gate makes its own certificate in `./orca-gate-data`. The browser warns the first time, on each device; accept it for this address. `ORCA_GATE_NAMES=farm.lan,10.0.0.5` in `printfarm.env` puts the server's names in the certificate (remove the two files in `./orca-gate-data` and restart the gate to make a new one).
+- **Another port:** change the left number of `"8443:8443"` in `compose.yaml` and set the same in `PRINTFARM_ORCA_GATE_PORT`.
+- Without the key the gate refuses to start, and `docker compose logs orca-gate` says what is missing.
+
+### Use it
+
+- "Open OrcaSlicer" is on the Files page and on a failed slice job. It opens a new tab.
+- **The archive is in OrcaSlicer.** The folder `printfarm/archive` in OrcaSlicer's home folder shows the file archive with its folders. Open any model, project or sliced file from there. Save a file in one of the folders, and it is in the archive, in that folder, a few seconds after the save is finished, marked "From OrcaSlicer". A folder you make there becomes a folder in the archive when a file is saved in it. A file saved right in `printfarm`, beside `archive`, goes to the top of the archive.
+  - Nothing you delete, move or overwrite inside OrcaSlicer changes the archive. The archive's files are read only there, and the folder is put back as the archive is.
+  - The file was added by "OrcaSlicer (browser)", not by a named person: the OrcaSlicer container has no login the app can trust. Whoever sends it to a printer is named as always.
+- **The exchange folder** (`./orca-exchange`) is shared by the two. In OrcaSlicer it is the folder `printfarm` in the home folder:
+  - `printfarm/to-slice` has the project of each failed slice job, with the profiles the app chose. Open it there.
+  - Export the sliced file to `printfarm/sliced`. The file page of the failed job then lists it with "Use this file", or with the reason when it does not fit the job's model, nozzle and material.
+- "Use this file" does what "Upload sliced file" does: the file goes through the same check, into the archive as the variant, with your name on it, and the queue goes on. Nothing in the folder is ever used without that click.
+- Settings › Slicing shows whether the folder is found, how many files wait and how many files the archive shows in OrcaSlicer.
+- Closing OrcaSlicer's window does not end it: the image starts it again within a few seconds (`RESTART_APP` in `compose.yaml`).
+
+**An installation made before 2026-12-07** has a `compose.yaml` without two lines under `orca-gui`. Without the first, the files under `printfarm/archive` cannot be opened; without the second, a closed OrcaSlicer stays closed. Add them and run `docker compose --profile orca-gui up -d`:
+
+```yaml
+    environment:
+      RESTART_APP: "true"
+    volumes:
+      - ./data/files:/printfarm-store:ro
+```
+
+### Turn it off
+
+```
+docker compose --profile orca-gui down
+```
+
+Comment out the three lines in `printfarm.env` and run `docker compose up -d`. `./orca-gui-data` holds OrcaSlicer's own settings; remove it if you do not want them.
+
+### Your own OrcaSlicer on another address
+
+Without the gate key, an administrator can instead write the address of any OrcaSlicer with a web interface under Settings › Slicing. The app then only links to it: the project is downloaded and the result uploaded by hand, and that web interface has no login, so keep it on the local network.
+
+## Security in the setup
+
+- The app runs as uid 10001, not root, without extra privileges (`cap_drop: ALL`, `no-new-privileges`).
+- The program is read-only. Only `/data` and a temporary in-memory `/tmp` are writable.
+- The logs are rotated (5 files of 10 MB).
+- Docker keeps the source address of browsers on the local network, so login per network (`PRINTFARM_REQUIRE_LOGIN=remote`) works as with .deb.
+
+## Remove
+
+```bash
+docker compose down
+```
+
+Delete the image with `docker image rm printfarm:<version>`. `./data` is never touched by Docker. Delete the folder yourself if the data is not to be used again.
+
+## Build (development machine with network)
+
+The image is built without Docker, with the same Python and wheels as the .deb package. The base image is locked by digest in `packaging/docker/base.lock`.
+
+```bash
+.venv/bin/python packaging/docker/build.py --arch amd64,arm64 --pyc-python <python3.12>
+```
+
+- `--offline` uses only what has already been downloaded.
+- `--pyc-python` points to a Python 3.12 that produces precompiled bytecode. Without it the app compiles everything on every start, since the image is read-only.
+- `--pin-base` looks up `debian:12-slim` again and writes a new `base.lock` (for security updates in Debian).
+
+The build reads the image back before accepting it. It stops if a digest does not match, a required file is missing, or machine code is for the wrong architecture. The same commit gives a byte-identical image.
+
+### The slicer image
+
+```bash
+python3 packaging/docker/build_slicer.py --arch amd64,arm64
+```
+
+Everything is locked in `packaging/docker/slicer.lock`: the OrcaSlicer files (AppImage and source code) with checksums from the GitHub release, the base image, the point in time in snapshot.ubuntu.com, the package lists and every package with its checksum. Downloads go to `build/cache/slicer`. The archives, the source tarball and a new `SHA256SUMS` go into the same folder as the app image.
+
+- `--offline` uses only what has already been downloaded.
+- `--pin` looks up `ubuntu:24.04` and the package lists again and resolves the dependencies for `roots` in `slicer.lock`. Change `stamp` and `url` under `snapshot` first to get newer Ubuntu packages.
+- The Ubuntu packages and the AppImage are compressed with zstd. If the Python lacks `compression.zstd`, the builder restarts itself with a locked Python 3.14 (for the build only; it does not go into the image).
+
+The build reads the image back before accepting it, as for the app. It also checks that every library a binary in the new layers asks for exists in the image where the program loader looks.

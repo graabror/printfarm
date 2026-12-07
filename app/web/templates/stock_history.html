@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ t('stock.history') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+<div class="panel-head">
+  <h2>{{ t('stock.history') }}</h2>
+  <a class="btn" href="/stock">{{ t('stock.back') }}</a>
+</div>
+<section class="panel">
+  <form method="get" action="/stock/history" class="log-filters">
+    <label>{{ t('stock.from') }} <input type="date" name="start" value="{{ start }}"></label>
+    <label>{{ t('stock.until') }} <input type="date" name="end" value="{{ end }}"></label>
+    <button type="submit" class="btn">{{ t('files.apply') }}</button>
+    <a class="btn" href="{{ csv_url }}" download>{{ t('stock.csv') }}</a>
+  </form>
+  {% if moves %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>{{ t('stock.h.time') }}</th><th>{{ t('stock.h.who') }}</th><th>{{ t('stock.h.what') }}</th><th>{{ t('stock.h.item') }}</th><th>{{ t('stock.h.where') }}</th><th class="num">{{ t('stock.col.qty') }}</th></tr></thead>
+    <tbody>
+    {% for m in moves %}
+    <tr>
+      <td class="muted tnum"><time datetime="{{ m.at }}" data-local="datetime">{{ m.at[:16].replace('T', ' ') }} UTC</time></td>
+      <td>{{ m.user|who }}</td>
+      <td>{{ t('stock.kind.' ~ m.kind) }}{% if m.reason and m.kind == 'out' %} <span class="muted">· {{ t('stock.reason.' ~ m.reason) }}</span>{% endif %}{% if m.undone %} <span class="chip">{{ t('stock.undone') }}</span>{% endif %}</td>
+      <td>{{ m.item_text }}</td>
+      <td>{% if m.from_name and m.to_name %}{{ m.from_name }} → {{ m.to_name }}{% else %}{{ m.from_name or m.to_name }}{% endif %}</td>
+      <td class="num">{{ ('−' if m.from_loc is not none and m.to_loc is none else ('+' if m.to_loc is not none and m.from_loc is none else '')) }}{{ m.qty }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="empty">{{ t('stock.history_none') }}</p>
+  {% endif %}
+</section>
+{% endblock %}

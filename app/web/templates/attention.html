@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% macro ctrl_form(p, a) %}
+        <form method="post" action="/attention/control" class="inline{% if a == 'stop' %} danger-split{% endif %}"
+              {% if p.control_confirm[a] %}data-confirm="{% if a == 'stop' %}{{ t('control.confirm_stop', name=p.name, job=p.d.job, progress=p.d.progress) }}{% if not p.app_job %} {{ t('control.not_app_job') }}{% endif %}{% else %}{{ t('control.confirm_resume', name=p.name, cause=p.errors | map(attribute='text') | select | join('; ') or p.errors | map(attribute='code') | join(', ')) }}{% endif %}"
+              data-confirm-ok="{{ t('control.action.' ~ a) }}" data-confirm-cancel="{{ t('control.keep' if a == 'stop' else 'control.not_now') }}"{% if a == 'stop' %} data-confirm-danger{% endif %}{% endif %}>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="printer_id" value="{{ p.id }}">
+          <input type="hidden" name="action" value="{{ a }}">
+          {% if p.control_confirm[a] %}<input type="hidden" name="confirmed" value="1">{% endif %}
+          <button type="submit" class="btn{% if a == 'stop' %} danger{% endif %}">{{ t('control.action.' ~ a) }}{% if p.control_confirm[a] %} …{% endif %}</button>
+        </form>
+{% endmacro %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('attention.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/attention.js" defer></script>{% endblock %}
+{% block body_attrs %}data-attn-sig="{{ sig }}" data-attn-changed="{{ t('attention.changed') }}"{% endblock %}
+{% block main %}
+<h2 id="attn-title">{{ t('attention.title') }}{% if total %} <span class="muted tnum">({{ total }})</span>{% endif %}</h2>
+{% if not total %}
+<section class="panel attn-clear" role="status">
+  <p><i class="dot ok"></i>{{ t('wall.all_clear') }}</p>
+</section>
+{% else %}
+<p class="note">{{ t('attention.help') }}</p>
+{% for why, items in groups %}
+<section class="panel attn-group" aria-labelledby="attn-g{{ loop.index }}">
+  <h3 id="attn-g{{ loop.index }}">{{ why }} <span class="muted tnum">{{ items | length }}</span></h3>
+  <ul class="attn-list">
+    {% for p in items %}
+    <li class="attn-item c-{{ p.cls }}" data-printer-id="{{ p.id }}">
+      <div class="attn-head">
+        <i class="dot"></i>
+        {{ model_mark(p.model, p.vendor, 28) }}
+        <span class="attn-name">{{ p.name }}</span>
+        <span class="muted">{{ display_model(p.model) if display_model else p.model }}{% if p.rack and rack_names.get(p.rack) %} · {{ rack_names[p.rack] }}{% if p.pos is not none %} · {{ t('detail.pos', n=p.pos) }}{% endif %}{% endif %}</span>
+        <span class="attn-state">{{ p.d.connection if p.cls in ('off', 'access') else p.d.state }}</span>
+      </div>
+      <ul class="attn-why">
+        {% for r in p.attention_text if r != why %}<li>{{ r }}</li>{% endfor %}
+        {% if p.hold_text %}<li class="muted">{{ p.hold_text }}</li>{% endif %}
+        {% for e in p.errors %}<li><code>{{ e.code }}</code>{% if e.text %} {{ e.text }}{% endif %}</li>{% endfor %}
+        {% if p.cls in ('off', 'access') and p.d.connection_detail %}<li class="muted">{{ p.d.connection_detail }}</li>{% endif %}
+      </ul>
+      <div class="actions">
+        {% if can_operate %}{% for a in p.control if a != 'stop' %}
+{{ ctrl_form(p, a) }}
+        {% endfor %}{% if p.control_pending %}<span class="muted" role="status">{{ p.control_pending }}</span>{% endif %}{% endif %}
+        {% if p.hold_queue and can_operate %}
+        <form method="post" action="/requests/release" class="inline" data-confirm="{{ t('attention.release_confirm', name=p.name) }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="printer_id" value="{{ p.id }}">
+          <button type="submit" class="btn primary">{{ t('attention.release') }}</button>
+        </form>
+        <form method="post" action="/requests/force" class="inline" data-confirm="{{ t('attention.force_confirm', name=p.name) }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="printer_id" value="{{ p.id }}">
+          <button type="submit" class="btn">{{ t('attention.force') }} …</button>
+        </form>
+        {% endif %}
+        {% if p.job_id %}<a class="btn" href="/jobs/{{ p.job_id }}">{{ t('attention.open_job') }}</a>{% endif %}
+        {% if p.cls == 'access' and not p.simulated and user.has_role('admin') %}
+        <a class="btn primary" href="/admin/printers/{{ p.id | urlencode }}/edit">{{ t('attention.fix_access' if p.conn == 'AUTH_FAILED' else 'attention.fix_printer') }}</a>
+        {% endif %}
+        <a class="btn" href="/log?printer={{ p.id | urlencode }}">{{ t('act.show_log') }}</a>
+        {% if can_operate %}{% for a in p.control if a == 'stop' %}{{ ctrl_form(p, a) }}{% endfor %}{% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,261 @@
+"""Model profiles: what the app knows about each printer model, and how certain it is.
+
+One table instead of scattered constants. Each piece of information has a source:
+
+- ``verified``: confirmed with a real file or a real printer (the date and how are in the comment)
+- ``assumed``: from documentation or the community, not checked yet. Used only where a wrong
+  answer gives "unknown" and not a wrong action.
+
+The model key in the file is what the file check compares with. If it is missing, the check gives "unknown",
+and the job cannot be transferred. See docs/compat-matrix.md.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+SDCARD = "file:///sdcard/{name}"
+# Support level per model:
+TESTED = "tested"  # reading, file check, material block and start are verified on a printer
+ASSUMED = "assumed"  # like tested models in the same family; the operator checks the filament themselves
+READ_ONLY = "read_only"  # read only until the model is tested
+FTP_ROOT = "ftp:///{name}"
+
+
+@dataclass(frozen=True)
+class ModelProfile:
+    vendor: str
+    model: str
+    file_key: Optional[str]  # printer_model_id (Bambu 3MF) or printer_model (Prusa)
+    file_key_source: str  # how the key is confirmed
+    nozzles: int = 1  # number of nozzles that can be in use in the same job
+    chamber_sensor: Optional[bool] = None  # None = unknown
+    chamber_sensor_source: str = "assumed"
+    storage: Tuple[str, ...] = ()
+    # Bambu: url in project_file. P1S is verified with file:///sdcard/. The H2 series rejects it with
+    # PRINT_ERROR_0500_4002. ftp:/// is verified on H2S 2026-11-23 and P2S 2026-11-24.
+    start_url: Optional[str] = None
+    start_url_source: str = ""
+    support: str = ASSUMED
+    # Other keys the file check accepts for the model (Prusa XL: OrcaSlicer writes M862.3 P "XL" for all XLs).
+    alt_keys: Tuple[str, ...] = ()
+
+
+STUDIO = "Bambu Studio 02.09.00.74, profiles/BBL/machine (model_id)"
+
+PROFILES: Tuple[ModelProfile, ...] = (
+    # Tested on a printer: reading, file check, material block, transfer and start.
+    ModelProfile("bambu", "P1S", "C12", "verified 2026-11-22: sliced file and physical printer",
+                 chamber_sensor=False, chamber_sensor_source="verified 2026-11-23: P1S sends 5 without a sensor",
+                 storage=("sdcard",), start_url=SDCARD, start_url_source="verified 2026-11-23: M3 operator test",
+                 support=TESTED),
+    ModelProfile("bambu", "P2S", "N7", "verified 2026-11-23: file sliced in Bambu Studio 02.09.01.70",
+                 chamber_sensor=True, storage=("sdcard",), start_url=FTP_ROOT,
+                 start_url_source="verified 2026-11-24: P2S 871 started with ftp:/// (job 10)", support=TESTED),
+    ModelProfile("bambu", "H2S", "O1S", "verified 2026-11-23: file sliced in Bambu Studio 02.09.01.70",
+                 chamber_sensor=True, storage=("sdcard",), start_url=FTP_ROOT,
+                 start_url_source="verified 2026-11-23: file:///sdcard rejected with 0500_4002, ftp:/// started (job 7)",
+                 support=TESTED),
+    # Assumed (operator 2026-11-24): one nozzle, the same interface as the tested ones. The start URL by
+    # family (P1/X1/A1 like P1S). A wrong URL gives a rejected start. The operator checks the filament
+    # together with the plate.
+    ModelProfile("bambu", "X1C", "BL-P001", "verified 2026-11-23: file sliced in Bambu Studio 02.09.01.70",
+                 chamber_sensor=True, storage=("sdcard",), start_url=SDCARD, start_url_source="assumed like P1S (family)"),
+    ModelProfile("bambu", "X1", "BL-P002", STUDIO, chamber_sensor=True, storage=("sdcard",), start_url=SDCARD,
+                 start_url_source="assumed like P1S (family)"),
+    ModelProfile("bambu", "X1E", "C13", STUDIO, chamber_sensor=True, storage=("sdcard",), start_url=SDCARD,
+                 start_url_source="assumed like P1S (family)"),
+    ModelProfile("bambu", "P1P", "C11", STUDIO, chamber_sensor=False, storage=("sdcard",), start_url=SDCARD,
+                 start_url_source="assumed like P1S (family)"),
+    ModelProfile("bambu", "A1", "N2S", STUDIO, chamber_sensor=False, storage=("sdcard",), start_url=SDCARD,
+                 start_url_source="assumed like P1S (family)"),
+    ModelProfile("bambu", "A1 mini", "N1", STUDIO, chamber_sensor=False, storage=("sdcard",), start_url=SDCARD,
+                 start_url_source="assumed like P1S (family)"),
+    # Read only until they are tested: two nozzles (a wrong nozzle or material is possible) and the newest
+    # models.
+    ModelProfile("bambu", "H2C", "O1C2", STUDIO, nozzles=2, chamber_sensor=True,
+                 storage=("sdcard",), start_url=FTP_ROOT, start_url_source="community, unverified", support=READ_ONLY),
+    ModelProfile("bambu", "H2D", "O1D", STUDIO, nozzles=2, chamber_sensor=True, storage=("sdcard",),
+                 start_url=FTP_ROOT, start_url_source="assumed like H2S (family)", support=READ_ONLY),
+    ModelProfile("bambu", "H2D Pro", "O1E", STUDIO, nozzles=2, chamber_sensor=True, storage=("sdcard",),
+                 start_url=FTP_ROOT, start_url_source="assumed like H2S (family)", support=READ_ONLY),
+    ModelProfile("bambu", "X2D", "N6", STUDIO, nozzles=2, storage=("sdcard",), support=READ_ONLY),
+    ModelProfile("bambu", "A2L", "N9", STUDIO, storage=("sdcard",), support=READ_ONLY),
+    ModelProfile("bambu", "H3C", "N10", STUDIO, storage=("sdcard",), support=READ_ONLY),
+    ModelProfile("prusa", "CORE One", "COREONE", "verified 2026-11-23: sliced bgcode and physical printer",
+                 chamber_sensor=None, storage=("usb",), support=TESTED),
+    ModelProfile("prusa", "CORE One L", "COREONEL", "verified 2026-11-22: sliced bgcode and physical printer",
+                 chamber_sensor=None, storage=("usb",), support=TESTED),
+    # Assumed (operator 2026-12-06): full control on test printers, start only with the operator's go-ahead
+    # until they are tested. The same PrusaLink as CORE One. The keys are confirmed with files sliced in
+    # PrusaSlicer 2.9.7 (2026-12-06), not on a printer. "XL" is the printer's own model check (M862.3 P "XL")
+    # in OrcaSlicer 2.5.2 for all XLs.
+    ModelProfile("prusa", "MK4S", "MK4S", "verified 2026-12-06: PrusaSlicer 2.9.7 bgcode, not on printer",
+                 chamber_sensor=False, storage=("usb",)),
+    # MK4 (operator 2026-12-06): a model of its own, because the printer rejects files sliced for MK4S and
+    # vice versa. MK4IS is PrusaSlicer's "Original Prusa MK4 Input Shaper" and MK4 the older profile
+    # (PrusaResearch 2.5.18). OrcaSlicer 2.5.3 writes M862.3 P "MK4" (seen in a file 2026-12-06).
+    ModelProfile("prusa", "MK4", "MK4IS", "PrusaResearch 2.5.18 printer_model; OrcaSlicer 2.5.3 file M862.3 P \"MK4\"",
+                 chamber_sensor=False, storage=("usb",), alt_keys=("MK4",)),
+    # XL: one model in the app per number of heads. PrusaSlicer has its own keys for Original Prusa XL (XLIS,
+    # XL2IS, XL5IS), XL+ (XLP1T, XLP2T, XLP5T) and older profiles (XL, XL2, XL5) (PrusaResearch 2.5.18). The
+    # printer checks only M862.3 P "XL" (OrcaSlicer 2.5.3, seen in a file), so all the keys with the same
+    # number of heads are accepted.
+    ModelProfile("prusa", "XL", "XLIS", "verified 2026-12-06: PrusaSlicer 2.9.7 bgcode, not on printer",
+                 chamber_sensor=False, storage=("usb",), alt_keys=("XLP1T", "XL")),
+    ModelProfile("prusa", "XL 2T", "XLP2T", "verified 2026-12-06: PrusaSlicer 2.9.7 bgcode, not on printer",
+                 nozzles=2, chamber_sensor=False, storage=("usb",), alt_keys=("XL2IS", "XL2", "XL")),
+    ModelProfile("prusa", "XL 5T", "XLP5T", "verified 2026-12-06: PrusaSlicer 2.9.7 bgcode, not on printer",
+                 nozzles=5, chamber_sensor=False, storage=("usb",), alt_keys=("XL5IS", "XL5", "XL")),
+    # One head with Buddy firmware and PrusaLink, like CORE One (operator 2026-12-06: assumed, full control).
+    # The keys are printer_model in PrusaResearch 2.5.18 (PrusaSlicer 2.9.7) and the printer's model check
+    # M862.3 in OrcaSlicer 2.5.3. MINI covers MINI+ and MK3.5 covers MK3.5S (the same profile in PrusaSlicer).
+    # None of them has been tried on a printer.
+    ModelProfile("prusa", "MINI", "MINIIS", "PrusaResearch 2.5.18 (MINIIS, MINI); OrcaSlicer 2.5.3 M862.3 P \"MINI\"",
+                 chamber_sensor=False, storage=("usb",), alt_keys=("MINI",)),
+    ModelProfile("prusa", "MK3.5", "MK3.5", "PrusaResearch 2.5.18; OrcaSlicer 2.5.3 M862.3 P \"MK3.5\"",
+                 chamber_sensor=False, storage=("usb",)),
+    ModelProfile("prusa", "MK3.9", "MK3.9", "PrusaResearch 2.5.18", chamber_sensor=False, storage=("usb",)),
+    ModelProfile("prusa", "MK3.9S", "MK3.9S", "PrusaResearch 2.5.18", chamber_sensor=False, storage=("usb",)),
+    # Prusa Pro HT90 (operator 2026-12-06: PrusaLink assumed). The file from PrusaSlicer 2.9.7 is ordinary
+    # G-code with gcode_flavor=klipper and host_type=prusalink, "; printer_model = HT90", without M862.3.
+    # Heated chamber (M141/M191).
+    ModelProfile("prusa", "HT90", "HT90", "verified 2026-12-06: PrusaSlicer 2.9.7 gcode, not on printer",
+                 chamber_sensor=True, storage=("usb",)),
+    # HT90 with the High Temp hotend: a model of its own (operator 2026-12-06), because the hotend and
+    # temperatures differ.
+    ModelProfile("prusa", "HT90 HT", "HT90_HT", "PrusaProHT 1.1.1 (PrusaSlicer 2.9.7), not verified",
+                 chamber_sensor=True, storage=("usb",)),
+)
+
+BY_MODEL: Dict[str, ModelProfile] = {p.model: p for p in PROFILES}
+
+
+# Form family for the small model image on the tiles (operator test B): our own simple line drawings.
+# Pictures (operator 2026-11-25, changed 2026-12-07): an installation can show its own pictures of the
+# enclosed Bambu models and the CORE One instead of the drawings. They are read from the folder
+# ``printer-images`` in the data folder and are never part of the code or the packages, since printfarm has no
+# pictures of its own that it may publish. Without a picture the drawing is shown.
+PHOTO_NAMES = ("bambu-h2.png", "bambu-enclosed.png", "prusa-core-one.png", "prusa-mk4.png", "prusa-xl.png",
+               "prusa-xl-multi.png")
+PHOTO_MAX_BYTES = 200_000  # small enough for a wall with hundreds of tiles
+PHOTO_DIR: Optional[Path] = None  # set by the app at start-up
+
+
+def photo_file(name: str) -> Optional[Path]:
+    """The installation's own picture by this name, when it is there, is a plain file and is small enough."""
+    if PHOTO_DIR is None or name not in PHOTO_NAMES:
+        return None
+    p = PHOTO_DIR / name
+    try:
+        if p.is_symlink() or not p.is_file() or not 0 < p.stat().st_size <= PHOTO_MAX_BYTES:
+            return None
+    except OSError:
+        return None
+    return p
+
+
+OPEN_FRAME = {"P1P", "XL", "XL 2T", "XL 5T"}
+BEDSLINGER = {"A1", "A1 mini", "MK4", "MK4S", "MK3.9", "MK3.9S", "MK3.5", "MINI+", "MINI"}
+
+
+def form_family(vendor: str, model: str) -> str:
+    """"enclosed" (enclosed cube), "open" (open frame), "bedslinger" (moving bed) or "prusa-enclosed"."""
+    if model in BEDSLINGER:
+        return "bedslinger"
+    if model in OPEN_FRAME:
+        return "open"
+    if vendor == "prusa":
+        return "prusa-enclosed"
+    return "enclosed"
+
+
+def model_photo(vendor: str, model: str) -> Optional[str]:
+    """The address of the installation's own picture of the printer, for the enclosed Bambu models (the H2
+    series and the rest: P1S, P2S, X1) and Prusa CORE One and CORE One L, the MK4 family, and XL with one
+    tool head or with several. None when there is no such picture or the model has none: then the line drawing
+    is shown.
+    """
+    up = model.upper()
+    if vendor == "prusa":
+        name = ("prusa-core-one.png" if up.startswith("CORE ONE") else
+                "prusa-mk4.png" if up.startswith(("MK4", "MK3.9")) else
+                "prusa-xl.png" if up == "XL" else
+                "prusa-xl-multi.png" if up.startswith("XL ") else None)
+    elif vendor == "bambu" and form_family(vendor, model) == "enclosed":
+        name = "bambu-h2.png" if model.upper().startswith("H2") else "bambu-enclosed.png"
+    else:
+        name = None
+    return f"/printer-images/{name}" if name and photo_file(name) is not None else None
+
+
+def models_for(vendor: str) -> List[str]:
+    return [p.model for p in PROFILES if p.vendor == vendor]
+
+
+# Camera on the local network (phase 5). Source: OpenBambuAPI video.md (read 2026-11-24), not verified on a
+# printer yet. P1 and A1: JPEG images over TLS on port 6000. X1, P2S and H2: RTSPS on port 322 (on H2
+# "LAN-only liveview" must be turned on on the screen). Prusa CORE One: the camera is made for Prusa Connect,
+# no documented local access.
+CAMERA_JPEG, CAMERA_RTSPS = "jpeg6000", "rtsps"
+
+
+def camera_kind(vendor: str, model: str) -> Optional[str]:
+    if vendor != "bambu":
+        return None
+    if model.startswith(("P1", "A1")):
+        return CAMERA_JPEG
+    if model.startswith(("X1", "H2")) or model == "P2S":
+        return CAMERA_RTSPS
+    return None  # unknown for newer models until it is documented
+
+
+def profile(model: str) -> Optional[ModelProfile]:
+    return BY_MODEL.get(model)
+
+
+def file_key(model: str) -> Optional[str]:
+    p = BY_MODEL.get(model)
+    return p.file_key if p else None
+
+
+def start_url(model: str) -> str:
+    p = BY_MODEL.get(model)
+    return p.start_url if p and p.start_url else SDCARD
+
+
+def has_chamber_sensor(model: str) -> bool:
+    p = BY_MODEL.get(model)
+    return bool(p and p.chamber_sensor)
+
+
+VENDOR_NAMES = {"bambu": "Bambu Lab", "prusa": "Prusa"}
+
+
+def model_for_key(key: Optional[str]) -> Optional[ModelProfile]:
+    """The model a sliced file is made for (the key in the file, for example "O1S"), or None."""
+    if not key:
+        return None
+    return next((p for p in PROFILES if p.file_key == key), None) or next((p for p in PROFILES if key in p.alt_keys), None)
+
+
+def display_model(key: Optional[str]) -> str:
+    """"Bambu Lab H2S" for the key "O1S". An unknown key is shown as it is (B5: without parentheses)."""
+    p = model_for_key(key)
+    if p is None:
+        return key or "?"
+    return f"{VENDOR_NAMES.get(p.vendor, p.vendor)} {p.model}"
+
+
+def read_only_model(model: str) -> bool:
+    """The model is supported only for reading (no files or start commands)."""
+    p = BY_MODEL.get(model)
+    return bool(p and p.support == READ_ONLY)
+
+
+def assumed_model(model: str) -> bool:
+    """The model is not tested on a printer. The interpretation of slots and material is not confirmed."""
+    p = BY_MODEL.get(model)
+    return bool(p and p.support == ASSUMED)

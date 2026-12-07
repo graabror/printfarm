@@ -1,0 +1,216 @@
+"""Load test for the status wall: N simulated printers and K browsers on the status stream.
+
+Usage:  .venv/bin/python scripts/loadtest.py --printers 700 --clients 10 --seconds 60
+
+With --history N the database is filled with N old jobs (10 events each), and the job service and the
+background queue run as in production. Then /api/wall (the same code the stream uses), requests.tick and how
+long the event loop was blocked are also measured (review 2026-11-25, finding 63).
+
+Simulates printers in the process (no network to printers). About 60 % print and send a partial status message
+every second (like P1S), the rest are idle and send rarely. The browsers connect to /events directly via ASGI
+and count messages and bytes. Reports CPU, memory, messages per browser per second, bytes per second and the
+time it takes to build a full picture.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import random
+import resource
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.adapters.base import PrinterConfig  # noqa: E402
+from app.adapters.registry import AdapterFactory  # noqa: E402
+from app.auth import AuthService  # noqa: E402
+from app.db import Database  # noqa: E402
+from app.domain.manager import StatusManager  # noqa: E402
+from app.domain.status import PrintState  # noqa: E402
+from app.web.access import AccessPolicy  # noqa: E402
+from app.web.app import create_app  # noqa: E402
+
+MODELS = [("bambu", "P1S"), ("bambu", "P2S"), ("bambu", "H2S"), ("prusa", "CORE One"), ("prusa", "CORE One L")]
+
+
+def fleet(n: int):
+    out = []
+    per_rack = 16
+    for i in range(n):
+        vendor, model = MODELS[(i // per_rack) % len(MODELS)]
+        rack, pos = i // per_rack + 1, i % per_rack + 1
+        out.append(PrinterConfig(id=f"sim-{i}", name=f"{model.replace(' ', '')}_{rack}-{pos:02d}", vendor=vendor,
+                                 model=model, transport="sim", stale_after_s=30, rack_id=f"sim:RACK_{rack}",
+                                 position=pos, short_name=f"{rack}-{pos:02d}", feeder="external"))
+    return out
+
+
+async def drive(factory: AdapterFactory, cfgs, stop: asyncio.Event, counter: dict) -> None:
+    rnd = random.Random(1)
+    printing = {c.id for c in cfgs if rnd.random() < 0.6}
+    for c in cfgs:
+        factory.controls[c.id].set_initial(
+            state=PrintState.PRINTING if c.id in printing else PrintState.IDLE, nozzle_diameter=0.4, errors=[],
+            progress_pct=rnd.random() * 90 if c.id in printing else None, remaining_s=rnd.randint(600, 20000),
+            job_name=f"job_{c.id}" if c.id in printing else None, nozzle_temp=250.0, bed_temp=70.0)
+    while not stop.is_set():
+        t0 = time.perf_counter()
+        for c in cfgs:
+            ctl = factory.controls[c.id]
+            if c.id in printing:
+                ctl.push(progress_pct=min(99.0, (ctl.current.get("progress_pct") or 0) + rnd.random() * 0.05),
+                         nozzle_temp=250 + rnd.random(), remaining_s=max(0, (ctl.current.get("remaining_s") or 0) - 1))
+                counter["updates"] += 1
+            elif rnd.random() < 0.02:
+                ctl.push(bed_temp=24 + rnd.random())
+                counter["updates"] += 1
+        await asyncio.sleep(max(0.0, 1.0 - (time.perf_counter() - t0)))
+
+
+async def client(app, stop: asyncio.Event, stats: dict) -> None:
+    done = asyncio.Event()
+
+    async def receive():
+        await done.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(msg):
+        if msg["type"] == "http.response.body":
+            body = msg.get("body", b"")
+            stats["bytes"] += len(body)
+            text = body.decode(errors="ignore")
+            stats["events"] += text.count("event: update")
+            stats["snapshots"] += text.count("event: snapshot")
+            for line in text.split("\n"):
+                if line.startswith("data: {\"tiles\""):
+                    stats["tiles_sent"] += len(json.loads(line[6:])["tiles"])
+
+    scope = {"type": "http", "method": "GET", "path": "/events", "raw_path": b"/events", "query_string": b"",
+             "headers": [(b"host", b"load")], "client": ("10.0.0.5", 1), "server": ("load", 80), "scheme": "http",
+             "http_version": "1.1", "root_path": ""}
+    task = asyncio.ensure_future(app(scope, receive, send))
+    await stop.wait()
+    done.set()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+def fill_history(db: Database, cfgs, n_jobs: int) -> None:
+    """Old, finished jobs and events, so the queries are measured against a database with a long history."""
+    ts = "2026-01-01T00:00:00+00:00"
+    rows = [(cfgs[i % len(cfgs)].id, cfgs[i % len(cfgs)].name, cfgs[i % len(cfgs)].model, "gammel.gcode.3mf",
+             "/dev/null", f"{i:064x}", 1, "PLA", "{}", "OK", "[]", f"k{i}", f"gammel_pf{i:08x}.gcode.3mf",
+             "START_OBSERVED", "FINISHED", "loadtest", ts, ts) for i in range(n_jobs)]
+    db._conn.executemany(
+        "INSERT INTO jobs (printer_id, printer_name, printer_model, original_name, stored_path, sha256, size, material, "
+        "profile, verdict, verdict_reasons, marker, remote_name, state, outcome, created_by, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    db._conn.executemany("INSERT INTO job_events (job_id, at, state, actor, detail) VALUES (?,?,?,?,?)",
+                         [(j, ts, "START_OBSERVED", "loadtest", '{"k":"job.ev.observed"}')
+                          for j in range(1, n_jobs + 1) for _ in range(10)])
+    db._conn.commit()
+
+
+async def loop_lag(stop: asyncio.Event, out: dict) -> None:
+    """The longest pause between two ticks in the event loop (blocking code shows up here)."""
+    while not stop.is_set():
+        t = time.perf_counter()
+        await asyncio.sleep(0.01)
+        out["max_ms"] = max(out.get("max_ms", 0.0), (time.perf_counter() - t - 0.01) * 1000)
+
+
+async def main(n: int, k: int, seconds: float, history: int = 0) -> None:
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(str(tmp / "db.sqlite3"))
+    auth = AuthService(db)
+    factory = AdapterFactory()
+    cfgs = fleet(n)
+    manager = StatusManager(cfgs, factory)
+    jobs = None
+    if history:
+        from app.domain.jobs import JobService, JobServiceConfig
+        t0 = time.perf_counter()
+        fill_history(db, cfgs, history)
+        print(f"history: {history} jobs and {history * 10} events in {time.perf_counter() - t0:.1f} s",
+              file=sys.stderr)
+        jobs = JobService(db, manager, JobServiceConfig(files_dir=tmp / "files"))
+    app = create_app(manager, auth, None, start_manager=False, access=AccessPolicy(auth, mode="off"), jobs=jobs)
+    await manager.start()
+    if jobs is not None:
+        await jobs.start()
+    lag: dict = {}
+    counter = {"updates": 0}
+    stop = asyncio.Event()
+    driver = asyncio.ensure_future(drive(factory, cfgs, stop, counter))
+    await asyncio.sleep(2)  # connection of all simulated printers
+    connected = sum(1 for v in manager.views() if v["connection"] == "CONNECTED")
+
+    # Time for a full picture (what the browser gets on connection and on a changed setup)
+    from app.web.tiles import tile
+    tr = app.state.translator
+    t0 = time.perf_counter()
+    for _ in range(5):
+        snap = [tile(v, tr, "nb", hms=app.state.hms) for v in manager.views()]
+    snap_ms = (time.perf_counter() - t0) / 5 * 1000
+    snap_bytes = len(json.dumps({"tiles": snap}, ensure_ascii=False))
+
+    extra = {}
+    if jobs is not None:
+        import httpx
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as hc:
+            t0 = time.perf_counter()
+            for _ in range(3):
+                r = await hc.get("/api/wall")
+            extra["api_wall_ms"] = round((time.perf_counter() - t0) / 3 * 1000, 1)
+            extra["api_wall_kb"] = round(len(r.content) / 1024)
+        t0 = time.perf_counter()
+        for _ in range(10):
+            jobs.requests.tick()
+        extra["requests_tick_ms"] = round((time.perf_counter() - t0) / 10 * 1000, 2)
+
+    stats = [{"bytes": 0, "events": 0, "snapshots": 0, "tiles_sent": 0} for _ in range(k)]
+    ru0 = resource.getrusage(resource.RUSAGE_SELF)
+    wall0 = time.perf_counter()
+    upd0 = counter["updates"]
+    clients = [asyncio.ensure_future(client(app, stop, s)) for s in stats]
+    lagger = asyncio.ensure_future(loop_lag(stop, lag))
+    await asyncio.sleep(seconds)
+    stop.set()
+    await asyncio.gather(*clients, driver, lagger, return_exceptions=True)
+    if jobs is not None:
+        await jobs.stop()
+    elapsed = time.perf_counter() - wall0
+    ru1 = resource.getrusage(resource.RUSAGE_SELF)
+    await manager.stop()
+
+    cpu = (ru1.ru_utime - ru0.ru_utime) + (ru1.ru_stime - ru0.ru_stime)
+    rss_mb = ru1.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+    per = stats[0]
+    print(json.dumps({
+        "printers": n, "connected": connected, "clients": k, "seconds": round(elapsed, 1),
+        "status_updates_per_s": round((counter["updates"] - upd0) / elapsed),
+        "cpu_percent_of_one_core": round(cpu / elapsed * 100, 1),
+        "max_rss_mb": round(rss_mb),
+        "snapshot_build_ms": round(snap_ms, 1), "snapshot_kb": round(snap_bytes / 1024),
+        "event_loop_max_block_ms": round(lag.get("max_ms", 0.0), 1), **extra,
+        "per_client": {
+            "update_messages_per_s": round(per["events"] / elapsed, 2),
+            "tiles_per_s": round(per["tiles_sent"] / elapsed),
+            "kb_per_s": round(per["bytes"] / elapsed / 1024, 1),
+            "snapshots": per["snapshots"],
+        },
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--printers", type=int, default=700)
+    ap.add_argument("--clients", type=int, default=10)
+    ap.add_argument("--seconds", type=float, default=60)
+    ap.add_argument("--history", type=int, default=0, help="old jobs in the database (0 = without the job service)")
+    a = ap.parse_args()
+    asyncio.run(main(a.printers, a.clients, a.seconds, a.history))

@@ -1,0 +1,275 @@
+// The print dialog (docs/features/queue-and-start.md). Opened by buttons with data-print-files="1,2"
+// (alternatives) and possibly data-print-printer="<id>" (the printer is chosen in advance). Sends to
+// /api/requests; the warning about printers that are not ready is shown in the dialog, and "Send anyway"
+// sends with the key for the warning that was shown.
+(function () {
+  "use strict";
+  var dlg = document.getElementById("printDlg");
+  var L = function (k, p) {
+    var s = dlg.getAttribute("data-l-" + k) || k;
+    Object.keys(p || {}).forEach(function (n) { s = s.split("{" + n + "}").join(String(p[n])); });
+    return s;
+  };
+  var FIELDS_KEY = "pf.print.fields";
+  function fields() {
+    var d = { ip: false, nozzle: true, material: true, rack: true };
+    try { Object.assign(d, JSON.parse(localStorage.getItem(FIELDS_KEY) || "{}")); } catch (e) { /* standard */ }
+    return d;
+  }
+  // Settings: what the printer card shows (per browser, IP off by default)
+  var form = document.getElementById("printFields");
+  if (form) {
+    var f0 = fields();
+    Array.prototype.forEach.call(form.querySelectorAll("input[name]"), function (i) {
+      i.checked = !!f0[i.name];
+      i.addEventListener("change", function () {
+        var cur = fields(); cur[i.name] = i.checked;
+        try { localStorage.setItem(FIELDS_KEY, JSON.stringify(cur)); } catch (e2) { /* private mode */ }
+      });
+    });
+  }
+  if (!dlg) return;
+  function esc(v) { var d = document.createElement("div"); d.textContent = v == null ? "" : String(v); return d.innerHTML; }
+  var data = null, mode = "printers", showAll = false, picked = {}, confirmStep = null, confirmKey = null;
+  // Multi-filament (docs/features/multi-filament.md): slots the operator has chosen, printer → {filament: slot}
+  var chosen = {};
+  // Counter for each time the dialog is opened: answers that arrive after the dialog has been opened again
+  // are ignored (ChatGPT review 2026-12-01, item 5).
+  var openSeq = 0;
+  var body = dlg.querySelector(".print-body"), send = dlg.querySelector("[data-print-send]"),
+      anyway = dlg.querySelector("[data-print-anyway]"), err = dlg.querySelector(".print-err");
+  // Both buttons are disabled while a send is in progress, so a double click does not give two sends
+  function lock(on) { send.disabled = on; anyway.disabled = on; }
+
+  function statusChip(p) {
+    var cls = { ready: "ok", warn: "warn", busy: "busy", blocked: "bad", offline: "off", other: "off" }[p.status];
+    var label = p.status === "ready" ? L("ready") : p.status === "offline" ? L("offline") : p.state;
+    return '<span class="chip ' + cls + '">' + esc(label) + "</span>";
+  }
+  function sub(p) {
+    var f = fields(), parts = [p.model];
+    if (f.nozzle && p.nozzle) parts.push(p.nozzle + " mm");
+    if (f.material && p.material) parts.push(p.material);
+    if (f.rack && p.rack) parts.push(L("rack") + " " + p.rack);  // "Rack 1", not only "1" (measured 2026-12-06)
+    if (f.ip && p.ip) parts.push(p.ip);
+    return parts.map(esc).join(" · ");
+  }
+  function selectable(p) { return p.status === "ready" || p.status === "warn"; }
+  function printerCard(p) {
+    var can = selectable(p), on = !!picked[p.id] && can;
+    var extra = p.status === "warn" ? '<span class="pc-note">' + esc(p.warnings.join(" ")) + "</span>" :
+      (p.reason && p.status !== "busy" ? '<span class="pc-note">' + esc(p.reason) + "</span>" : "");
+    if (p.slice) extra = '<span class="pc-note">' + esc(p.slice) + "</span>" + extra;
+    var alt = data.files.length > 1 && p.file ? '<span class="pc-note">' + esc(L("gets", { file: p.file })) + "</span>" : "";
+    return '<label class="print-card' + (on ? " on" : "") + (can ? "" : " off") + '">' +
+      '<span class="pc-icon" aria-hidden="true"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg></span>' +
+      '<span class="pc-text"><b>' + esc(p.name) + "</b><span class=\"muted\">" + sub(p) + "</span>" + alt + extra + "</span>" +
+      statusChip(p) +
+      '<input type="checkbox" data-pid="' + esc(p.id) + '"' + (on ? " checked" : "") + (can ? "" : " disabled") +
+      ' aria-label="' + esc(p.name) + '"></label>';
+  }
+  function dot(color) {
+    return '<svg class="sw" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">' +
+      (color ? '<circle cx="10" cy="10" r="8.6" stroke-opacity="0.3" data-fill="' + esc(color) + '"/>'
+             : '<circle cx="10" cy="10" r="8.6" stroke-opacity="0.45" stroke-dasharray="3 2.4"/>') + "</svg>";
+  }
+  // The colour is set as an attribute after the HTML has been inserted (CSP does not allow inline style)
+  function paint(root) {
+    Array.prototype.forEach.call(root.querySelectorAll("[data-fill]"), function (c) { c.setAttribute("fill", c.getAttribute("data-fill")); });
+  }
+  function slotTable(p) {
+    var mine = chosen[p.id] || {};
+    var taken = {};
+    p.slots.forEach(function (r) { var s = mine[r.filament] || r.source; if (s) taken[s] = r.filament; });
+    var rows = p.slots.map(function (r) {
+      var cur = mine[r.filament] || r.source || "";
+      var tray = p.trays.filter(function (t) { return t.source === cur; })[0];
+      var opts = '<option value="">' + esc(L("slot_pick")) + "</option>" + p.trays.map(function (t) {
+        var busy = taken[t.source] && taken[t.source] !== r.filament;
+        return '<option value="' + esc(t.source) + '"' + (t.source === cur ? " selected" : "") + (busy ? " disabled" : "") + ">" +
+          esc(t.label + " · " + (t.type || L("unknown"))) + "</option>";
+      }).join("");
+      var why = mine[r.filament] ? "" : (r.match === "exact" ? "" : r.why);
+      if (mine[r.filament] && tray && (tray.type || "").toUpperCase() !== r.type) why = r.type + " ≠ " + tray.type;
+      return "<tr><td>" + dot(r.color) + " " + esc(L("slot_file", { n: r.filament, material: r.type })) +
+        (r.used_g != null ? ' <span class="muted">' + esc(Math.round(r.used_g * 10) / 10 + " g") + "</span>" : "") + "</td>" +
+        "<td>→</td><td>" + dot(tray ? tray.color : null) + ' <select data-slot-pid="' + esc(p.id) + '" data-slot-fil="' + esc(r.filament) +
+        '" aria-label="' + esc(p.name + ": " + L("slot_file", { n: r.filament, material: r.type })) + '">' + opts + "</select>" +
+        (why ? ' <span class="pc-note">' + esc(why) + "</span>" : "") + "</td></tr>";
+    }).join("");
+    return '<div class="print-slots"><p><b>' + esc(p.name) + "</b></p><table aria-label=\"" + esc(p.name + ": " + L("slots_title")) + "\">" + rows + "</table></div>";
+  }
+  function render() {
+    if (!data) return;
+    err.textContent = "";
+    var f = data.files, html = '<p class="muted print-lbl">' + esc(L("job")) + "</p>";
+    html += '<ul class="print-files">' + f.map(function (x) {
+      return "<li>" + (x.thumb ? '<img src="' + esc(x.thumb) + '" alt="">' : "") + "<span><b>" + esc(x.name) + "</b>" +
+        '<span class="muted">' + esc([x.model, x.nozzle ? x.nozzle + " mm" : "", x.materials.join(", "), x.time].filter(Boolean).join(" · ")) +
+        "</span></span></li>";
+    }).join("") + "</ul>";
+    if (f.length > 1) html += '<p class="note">' + esc(L("alternatives", { n: f.length })) + "</p>";
+    var model = data.models.length === 1 ? data.models[0] : "";
+    html += '<div class="seg print-mode" role="group" aria-label="' + esc(L("pick")) + '">' +
+      '<button type="button" data-mode="printers" aria-pressed="' + (mode === "printers") + '">' + esc(L("specific")) + "</button>" +
+      '<button type="button" data-mode="any" aria-pressed="' + (mode === "any") + '">' + esc(model ? L("any_model", { model: model }) : L("any")) + "</button></div>";
+    if (mode === "printers") {
+      var fit = data.printers.filter(function (p) { return p.status !== "other"; });
+      var other = data.printers.filter(function (p) { return p.status === "other"; });
+      html += '<div class="print-row"><span class="muted">' + esc(L("pick")) + "</span>" +
+        '<button type="button" class="btn link" data-all>' + esc(L("select_all")) + "</button></div>";
+      html += '<div class="print-cards">' + fit.map(printerCard).join("") + (showAll ? other.map(printerCard).join("") : "") + "</div>";
+      var withSlots = data.printers.filter(function (p) { return picked[p.id] && selectable(p) && p.slots && p.slots.length; });
+      if (withSlots.length)
+        html += '<section class="print-slots-sec"><p class="muted print-lbl">' + esc(L("slots_title")) + "</p>" +
+          '<p class="note">' + esc(L("slots_help")) + "</p>" + withSlots.map(slotTable).join("") + "</section>";
+      if (!fit.length) html += '<p class="empty">' + esc(L("none_fit")) + "</p>";
+      if (other.length && !showAll)
+        html += '<p class="note">' + esc(L("hidden", { n: other.length })) + ' <button type="button" class="btn link" data-show-all>' + esc(L("show_all")) + "</button></p>";
+    } else {
+      html += '<label>' + esc(L("model")) + ' <select data-any-model>' + data.models.map(function (m) {
+        return '<option value="' + esc(m) + '">' + esc(m) + "</option>"; }).join("") + "</select></label>";
+      html += '<label>' + esc(L("rack")) + ' <select data-any-rack><option value="">' + esc(L("any_rack")) + "</option>" +
+        data.racks.map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(r.name) + "</option>"; }).join("") + "</select></label>";
+      html += '<p class="note">' + esc(L("any_help")) + "</p>";
+    }
+    var mats = f[0].materials.length ? f[0].materials : [""];
+    // The material choice applies to files with one filament. With several filaments the slot choice does the
+    // same job
+    if (!((f[0].filaments || []).length > 1)) html += '<details class="print-opts"><summary>' + esc(L("material_title")) + "</summary>" +
+      '<p class="note">' + esc(L("material_help")) + "</p>" +
+      '<label class="print-mat"><span>' + esc(mats.join(", ") || L("unknown")) + ' →</span><select data-material>' +
+      '<option value="">' + esc(L("material_original")) + "</option>" +
+      data.materials.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + "</option>"; }).join("") +
+      "</select></label></details>";
+    body.innerHTML = html;
+    paint(body);
+    count();
+  }
+  function count() {
+    var n = mode === "any" ? 1 : Object.keys(picked).filter(function (k) { return picked[k]; }).length;
+    send.textContent = mode === "any" ? L("send") : L("send_n", { n: n });
+    send.disabled = mode !== "any" && !n;
+  }
+  function open(ids, printer) {
+    data = null; picked = {}; chosen = {}; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null;
+    var seq = ++openSeq;
+    err.textContent = "";
+    lock(false);  // a send from an earlier opened dialog may have left the buttons disabled
+    if (printer) picked[printer] = true;
+    body.innerHTML = '<p class="muted">' + esc(L("loading")) + "</p>";
+    dlg.querySelector(".print-confirm").hidden = true;
+    body.hidden = false;
+    send.hidden = false;
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+    fetch("/api/print-options?files=" + encodeURIComponent(ids) + (fields().ip ? "&ip=1" : ""),
+      { headers: { Accept: "application/json" }, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) {
+        if (seq !== openSeq) return;
+        data = d;
+        var only = d.printers.filter(selectable);
+        if (only.length === 1 && !printer) picked[only[0].id] = true;
+        render();
+      })
+      .catch(function () { if (seq === openSeq) body.innerHTML = '<p class="error">' + esc(L("failed")) + "</p>"; });
+  }
+  function payload() {
+    var b = { file_ids: data.files.map(function (x) { return x.id; }),
+              material: (body.querySelector("[data-material]") || {}).value || "" };
+    if (mode === "any") {
+      b.mode = "any";
+      b.model = (body.querySelector("[data-any-model]") || {}).value || "";
+      var r = (body.querySelector("[data-any-rack]") || {}).value;
+      b.racks = r ? [r] : [];
+    } else {
+      b.printers = Object.keys(picked).filter(function (k) { return picked[k]; });
+      var sl = {};
+      b.printers.forEach(function (pid) { if (chosen[pid] && Object.keys(chosen[pid]).length) sl[pid] = chosen[pid]; });
+      if (Object.keys(sl).length) b.slots = sl;
+    }
+    return b;
+  }
+  function submit(confirm) {
+    var b = confirmStep && confirm ? confirmStep : payload();
+    // "Send anyway" applies to the warning that was shown: the server says no if anything has changed since.
+    b.confirm = confirm ? confirmKey : false;
+    var seq = openSeq;
+    lock(true); err.textContent = "";
+    fetch("/api/requests", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": data.csrf },
+                             body: JSON.stringify(b) })
+      .then(function (r) {
+        // Rejected before the app answered with JSON (403 from the origin check, 401, 5xx): say what happened
+        return r.json().catch(function () {
+          var k = r.status === 401 ? "login" : (r.status === 403 || r.status === 400) ? "refused" : "no_answer";
+          return { ok: false, message: L(k, { code: r.status }) };
+        }).then(function (j) { return { status: r.status, j: j }; });
+      })
+      .then(function (res) {
+        var current = seq === openSeq;  // the dialog has not been opened again since the send started
+        if (res.j.ok) {
+          // Sent: always say so, also when the dialog has been opened again, so nobody sends the same file
+          // twice
+          if (current) { lock(false); dlg.close(); }
+          if (window.pfToast) window.pfToast(L("sent", { n: res.j.requests.length }));
+          if (window.pfActivityNow) window.pfActivityNow();  // follow the send closely (polling 2026-12-01)
+          return;
+        }
+        if (!current) return;
+        lock(false);
+        if (res.j.confirm) {
+          confirmStep = b; confirmKey = res.j.confirm_key;
+          if (res.j.changed) err.textContent = L("changed");
+          var box = dlg.querySelector(".print-confirm"), names = {};
+          data.printers.forEach(function (p) { names[p.id] = p.name; });
+          box.querySelector("ul").innerHTML = Object.keys(res.j.warnings || {}).map(function (pid) {
+            return "<li><b>" + esc(names[pid] || pid) + "</b>: " + esc(res.j.warnings[pid].join(" ")) + "</li>";
+          }).join("") + Object.keys(res.j.blocked || {}).map(function (n) {
+            return "<li><b>" + esc(n) + "</b>: " + esc(res.j.blocked[n]) + "</li>";
+          }).join("");
+          box.hidden = false; body.hidden = true; send.hidden = true;
+          return;
+        }
+        err.textContent = res.j.message || L("failed");
+      })
+      .catch(function () {
+        if (seq !== openSeq) return;
+        lock(false); err.textContent = L("no_answer", { code: 0 });
+      });
+  }
+  document.addEventListener("click", function (e) {
+    var o = e.target.closest && e.target.closest("[data-print-files]");
+    if (o) { e.preventDefault(); open(o.getAttribute("data-print-files"), o.getAttribute("data-print-printer")); }
+  });
+  dlg.addEventListener("click", function (e) {
+    var t = e.target;
+    if (t.closest("[data-print-close]")) { dlg.close(); return; }
+    var m = t.closest("[data-mode]");
+    if (m) { mode = m.getAttribute("data-mode"); render(); return; }
+    if (t.closest("[data-all]")) {
+      data.printers.forEach(function (p) { if (selectable(p) && (showAll || p.status !== "other")) picked[p.id] = true; });
+      render(); return;
+    }
+    if (t.closest("[data-show-all]")) { showAll = true; render(); return; }
+    if (t.closest("[data-print-send]")) { submit(false); return; }
+    if (t.closest("[data-print-anyway]")) { submit(true); return; }
+    if (t.closest("[data-print-back]")) {
+      confirmStep = null; dlg.querySelector(".print-confirm").hidden = true; body.hidden = false; send.hidden = false; return;
+    }
+  });
+  dlg.addEventListener("change", function (e) {
+    var c = e.target.closest("input[data-pid]");
+    if (c) { picked[c.getAttribute("data-pid")] = c.checked; render(); return; }
+    var sel = e.target.closest("select[data-slot-pid]");
+    if (sel) {
+      var pid = sel.getAttribute("data-slot-pid"), fil = sel.getAttribute("data-slot-fil");
+      var p = data.printers.filter(function (x) { return x.id === pid; })[0];
+      var auto = p && p.slots.filter(function (r) { return String(r.filament) === fil; })[0];
+      chosen[pid] = chosen[pid] || {};
+      // The same slot as the suggestion does not count as chosen by hand
+      if (auto && auto.source === sel.value) delete chosen[pid][fil]; else chosen[pid][fil] = sel.value;
+      render();
+    }
+  });
+
+})();

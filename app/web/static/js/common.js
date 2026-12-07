@@ -1,0 +1,331 @@
+// Shared by all pages: theme choice, confirmation before actions and a block against double submission.
+(function () {
+  "use strict";
+  var root = document.documentElement;
+
+  function currentTheme() {
+    try { return localStorage.getItem("pf-theme") || "system"; } catch (e) { return "system"; }
+  }
+  function applyTheme(choice) {
+    if (choice === "light" || choice === "dark") root.setAttribute("data-theme", choice);
+    else root.removeAttribute("data-theme");
+    document.querySelectorAll("#themes [data-theme-choice]").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-choice") === choice));
+    });
+  }
+  var themes = document.getElementById("themes");
+  if (themes) {
+    applyTheme(currentTheme());
+    themes.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-theme-choice]");
+      if (!b) return;
+      var c = b.getAttribute("data-theme-choice");
+      try { localStorage.setItem("pf-theme", c); } catch (err) { /* no storage */ }
+      applyTheme(c);
+    });
+  }
+
+  // Collapsible menu and view options on narrow screens (button with aria-controls).
+  document.querySelectorAll(".menu-btn, .tools-btn").forEach(function (btn) {
+    var target = document.getElementById(btn.getAttribute("aria-controls"));
+    if (!target) return;
+    btn.addEventListener("click", function () {
+      var open = !target.classList.contains("open");
+      target.classList.toggle("open", open);
+      btn.setAttribute("aria-expanded", String(open));
+    });
+  });
+
+  // Confirmation first, then the block (the first barrier against double clicks; the server stops the rest).
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.dataset.sent) { ev.preventDefault(); return; }
+    var msg = form.getAttribute("data-confirm");
+    if (msg && !form.dataset.confirmed) {
+      ev.preventDefault();
+      var submitter = ev.submitter;
+      window.pfConfirm({ text: msg, ok: form.getAttribute("data-confirm-ok"), cancel: form.getAttribute("data-confirm-cancel"),
+        danger: form.hasAttribute("data-confirm-danger") }).then(function (yes) {
+        if (!yes) return;
+        form.dataset.confirmed = "1";
+        if (form.requestSubmit) form.requestSubmit(submitter && submitter.form === form ? submitter : undefined); else form.submit();
+      });
+      return;
+    }
+    delete form.dataset.confirmed;
+    if (form.hasAttribute("data-once")) {
+      form.dataset.sent = "1";
+      form.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+    }
+  });
+})();
+
+// Times in local time (UI assessment item 2): <time datetime="ISO" data-local="time|datetime|date">. "date"
+// (A4, 2026-11-24): only the date, in local time, so a file from 00:30 is not shown on the day before.
+// Without scripts the UTC text from the server remains. Progress bars: width from data-w (no inline style,
+// CSP). window.pfLocalize(root) is run again when a part of the page is replaced (the job page).
+(function () {
+  "use strict";
+  window.pfLocalize = function (root) {
+  root = root || document;
+  var today = new Date().toDateString();
+  root.querySelectorAll("time[data-local]").forEach(function (el) {
+    var d = new Date(el.getAttribute("datetime"));
+    if (isNaN(d)) return;
+    if (el.getAttribute("data-local") === "date") {
+      el.textContent = d.toLocaleDateString(document.documentElement.lang || undefined, { year: "numeric", month: "2-digit", day: "2-digit" });
+      return;
+    }
+    var hm = d.toLocaleTimeString(document.documentElement.lang || undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    if (el.getAttribute("data-local") === "time" || d.toDateString() === today) { el.textContent = hm; return; }
+    el.textContent = d.toLocaleDateString(document.documentElement.lang || undefined, { day: "numeric", month: "short" }) + " " + hm;
+  });
+  root.querySelectorAll(".job-progress i[data-w], .stat-bar i[data-w]").forEach(function (i) {
+    i.style.width = Math.max(0, Math.min(100, parseFloat(i.getAttribute("data-w")) || 0)) + "%";
+  });
+  };
+  window.pfLocalize(document);
+})();
+
+// The first page in the tab has now been shown: later pages are navigation in the app (the start page is used
+// only when the app is opened). The wall (/) sets the mark itself after it has checked the start page.
+try { if (location.pathname !== "/") sessionStorage.setItem("pf-in-app", "1"); } catch (e) { /* no storage */ }
+
+// Shared confirmation dialog (docs/features/tiles-and-control.md): the safe choice has focus and is the default (Esc =
+// no). Used by forms with data-confirm and by the wall. window.pfConfirm({text, ok, cancel, danger}) →
+// Promise<bool>.
+(function () {
+  "use strict";
+  var L = document.getElementById("pfL");
+  var defOk = L ? L.getAttribute("data-ok") : "OK", defCancel = L ? L.getAttribute("data-cancel") : "Cancel";
+  window.pfConfirm = function (o) {
+    return new Promise(function (resolve) {
+      var dlg = document.createElement("dialog");
+      dlg.className = "pf-dialog";
+      dlg.setAttribute("aria-labelledby", "pfDlgText");
+      var p = document.createElement("p"); p.id = "pfDlgText"; p.textContent = o.text;
+      var row = document.createElement("div"); row.className = "actions";
+      var no = document.createElement("button"); no.type = "button"; no.className = "btn"; no.textContent = o.cancel || defCancel;
+      var yes = document.createElement("button"); yes.type = "button";
+      yes.className = o.danger ? "btn danger-fill" : "btn primary"; yes.textContent = o.ok || defOk;
+      row.appendChild(no); row.appendChild(yes); dlg.appendChild(p); dlg.appendChild(row);
+      document.body.appendChild(dlg);
+      var done = function (v) { if (dlg.open) dlg.close(); dlg.remove(); resolve(v); };
+      no.addEventListener("click", function () { done(false); });
+      yes.addEventListener("click", function () { done(true); });
+      dlg.addEventListener("cancel", function (e) { e.preventDefault(); done(false); });
+      if (dlg.showModal) dlg.showModal(); else { resolve(window.confirm(o.text)); dlg.remove(); return; }
+      no.focus();
+    });
+  };
+  // A short message without a reload (the wall): the same look as the confirmation after forms. Optional:
+  // opts = {label, run, ms, error}. Review 2026-11-25, finding 27: the message stays while the pointer or
+  // focus is on it, has a close button, and errors (error: true) stay until they are closed and are read as
+  // alerts.
+  window.pfToast = function (text, opts) {
+    opts = opts || {};
+    var el = document.getElementById("liveToast");
+    if (!el) {
+      el = document.createElement("div"); el.id = "liveToast"; el.className = "toast";
+      document.body.appendChild(el);
+    }
+    el.setAttribute("role", opts.error ? "alert" : "status");
+    el.setAttribute("aria-live", opts.error ? "assertive" : "polite");
+    el.textContent = "";
+    var span = document.createElement("span"); span.textContent = text; el.appendChild(span);
+    if (opts.label && opts.run) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "btn link toast-undo";
+      b.textContent = opts.label;
+      b.addEventListener("click", function () { el.hidden = true; opts.run(); });
+      el.appendChild(b);
+    }
+    var x = document.createElement("button"); x.type = "button"; x.className = "btn link toast-close";
+    x.setAttribute("aria-label", (document.getElementById("pfL") || { getAttribute: function () { return "×"; } }).getAttribute("data-close") || "×");
+    x.textContent = "×";
+    x.addEventListener("click", function () { el.hidden = true; });
+    el.appendChild(x);
+    el.hidden = false;
+    clearTimeout(el._t);
+    if (opts.error) return;
+    var arm = function (ms) {
+      el._t = setTimeout(function () {
+        if (el.matches(":hover") || el.contains(document.activeElement)) arm(2000); else el.hidden = true;
+      }, ms);
+    };
+    if (opts.label && opts.run) return;  // a message with something to press stays until it is closed
+    arm(opts.ms || 6000);
+  };
+})();
+
+// A short confirmation after an action: disappears after 8 s, but not while it has focus or the pointer.
+(function () {
+  "use strict";
+  var toast = document.getElementById("toast");
+  if (!toast) return;
+  var timer = null;
+  function hide() { toast.hidden = true; }
+  function arm() { clearTimeout(timer); timer = setTimeout(function () {
+    if (!toast.matches(":hover") && !toast.contains(document.activeElement)) hide(); else arm();
+  }, 8000); }
+  toast.querySelector(".toast-close").addEventListener("click", hide);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !toast.hidden) hide(); });
+  arm();
+})();
+
+// Buttons that open and close a <dialog> (for example "Upload" on Files, feedback 10).
+document.addEventListener("click", function (e) {
+  var open = e.target.closest && e.target.closest("[data-dialog-open]");
+  if (open) {
+    var d = document.getElementById(open.getAttribute("data-dialog-open"));
+    if (d && d.showModal) { d.showModal(); var f = d.querySelector("input:not([type=hidden])"); if (f) f.focus(); }
+    return;
+  }
+  var close = e.target.closest && e.target.closest("[data-dialog-close]");
+  if (close) { var dd = close.closest("dialog"); if (dd) dd.close(); }
+});
+
+// What the app does in the background (operator 2026-11-28): messages at the bottom right on all pages, not
+// in TV view. Ordinary messages disappear after 6 s, "needs you" after at most one minute (the matter is
+// under Attention). A batch (one send to several printers) is one message with a progress bar and a status
+// line.
+(function () {
+  "use strict";
+  var KEY = "pf.activity", INFO_MS = 6000, NEED_MS = 60000, MAX = 4;
+  var toggle = document.getElementById("actToggle");
+  if (toggle) {
+    try { toggle.checked = localStorage.getItem(KEY) !== "off"; } catch (e) { /* private mode */ }
+    toggle.addEventListener("change", function () {
+      try { localStorage.setItem(KEY, toggle.checked ? "on" : "off"); } catch (e) { /* private mode */ }
+    });
+  }
+  var stack = document.getElementById("actStack");
+  if (!stack) return;
+  var L = function (k) { return stack.getAttribute("data-l-" + k) || ""; };
+  var seq = -1, boxes = {};
+  function infoOn() { try { return localStorage.getItem(KEY) !== "off"; } catch (e) { return true; } }
+  function tv() { return !!document.body.dataset.wall; }
+  function trim() {
+    var items = stack.querySelectorAll(".toast");
+    for (var i = 0; items.length - i > MAX; i++) {
+      var old = stack.querySelector(".toast:not(.need)") || items[i];
+      drop(old);
+    }
+  }
+  function drop(el) {
+    if (!el || !el.parentNode) return;
+    el.parentNode.removeChild(el);
+    Object.keys(boxes).forEach(function (k) { if (boxes[k] === el) delete boxes[k]; });
+  }
+  function box(level) {
+    var el = document.createElement("div");
+    el.className = "toast act" + (level === "need" ? " need" : "");
+    el.setAttribute("role", level === "need" ? "alert" : "status");
+    var body = document.createElement("div"); body.className = "act-body"; el.appendChild(body);
+    var x = document.createElement("button"); x.type = "button"; x.className = "btn link toast-close";
+    x.setAttribute("aria-label", L("close")); x.textContent = "×";
+    x.addEventListener("click", function () { drop(el); });
+    el.appendChild(x);
+    stack.appendChild(el);
+    trim();
+    return el;
+  }
+  function show(e) {
+    var el = box(e.level), body = el.querySelector(".act-body");
+    var span = document.createElement("span"); span.textContent = e.text; body.appendChild(span);
+    if (e.level === "need" && e.href) {
+      var a = document.createElement("a"); a.className = "btn link"; a.href = e.href; a.textContent = L("show");
+      body.appendChild(a);
+    }
+    setTimeout(function () { drop(el); }, e.level === "need" ? NEED_MS : INFO_MS);
+  }
+  function batch(b) {
+    var el = boxes[b.id];
+    if (!el) {
+      if (b.done || !infoOn()) return;
+      el = boxes[b.id] = box("info");
+      el.classList.add("act-batch");
+      el.querySelector(".act-body").innerHTML = '<b class="act-title"></b><div class="act-bar"><i></i></div><span class="act-status"></span>';
+      setTimeout(function () { drop(el); }, 3600 * 1000);
+    }
+    el.querySelector(".act-title").textContent = b.title;
+    el.querySelector(".act-status").textContent = b.status;
+    el.querySelector(".act-bar i").style.width = Math.round(100 * (b.started + b.stopped) / Math.max(1, b.total)) + "%";
+    if (b.done && !el.dataset.ending) { el.dataset.ending = "1"; setTimeout(function () { drop(el); }, INFO_MS); }
+  }
+  // Polling (operator 2026-12-01): no request when the tab is hidden (asks at once when it is shown again),
+  // every 3 seconds while something is in progress (a send that is not finished, or something happened in the
+  // last minute), otherwise every 15.
+  var FAST = 3000, SLOW = 15000, timer = null, busy = false, lastNews = 0;
+  function active() {
+    if (Date.now() - lastNews < 60000) return true;
+    return Object.keys(boxes).some(function (k) { return boxes[k] && !boxes[k].dataset.ending; });
+  }
+  function later(ms) {
+    clearTimeout(timer);
+    timer = document.hidden ? null : setTimeout(poll, ms);
+  }
+  function poll() {
+    timer = null;
+    if (busy || document.hidden) return;
+    busy = true;
+    fetch("/api/activity?after=" + seq, { headers: { Accept: "application/json" }, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) {
+        var first = seq < 0;
+        seq = d.seq;
+        if (!first && ((d.events || []).length || (d.batches || []).some(function (b) { return !b.done; }))) lastNews = Date.now();
+        if (!tv()) {
+          (d.batches || []).forEach(function (b) { if (!first || !b.done) batch(b); });
+          (d.events || []).forEach(function (e) {
+            if (e.level !== "need" && (!infoOn() || (e.batch && boxes[e.batch]))) return;
+            show(e);
+          });
+        }
+        busy = false;
+        later(active() && !tv() ? FAST : SLOW);
+      })
+      .catch(function () { busy = false; later(SLOW); });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { clearTimeout(timer); timer = null; } else if (!timer && !busy) poll();
+  });
+  // A send from this page: follow it closely from the first second
+  window.pfActivityNow = function () { lastNews = Date.now(); if (!busy) { clearTimeout(timer); poll(); } };
+  poll();
+})();
+
+
+// A "Show" button on every password field, so a person can see what they typed before saving it.
+(function () {
+  "use strict";
+  var body = document.body, show = body.dataset.lPwShow, hide = body.dataset.lPwHide;
+  if (!show) return;
+  document.querySelectorAll('input[type="password"]').forEach(function (input) {
+    var wrap = document.createElement("span"), btn = document.createElement("button");
+    wrap.className = "pw-field";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    btn.type = "button";
+    btn.className = "btn pw-toggle";
+    btn.textContent = show;
+    btn.setAttribute("aria-pressed", "false");
+    btn.addEventListener("click", function () {
+      var visible = input.type === "password";
+      input.type = visible ? "text" : "password";
+      btn.textContent = visible ? hide : show;
+      btn.setAttribute("aria-pressed", visible ? "true" : "false");
+    });
+    wrap.appendChild(btn);
+    // Never leave a password readable when the form is sent or the page is left in the history
+    if (input.form) input.form.addEventListener("submit", function () { input.type = "password"; });
+  });
+})();
+
+// Settings › Help opens at the part about the page the person was on. Remember the last page outside Settings.
+(function () {
+  "use strict";
+  var p = location.pathname;
+  if (/^\/(settings|admin|help|about|log|firmware|feedback|login)(\/|$)/.test(p)) return;
+  try { sessionStorage.setItem("pfLastPage", p); } catch (e) { /* private mode: Help opens at the top */ }
+})();

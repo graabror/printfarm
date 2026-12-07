@@ -1,0 +1,130 @@
+#!/bin/sh
+# Update helper for .deb (step 10, docs/operations/update.md). Run as root by printfarm-updater.path
+# when the app has approved an update, or by hand: sudo /opt/printfarm/bin/printfarm-updater
+#
+# 1. The installed version says which package was approved: printfarm update-verify --request
+# 2. The package is copied to a folder only root can write to, and the installed version checks that copy
+#    (signature, checksum, setup, version)
+# 3. Copy of /opt/printfarm, then dpkg -i of the package from the checked copy (no network)
+# 4. Waits up to 2 minutes for /healthz
+# 5. Otherwise: the previous /opt/printfarm and the data from the backup the app took before the approval
+# The result is written to /var/lib/printfarm/updates/status.json, which the app shows.
+#
+# This file runs as root and the app does not. Everything under the data folder can be written by the app, so
+# nothing there is trusted: the answer is read as plain values, links are refused, the package that is
+# installed is the copy that was checked, and the program files to go back to are kept where the app cannot
+# change them.
+set -eu
+DATA=/var/lib/printfarm
+UPD="$DATA/updates"
+REQ="$UPD/approved/request.json"
+PREV=/opt/printfarm.previous
+for p in "$DATA" "$UPD" "$UPD/approved" "$REQ"; do
+  if [ -L "$p" ]; then
+    echo "printfarm-updater: $p is a link. Nothing is done." >&2
+    exit 1
+  fi
+done
+[ -f "$REQ" ] || exit 0
+# The lock is on this file, which the app cannot write to.
+exec 9<"$0"
+flock -n 9 || exit 0
+VERSION=unknown
+
+status() {
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  detail=$(printf '%s' "$2" | tr -d '"\\' | tr '\n' ' ' | cut -c1-400)
+  echo "printfarm-updater: $1 $VERSION $2"
+  # Never through a file that is already there: it could be a link to another place.
+  rm -f "${UPD:?}/status.json.part"
+  ( set -C
+    printf '{"state": "%s", "version": "%s", "at": "%s", "detail": "%s"}\n' "$1" "$VERSION" "$at" "$detail" > "$UPD/status.json.part"
+  ) 2>/dev/null || return 0
+  chown -h printfarm:printfarm "$UPD/status.json.part"
+  mv "$UPD/status.json.part" "$UPD/status.json"
+}
+
+done_request() {
+  install -d -o printfarm -g printfarm "$UPD/done"
+  mv "$REQ" "$UPD/done/request-$(date -u +%Y%m%d-%H%M%S).json" 2>/dev/null || rm -f "${REQ:?}"
+}
+
+if ! OUT=$(/usr/bin/printfarm update-verify --request 2>&1); then
+  status failed "The check rejected the package: $OUT"
+  done_request
+  exit 1
+fi
+# NAME=value lines (app/cli.py update_request). They are read as values, never run, and only with the
+# characters a file name and a version have.
+value() { printf '%s\n' "$OUT" | sed -n "s|^$1=\\([A-Za-z0-9._+~/-]*\\)\$|\\1|p" | head -n 1; }
+FILE=$(value FILE) BACKUP=$(value BACKUP) KIND=$(value KIND) PAYLOAD=$(value PAYLOAD)
+V=$(value VERSION)
+[ -n "$V" ] && VERSION=$V
+if [ "$KIND" != deb ]; then
+  status failed "The package is not a .deb."
+  done_request
+  exit 1
+fi
+case "$FILE" in updates/staged/*) ;; *) FILE= ;; esac
+case "$FILE $BACKUP $PAYLOAD" in *..*) FILE= ;; esac
+case "$PAYLOAD" in ''|/*|*/*) FILE= ;; esac
+case "$BACKUP" in /*) FILE= ;; esac
+if [ -z "$FILE" ] || [ -L "$DATA/$FILE" ] || [ ! -f "$DATA/$FILE" ]; then
+  status failed "The app's answer about the package is not valid. Nothing has been changed."
+  done_request
+  exit 1
+fi
+status running "Checking the package"
+done_request
+# A copy the app cannot change, checked once more by the installed version. The file in the data folder can
+# be swapped after it was checked: this copy cannot.
+TMP=$(mktemp -d)
+trap 'rm -rf "${TMP:?}"' EXIT
+chmod 0755 "$TMP"
+if ! cp "$DATA/$FILE" "$TMP/package.tar" || ! chmod 0644 "$TMP/package.tar"; then
+  status failed "Could not copy the package. Nothing has been changed."
+  exit 1
+fi
+if ! /usr/bin/printfarm update-verify "$TMP/package.tar" >/dev/null 2>&1; then
+  status failed "The package did not pass the check (signature, checksum or version). Nothing has been changed."
+  exit 1
+fi
+status running "Installing $VERSION"
+if ! tar -xOf "$TMP/package.tar" "$PAYLOAD" > "$TMP/printfarm.deb"; then
+  status failed "Could not unpack the package. Nothing has been changed."
+  exit 1
+fi
+OLD=$(dpkg-query -W -f '${Version}' printfarm 2>/dev/null || echo unknown)
+rm -rf "${PREV:?}"
+cp -a /opt/printfarm "$PREV"
+PORT=$(sed -n 's/^PRINTFARM_PORT=//p' /etc/printfarm/printfarm.env | tail -n 1)
+PORT=${PORT%%,*}   # the first port (PRINTFARM_PORT=8000,80)
+
+ok=no
+if dpkg -i "$TMP/printfarm.deb"; then
+  i=0
+  while [ $i -lt 24 ]; do
+    sleep 5
+    if /opt/printfarm/python/bin/python3 -I -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:${PORT:-8000}/healthz', timeout=4).status == 200 else 1)" 2>/dev/null; then
+      ok=yes
+      break
+    fi
+    i=$((i + 1))
+  done
+fi
+
+if [ $ok = yes ]; then
+  rm -rf "${PREV:?}"
+  status ok "Changed from $OLD to $VERSION."
+  exit 0
+fi
+
+systemctl stop printfarm.service || true
+rm -rf /opt/printfarm
+cp -a "$PREV" /opt/printfarm
+if [ -n "$BACKUP" ] && [ -f "$DATA/$BACKUP" ] && [ ! -L "$DATA/$BACKUP" ]; then
+  /usr/bin/printfarm restore "$DATA/$BACKUP" --yes || true
+fi
+systemctl start printfarm.service || true
+status rolled_back "$VERSION did not answer within 2 minutes. The program files from $OLD and the data from $BACKUP have been put back. dpkg still shows $VERSION: install the previous .deb by hand to clean up. See: journalctl -u printfarm -n 100"
+exit 1

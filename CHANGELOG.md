@@ -1,0 +1,79 @@
+# Changelog
+
+New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
+
+## 1.0.3 (2026-12-07)
+
+This version replaces 1.0.0, 1.0.1 and 1.0.2, which are withdrawn and can no longer be downloaded.
+
+- **Installing is one line to paste, in three ways.** The README and one short page per way say what to paste and what you then see: on Linux with internet, with Docker Compose, and from a USB stick without internet. What was on the old pages about daily use, rolling back and removing is still there, in `deb.md` (was `install.md`), `docker.md` and `usb.md`.
+- **Docker Compose in one line.** A small script makes the folder, fetches the image from ghcr.io and starts printfarm: `install-docker.sh` for Linux and Mac, `install-docker.ps1` for Windows. Pasting the line again updates. Tried on a Mac; not yet on a Linux machine or on Windows.
+- **The portrait under Settings › About is text only.** The photo it was made from is no longer part of printfarm, and the "Show photo" button is gone.
+- **The images are on ghcr.io,** public, for amd64 and arm64. `compose.ghcr.yaml` takes the port on the machine from `PRINTFARM_HOST_PORT`.
+
+## 1.0.2 (2026-12-07)
+
+- **Docker: an update from the app no longer fails where the app has a fixed network address.** The update helper checked the package in a second container of the same service, which cannot start when the service has a fixed address in the compose file; the update then stopped with "The package did not pass the check" and nothing was changed. The check now runs in a container of its own, without a network. To get this on a server that already runs, copy `printfarm-update` from the new Docker folder over the old file.
+
+## 1.0.1 (2026-12-07)
+
+- **Old update files are removed.** printfarm removes update files that are not newer than the running version when it starts, and "Remove old versions" under Settings › Update does it at once. Before, every update left its file behind.
+- **Less left behind after an update.** The five newest backups from before an update are kept, and with Docker the update helper removes printfarm images older than the previous one. To get this on a server that already runs, copy `printfarm-update` from the new Docker folder over the old file.
+- The button for a USB stick under Settings › Update is called "Check USB stick".
+
+## 1.0.0 (2026-12-07)
+
+The first public version. Much of what is new since the betas is tried in the simulator and in containers, not yet on real printers and machines: the list is in [docs/release-1.0.md](docs/release-1.0.md), and what is tested per printer model is in [docs/compat-matrix.md](docs/compat-matrix.md).
+
+- **Update channels.** Settings › Update › "Look for new versions" is off by default, so printfarm contacts nothing outside the house. Choose Stable or Beta, and it asks GitHub for the list of versions once a day, says when one is available and downloads the update file when you press Download. The file is checked against its signature like an uploaded one, and nothing is installed until you press Install.
+- **printfarm is licensed under the AGPL-3.0.** The licence is in `LICENSE`, and what the packages are built with is in `THIRD_PARTY.md`.
+- **Safety note in the README:** printing without supervision is a fire hazard, and printfarm is not a safety device.
+- **The Feedback button can be turned off.** It is on until an administrator turns it off under Settings › Feedback. printfarm sends nothing by itself: the page says how to export the reports as a ZIP file and carry it on a USB stick when the app has no internet.
+- **The USB installer asks who must log in** the first time printfarm is installed: nobody, only from outside the local network (the default) or everyone. It then makes the first administrator. An update asks nothing and keeps the setting.
+- **The USB installer can install printfarm with Docker** on a new machine that is online. Put the Docker folder next to the installer on the stick, and it asks: simple, or with Docker. It installs Docker from Docker's own package source if the machine has none, starts printfarm in `/opt/printfarm-docker`, and can turn on automatic slicing when the slicer image is in the folder. It never changes an installation that is already there. Tried in a container (Ubuntu 24.04, arm64), not on a machine.
+- **The USB installer can move a printfarm installed the simple way to Docker**, on the same machine and only when you choose it. It sets up the Docker side first, stops the installed printfarm, takes a full backup (with a copy on the stick), restores it into Docker with the same key and login settings, and checks that the printers and jobs are all there. The address stays the same. If a step fails, the earlier installation is started again as it was; it is never removed. Tried in a container only, from 0.4.0-beta.10.
+- **A USB stick for a printfarm machine without a network.** The new tool `printfarm-stick` (for Windows, and for macOS and Linux) runs on a machine that is online and puts Docker's own packages next to the installer. For Debian and Raspberry Pi OS it also brings `iptables` and `nftables`, which Docker needs and those systems may lack. The installer checks that everything is signed by Docker and Debian and that the machine has what is needed, and then installs Docker from the stick. Tried in containers (Ubuntu 24.04, Debian 12 and 13, arm64), not on a machine and not on Windows.
+- **The build tool can bring the full OrcaSlicer for the browser.** `printfarm-stick` asks, and with yes it fetches the image from its own source to the stick (about 1.3 GB per processor), without Docker on the machine that builds the stick. The installer can turn it on, behind printfarm's login (see above). Optional, and not part of the packages.
+- **The full OrcaSlicer in the browser, behind printfarm's login** (Docker). The new profile `orca-gui` runs OrcaSlicer beside printfarm with a gate in front: operators open it with "Open OrcaSlicer", and nobody else gets in. The project of a failed slice job is already in its folder, and a file exported there comes back with "Use this file" on the file page, through the same check as an upload. The OrcaSlicer image is fetched from its own source and is not part of printfarm. The USB installer asks about it in the Docker way, and takes the image from the stick or from its source. Tried in containers, not yet in a browser by a person. See "The full OrcaSlicer in the browser" in the Docker guide.
+- **Slice for every model with one tick.** The slice form on a source file has "Select all" above the models, on the file page and in the file panel. Each model and nozzle gets its own slice job, as before.
+- **Ubuntu 26.04** is on the list for the `.deb` and the USB installer. Tried in a container (arm64), not on a machine.
+- **Firmware and Power are out of the settings menu** until they are in use. The pages are still there on their addresses.
+- **A button to the full OrcaSlicer in the browser.** If you run OrcaSlicer with a web interface on your network, an administrator adds its address under Settings › Slicing, and the Files page and failed slice jobs get "Open OrcaSlicer". Without the address the page says that this is possible. Optional, and not part of the packages.
+- **Slicing for the Prusa XL, XL 2T and XL 5T.** The app now finds the slicer's profiles for the XL family. OrcaSlicer has no profile for the XL 2T, so it is sliced with the XL 5T profile and a job from the app uses head 1. Tried against the slicer, not on a printer.
+- Status: a long printer name in the last column no longer makes the page scroll sideways.
+- The full OrcaSlicer: the exchange folder is not stopped by a named pipe or a link left under the app's own file names, the gate makes a new certificate when the saved pair does not fit, and the installer turns the gate key off when OrcaSlicer could not be added.
+- **Settings › About**: the version, the licence and a "created by" screen in the style of the small tools of around 2000, with an ASCII portrait and a tune made in the browser. The music plays only after a press.
+- Documentation reviewed against the code: the start safeguards, the tile actions and the update guide now describe the app as it is ("Plate cleared" and the waiting time were removed in November), and menu names match the app.
+- A build from uncommitted changes is marked `-dirty` (was `-endret`).
+
+- **The pictures of printer models are no longer part of printfarm.** The tiles show line drawings. An installation can show its own pictures by putting them in the folder `printer-images` in its data folder (the configuration guide has the names).
+- **The file archive is inside the full OrcaSlicer, and what you save there is in the archive.** In OrcaSlicer the folder `printfarm › archive` shows the archive with its folders. Open files from there; save in one of the folders, and the file is under Files in the same folder a few seconds later, marked "From OrcaSlicer". Nothing deleted or changed in OrcaSlicer changes the archive. An installation from before needs two lines in `compose.yaml` (the Docker guide says which). Tried in tests and on the folder level; not yet by a person in OrcaSlicer.
+- Closing the window of the full OrcaSlicer no longer leaves an empty screen: it starts again within a few seconds.
+- Corrected: a job waiting in the start queue could start on a plate with a finished part when the app was restarted and someone had printed from the printer's screen in the meantime. The app now remembers across a restart what the printer showed, and takes the job out of the queue. Simulated.
+- Corrected: a start the printer acknowledged but never showed could wait without a word. After 10 minutes it is now under Attention as "Start outcome unclear". Simulated.
+- **A send no longer waits for its printer for ever.** A send that has waited one hour because the printer has no contact, old status or the wrong material loaded is cancelled, with a message under Attention. The file stays under Files and can be sent again. Waiting for the start rules does not count. An administrator changes the limit under Settings › Start rules; 0 means never. Simulated; not tried on a printer.
+- **The map shows the state with a mark as well as the colour** (printing, paused, error, off, maintenance, unknown), and on a phone the file panel keeps the keyboard and the screen reader inside the panel, as the printer panel does.
+- **Removing a waiting send needs operator access.** A viewer no longer has the button on Jobs › Waiting or in the printer panel.
+- **The installer checks the addresses before it shows them.** At the end it asks printfarm on every address and port of the machine and lists them in two groups: confirmed (printfarm answered just now) and not confirmed (a `.local` name it could not look up itself). A port that gave no answer is named, and so is an active firewall.
+- **A language switch on every page, when you want one.** An administrator ticks the languages under Settings › General, and a small switch (for example EN / УКР) appears at the top of every page for everyone. Off by default.
+- **Help in the app.** Settings › Help shows the user guide without internet, with a contents list and a search. It opens at the part about the page you came from.
+- **An administrator can set a new password** for a user under Settings › Users. The user is logged out everywhere.
+- **"Show" on every password field**, so you can see what you typed before you save it.
+- 87 texts that no page used any more are removed from the language files.
+- **The update helpers trust the app less.** They run as root, and the app does not. The package is now copied to a folder only root can write to and checked there once more (in Docker by a new container from the installed image) before it is installed; the app's answer is read as plain values and never run; links in the data folder are refused; and the `.deb` helper keeps the program files to go back to in `/opt/printfarm.previous`. Simulated only: not yet tried with a real update.
+- **Behind a proxy, visitors count as outside until the proxy is trusted.** A request that carries a forwarding header (`X-Forwarded-For` and the like) from a proxy the app is not told to trust is treated as coming from outside the local network. Before, everyone behind such a proxy counted as local. If you run printfarm behind a reverse proxy, set `PRINTFARM_TRUST_FORWARDED=1` and `PRINTFARM_TRUSTED_PROXIES` (docs/operations/configuration.md).
+- "My notifications" is for operators and administrators. A viewer could set an address the app sends to.
+- One send or one printer that fails no longer holds back the starts on the other printers; the fault is written to the log once a minute.
+- Clearer words in the app: "connection" (not "contact"), "out of date" (not "stale"), "log in" (not "sign in"), "USB stick", "Finished: remove the print".
+- Easier to see and to press: form fields have a clearer edge, the state text on a tile without connection has full contrast, a message with a button stays until it is closed, and small buttons are larger on touch screens.
+
+**Documentation**
+- New user guide, `app/web/help/user-guide.md`: from opening the app to adding printers, printing, holds and upkeep, in one thread.
+- New configuration reference, `docs/operations/configuration.md`: every setting for the app, the gate, the slicer service and the installer, with its default.
+- New release routine, `docs/release-checklist.md`, with `scripts/release_check.py` as the one check before a merge to `main`. Tests now fail when a guide names a setting, a Settings page or a button the app does not have.
+- Corrected: no page makes a transfer-only job any more. Transfer and start as two steps remain on the page of a job that did not start.
+- The `.deb` example for `PRINTFARM_SLICER_URL` showed port 8090; the slicer service answers on 8091.
+
+## Earlier versions
+
+The 0.4.0 betas (2026-11-26 to 2026-12-03) ran only on the first farm. Their notes are in the Git history of this file.

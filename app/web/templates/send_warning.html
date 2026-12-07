@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ t('send.warn_title') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+{# The queue as a safety net (docs/features/queue-and-start.md, K1): a warning when a chosen printer is not ready. #}
+<h2>{{ t('send.warn_title') }}</h2>
+<section class="panel narrow" role="alert">
+  <p>{{ t('send.warn_help', file=file_name) }}</p>
+  {% if rows %}
+  <ul>
+    {% for r in rows %}<li><b>{{ r.name }}</b><ul>{% for w in r.warnings %}<li>{{ w }}</li>{% endfor %}</ul></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if blocked %}
+  <p>{{ t('send.warn_blocked') }}</p>
+  <ul>{% for b in blocked %}<li><b>{{ b.name }}</b>: {{ b.reason }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p><b>{{ t('send.warn_question') }}</b></p>
+  <form method="post" action="/requests" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="confirm" value="{{ confirm }}">
+    {% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <button type="submit" class="btn primary">{{ t('send.warn_send', n=n_ok) }}</button>
+    <a class="btn" href="/files/{{ file_id }}">{{ t('send.warn_back') }}</a>
+  </form>
+</section>
+{% endblock %}

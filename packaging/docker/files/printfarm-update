@@ -1,0 +1,151 @@
+#!/bin/sh
+# Update helper for printfarm in Docker (step 10, docs/operations/update.md). Run on the host as root,
+# by printfarm-update.path (when the app has approved an update) or by hand: sudo ./printfarm-update
+#
+# 1. Asks the running app which package was approved: printfarm update-verify --request
+# 2. Copies the package to a folder only root can write to, and has a new container from the installed image,
+#    without a network, check that copy (signature, checksum, setup, version)
+# 3. Loads the new image from the copy, sets the new tag in compose.yaml and restarts printfarm
+# 4. Waits up to 2 minutes for the container to become "healthy", and then removes printfarm images older than
+#    the previous one
+# 5. Otherwise: the previous compose.yaml, a restore from the copy the app took before the approval, and the previous image
+# The result is written to data/updates/status.json, which the app shows under Settings › Update.
+#
+# This file runs as root and the app does not. Everything under data/ can be written by the app, so nothing
+# there is trusted: the answer from the app is read as plain values, links are refused, and the package that
+# is installed is the copy that was checked, never the file the app can still change.
+set -eu
+DIR="${PRINTFARM_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+cd "$DIR"
+if [ "${1:-}" = install ]; then
+  # One-time setup: systemd watches for approved updates in this folder.
+  for u in printfarm-update.path printfarm-update.service; do
+    sed "s|@DIR@|$DIR|g" "$DIR/$u" > "/etc/systemd/system/$u"
+  done
+  systemctl daemon-reload
+  systemctl enable --now printfarm-update.path
+  echo "printfarm-update: installed for $DIR"
+  exit 0
+fi
+UPD=data/updates
+REQ="$UPD/approved/request.json"
+for p in data "$UPD" "$UPD/approved" "$REQ"; do
+  if [ -L "$p" ]; then
+    echo "printfarm-update: $DIR/$p is a link. Nothing is done." >&2
+    exit 1
+  fi
+done
+[ -f "$REQ" ] || exit 0
+# The lock is on this file, which the app cannot write to.
+exec 9<"$0"
+flock -n 9 || exit 0
+VERSION=unknown
+
+status() {
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  detail=$(printf '%s' "$2" | tr -d '"\\' | tr '\n' ' ' | cut -c1-400)
+  echo "printfarm-update: $1 $VERSION $2"
+  # Never through a file that is already there: it could be a link to another place.
+  rm -f "${UPD:?}/status.json.part"
+  ( set -C
+    printf '{"state": "%s", "version": "%s", "at": "%s", "detail": "%s"}\n' "$1" "$VERSION" "$at" "$detail" > "$UPD/status.json.part"
+  ) 2>/dev/null || return 0
+  mv "$UPD/status.json.part" "$UPD/status.json"
+}
+
+done_request() {
+  mkdir -p "$UPD/done"
+  mv "$REQ" "$UPD/done/request-$(date -u +%Y%m%d-%H%M%S).json" 2>/dev/null || rm -f "${REQ:?}"
+}
+
+if ! OUT=$(docker compose exec -T printfarm printfarm update-verify --request 2>&1); then
+  status failed "The check rejected the package: $OUT"
+  done_request
+  exit 1
+fi
+# NAME=value lines (app/cli.py update_request). They are read as values, never run, and only with the
+# characters a file name, a version and a tag have.
+value() { printf '%s\n' "$OUT" | sed -n "s|^$1=\\([A-Za-z0-9._+~/-]*\\)\$|\\1|p" | head -n 1; }
+FILE=$(value FILE) BACKUP=$(value BACKUP) TAG=$(value TAG) KIND=$(value KIND) PAYLOAD=$(value PAYLOAD)
+V=$(value VERSION)
+[ -n "$V" ] && VERSION=$V
+if [ "$KIND" != docker ]; then
+  status failed "The package is not for Docker."
+  done_request
+  exit 1
+fi
+case "$FILE" in updates/staged/*) ;; *) FILE= ;; esac
+case "$FILE $BACKUP $PAYLOAD $TAG" in *..*) FILE= ;; esac
+case "$PAYLOAD" in ''|/*|*/*) FILE= ;; esac
+case "$BACKUP" in /*) FILE= ;; esac
+if [ -z "$FILE" ] || [ -z "$TAG" ] || [ -L "data/$FILE" ] || [ ! -f "data/$FILE" ]; then
+  status failed "The app's answer about the package is not valid. Nothing has been changed."
+  done_request
+  exit 1
+fi
+status running "Checking the package"
+done_request
+# A copy the app cannot change, checked by a new container from the installed image. A running app that has
+# been taken over can answer anything above, and can swap the file after it was checked: this cannot.
+STAGE=$(mktemp -d /var/tmp/printfarm-update.XXXXXX)
+trap 'rm -rf "${STAGE:?}"' EXIT
+chmod 0755 "$STAGE"
+if ! cp "data/$FILE" "$STAGE/package.tar" || ! chmod 0644 "$STAGE/package.tar"; then
+  status failed "Could not copy the package. Nothing has been changed."
+  exit 1
+fi
+# The container is started from the installed image by itself, without a network and without the service's
+# settings: the check needs neither, and a service with a fixed address or name cannot be started twice.
+OLD=$(sed -n 's/^    image: printfarm:\([A-Za-z0-9._-]*\)$/\1/p' compose.yaml | head -n 1)
+if [ -z "$OLD" ]; then
+  status failed "Found no printfarm image in compose.yaml. Nothing has been changed."
+  exit 1
+fi
+if ! CHECK=$(docker run --rm --network none --read-only --tmpfs /tmp -v "$STAGE:/staged:ro" \
+       --entrypoint /usr/local/bin/printfarm "printfarm:$OLD" update-verify /staged/package.tar 2>&1); then
+  status failed "The package did not pass the check (signature, checksum or version). Nothing has been changed. $(printf '%s' "$CHECK" | tail -n 1)"
+  exit 1
+fi
+status running "Loading the image $TAG"
+if ! tar -xOf "$STAGE/package.tar" "$PAYLOAD" | docker load >/dev/null; then
+  status failed "docker load failed. Nothing has been changed."
+  exit 1
+fi
+cp compose.yaml compose.yaml.before-update
+sed "s|^    image: printfarm:$OLD\$|    image: printfarm:$TAG|" compose.yaml.before-update > compose.yaml
+status running "Starting $TAG"
+docker compose up -d printfarm
+
+healthy=no
+i=0
+while [ $i -lt 24 ]; do
+  sleep 5
+  cid=$(docker compose ps -q printfarm || true)
+  if [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null)" = healthy ]; then
+    healthy=yes
+    break
+  fi
+  i=$((i + 1))
+done
+
+if [ $healthy = yes ]; then
+  # Older printfarm images are of no use and are large. The one that runs and the one before it stay, so a
+  # rollback by hand is possible. Docker refuses to remove an image a container still uses; that is fine.
+  gone=0
+  for img in $(docker images --format '{{.Repository}}:{{.Tag}}' printfarm 2>/dev/null | grep -E '^printfarm:[A-Za-z0-9._-]+$' || true); do
+    case "$img" in "printfarm:$TAG"|"printfarm:$OLD") continue ;; esac
+    if docker rmi "$img" >/dev/null 2>&1; then gone=$((gone + 1)); fi
+  done
+  status ok "Switched from $OLD to $TAG. Previous compose.yaml: compose.yaml.before-update. Older images removed: $gone"
+  exit 0
+fi
+
+# Roll back: the previous image and the data from before the update (the new version may have migrated the database).
+cp compose.yaml.before-update compose.yaml
+docker compose stop printfarm || true
+if [ -n "$BACKUP" ] && [ -f "data/$BACKUP" ] && [ ! -L "data/$BACKUP" ]; then
+  docker compose run --rm --no-deps -T --entrypoint /usr/local/bin/printfarm printfarm restore "/data/$BACKUP" --yes || true
+fi
+docker compose up -d printfarm
+status rolled_back "$TAG did not become \"healthy\" in 2 minutes. Back on $OLD with data from $BACKUP. See: docker compose logs printfarm"
+exit 1

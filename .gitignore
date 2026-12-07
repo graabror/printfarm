@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Operating data and secrets never go into Git
+data/
+secrets/
+.env
+*.local.json
+config/*.local.*
+# SQLite side files from the example databases
+tests/fixtures/**/*.sqlite3-shm
+tests/fixtures/**/*.sqlite3-wal
+build/
+dist/
+
+# Our own working records and tools for our own installation: never part of what is published
+local/
+
+# The working rules for our own development sessions live in local/ and are linked from here
+CLAUDE.md
+CLAUDE.local.md
+
+# Tools downloaded locally (crane for uploading to ghcr.io, docs/operations/ghcr.md)
+tools/bin/
+
+# macOS
+.DS_Store

@@ -1,0 +1,242 @@
+"""The status wall: page, tile model via the API, merged SSE stream, language, theme and security headers."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.domain.manager import DETAIL_AUTH
+from app.domain.status import Connection, PrinterError, StatusDelta
+from app.web.access import AccessPolicy
+from app.web.app import create_app
+from tests.conftest import login, make_manager
+
+STATIC = Path(__file__).resolve().parent.parent / "app" / "web"
+EXTERNAL_URL = re.compile(r"""(?:https?:)?//(?!localhost|127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}""", re.I)
+
+
+def build(clock, services, **kw):
+    m, f = make_manager(clock)
+    p = m.sink_for("p1s")
+    p.session_started()
+    p.update(StatusDelta(state="PRINTING", progress_pct=42.0, job_name="petg_<test>",
+                         errors=[PrinterError("E1", "Door open", "warning")]))
+    m.snapshot("core").set_connection(Connection.AUTH_FAILED, DETAIL_AUTH)
+    app = create_app(m, services.auth, services.repo, start_manager=False, **kw)
+    return m, f, app
+
+
+def test_wall_page_is_a_shell_with_translations(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        r = c.get("/")
+        assert r.status_code == 200
+        bundle = json.loads(re.search(r'<script type="application/json" id="i18n">(.*?)</script>', r.text, re.S).group(1))
+        assert bundle["count.attention"] == "Needs attention"
+        c.get("/lang/uk")
+        bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', c.get("/").text, re.S).group(1))
+        assert bundle["count.attention"] == "Потребує уваги"
+        assert "petg_" not in r.text  # the tiles are drawn in the browser, not in HTML
+
+
+def test_api_wall_tiles_unknowns_and_errors(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/nb")
+        data = c.get("/api/wall").json()
+    t = {x["id"]: x for x in data["tiles"]}
+    assert t["p1s"]["cls"] == "print" and t["p1s"]["d"]["progress"] == "42 %"
+    assert t["p1s"]["d"]["job"] == "petg_<test>"  # raw text; the browser escapes it (esc in wall.js)
+    assert t["p1s"]["errors"] == [{"code": "E1", "text": "Door open", "severity": "warning"}]
+    assert t["p1s"]["d"]["remaining"] == "ukjent" and t["p1s"]["d"]["nozzle_temp"] == "ukjent"
+    assert t["core"]["cls"] == "access" and t["core"]["attention"] is True  # B3: a rejected login needs a person
+    assert t["core"]["d"]["connection"] == "Pålogging avvist"
+    assert t["core"]["d"]["connection_detail"].startswith("Skriveren avviste påloggingen")
+    assert {x["vendor"] for x in data["tiles"]} == {"bambu", "prusa"}
+
+
+def test_csp_and_no_external_resources(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        r = c.get("/")
+        for path in ("/static/css/app.css", "/static/js/wall.js", "/static/js/common.js", "/static/js/theme.js"):
+            assert c.get(path).status_code == 200
+        pages = [r.text, c.get("/login").text, c.get("/admin/printers").text, c.get("/admin/racks").text,
+                 c.get("/admin/printers/new?vendor=prusa").text, c.get("/admin/users").text,
+                 c.get("/admin/translations").text, c.get("/admin/hms").text]
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+    def own(p):
+        text = p.read_text(encoding="utf-8")
+        if "vendor" in p.parts:
+            # Third-party code (static/vendor/README.md): the licence banner must stay, and XML namespaces are
+            # never fetched.
+            text = re.sub(r"\A/\*!.*?\*/", "", text, flags=re.S).replace("http://www.w3.org/", "")
+        return text
+
+    sources = pages + [own(p) for p in STATIC.rglob("*") if p.suffix in {".html", ".css", ".js"}]
+    for text in sources:
+        assert not EXTERNAL_URL.search(text), EXTERNAL_URL.search(text).group(0)
+        assert 'style="' not in text  # CSP: no inline styles
+
+
+def test_language_switch_only_allows_known_codes_and_local_redirects(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        r = c.get("/lang/xx?next=//evil.example", follow_redirects=False)
+        assert r.headers["location"] == "/" and "pf_lang" not in r.headers.get("set-cookie", "")
+        r = c.get("/lang/nb?next=/jobs", follow_redirects=False)
+        assert r.headers["location"] == "/jobs" and "pf_lang=nb" in r.headers["set-cookie"]
+
+
+# --- SSE: called directly via ASGI, so the stream can be read and disconnected ---------------
+async def _sse(app, cookies: str, until, push=None, timeout=5.0):
+    events, sent_disconnect = [], asyncio.Event()
+
+    async def receive():
+        await sent_disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    buf = ""
+
+    async def send(msg):
+        nonlocal buf
+        if msg["type"] == "http.response.body":
+            buf += msg.get("body", b"").decode()
+            while "\n\n" in buf:
+                block, buf = buf.split("\n\n", 1)
+                ev = dict(line.split(": ", 1) for line in block.split("\n") if ": " in line)
+                if "event" in ev:
+                    events.append((ev["event"], json.loads(ev["data"])))
+                    if push and len(events) == 1:
+                        push()
+                    if until(events):
+                        sent_disconnect.set()
+
+    scope = {"type": "http", "method": "GET", "path": "/events", "raw_path": b"/events", "query_string": b"",
+             "headers": [(b"cookie", cookies.encode()), (b"host", b"test")], "client": ("127.0.0.1", 5000),
+             "server": ("test", 80), "scheme": "http", "http_version": "1.1", "root_path": ""}
+    task = asyncio.ensure_future(app(scope, receive, send))
+    try:
+        await asyncio.wait_for(sent_disconnect.wait(), timeout)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    return events
+
+
+@pytest.mark.anyio
+async def test_sse_snapshot_then_coalesced_update(clock, services):
+    m, f, app = build(clock, services, access=AccessPolicy(services.auth, mode="off"), coalesce_s=0.05)
+    sink = m.sink_for("p1s")
+
+    def burst():
+        for pct in (43.0, 44.0, 45.0, 46.0):  # four updates in the window → one message
+            sink.update(StatusDelta(progress_pct=pct))
+
+    events = await _sse(app, "", lambda ev: len(ev) >= 2, push=burst)
+    assert events[0][0] == "snapshot" and len(events[0][1]["tiles"]) == 2
+    kind, upd = events[1]
+    assert kind == "update" and [t["id"] for t in upd["tiles"]] == ["p1s"]
+    assert upd["tiles"][0]["d"]["progress"] == "46 %"
+
+
+@pytest.mark.anyio
+async def test_sse_skips_unchanged_tiles(clock, services):
+    m, f, app = build(clock, services, access=AccessPolicy(services.auth, mode="off"), coalesce_s=0.05)
+
+    def same_then_change():
+        m.sink_for("p1s").alive()  # a sign of life without a change in the tile
+        m.refresh("core")  # published, but the tile is unchanged
+        m.sink_for("p1s").update(StatusDelta(job_name="ny"))
+
+    events = await _sse(app, "", lambda ev: len(ev) >= 2, push=same_then_change)
+    assert [t["id"] for t in events[1][1]["tiles"]] == ["p1s"]
+
+
+def test_phone_menu_and_wall_zoom_texts(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/nb")
+        page = c.get("/").text
+    assert 'id="menuBtn" aria-expanded="false" aria-controls="topmenu">Meny<' in page
+    assert 'id="topmenu"' in page and 'aria-controls="tools">Visningsvalg<' in page
+    bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', page, re.S).group(1))
+    assert bundle["wall.zoom"] == "Zoom {pct} %"
+    assert "Ctrl/Cmd" in bundle["wall.zoom_hint"]
+
+
+def test_navigation_has_four_main_items_and_settings(services):
+    """UI assessment 2026-11-24, item 1: four main destinations in the top bar, administration under Settings.
+    """
+    from tests.conftest import login
+    svc = services
+    from fastapi.testclient import TestClient
+    import re
+    from app.web.app import create_app
+    from tests.conftest import make_manager, FakeClock
+    m, _ = make_manager(FakeClock())
+    c = TestClient(create_app(m, svc.auth, svc.repo))
+    with c:
+        login(c)
+        c.get("/lang/nb")
+        home = c.get("/").text
+        nav = re.search(r'<nav class="nav".*?</nav>', home, re.S).group(0)
+        assert "/admin/" not in nav and 'href="/settings"' in home
+        assert 'id="themes"' not in home  # the theme has moved to Settings
+        page = c.get("/settings")
+        assert page.status_code == 200 and 'id="themes"' in page.text and 'href="/admin/printers"' in page.text
+        users = c.get("/admin/users").text
+        assert 'class="settings-nav"' in users
+        # Firmware and Power are built but not in use: out of the menu, still on their addresses (operator 2026-12-06)
+        menu = re.search(r'<nav class="settings-nav".*?</nav>', users, re.S).group(0)
+        assert 'href="/firmware"' not in menu and 'href="/admin/power"' not in menu
+        assert 'href="/admin/remote"' in menu and 'href="/admin/notify"' in menu
+        assert c.get("/firmware").status_code == 200 and c.get("/admin/power").status_code == 200
+
+
+def test_attention_page_lists_what_needs_a_person(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/nb")
+        r = c.get("/attention")
+        assert r.status_code == 200
+        assert "Pålogging avvist" in r.text and 'href="/log?printer=core"' in r.text
+        assert 'data-attn-sig="core:Pålogging avvist"' in r.text
+        assert 'id="navAttn"' in r.text and ">1</span>" in r.text  # merket i toppmenyen
+        assert "actionbar" not in c.get("/").text  # the wall no longer has the action bar
+
+
+def test_device_settings_section_and_wall_texts(clock, services):
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/nb")
+        page = c.get("/settings").text
+        assert 'id="deviceForm"' in page and "Denne enheten" in page and "/static/js/settings.js" in page
+        assert 'name="start"' in page and 'name="ev_failed"' in page and 'data-dev="tv"' in page
+        bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', c.get("/").text, re.S).group(1))
+        assert bundle["wall.notify_failed"].endswith("avbrutt") and "flash.maintenance_on" in bundle
+        assert c.get("/static/js/settings.js").status_code == 200
+
+
+def test_b5_b6_words_and_one_way_to_a_new_job(clock, services):
+    """B5–B6 (design review 2026-11-24): the reason is shown once in Attention, "Cancel" comes last,
+        and Jobs has one way to a new job (see test_web_jobs).
+    """
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/nb")
+        attn = c.get("/attention").text
+        item = attn.split('data-printer-id="core"')[1].split("</li>\n    {% ")[0].split('class="actions"')[0]
+        assert item.count("Pålogging avvist") == 1  # the state; the reason is in the group's heading
+

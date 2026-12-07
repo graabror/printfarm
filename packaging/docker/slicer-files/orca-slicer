@@ -1,0 +1,21 @@
+#!/bin/sh
+# Starts OrcaSlicer @ORCA_VERSION@ (unchanged, unpacked from the official AppImage in /opt/orcaslicer) without FUSE.
+# Sets the same environment as the AppImage's AppRun and libexec/orca-slicer-env, but without the checks that need ldd,
+# since the builder has checked that all the libraries exist (packaging/docker/build_slicer.py).
+#
+# PRINTFARM_SLICER_XVFB=1: run the slicer with an invisible X display (Xvfb) in case it needs a display.
+# The image for ghcr.io does not have OrcaSlicer: there the service unpacks it in PRINTFARM_SLICER_ORCA_DIR at the first start.
+set -u
+APPDIR=/opt/orcaslicer
+if [ ! -x "$APPDIR/bin/orca-slicer" ] && [ -n "${PRINTFARM_SLICER_ORCA_DIR:-}" ]; then
+  APPDIR=$PRINTFARM_SLICER_ORCA_DIR
+fi
+export APPDIR LC_ALL=C
+ORCA_LIBS="$APPDIR/lib/orca-runtime:$APPDIR/bin"
+if [ "${PRINTFARM_SLICER_XVFB:-0}" = "1" ] && [ -z "${DISPLAY:-}" ]; then
+  # The library path applies only to the slicer, not Xvfb
+  exec xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp" \
+    env LD_LIBRARY_PATH="$ORCA_LIBS" "$APPDIR/bin/orca-slicer" "$@"
+fi
+export LD_LIBRARY_PATH="$ORCA_LIBS"
+exec "$APPDIR/bin/orca-slicer" "$@"

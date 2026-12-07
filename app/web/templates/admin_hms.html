@@ -1,0 +1,63 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('hms.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('hms.title') }}</h2>
+<section class="panel">
+  <p>{{ t('hms.help') }}</p>
+  <p class="note">{{ t('hms.license') }}</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if result %}<p class="ok-box">{{ t('hms.imported', files=result.files, codes=result.codes) }}</p>{% endif %}
+  <dl class="kv">
+    <dt>{{ t('hms.count') }}</dt><dd>{{ count }}</dd>
+    <dt>{{ t('hms.last') }}</dt><dd>{% if last %}{{ last.at }} · {{ last.source }} · {{ t('hms.version') }} {{ last.version or '–' }}{% else %}{{ t('hms.never') }}{% endif %}</dd>
+  </dl>
+  {% if legacy %}<p class="error" role="alert">{{ t('hms.legacy') }}</p>{% endif %}
+  {% if models %}
+  <h3>{{ t('hms.models') }}</h3>
+  <ul class="plain">
+    {% for m in models %}<li>{{ m.models }} (<code>{{ m.device }}</code>): {% if m.ok %}<span class="chip ok">{{ t('hms.model_ok') }}</span>{% else %}<span class="chip warn">{{ t('hms.model_missing') }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+<section class="panel narrow">
+  <h3>{{ t('hms.import') }}</h3>
+  <form method="post" action="/admin/hms" enctype="multipart/form-data" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('hms.folder') }}
+      <input name="folder" value="/Applications/BambuStudio.app/Contents/Resources/hms">
+      <small>{{ t('hms.folder_help') }}</small>
+    </label>
+    <label>{{ t('hms.files') }}
+      <input type="file" name="files" multiple accept=".json">
+      <small>{{ t('hms.files_help') }}</small>
+    </label>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('hms.import_btn') }}</button></div>
+  </form>
+</section>
+<section class="panel narrow">
+  <h3>{{ t('hms.lookup') }}</h3>
+  <form method="get" action="/admin/hms" class="tools">
+    <input type="search" name="code" value="{{ code }}" placeholder="HMS_0700_6000_0002_0001" aria-label="{{ t('hms.lookup') }}">
+    <button type="submit" class="btn">{{ t('hms.lookup_btn') }}</button>
+  </form>
+  {% if found %}
+  <dl class="kv">
+    <dt>{{ t('hms.code') }}</dt><dd><code>{{ found.code }}</code></dd>
+    <dt>English</dt><dd>{{ found.en or t('hms.unknown_code') }}</dd>
+    <dt>{{ t('hms.shown') }}</dt><dd>{{ found.text or t('hms.unknown_code') }}</dd>
+    {% for m in found.per_model %}<dt>{{ m.models }}</dt><dd>{{ m.text or t('hms.unknown_code') }}</dd>{% endfor %}
+  </dl>
+  {% if lang != 'en' %}
+  <form method="post" action="/admin/translations" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="tl" value="{{ lang }}"><input type="hidden" name="key" value="hms.{{ found.code }}">
+    <input type="hidden" name="back" value="/admin/hms?code={{ found.code }}">
+    <label>{{ t('hms.override', lang=LANGS[lang]) }}
+      <textarea name="text" rows="2" class="field">{{ found.override or '' }}</textarea>
+    </label>
+    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
+  </form>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

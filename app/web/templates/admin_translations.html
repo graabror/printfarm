@@ -1,0 +1,47 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('texts.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('texts.title') }}</h2>
+<p class="note">{{ t('texts.help') }}</p>
+<form method="get" action="/admin/translations" class="tools">
+  <select name="tl" aria-label="{{ t('pref.language') }}">{% for code, name in LANGS.items() %}<option value="{{ code }}" {% if code == tl %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  <select name="show" aria-label="{{ t('texts.show') }}">
+    <option value="all" {% if show == 'all' %}selected{% endif %}>{{ t('texts.show_all') }}</option>
+    <option value="missing" {% if show == 'missing' %}selected{% endif %}>{{ t('texts.show_missing', n=missing_count) }}</option>
+    <option value="overridden" {% if show == 'overridden' %}selected{% endif %}>{{ t('texts.show_overridden') }}</option>
+  </select>
+  <input type="search" name="q" value="{{ q }}" placeholder="{{ t('texts.search') }}" aria-label="{{ t('texts.search') }}">
+  <button type="submit" class="btn">{{ t('texts.filter') }}</button>
+</form>
+<p class="muted">{{ t('texts.count', n=total) }}</p>
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th>{{ t('texts.key') }}</th><th>English</th><th>{{ t('texts.current') }}</th></tr></thead>
+  <tbody>
+  {% for e in entries %}
+  <tr>
+    <td><code>{{ e.key }}</code></td>
+    <td class="small">{{ e.en or '' }}</td>
+    <td>
+      <form method="post" action="/admin/translations" class="form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="tl" value="{{ tl }}"><input type="hidden" name="key" value="{{ e.key }}">
+        <input type="hidden" name="back" value="/admin/translations?tl={{ tl }}&show={{ show }}&q={{ q|urlencode }}&page={{ page }}">
+        <textarea name="text" rows="2" class="field" aria-label="{{ t('texts.current') }}: {{ e.key }}" placeholder="{{ e.default or e.en or '' }}">{{ e.override or '' }}</textarea>
+        <div class="actions">
+          <button type="submit" class="btn">{{ t('act.save') }}</button>
+          {% if e.override is not none %}<span class="chip busy">{{ t('texts.overridden') }}</span>{% elif e.missing %}<span class="chip bad">{{ t('texts.missing') }}</span>{% endif %}
+        </div>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<div class="pager">
+  {% if page > 1 %}<a class="btn" href="/admin/translations?tl={{ tl }}&show={{ show }}&q={{ q|urlencode }}&page={{ page - 1 }}">←</a>{% endif %}
+  <span class="muted">{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="/admin/translations?tl={{ tl }}&show={{ show }}&q={{ q|urlencode }}&page={{ page + 1 }}">→</a>{% endif %}
+</div>
+{% endblock %}

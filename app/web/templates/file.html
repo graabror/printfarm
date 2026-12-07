@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}{{ f.original_name }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block main %}
+<p class="note">
+  <a href="/files">{{ t('files.root') }}</a>{% for c in crumbs %} / <a href="/files?folder={{ c.id }}">{{ c.name }}</a>{% endfor %}
+</p>
+<section class="panel">
+  <h2>{{ f.original_name }}</h2>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if f.thumb %}<img src="{{ f.thumb }}" alt="" width="128" height="128">{% endif %}
+  <dl class="kv">
+    <dt>{{ t('files.col_profile') }}</dt>
+    <dd>{% if f.profile_error_text %}<span class="chip bad">{{ f.profile_error_text }}</span>{% else %}{{ t('files.profile_line', model=f.model_name, nozzle=f.nozzle or '?', materials=f.materials) }}{% endif %}{% include "_filaments.html" %}</dd>
+    <dt>{{ t('files.sort_size') }}</dt><dd>{{ f.size_text }}</dd>
+    <dt>{{ t('files.col_added') }}</dt><dd><time datetime="{{ f.created_at }}" data-local="datetime">{{ f.created_at[:16].replace('T', ' ') }} UTC</time></dd>
+  </dl>
+  {# Finding 48: technical details collapsed, as on the job page #}
+  <details class="spaced"><summary>{{ t('detail.details') }}</summary>
+    <dl class="kv"><dt>SHA-256</dt><dd><code>{{ f.sha256 }}</code></dd><dt>{{ t('files.added_by') }}</dt><dd>{{ f.created_by | who }}</dd><dt>{{ t('files.sort_size') }}</dt><dd class="tnum">{{ f.size }} B</dd></dl>
+  </details>
+  {% if slice_source %}<p class="note">{{ t('slice.source') }}: <a href="/files/{{ slice_source.id }}">{{ slice_source.original_name }}</a>{% if slice_info %} · {{ t('slice.info', slicer=slice_info.slicer, printer=slice_info.printer, process=slice_info.process or '–', filament=slice_info.filament) }}{% endif %}</p>{% endif %}
+</section>
+
+{% set is_source = f.profile.format == 'source' %}
+{% include "_file_slice.html" %}
+
+{% if user.has_role('operator') and not is_source %}
+<section class="panel">
+  <h3>{{ t('files.send_title') }}</h3>
+  <p class="note">{{ t('files.send_help_queue') }}</p>
+  {# The background queue (docs/features/queue-and-start.md): the file waits until the printer is ready, and starts according to the start rules #}
+  {% set fitting = printers | selectattr('fits') | list %}
+  {% if send_to %}<p class="send-to" role="status">{{ t('files.send_to_banner_file', printer=send_to.name) }} <a href="/files/{{ f.id }}">{{ t('files.send_to_clear') }}</a></p>{% endif %}
+  {% if fitting or version_ids | length > 1 %}
+  {# The print dialog (docs/features/queue-and-start.md): printers as cards, "any", material override.
+     The file is included with its versions as alternatives. #}
+  <div class="print-launch">
+    <button type="button" class="btn primary" id="printBtn" data-print-files="{{ version_ids | join(',') }}"{% if send_to %} data-print-printer="{{ send_to.id }}"{% endif %}>{{ t('print.open') }}</button>
+    <span class="muted">{{ t('print.ready_count', n=fitting | selectattr('ready') | list | length, total=fitting | length) }}{% if version_ids | length > 1 %} · {{ t('print.versions', n=version_ids | length) }}{% endif %}</span>
+  </div>
+  {% if versions %}
+  <p class="muted spaced">{{ t('files.versions_title') }}</p>
+  <ul class="reasons">{% for v in versions %}<li><a href="/files/{{ v.id }}">{{ v.original_name }}</a> <span class="muted">{{ v.model_name }} · {{ v.nozzle or '?' }} mm · {{ v.materials }}</span></li>{% endfor %}</ul>
+  {% endif %}
+  {% else %}
+  <p class="empty">{{ t('files.no_fitting') }}</p>
+  {% if no_fit_summary %}<p class="note">{{ no_fit_summary }}</p>{% endif %}
+  {% endif %}
+  {% include "_file_notfit.html" %}
+</section>
+{% endif %}
+
+{% if file_jobs %}
+<section class="panel">
+  <h3>{{ t('files.jobs') }}</h3>
+  <ul class="reasons">
+    {% for j in file_jobs %}<li><a href="/jobs/{{ j.id }}">#{{ j.id }}</a> {{ j.printer_name }} · {{ j.state_label }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if user.has_role('operator') %}
+<section class="panel narrow">
+  <h3>{{ t('files.manage') }}</h3>
+  <form method="post" action="/files/{{ f.id }}/rename" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('files.col_name') }} <input name="name" required maxlength="200" value="{{ f.original_name }}"></label>
+    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
+  </form>
+  <form method="post" action="/files/{{ f.id }}/move" class="form spaced">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('files.move_to') }}
+      <select name="folder_id">
+        <option value="" {% if f.folder_id is none %}selected{% endif %}>{{ t('files.root') }}</option>
+        {% for d in folders %}<option value="{{ d.id }}" {% if d.id == f.folder_id %}selected{% endif %}>{{ d.path }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="actions"><button type="submit" class="btn">{{ t('files.move') }}</button></div>
+  </form>
+  <form method="post" action="/files/{{ f.id }}/delete" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn danger" {% if in_use %}disabled title="{{ t('file.err.in_use') }}"{% endif %}>{{ t('files.to_trash') }}</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

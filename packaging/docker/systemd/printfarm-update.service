@@ -1,0 +1,9 @@
+[Unit]
+Description=printfarm: installer godkjent oppdatering
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=PRINTFARM_DIR=@DIR@
+ExecStart=@DIR@/printfarm-update

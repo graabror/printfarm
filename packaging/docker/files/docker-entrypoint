@@ -1,0 +1,29 @@
+#!/bin/sh
+# Starts printfarm in the container. The environment comes from the image and printfarm.env (env_file in compose.yaml).
+# If the app exits with code 78 (the database is from a newer version), the container stays up with
+# the message in the log and the health check red, instead of restarting endlessly.
+set -u
+export PRINTFARM_BUILD="@BUILD@"
+cd /opt/printfarm
+if ! touch /data/.write-test 2>/dev/null; then
+  echo "printfarm: cannot write to /data. The data folder on the host must be owned by uid 10001:" >&2
+  echo "  sudo chown -R 10001:10001 ./data" >&2
+  exit 1
+fi
+rm -f /data/.write-test
+/opt/printfarm/python/bin/python3 -I -m uvicorn app.main:app \
+  --host "${PRINTFARM_HOST:-0.0.0.0}" --port "${PRINTFARM_PORT:-8000}" --workers 1 --no-server-header &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null' TERM INT
+rc=0
+wait "$child" || rc=$?
+while kill -0 "$child" 2>/dev/null; do  # wait was interrupted by a signal: wait until the app has actually finished
+  rc=0
+  wait "$child" || rc=$?
+done
+if [ "$rc" -eq 78 ]; then
+  echo "printfarm: does not restart until the database or the version has been corrected (see the message above)." >&2
+  trap 'kill "$nap" 2>/dev/null; exit 78' TERM INT
+  while :; do sleep 3600 & nap=$!; wait "$nap"; done
+fi
+exit "$rc"

@@ -1,0 +1,7 @@
+#!/bin/sh
+# printfarm <kommando> i containeren: docker compose exec printfarm printfarm <kommando>
+# (create-admin, reset-password, backup, restore, export-config, import-config, import-printers).
+set -eu
+export PRINTFARM_BUILD="@BUILD@"
+cd /opt/printfarm
+exec /opt/printfarm/python/bin/python3 -I -m app.cli "$@"

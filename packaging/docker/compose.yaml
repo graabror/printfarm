@@ -1,0 +1,114 @@
+# printfarm with Docker Compose. The image is loaded from a file, never from the network:
+#   sha256sum -c SHA256SUMS
+#   docker load -i printfarm-@TAG@-amd64.tar      (or -arm64.tar on Raspberry Pi)
+#   mkdir -p data && sudo chown 10001:10001 data
+#   docker compose up -d
+# Guide: docs/operations/docker.md
+name: printfarm
+
+services:
+  printfarm:
+    image: printfarm:@TAG@
+    pull_policy: never            # never fetch the image from the network
+    restart: unless-stopped       # starts again after a crash, a restart of the machine and a restore from a copy
+    init: true
+    env_file: printfarm.env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data              # database, file archive, images, backups and secret.key
+      - /media:/usb:ro,rslave     # USB sticks with updates (Settings → Update), read only
+      - ./orca-exchange:/exchange # shared with the full OrcaSlicer, when that is turned on (see below)
+    environment:
+      PRINTFARM_UPDATE_DIRS: /usb
+    read_only: true               # only /data and /tmp are writable
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  # Optional slicer (OrcaSlicer, AGPL-3.0). Started only with: docker compose --profile slicer up -d
+  # The printfarm-slicer image is built and delivered separately, with the licence text and source code (docs/operations/docker.md).
+  # Then set PRINTFARM_SLICER_URL=http://slicer:8091 and the same PRINTFARM_SLICER_KEY in printfarm.env.
+  slicer:
+    profiles: [slicer]
+    image: printfarm-slicer:@TAG@
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    env_file: printfarm.env       # reads PRINTFARM_SLICER_KEY
+    expose:
+      - "8091"
+    volumes:
+      - ./slicer-data:/data
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+
+  # Optional: the full OrcaSlicer in the browser, behind a gate that follows printfarm's login
+  # (docs/operations/docker.md, "The full OrcaSlicer in the browser"). Started only with:
+  #   docker compose --profile orca-gui up -d
+  # First set PRINTFARM_ORCA_GATE_KEY in printfarm.env. The OrcaSlicer image is not part of printfarm: Docker
+  # fetches it from its own source the first time, or you load it from a file (docker load).
+  # OrcaSlicer has no login of its own and gives a root terminal inside its container. So it has no port on the
+  # host and sits on a network of its own with no way out: only the gate reaches it.
+  orca-gui:
+    profiles: [orca-gui]
+    image: ${ORCA_GUI_IMAGE:-lscr.io/linuxserver/orcaslicer:latest}
+    restart: unless-stopped
+    environment:
+      PUID: "10001"               # the same user as printfarm, so both can use the exchange folder
+      PGID: "10001"
+      RESTART_APP: "true"         # the image starts OrcaSlicer again when someone closes its window
+      TZ: ${TZ:-Etc/UTC}
+    expose:
+      - "3000"
+    shm_size: 1gb
+    volumes:
+      - ./orca-gui-data:/config
+      - ./orca-exchange:/config/printfarm   # the only folder it can write to that printfarm reads
+      - ./data/files:/printfarm-store:ro    # the archive's files, read only: what printfarm > archive points to
+    networks: [orca]
+    logging:
+      driver: local
+
+  orca-gate:
+    profiles: [orca-gui]
+    image: printfarm:@TAG@
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/opt/printfarm/bin/orca-gate"]
+    env_file: printfarm.env       # reads PRINTFARM_ORCA_GATE_KEY
+    ports:
+      - "8443:8443"               # HTTPS with a certificate the gate makes itself; the browser warns the first time
+    volumes:
+      - ./orca-gate-data:/data    # the certificate
+    networks: [default, orca]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/opt/printfarm/bin/orca-gate", "--check"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: local
+
+networks:
+  orca:
+    internal: true                # no route out: not to the internet, the printers or the app

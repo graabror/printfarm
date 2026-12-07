@@ -1,0 +1,21 @@
+{# The print dialog (docs/features/queue-and-start.md). The content is built by /static/js/print.js. #}
+<dialog id="printDlg" class="pf-dialog print-dlg" aria-labelledby="printTitle"
+  {% for k in ('job', 'alternatives', 'specific', 'any', 'any_model', 'pick', 'select_all', 'none_fit', 'hidden', 'show_all', 'model', 'rack', 'any_rack', 'any_help', 'material_title', 'material_help', 'material_original', 'unknown', 'send', 'send_n', 'loading', 'failed', 'refused', 'login', 'no_answer', 'sent', 'ready', 'offline', 'gets', 'changed', 'slots_title', 'slots_help', 'slot_pick', 'slot_file') %}data-l-{{ k }}="{{ t('print.' ~ k) }}" {% endfor %}>
+  <div class="print-head">
+    <h3 id="printTitle">{{ t('print.title') }}</h3>
+    <button type="button" class="btn link" data-print-close aria-label="{{ t('act.close') }}">×</button>
+  </div>
+  <div class="print-body"></div>
+  <div class="print-confirm" hidden role="alert">
+    <p><b>{{ t('send.warn_title') }}</b></p>
+    <ul></ul>
+    <p>{{ t('send.warn_question') }}</p>
+    <div class="actions"><button type="button" class="btn" data-print-back>{{ t('send.warn_back') }}</button>
+      <button type="button" class="btn primary" data-print-anyway>{{ t('print.anyway') }}</button></div>
+  </div>
+  <p class="error print-err" role="alert"></p>
+  <div class="actions print-foot">
+    <button type="button" class="btn" data-print-close>{{ t('dialog.cancel') }}</button>
+    <button type="button" class="btn primary" data-print-send>{{ t('print.send') }}</button>
+  </div>
+</dialog>

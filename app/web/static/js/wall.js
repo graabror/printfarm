@@ -1,0 +1,1642 @@
+// Status wall: tiles per rack from the merged status stream (/events). The server sends finished formatted
+// and translated tiles; here only what is shown and how is chosen.
+(function () {
+  "use strict";
+  var body = document.body;
+  var I = {};
+  try { I = JSON.parse(document.getElementById("i18n").textContent || "{}"); } catch (e) { I = {}; }
+  function t(key, params) {
+    var s = I[key] != null ? I[key] : key;
+    if (params) Object.keys(params).forEach(function (k) { s = s.split("{" + k + "}").join(String(params[k])); });
+    return s;
+  }
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* no storage */ } },
+  };
+  var csrf = body.dataset.csrf || "";
+  var canOperate = body.dataset.canOperate === "1";
+  var hasJobs = body.dataset.hasJobs === "1";
+
+  // --- tilstand ---------------------------------------------------------------
+  var racks = [], tiles = {}, received = Date.now(), serverSkew = 0;
+  var filter = null, query = "", modelFilter = "";
+  var rackFilter = store.get("pf-wall-racks", "");
+  var defaultSize = window.matchMedia && window.matchMedia("(max-width: 600px)").matches ? "S" : "M";
+  var size = store.get("pf-size", defaultSize);
+  var wallMode = "off", rotateIdx = 0, rotateTimer = null, openId = null;
+  // Actions on selected printers (step 5b): selection mode with checkboxes on cards and racks.
+  var selecting = false, selected = {};
+  var notify = store.get("pf-notify", "0") === "1";
+  // User settings part 1 (per device): the start page when the app is opened, and which events are notified.
+  var START_PAGES = { attention: "/attention", files: "/files", queues: "/queues", jobs: "/jobs" };
+  var startPage = START_PAGES[store.get("pf-start", "status")];
+  // "Opened" = the first page in this tab (new tab, bookmark, a TV that starts). Navigation in the app sets
+  // pf-in-app in sessionStorage, so Status in the menu shows the wall. (The app sends no referrer, see the
+  // CSP headers.)
+  var inApp = false;
+  try { inApp = sessionStorage.getItem("pf-in-app") === "1"; sessionStorage.setItem("pf-in-app", "1"); } catch (e) { inApp = true; }
+  if (startPage && !inApp && location.pathname === "/") { location.replace(startPage); return; }
+  var notifyEvents = { attention: true, done: true, failed: true, maint: false };
+  try { notifyEvents = Object.assign(notifyEvents, JSON.parse(store.get("pf-notify-events", "{}"))); } catch (e) { /* standard */ }
+
+  var $counts = document.getElementById("counts"), $racks = document.getElementById("racks");
+  var $drawer = document.getElementById("drawer"), $live = document.getElementById("live");
+  var esc = function (v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  };
+
+  function now() { return Date.now() / 1000 + serverSkew; }
+  function hhmm(ts) { var d = new Date(ts * 1000); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+  // K5: end time with the day when it is not today: "tomorrow 00:57", "Fri 09:12" (within a week), otherwise
+  // "28.11. 09:12". Always the 24-hour clock (design test).
+  function when(ts) {
+    var d = new Date(ts * 1000), today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var day = new Date(d.getTime()); day.setHours(0, 0, 0, 0);
+    var diff = Math.round((day - today) / 86400000);
+    if (diff <= 0) return hhmm(ts);
+    if (diff === 1) return t("time.tomorrow", { time: hhmm(ts) });
+    if (diff < 7) return t(["time.day_0", "time.day_1", "time.day_2", "time.day_3", "time.day_4", "time.day_5", "time.day_6"][d.getDay()]) + " " + hhmm(ts);
+    return d.getDate() + "." + (d.getMonth() + 1) + ". " + hhmm(ts);
+  }
+  function age(tile) {
+    if (tile.age_s == null) return t("tile.never");
+    var a = Math.max(0, Math.round(tile.age_s + (Date.now() - received) / 1000));
+    if (a < 60) return t("tile.age_s", { n: a });
+    if (a < 3600) return t("tile.age_m", { n: Math.floor(a / 60) });
+    return t("tile.age_h", { n: Math.floor(a / 3600) });
+  }
+  var CLOCK_SVG = '<svg class="ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+  var LAYERS_SVG = '<svg class="ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/></svg>';
+  function label(tile) { return tile.short || tile.name; }
+  // The state line: connection errors and "remove" are shown as the state, otherwise the printer's own state.
+  // K3: the print phase ("Heating the bed") after the state. On the card only L and XL (CSS), always in the
+  // panel.
+  function stageSpan(p) {
+    if (!p.d.stage || p.start_uncertain || p.cls === "off" || p.cls === "access" || p.cls === "maint") return "";
+    return '<span class="stage"> · ' + esc(p.d.stage) + "</span>";
+  }
+  // Review 2026-11-25, finding 8: what the screen reader hears is the same as what the sighted see on the
+  // card: name and model, state and phase, job, time and error, and what needs attention.
+  function tileLabel(p, showJob) {
+    var d = p.d, parts = [p.name + " (" + p.model + ")", (stateLine(p) || stateText(p)) + (p.d.stage ? ", " + p.d.stage : "")];
+    if (p.stale) parts.push(t("tile.stale"));
+    if (showJob && d.job) parts.push(d.job_full || d.job);
+    if (printing(p) && p.progress_value != null) parts.push(d.progress);
+    if ((p.cls === "print" || p.cls === "pause") && p.eta_ts) parts.push(t("tile.ends", { time: when(p.eta_ts) }));
+    if (p.errors && p.errors.length) parts.push(p.errors.map(function (e) { return e.text || e.code; }).join("; "));
+    if (p.attention && p.attention_text && p.attention_text.length) parts.push(p.attention_text.join(", "));
+    if (p.queue_text) parts.push(p.queue_text);
+    if (p.next_text) parts.push(p.next_text);
+    return parts.filter(function (x, i) { return x && parts.indexOf(x) === i; }).join(". ");  // without repetitions
+  }
+  // One short line for everything other than ordinary printing: the state, and for errors what the error is.
+  // One short line (operator 2026-11-26): for errors only the error itself, shortened to the first part. The
+  // whole text is in the panel and on Attention. The card thus never gets taller because of an error.
+  // Feedback 9: an error is shown as "!" by the name, with the text when the pointer hovers. If it is
+  // printing, there is no state line (red dot, red line and "!" say enough); otherwise the state is shown
+  // ("Paused", "Error"). The cards 2026-11-29: percent, time and layer only when the printer is actually
+  // printing. Otherwise status and job.
+  function printing(p) {
+    return p.cls === "print" || p.cls === "pause" ||
+      (p.cls === "error" && ["PRINTING", "PREPARING", "PAUSED"].indexOf(p.state_code) >= 0);
+  }
+  function neverSeen(p) { return (p.cls === "off" || p.cls === "access") && p.age_s == null; }
+  function stateLine(p) {
+    if (p.cls === "error") return printing(p) ? "" : t("cls.error");
+    if (neverSeen(p)) return t("tile.never_connected");
+    if (p.state_code === "FINISHED" && p.since_ts && !p.start_uncertain && p.cls !== "maint")
+      return t("tile.state_at", { state: stateText(p), time: when(p.since_ts) });
+    return stateText(p);
+  }
+  function warnMark(p) {
+    if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
+    var full = p.errors.map(function (e) { return (e.text || e.code) + (e.text && e.code ? " (" + e.code + ")" : ""); }).join("\n");
+    return '<span class="warnmark" title="' + esc(full) + '" aria-hidden="true">!</span>';
+  }
+
+  function stateText(p) {
+    if (p.start_uncertain) return t("cls.uncertain");
+    if (p.cls === "maint") return t("cls.maint");
+    if (p.cls === "off" || p.cls === "access") return p.d.connection;
+    if (p.cls === "done") return t("cls.done");
+    return p.d.state;
+  }
+  // CSP does not allow style attributes in HTML; the values are set via CSSOM after insertion.
+  var COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+  function applyStyles(root) {
+    root.querySelectorAll("[data-w]").forEach(function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
+    root.querySelectorAll("[data-cols]").forEach(function (el) { el.style.setProperty("--cols", el.getAttribute("data-cols")); });
+    root.querySelectorAll("[data-color]").forEach(function (el) {
+      var c = el.getAttribute("data-color");
+      if (COLOR_RE.test(c)) el.style.background = c;
+    });
+  }
+  function racksById() { var m = {}; racks.forEach(function (r) { m[r.id] = r; }); return m; }
+
+  // B1 (design review 2026-11-24): live updates must not take focus or tap targets from the user. Elements
+  // are found again after a redraw via the same attributes, and focus is set back.
+  var KEY_ATTRS = ["data-id", "data-card-act", "data-for", "data-cam-for", "data-act", "data-action", "data-level", "data-name", "data-filter",
+    "data-next-free", "href"];
+  function selectorFor(el) {
+    var sel = el.tagName.toLowerCase();
+    KEY_ATTRS.forEach(function (a) { var v = el.getAttribute(a); if (v != null) sel += "[" + a + '="' + CSS.escape(v) + '"]'; });
+    return sel;
+  }
+  function keepFocus(root, fn) {
+    var a = document.activeElement;
+    var sel = a && a !== body && root.contains(a) ? selectorFor(a) : null;
+    fn();
+    if (sel && !root.contains(document.activeElement)) {
+      var n = root.querySelector(sel);
+      if (n) n.focus({ preventScroll: true });
+    }
+  }
+  // A press in progress (the pointer is down) postpones the redraw of that area until the pointer is
+  // released.
+  var pressed = null, deferred = false;
+  function isPressed(el) { return !!(pressed && el && (el === pressed || el.contains(pressed))); }
+  var pressTimer = null;
+  document.addEventListener("pointerdown", function (e) {
+    pressed = e.target;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(release, 5000);  // safety net if the pointer is never released (for example a context menu)
+  }, true);
+  function release() {
+    if (!pressed) return;
+    pressed = null;
+    if (deferred) { deferred = false; setTimeout(function () { update(Object.keys(tiles)); }, 0); }  // after the click
+  }
+  document.addEventListener("pointerup", release, true);
+  document.addEventListener("pointercancel", release, true);
+
+  // --- tiles -------------------------------------------------------------------
+  // B3: "No contact" gets its own icon (broken connection), so it can be told apart from attention at a
+  // distance and without colour.
+  var OFF_SVG = '<svg class="ico off-ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 15l-2 2a3.5 3.5 0 0 1-5-5l3-3M15 9l2-2a3.5 3.5 0 0 1 5 5l-3 3M8 4v3M4 8h3M16 20v-3M20 16h-3"/></svg> ';
+  function tileHTML(p) {
+    var d = p.d;
+    // Calm card (operator 2026-11-26): colour only in the dot and the line. The percent is by the line.
+    var progress = p.progress_value != null && printing(p)
+      ? '<div class="prog"><div class="bar"><i data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></i></div>' +
+        '<span class="pct">' + esc(d.progress) + "</span></div>" : "";
+    var time = "";
+    if (printing(p)) {
+      // Unknown values are left out here (they are shown as "unknown" in the detail panel and in L/XL).
+      var parts = [];
+      if (p.remaining_known) parts.push('<span class="left">' + CLOCK_SVG + esc(d.remaining) + "</span>");
+      if (p.eta_ts) parts.push('<span class="eta">' + esc(t("tile.ends", { time: when(p.eta_ts) })) + "</span>");
+      if (d.layers) parts.push('<span class="layers" title="' + esc(t("detail.layer", { layers: d.layers })) + '">' + LAYERS_SVG + esc(d.layers) + "</span>");
+      if (parts.length) time = '<div class="time">' + parts.join("") + "</div>";
+    } else if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) {
+      time = '<div class="time"><span>' + esc(t("tile.contact")) + ": " + '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span></div>";
+    }
+    var err = p.errors && p.errors.length ? '<div class="err">' + esc(p.errors.map(function (e) { return e.text || e.code; }).join("; ")) + "</div>" : "";
+    var swatch = p.color ? '<i class="swatch" data-color="' + esc(p.color) + '"></i>' : "";
+    var showJob = p.cls !== "off" && p.cls !== "access" && d.job && !p.no_job && (p.cls !== "idle" || p.state_code === "FINISHED");
+    var act = cardAction(p);
+    return '<div class="tile-wrap' + (hasCam(p) ? " has-cam" : "") + '"><button type="button" class="tile c-' + p.cls + '" data-id="' + esc(p.id) + '"' + (p.stale ? " data-stale" : "") + (p.attention ? " data-attn" : "") + (act ? " data-has-act" : "") +
+      (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
+      ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
+      '<div class="name">' + formIcon(p) + '<span class="nm"><span class="nm1"><span class="n short">' + esc(label(p)) + '</span><span class="n full">' + esc(p.name) +
+      '</span><i class="dot"></i>' + warnMark(p) + '</span><span class="model">' + esc(p.model) + "</span></span></div>" +
+      '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(stateLine(p)) + stageSpan(p) +
+      (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</div>" +
+      (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
+      (p.queue_text ? '<div class="queue"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg> ' + esc(p.queue_text) + "</div>" : "") +
+      (p.next_text ? '<div class="queue next" title="' + esc(p.next_text) + '"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg> ' + esc(p.next_text) + "</div>" +
+        (p.next_why_short ? '<div class="queue why">' + esc(p.next_why_short) + "</div>" : "") : "") +
+      jobBlock(p, showJob ? '<div class="job" title="' + esc(d.job_full || d.job) + '">' + esc(d.job) + "</div>" : "", progress, time) + err +
+      tempCells(p) +
+      "<dl>" +
+      '<dt class="tt">' + esc(t("tile.nozzle")) + '</dt><dd class="tt">' + esc(d.nozzle_temp) + "</dd>" +
+      '<dt class="tt">' + esc(t("tile.bed")) + '</dt><dd class="tt">' + esc(d.bed_temp) + "</dd>" +
+      (d.chamber ? '<dt class="tt">' + esc(t("tile.chamber")) + '</dt><dd class="tt">' + esc(d.chamber) + "</dd>" : "") +
+      "<dt>" + esc(t("tile.filament")) + "</dt><dd>" + swatch + esc(d.filament) + "</dd>" +
+      '<dt class="xl">' + esc(t("tile.nozzle_size")) + '</dt><dd class="xl">' + esc(d.nozzle) + "</dd>" +
+      (p.cls === "off" || p.cls === "access" || !(p.stale || p.age_s > 120) ? "" : '<dt class="xl">' + esc(t("tile.contact")) + '</dt><dd class="xl" data-age="' + esc(p.id) + '">' + esc(age(p)) + "</dd>") +  // funn 49
+      (p.errors && p.errors.length ? '<dt class="xl">' + esc(t("tile.code")) + '</dt><dd class="xl">' + esc(p.errors.map(function (e) { return e.code; }).join(", ")) + "</dd>" : "") +
+      "</dl>" + badgeRow(p) + "</button>" + act + camIcon(p) + "</div>";
+  }
+
+  // K6: the temperatures as their own fields on L and XL (nozzle or nozzles, plate, chamber). The same values
+  // as in the panel.
+  function tempCells(p) {
+    if (p.cls === "off" || p.cls === "access") return "";
+    var cells = (p.temps || []).map(function (x) { return '<div class="ttemp"><span>' + esc(x.label) + "</span><b>" + esc(x.value) + "</b></div>"; });
+    if (p.d.chamber) cells.push('<div class="ttemp"><span>' + esc(t("tile.chamber")) + "</span><b>" + esc(p.d.chamber) + "</b></div>");
+    return cells.length ? '<div class="ttemps">' + cells.join("") + "</div>" : "";
+  }
+
+  // K6: graph of the last 30 min in the panel. The history is in memory on the server
+  // (/api/printers/{id}/temps) and is fetched when the panel is opened and every 30 seconds while it is open.
+  // An unknown temperature gives a gap in the line.
+  var hist = {}, histAt = {};
+  var SERIES = [{ k: 1, key: "tile.nozzle" }, { k: 2, key: "tile.bed" }, { k: 3, key: "tile.chamber" }];
+  function fetchTemps(id, force) {
+    if (!force && histAt[id] && Date.now() - histAt[id] < 25000) return;
+    histAt[id] = Date.now();
+    fetch("/api/printers/" + encodeURIComponent(id) + "/temps", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (h) {
+        if (!h) return;
+        hist[id] = h.points || [];
+        var slot = openId === id && $drawer.querySelector(".pd-chart-wrap");
+        if (slot) slot.innerHTML = chartHtml(id);
+      })
+      .catch(function () { /* without contact: the graph stays as it was */ });
+  }
+  setInterval(function () { if (openId && !$drawer.hidden) fetchTemps(openId, true); }, 30000);
+  function chartGeom(pts) {
+    var W = 320, H = 112, L = 30, R = 6, T = 6, B = 16;
+    var vals = [];
+    pts.forEach(function (q) { for (var i = 1; i <= 3; i++) if (q[i] != null) vals.push(q[i]); });
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    lo = Math.max(0, Math.floor((lo - 5) / 10) * 10); hi = Math.ceil((hi + 5) / 10) * 10;
+    if (hi - lo < 20) hi = lo + 20;
+    // The time axis follows the measurements until they cover 30 minutes (right after start-up: the few
+    // minutes that exist).
+    var t1 = pts[pts.length - 1][0], t0 = Math.max(pts[0][0], t1 - 30 * 60);
+    return { W: W, H: H, L: L, R: R, T: T, B: B, lo: lo, hi: hi, t0: t0, t1: t1, mins: Math.max(1, Math.round((t1 - t0) / 60)),
+      x: function (ts) { return L + (W - L - R) * (ts - t0) / (t1 - t0); },
+      y: function (v) { return T + (H - T - B) * (1 - (v - lo) / (hi - lo)); } };
+  }
+  function chartHtml(id) {
+    var pts = hist[id] || [];
+    var has = SERIES.filter(function (s) { return pts.some(function (q) { return q[s.k] != null; }); });
+    if (pts.length < 2 || !has.length) return '<p class="muted">' + esc(t("detail.chart_wait")) + "</p>";
+    var g = chartGeom(pts), out = [];
+    var mid = Math.round((g.lo + g.hi) / 20) * 10;
+    [g.lo, mid, g.hi].forEach(function (v) {
+      out.push('<line class="grid" x1="' + g.L + '" x2="' + (g.W - g.R) + '" y1="' + g.y(v).toFixed(1) + '" y2="' + g.y(v).toFixed(1) + '"/>' +
+        '<text class="ax" x="' + (g.L - 4) + '" y="' + (g.y(v) + 3).toFixed(1) + '" text-anchor="end">' + v + "°</text>");
+    });
+    out.push('<text class="ax" x="' + g.L + '" y="' + (g.H - 2) + '">' + esc(t("detail.chart_ago", { n: g.mins })) + "</text>" +
+      '<text class="ax" x="' + (g.W - g.R) + '" y="' + (g.H - 2) + '" text-anchor="end">' + esc(t("detail.chart_now")) + "</text>");
+    has.forEach(function (s) {
+      var d = "", pen = false;
+      pts.forEach(function (q) {
+        if (q[s.k] == null || q[0] < g.t0) { pen = false; return; }
+        d += (pen ? "L" : "M") + g.x(q[0]).toFixed(1) + " " + g.y(q[s.k]).toFixed(1);
+        pen = true;
+      });
+      out.push('<path class="ln s' + s.k + '" d="' + d + '"/>');
+    });
+    out.push('<g class="hover" hidden><line class="xh" y1="' + g.T + '" y2="' + (g.H - g.B) + '"/>' +
+      has.map(function (s) { return '<circle class="dot s' + s.k + '" r="4"/>'; }).join("") + "</g>");
+    var last = pts[pts.length - 1];
+    var legend = '<ul class="pd-legend">' + has.map(function (s) {
+      return '<li><i class="s' + s.k + '"></i>' + esc(t(s.key)) + " <b>" + (last[s.k] != null ? Math.round(last[s.k]) + " °C" : esc(t("ui.unknown"))) + "</b></li>";
+    }).join("") + "</ul>";
+    var summary = has.map(function (s) {
+      var v = pts.map(function (q) { return q[s.k]; }).filter(function (x) { return x != null; });
+      return t(s.key) + " " + Math.round(Math.min.apply(null, v)) + "–" + Math.round(Math.max.apply(null, v)) + " °C";
+    }).join(", ");
+    return legend + '<div class="pd-chart" data-chart-for="' + esc(id) + '">' +
+      '<svg viewBox="0 0 ' + g.W + " " + g.H + '" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">' + out.join("") + "</svg>" +
+      '<div class="pd-tip" hidden></div><p class="visually-hidden">' + esc(t("detail.chart_title") + ": " + summary) + "</p></div>";
+  }
+  // The pointer over the graph: a vertical line, points and the values at the nearest measurement.
+  function chartHover(e) {
+    var box = e.target.closest && e.target.closest(".pd-chart");
+    if (!box) return;
+    var id = box.dataset.chartFor, pts = hist[id] || [];
+    var svg = box.querySelector("svg"), hover = svg.querySelector(".hover"), tip = box.querySelector(".pd-tip");
+    if (e.type === "pointerleave" || pts.length < 2) { hover.setAttribute("hidden", ""); tip.hidden = true; return; }
+    var g = chartGeom(pts), rect = svg.getBoundingClientRect();
+    var vx = (e.clientX - rect.left) * g.W / rect.width;
+    var best = pts[0];
+    pts.forEach(function (q) { if (Math.abs(g.x(q[0]) - vx) < Math.abs(g.x(best[0]) - vx)) best = q; });
+    var x = g.x(best[0]);
+    hover.removeAttribute("hidden");
+    var xh = hover.querySelector(".xh"); xh.setAttribute("x1", x); xh.setAttribute("x2", x);
+    var parts = [hhmm(best[0])];
+    SERIES.forEach(function (s) {
+      var c = hover.querySelector(".dot.s" + s.k);
+      if (!c) return;
+      if (best[s.k] == null) { c.setAttribute("hidden", ""); parts.push(t(s.key) + " " + t("ui.unknown")); return; }
+      c.removeAttribute("hidden"); c.setAttribute("cx", x); c.setAttribute("cy", g.y(best[s.k]));
+      parts.push(t(s.key) + " " + Math.round(best[s.k]) + " °C");
+    });
+    tip.textContent = parts.join(" · ");
+    tip.hidden = false;
+    var px = x * rect.width / g.W;
+    tip.style.left = Math.max(0, Math.min(rect.width - tip.offsetWidth, px - tip.offsetWidth / 2)) + "px";
+    tip.style.top = "-" + (tip.offsetHeight + 4) + "px";
+  }
+
+  // K2: label line on L and XL (connection, Wi-Fi, error, maintenance, firmware). The text carries the
+  // meaning; the colour helps.
+  var BADGE_PATHS = {
+    conn: '<path d="M9 15l6-6M8 11l-2 2a3 3 0 0 0 4 4l2-2M16 13l2-2a3 3 0 0 0-4-4l-2 2"/>',
+    wifi: '<path d="M3.5 9.5a12 12 0 0 1 17 0M6.5 12.5a8 8 0 0 1 11 0M9.5 15.5a4 4 0 0 1 5 0"/><circle cx="12" cy="18.5" r="0.8"/>',
+    errors: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+    maint: '<path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-1-1-3z"/>',
+    fw: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/>'
+  };
+  function badgeRow(p) {
+    if (!p.badges || !p.badges.length) return "";
+    return '<ul class="tbadges">' + p.badges.map(function (b) {
+      return '<li class="tbadge b-' + esc(b.tone) + '"' + (b.title ? ' title="' + esc(b.title) + '"' : "") + '>' +
+        '<svg class="ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+        (BADGE_PATHS[b.kind] || "") + "</svg>" + esc(b.text) + "</li>";
+    }).join("") + "</ul>";
+  }
+
+  // The image of the file being printed comes first on L and XL, with job, progress and time beside it
+  // (operator 2026-11-24). On S and M the content flows as before (.jb has display: contents).
+  var CUBE_SVG = '<svg class="ico" aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>';
+  function jobBlock(p, job, progress, time) {
+    var running = p.cls === "print" || p.cls === "pause" || p.cls === "done" || p.cls === "error";
+    var img = "";
+    var corner = modelVisual(p, size === "XL" ? 32 : 24, "jb-model");
+    if (p.thumb) img = '<span class="jb-img"><img class="thumb" alt="" loading="lazy" src="' + esc(p.thumb) + '">' + corner + "</span>";
+    else if (running && job) img = '<span class="jb-img"><span class="thumb ph" title="' + esc(t("tile.no_thumb")) + '">' + CUBE_SVG + "</span>" + corner + "</span>";
+    else {
+      // No file: the printer itself in the box. Without contact or access: muted, so it does not look ready
+      // (finding 24).
+      var dim = p.cls === "off" || p.cls === "access" || p.cls === "maint" ? " dim" : "";
+      img = '<span class="jb-img">' + modelVisual(p, size === "XL" ? 112 : 72, "thumb model-big" + dim) + "</span>";
+    }
+    return '<div class="jb has-img">' + img + '<div class="jb-info">' + job + progress + time + "</div></div>";
+  }
+
+  // Camera (phase 5): hidden until someone asks for it. An icon on the tile opens the image in its own
+  // window.
+  var CAM_SVG = '<svg class="ico" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  function hasCam(p) { return !selecting && p.camera && p.cls !== "off" && p.cls !== "access" && size !== "S" && wallMode === "off"; }
+  function camIcon(p) {
+    if (!hasCam(p)) return "";
+    return '<button type="button" class="tile-cam" data-cam-for="' + esc(p.id) + '" aria-label="' + esc(t("camera.show_for", { name: p.name })) + '">' + CAM_SVG + "</button>";
+  }
+
+  // Small model image per form family (operator test B): our own line drawings, never product images.
+  var FORM_PATHS = {
+    enclosed: '<rect x="4" y="3" width="16" height="18" rx="2"/><rect x="7" y="6" width="10" height="9" rx="1"/><path d="M8 18h8"/>',
+    "prusa-enclosed": '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v18M14.5 10v4"/><path d="M7 17h3"/>',
+    open: '<path d="M4 21V4h16v17M4 8h16"/><rect x="10" y="8" width="4" height="3"/><path d="M7 17h10"/>',
+    bedslinger: '<path d="M6 20V3M6 5h13"/><rect x="12" y="5" width="4" height="4"/><path d="M9 17h11M4 20h16"/>'
+  };
+  function lineIcon(p, size, cls) {
+    var d = FORM_PATHS[p.form] || FORM_PATHS.enclosed;
+    return '<svg class="ico ' + cls + '" aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + "</svg>";
+  }
+  // The model image (review 2026-11-25, findings 6 and 20–24). The same route everywhere: an image supplied
+  // by the operator (enclosed Bambu models and CORE One) or our own line drawing on the same tinted surface,
+  // so the two look alike.
+  function modelVisual(p, size, cls) {
+    var inner = p.photo ? '<img alt="" loading="lazy" src="' + esc(p.photo) + '">' : lineIcon(p, Math.round(size * 0.7), "mm-line");
+    return '<span class="mbadge ' + (cls || "") + '" data-px="' + size + '">' + inner + "</span>";
+  }
+  // The name line: S and TV view get a silhouette in text size, M a 20 px badge. On L and XL the model is in
+  // the image box (large when idle, as a badge in the corner of the file image while printing), so it is not
+  // shown twice.
+  function formIcon(p) {
+    return lineIcon(p, 14, "form-ico form-line") + modelVisual(p, 20, "form-ico form-badge");
+  }
+
+  // Control (docs/features/tiles-and-control.md): at most one safe action on the card. Not on S, not in wall view, and
+  // only for operators. Cancel is never on the card.
+  function cardAction(p) {
+    if (size === "S" || wallMode !== "off" || selecting) return "";
+    if (!canOperate) return "";
+    if (p.control_pending) return '<span class="card-act pending" role="status">' + esc(p.control_pending) + "</span>";
+    var a = p.card_action;
+    if (!a) return "";
+    var label = { pause: t("control.action.pause"), resume: t("control.action.resume"), show_cause: t("control.show_cause"),
+      start: t("control.start"), print: t("requests.submit") }[a];
+    var html = '<button type="button" class="btn card-act" data-card-act="' + a + '" data-for="' + esc(p.id) + '">' + esc(label) + "</button>";
+    // K10 (operator 2026-11-26): on XL Stop is next to Pause and Resume, always with a confirmation.
+    if (size === "XL" && (a === "pause" || a === "resume") && (p.control || []).indexOf("stop") >= 0)
+      html += '<button type="button" class="btn danger card-act card-stop" data-card-act="stop" data-for="' + esc(p.id) + '">' +
+        esc(t("control.action.stop") + " …") + "</button>";
+    return html;
+  }
+
+  function visible(p) {
+    if (filter && p.cls !== filter) return false;
+    if (modelFilter && p.model !== modelFilter) return false;
+    var rf = wallMode === "group" || rackFilter ? rackFilter : "";
+    if (rf && (p.rack || "") !== rf) return false;
+    if (query) {
+      var q = query.toLowerCase();
+      if (![p.name, p.short || "", p.d.job_full || p.d.job || "", p.model, (racksById()[p.rack] || {}).name || ""].some(function (v) { return String(v).toLowerCase().indexOf(q) >= 0; })) return false;
+    }
+    return true;
+  }
+
+  // Even rows: preferably a column count that divides the number (16 → 8×2 or 4×4). "Everything on one
+  // screen": each rack gets √(1.5·n) columns with equally wide cards, so the racks can stand side by side.
+  function columnsFor(rack, n, width, height) {
+    if (rack && rack.cols) return Math.min(rack.cols, n);
+    if (wallMode === "fit") return Math.max(1, Math.min(n, Math.round(Math.sqrt(n * 1.5))));
+    // Feedback 8: equally wide cards in all racks, and never so narrow that the name is cut. All racks
+    // therefore get the same column count from the width, also those with few printers (they get free space
+    // at the end of the row).
+    var tileMin = { S: 128, M: 210, L: 250, XL: 290 }[size] || 210;
+    if (wallMode !== "off") tileMin = 150;
+    return Math.max(1, Math.floor((width + 6) / (tileMin + 6)));
+  }
+
+  function groups() {
+    var byRack = {};
+    Object.keys(tiles).forEach(function (id) {
+      var p = tiles[id];
+      var key = p.rack && racksById()[p.rack] ? p.rack : "";
+      (byRack[key] = byRack[key] || []).push(p);
+    });
+    var out = racks.map(function (r) { return { rack: r, list: byRack[r.id] || [] }; });
+    if (byRack[""]) out.push({ rack: { id: "", name: t("wall.unassigned"), cols: null }, list: byRack[""] });
+    out.forEach(function (g) {
+      g.list.sort(function (a, b) {
+        var pa = a.pos == null ? 1e6 : a.pos, pb = b.pos == null ? 1e6 : b.pos;
+        return pa - pb || a.name.localeCompare(b.name, undefined, { numeric: true });
+      });
+    });
+    return out.filter(function (g) { return g.list.length; });
+  }
+
+  // The wall shows only calm numbers. What needs attention is on its own page (Attention in the top menu),
+  // and the badge there is kept up to date from here. The tiles still show it with colour and a ring.
+  var $navAttn = document.getElementById("navAttn");
+  function renderCounts() {
+    var all = Object.keys(tiles).map(function (k) { return tiles[k]; });
+    if ($navAttn) {
+      var na = all.filter(function (p) { return p.attention; }).length;
+      $navAttn.textContent = na;
+      $navAttn.hidden = !na;
+      $navAttn.setAttribute("aria-label", t("nav.attention_count", { n: na }));
+    }
+    var n = function (f) { return all.filter(f).length; };
+    var items = [
+      ["print", t("count.print"), n(function (p) { return p.cls === "print"; })],
+      ["pause", t("count.pause"), n(function (p) { return p.cls === "pause"; })],
+      ["idle", t("count.idle"), n(function (p) { return p.cls === "idle"; })],
+    ];
+    var no = n(function (p) { return p.cls === "off"; });
+    if (no) items.push(["off", t("count.off"), no]);
+    var nm = n(function (p) { return p.maintenance; });
+    if (nm) items.push(["maint", t("count.maint"), nm]);
+    var quiet = '<div class="quiet">' + items.map(function (x) {
+      return '<button type="button" class="qcount c-' + x[0] + '" data-filter="' + x[0] + '" aria-pressed="' + (filter === x[0]) + '"><i class="dot"></i><b>' + x[2] + "</b> " + esc(x[1]) + "</button>";
+    }).join("") + '<span class="qtotal">' + esc(t("count.total", { n: all.length })) + "</span>" + nextFree(all) + "</div>";
+    if ($counts.innerHTML !== quiet) keepFocus($counts, function () { $counts.innerHTML = quiet; });
+  }
+
+  // R1: the printer that becomes idle first (not read-only or in maintenance). Opens the panel on a click.
+  function nextFree(all) {
+    var cand = all.filter(function (p) { return p.cls === "print" && p.eta_ts && !p.read_only && !p.maintenance; })
+      .sort(function (a, b) { return a.eta_ts - b.eta_ts; })[0];
+    if (!cand) return "";
+    var mins = Math.max(0, Math.round((cand.eta_ts - now()) / 60));
+    return '<button type="button" class="next-free" data-next-free="' + esc(cand.id) + '">' +
+      esc(t("count.next_free", { name: label(cand), time: hhmm(cand.eta_ts), min: mins })) + "</button>";
+  }
+
+  // Which tiles are shown where. If this changes, the wall is redrawn; otherwise only changed tiles are
+  // replaced.
+  function layout() {
+    var gs = groups();
+    if (wallMode === "rotate" && gs.length) gs = [gs[rotateIdx % gs.length]];
+    var rackCols = wallMode === "fit" ? Math.max(1, Math.min(3, Math.round(Math.sqrt(gs.length / 1.5)))) : 1;
+    var width = ($racks.clientWidth || window.innerWidth) / rackCols - 50;
+    // The height each rack gets in "Everything on one screen": the screen minus the counter line, divided by
+    // the rows of racks.
+    var height = Math.max(200, (window.innerHeight - 90) / Math.max(1, Math.ceil(gs.length / rackCols)));
+    var parts = [];
+    gs = gs.map(function (g) {
+      var list = g.list.filter(visible);
+      var cols = list.length ? columnsFor(g.rack, list.length, width, height) : 0;
+      parts.push(g.rack.id + ":" + cols + ":" + list.map(function (p) { return p.id; }).join(","));
+      return { rack: g.rack, list: list, cols: cols };
+    });
+    return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting].concat(parts).join("|") };
+  }
+  var lastLayout = "", tileCache = {};
+
+  // "Everything on one screen" (operator 2026-11-26): one shared grid. All cards have the same width and
+  // height, and are aligned across the whole screen. Each rack starts on a new row, with the name as a thin
+  // label above.
+  function fitGridHTML(L) {
+    return '<div class="fitgrid">' + L.gs.map(function (g) {
+      if (!g.list.length) return "";
+      return '<div class="fit-label" role="heading" aria-level="3">' + esc(rackTitle(g.rack)) + "</div>" +
+        g.list.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("");
+    }).join("") + "</div>";
+  }
+  // Feedback 9: short rack names ("1", "2B") are shown with the word for rack in the user's language ("Rack
+  // 1", "Reol 1"). Longer names the operator has written themselves are shown as they are.
+  function rackTitle(r) {
+    var n = String((r && r.name) || "");
+    return /^[0-9A-Za-z][0-9A-Za-z-]{0,5}$/.test(n) ? t("wall.rack") + " " + n : n;
+  }
+  // --- floor plan (operator 2026-12-01, approved sketch) ---------------------------------------
+  // "Map" next to S/M/L/XL: the racks as blocks on a grid, as they stand on the floor. The printers are in
+  // the racks in the same order and with the same columns as on the wall; if the rack is turned 90°, rows and
+  // columns are swapped. The administrator can drag the racks and text labels into place and turn the racks.
+  // The map is stored in /api/floor.
+  var UNIT = 10, CELL_W = 52, CELL_H = 38, GAP = 3, PAD = 6, HEAD = 18;
+  var floor = null, floorEdit = false, draft = null, floorLoading = false, drag = null;
+  function loadFloor() {
+    if (floorLoading) return;
+    floorLoading = true;
+    fetch("/api/floor", { headers: { Accept: "application/json" }, cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { floorLoading = false; floor = d || { racks: {}, labels: [], can_edit: false }; render(); })
+      .catch(function () { floorLoading = false; floor = { racks: {}, labels: [], can_edit: false }; render(); });
+  }
+  function rackDims(g, rot) {
+    var n = g.list.length;
+    var cols = Math.max(1, g.rack.cols ? Math.min(g.rack.cols, n) : Math.min(n, 8)), rows = Math.max(1, Math.ceil(n / cols));
+    if (rot === 90) { var tmp = cols; cols = rows; rows = tmp; }
+    return { cols: cols, rows: rows, w: PAD * 2 + cols * CELL_W + (cols - 1) * GAP, h: PAD * 2 + HEAD + rows * CELL_H + (rows - 1) * GAP };
+  }
+  function placements(gs) {
+    // Racks without a place on the map are put below the others, so the map is usable before anyone has drawn
+    // it.
+    var src = (floorEdit ? draft : floor) || { racks: {} }, out = {}, maxY = 0;
+    gs.forEach(function (g) {
+      var p = src.racks[g.rack.id];
+      if (p) maxY = Math.max(maxY, p.y + Math.ceil(rackDims(g, p.rot).h / UNIT));
+    });
+    var y = maxY ? maxY + 2 : 1;
+    gs.forEach(function (g) {
+      var p = src.racks[g.rack.id];
+      if (!p) { p = { x: 1, y: y, rot: 0 }; y += Math.ceil(rackDims(g, 0).h / UNIT) + 2; }
+      out[g.rack.id || "_"] = p;
+    });
+    return out;
+  }
+  function mapCell(p) {
+    var running = (p.cls === "print" || p.cls === "pause") && p.progress_value != null;
+    var lbl = tileLabel(p, true);
+    return '<button type="button" class="map-p c-' + esc(p.cls) + (visible(p) ? "" : " map-dim") + (p.attention ? " map-attn" : "") +
+      '" data-id="' + esc(p.id) + '" title="' + esc(lbl) + '" aria-label="' + esc(lbl) + '"><b>' + esc(label(p)) + "</b>" +
+      (running ? '<i><u data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></u></i>' : "") + "</button>";
+  }
+  function mapHTML() {
+    var gs = groups(), pos = placements(gs), src = (floorEdit ? draft : floor) || {}, lbls = src.labels || [];
+    var bar = "";
+    if (floor && floor.can_edit && wallMode === "off") {
+      bar = floorEdit
+        ? '<button type="button" class="btn primary" data-map="done">' + esc(t("wall.map_done")) + '</button><button type="button" class="btn" data-map="cancel">' +
+          esc(t("wall.map_cancel")) + '</button><button type="button" class="btn" data-map="label">' + esc(t("wall.map_add_label")) +
+          '</button><span class="muted">' + esc(t("wall.map_help")) + "</span>"
+        : '<button type="button" class="btn" data-map="edit">' + esc(t("wall.map_edit")) + "</button>";
+    }
+    var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (floorEdit ? " editing" : "") + '" id="floor">';
+    gs.forEach(function (g) {
+      var key = g.rack.id || "_", p = pos[key], d = rackDims(g, p.rot);
+      html += '<section class="map-rack" data-rack="' + esc(key) + '" data-x="' + p.x + '" data-y="' + p.y + '" data-wpx="' + d.w + '" data-hpx="' + d.h + '"' +
+        (p.rot === 90 ? ' data-rot="90"' : "") + ' aria-label="' + esc(rackTitle(g.rack)) + '"><h3>' + esc(rackTitle(g.rack)) + "</h3>" +
+        (floorEdit && g.rack.id ? '<button type="button" class="map-rot" data-map="rot" data-rack-id="' + esc(g.rack.id) + '" aria-label="' + esc(t("wall.map_rotate")) + '" title="' + esc(t("wall.map_rotate")) + '">↻</button>' : "") +
+        '<div class="map-cells" data-cols="' + d.cols + '" data-rows="' + d.rows + '">' + g.list.map(mapCell).join("") + "</div></section>";
+    });
+    lbls.forEach(function (l, i) {
+      html += '<div class="map-lbl" data-label="' + i + '" data-x="' + l.x + '" data-y="' + l.y + '">' + esc(l.text) +
+        (floorEdit ? '<button type="button" data-map="dellabel" data-label-i="' + i + '" aria-label="' + esc(t("wall.map_del_label")) + '">×</button>' : "") + "</div>";
+    });
+    return html + "</div></div>";
+  }
+  function placeFloor() {
+    var fl = document.getElementById("floor");
+    if (!fl) return;
+    var maxX = 0, maxY = 0;
+    fl.querySelectorAll("[data-x]").forEach(function (el) {
+      var x = +el.dataset.x * UNIT, y = +el.dataset.y * UNIT;
+      el.style.left = x + "px"; el.style.top = y + "px";
+      if (el.dataset.wpx) { el.style.width = el.dataset.wpx + "px"; el.style.height = el.dataset.hpx + "px"; }
+      maxX = Math.max(maxX, x + (+el.dataset.wpx || el.offsetWidth));
+      maxY = Math.max(maxY, y + (+el.dataset.hpx || el.offsetHeight));
+    });
+    fl.querySelectorAll(".map-cells").forEach(function (c) {
+      c.style.gridTemplateColumns = "repeat(" + c.dataset.cols + ", " + CELL_W + "px)";
+      c.style.gridTemplateRows = "repeat(" + c.dataset.rows + ", " + CELL_H + "px)";
+      c.style.gridAutoFlow = c.parentNode.dataset.rot === "90" ? "column" : "row";
+    });
+    var w = maxX + 2 * UNIT, h = maxY + 2 * UNIT;
+    if (floorEdit) { w += 30 * UNIT; h += 20 * UNIT; }  // space to drag the racks out onto
+    fl.style.width = w + "px"; fl.style.height = h + "px";
+    var wrap = fl.parentNode, scale = Math.min(wallMode === "map" ? 4 : 1, wrap.clientWidth / w);  // TV-kartet fyller skjermen
+    if (wallMode !== "off") scale = Math.min(scale, Math.max(0.2, (window.innerHeight - wrap.getBoundingClientRect().top - 8) / h));
+    fl.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+    wrap.style.height = Math.ceil(h * scale) + "px";
+    fl.dataset.scale = String(scale);
+  }
+  function renderMap() {
+    if (!floor) {
+      loadFloor();
+      if (!$racks.querySelector("#floor")) $racks.innerHTML = '<p class="empty">' + esc(t("wall.loading")) + "</p>";
+      return;
+    }
+    keepFocus($racks, function () { $racks.innerHTML = mapHTML(); });
+    applyStyles($racks);
+    placeFloor();
+    lastLayout = "map";
+    document.querySelectorAll("#sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === size)); });
+    refreshDrawer();
+  }
+  function mapAction(b) {
+    var a = b.dataset.map;
+    if (a === "edit") {
+      draft = JSON.parse(JSON.stringify({ racks: floor.racks || {}, labels: floor.labels || [] }));
+      var pos = placements(groups());
+      Object.keys(pos).forEach(function (k) { if (k !== "_" && !draft.racks[k]) draft.racks[k] = pos[k]; });
+      floorEdit = true;
+    } else if (a === "cancel") {
+      floorEdit = false; draft = null;
+    } else if (a === "done") {
+      fetch("/api/floor", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": body.dataset.csrf || "" },
+                            body: JSON.stringify(draft) })
+        .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+        .then(function (d) {
+          floor = { racks: d.racks, labels: d.labels, can_edit: true }; floorEdit = false; draft = null; render();
+          if (window.pfToast) window.pfToast(t("wall.map_saved"));
+        })
+        .catch(function () { if (window.pfToast) window.pfToast(t("wall.map_failed"), { need: true }); });
+      return;
+    } else if (a === "rot") {
+      var r = draft.racks[b.dataset.rackId];
+      if (r) r.rot = r.rot === 90 ? 0 : 90;
+    } else if (a === "label") {
+      var text = window.prompt(t("wall.map_label_prompt"));
+      if (text && text.trim()) draft.labels.push({ text: text.trim().slice(0, 40), x: 2, y: 2 });
+    } else if (a === "dellabel") {
+      draft.labels.splice(+b.dataset.labelI, 1);
+    }
+    render();
+  }
+  // Drag racks and text labels (only when editing). The place snaps to the grid (10 px).
+  $racks.addEventListener("pointerdown", function (e) {
+    if (!floorEdit || e.button !== 0) return;
+    var el = e.target.closest(".map-rack, .map-lbl");
+    if (!el || e.target.closest("button")) return;
+    var fl = document.getElementById("floor");
+    drag = { el: el, sx: e.clientX, sy: e.clientY, x: +el.dataset.x, y: +el.dataset.y, sc: +(fl && fl.dataset.scale) || 1 };
+    el.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  $racks.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    var nx = Math.max(0, Math.round(drag.x + (e.clientX - drag.sx) / drag.sc / UNIT));
+    var ny = Math.max(0, Math.round(drag.y + (e.clientY - drag.sy) / drag.sc / UNIT));
+    drag.el.dataset.x = nx; drag.el.dataset.y = ny;
+    drag.el.style.left = nx * UNIT + "px"; drag.el.style.top = ny * UNIT + "px";
+  });
+  function dragEnd() {
+    if (!drag) return;
+    var el = drag.el;
+    drag = null;
+    if (el.dataset.rack && el.dataset.rack !== "_") {
+      var cur = draft.racks[el.dataset.rack] || {};
+      draft.racks[el.dataset.rack] = { x: +el.dataset.x, y: +el.dataset.y, rot: cur.rot === 90 ? 90 : 0 };
+    } else if (el.dataset.label != null) {
+      var l = draft.labels[+el.dataset.label];
+      if (l) { l.x = +el.dataset.x; l.y = +el.dataset.y; }
+    }
+    placeFloor();
+  }
+  $racks.addEventListener("pointerup", dragEnd);
+  $racks.addEventListener("pointercancel", dragEnd);
+
+  function render() {
+    renderCounts();
+    if (isPressed($racks)) { deferred = true; return; }
+    if (size === "MAP") { renderMap(); return; }
+    var L = layout();
+    body.style.setProperty("--rack-cols", L.rackCols);
+    tileCache = {};
+    var html = wallMode === "fit" ? fitGridHTML(L) : L.gs.map(function (g) {
+      if (!g.list.length) return "";
+      var pick = selecting ? '<label class="rack-sel"><input type="checkbox" data-rack-sel="' + esc(g.rack.id) + '"><span class="visually-hidden">' +
+        esc(t("wall.sel_rack", { name: rackTitle(g.rack) })) + "</span></label>" : "";
+      return '<section class="rack" data-rack="' + esc(g.rack.id) + '" aria-label="' + esc(rackTitle(g.rack)) + '"><div class="rack-head">' + pick + "<h3>" + esc(rackTitle(g.rack)) + "</h3></div>" +
+        '<div class="tiles" data-cols="' + g.cols + '">' + g.list.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("") + "</div></section>";
+    }).join("");
+    keepFocus($racks, function () {
+      $racks.innerHTML = html || '<p class="empty">' + esc(Object.keys(tiles).length ? t("wall.no_match") : t("wall.no_printers")) + "</p>";
+    });
+    lastLayout = L.key;
+    applyStyles($racks);
+    equalize();
+    document.querySelectorAll("#sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === size)); });
+    if (wallMode === "fit") fitToScreen();
+    syncSelection();
+    refreshDrawer();
+  }
+
+  // Equal height (operator 2026-11-29, variant A): all cards on the wall get the height of the tallest card,
+  // so the grid becomes even. Measured again when cards are replaced; no flicker, because the measurement
+  // happens before drawing. Long job names are shortened in the middle, so the end (material, time) shows:
+  // "100832_O1-3__pet…PETG_8h9m".
+  function fitMiddle(el) {
+    var full = el.getAttribute("data-full") || el.textContent;
+    el.setAttribute("data-full", full);
+    el.textContent = full;
+    if (el.scrollWidth <= el.clientWidth || full.length < 8) return;
+    var lo = 4, hi = full.length - 1, best = 4;
+    var cut = function (n) { var tail = Math.min(11, Math.floor(n / 2)); return full.slice(0, n - tail) + "…" + full.slice(full.length - tail); };
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      el.textContent = cut(mid);
+      if (el.scrollWidth <= el.clientWidth) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    el.textContent = cut(best);
+  }
+  // Performance step 1 (roadmap, measured 2026-12-06: the wall froze up to 2.6 s): a full measurement of every
+  // tile happens only on a full redraw (size, filter, view, window size) and when the browser is idle every
+  // 5 minutes. A live update measures only the tiles it replaced, and remembers the natural height of the
+  // others in tileH. All writes come before the reads, so the browser lays out the page once.
+  var tileH = {}, tileHSet = 0;
+  function wrapId(w) { var tl = w.querySelector(".tile"); return tl ? tl.getAttribute("data-id") : null; }
+  function setTileH() {
+    var max = 0;
+    Object.keys(tileH).forEach(function (id) { max = Math.max(max, tileH[id]); });
+    if (max === tileHSet) return;
+    tileHSet = max;
+    if (max) $racks.style.setProperty("--tile-h", max + "px"); else $racks.style.removeProperty("--tile-h");
+  }
+  function equalize() {
+    $racks.querySelectorAll(".tile .job").forEach(function (el) { if (el.offsetParent) fitMiddle(el); });
+    $racks.style.removeProperty("--tile-h");
+    tileH = {}; tileHSet = 0;
+    $racks.querySelectorAll(".tile-wrap").forEach(function (w) { var id = wrapId(w); if (id) tileH[id] = w.offsetHeight; });
+    setTileH();
+  }
+  function equalizeSome(wraps) {
+    wraps.forEach(function (w) { var j = w.querySelector(".job"); if (j && j.offsetParent) fitMiddle(j); });
+    wraps.forEach(function (w) { w.style.minHeight = "0"; w.style.alignSelf = "start"; });  // natural height, not stretched by the row
+    var hs = wraps.map(function (w) { return w.offsetHeight; });
+    wraps.forEach(function (w, i) {
+      w.style.removeProperty("min-height"); w.style.removeProperty("align-self");
+      var id = wrapId(w); if (id) tileH[id] = hs[i];
+    });
+    setTileH();
+  }
+  function idleFull() {
+    var run = function () { if (size !== "MAP" && !isPressed($racks)) equalize(); idleFull(); };
+    setTimeout(function () {
+      if (document.hidden) { idleFull(); return; }
+      if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 10000 }); else run();
+    }, 300000);
+  }
+  idleFull();
+
+  // Live update: replace only the tiles that have changed, and leave the rest (and focus) as they are.
+  function update(ids) {
+    if (size === "MAP") {  // the map is redrawn (small), but not while someone is editing or dragging
+      renderCounts();
+      if (!floorEdit && !drag) render();
+      return;
+    }
+    var L = layout();
+    if (L.key !== lastLayout) { render(); return; }
+    renderCounts();
+    var changed = [];
+    ids.forEach(function (id) {
+      var p = tiles[id];
+      var old = p && $racks.querySelector('.tile[data-id="' + CSS.escape(id) + '"]');
+      if (!old) return;
+      var html = tileHTML(p);
+      if (html === tileCache[id]) return;
+      var wrap = old.closest(".tile-wrap");
+      if (isPressed(wrap)) { deferred = true; return; }
+      var tpl = document.createElement("template");
+      tpl.innerHTML = html;
+      var fresh = tpl.content.firstElementChild;
+      keepFocus($racks, function () { wrap.replaceWith(fresh); });
+      tileCache[id] = html;
+      applyStyles(fresh);
+      changed.push(fresh);
+    });
+    if (changed.length) equalizeSome(changed);
+    if (wallMode === "fit" && document.documentElement.scrollHeight > window.innerHeight) fitToScreen();  // finding 41: measure only when something overflows
+    if (openId && ids.indexOf(openId) >= 0) refreshDrawer();  // finding 62: only when the printer in the panel has changed
+    if (selecting) syncSelection();
+  }
+  function refreshDrawer() {
+    if (!openId || !tiles[openId] || $drawer.hidden) return;
+    if (isPressed($drawer)) { deferred = true; return; }
+    keepFocus($drawer, function () { openDrawer(openId); });
+  }
+
+  function fillSelects() {
+    var models = {};
+    Object.keys(tiles).forEach(function (k) { models[tiles[k].model] = 1; });
+    var ms = document.getElementById("model"), rs = document.getElementById("rackSel");
+    ms.innerHTML = '<option value="">' + esc(t("wall.all_models")) + "</option>" + Object.keys(models).sort().map(function (m) {
+      return "<option" + (m === modelFilter ? " selected" : "") + ">" + esc(m) + "</option>";
+    }).join("");
+    rs.innerHTML = '<option value="">' + esc(t("wall.all_racks")) + "</option>" + racks.map(function (r) {
+      return '<option value="' + esc(r.id) + '"' + (r.id === rackFilter ? " selected" : "") + ">" + esc(rackTitle(r)) + "</option>";
+    }).join("");
+    // The TV menu: one line per rack
+    var tr = document.getElementById("tvRacks");
+    document.getElementById("tvRacksHead").hidden = !racks.length;
+    tr.innerHTML = racks.map(function (r) {
+      return '<button type="button" class="pop-item" data-wall-rack="' + esc(r.id) + '">' + esc(rackTitle(r)) + "</button>";
+    }).join("");
+    filterLabel();
+  }
+  // "Filter (2)" when model and rack are chosen
+  function filterLabel() {
+    var n = (modelFilter ? 1 : 0) + (rackFilter ? 1 : 0);
+    document.getElementById("filterLabel").textContent = t("wall.filter") + (n ? " (" + n + ")" : "");
+    var b = document.getElementById("filterBtn");
+    if (n) b.setAttribute("data-active", ""); else b.removeAttribute("data-active");
+  }
+
+  // Zoom in "everything on one screen". The font size there is computed from the screen, so ordinary browser
+  // zoom would be cancelled out. Therefore the wall catches the usual zoom keys (Ctrl/Cmd + − 0) and Ctrl +
+  // scroll wheel or pinch, and stores the level per device. Zoom from the browser menu in the session is also
+  // taken into account.
+  var ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+  var wallZoom = parseFloat(store.get("pf-wall-zoom", "1")) || 1;
+  var dpr0 = window.devicePixelRatio || 1;
+  var $zoomInfo = document.getElementById("zoomInfo"), zoomInfoTimer = null;
+  function browserZoom() {
+    var z = (window.devicePixelRatio || 1) / dpr0;
+    return Math.abs(z - 1) < 0.02 ? 1 : z;
+  }
+  function stepZoom(dir) {
+    var i = 0;
+    while (i < ZOOM_STEPS.length - 1 && ZOOM_STEPS[i] < wallZoom - 0.001) i++;
+    if (dir > 0 && ZOOM_STEPS[i] <= wallZoom + 0.001) i = Math.min(ZOOM_STEPS.length - 1, i + 1);
+    if (dir < 0) i = Math.max(0, i - 1);
+    setZoom(dir === 0 ? 1 : ZOOM_STEPS[i]);
+  }
+  function setZoom(z) {
+    wallZoom = z;
+    fitReset();  // new font size: measure again how many groups are needed
+    store.set("pf-wall-zoom", String(z));
+    $zoomInfo.textContent = t("wall.zoom", { pct: Math.round(z * 100) });
+    $zoomInfo.hidden = false;
+    clearTimeout(zoomInfoTimer);
+    zoomInfoTimer = setTimeout(function () { $zoomInfo.hidden = true; }, 1500);
+    render();
+  }
+  document.addEventListener("keydown", function (e) {
+    if (wallMode !== "fit" || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var dir = { "+": 1, "=": 1, "-": -1, "_": -1, "0": 0 }[e.key];
+    if (dir === undefined) return;
+    e.preventDefault();
+    stepZoom(dir);
+  });
+  var wheelAt = 0;
+  window.addEventListener("wheel", function (e) {
+    if (wallMode !== "fit" || !e.ctrlKey) return;  // a pinch on a trackpad also arrives as Ctrl + scroll wheel
+    e.preventDefault();
+    if (Date.now() - wheelAt < 120 || !e.deltaY) return;
+    wheelAt = Date.now();
+    stepZoom(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+
+  // Wall view "everything on one screen": find the font size that fits everything on the screen without
+  // scrolling, and multiply by the zoom level. Zoom in gives larger tiles (and scrolling), zoom out gives
+  // smaller ones. "Everything on one screen" always shows all the printers at the same time (operator
+  // 2026-11-26: groups that rotated were misleading). The racks stand next to each other and wrap like text,
+  // all cards are equally wide (em), and the font is set as large as possible without anything going outside
+  // the screen, in either width or height.
+  function fitReset() { /* kept for the calls on zoom and resize */ }
+  function fitSize() {
+    var lo = 3, hi = 40, doc = document.documentElement;
+    for (var i = 0; i < 10; i++) {
+      var mid = (lo + hi) / 2;
+      $racks.style.fontSize = mid + "px";
+      if (doc.scrollHeight <= window.innerHeight && doc.scrollWidth <= window.innerWidth) lo = mid; else hi = mid;
+    }
+    return lo;
+  }
+  // The column count in the shared grid is chosen so that the font becomes as large as possible without
+  // anything going outside the screen.
+  function fitToScreen() {
+    var grid = $racks.querySelector(".fitgrid");
+    if (!grid) return;
+    var best = { px: -1, c: 8 };
+    for (var c = 3; c <= 20; c++) {
+      grid.style.setProperty("--cols", c);
+      var px = fitSize();
+      if (px > best.px + 0.05) best = { px: px, c: c };
+    }
+    grid.style.setProperty("--cols", best.c);
+    $racks.style.fontSize = (best.px * wallZoom * browserZoom()).toFixed(2) + "px";
+  }
+
+
+
+
+  // --- detail panel ---------------------------------------------------------------
+  // The printer panel (design: status → actions → the printer now → details). Built from the top by what the
+  // operator needs. Design review finding 3: when the panel opens, focus moves to the heading, and back to
+  // where it came from when it closes. On a narrow screen the panel covers everything and is modal
+  // (aria-modal).
+  var drawerReturn = null;
+  // K11: the files on the printer. Fetched when they are opened (and again with "Refresh"), not on every
+  // status update
+  var files = { id: null, state: null, data: null };
+  // Fetch to the archive in the background (PrusaLink can take many minutes). The panel asks every 1.5 s
+  // while it is in progress, and opens the file in the archive with the printer chosen when it has been
+  // fetched.
+  var fetches = {}, fetchTimer = null;
+  function pollFetch(id) {
+    clearTimeout(fetchTimer);
+    fetch("/api/printers/" + encodeURIComponent(id) + "/files/fetch", { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var fx = d && d.fetch;
+        var before = fetches[id];
+        fetches[id] = fx || null;
+        if (fx && fx.state === "done" && before && before.state === "running") {
+          location.href = "/files/" + encodeURIComponent(fx.file_id) + "?printer=" + encodeURIComponent(id);
+          return;
+        }
+        if (openId === id && files.id === id) openDrawer(id);
+        if (fx && fx.state === "running") fetchTimer = setTimeout(function () { pollFetch(id); }, 1500);
+      })
+      .catch(function () { fetchTimer = setTimeout(function () { pollFetch(id); }, 5000); });
+  }
+  function startFetch(id, name, display, btn) {
+    if (btn) btn.disabled = true;
+    fetch("/api/printers/" + encodeURIComponent(id) + "/files/fetch", { method: "POST",
+      headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify({ name: name, display: display }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
+      .then(function (res) {
+        if (!res[0]) { say((res[1] && res[1].message) || t("control.err.network"), true); if (btn) btn.disabled = false; return; }
+        fetches[id] = res[1].fetch;
+        if (openId === id) openDrawer(id);
+        pollFetch(id);
+      })
+      .catch(function () { say(t("control.err.network"), true); if (btn) btn.disabled = false; });
+  }
+
+  function loadFiles(id) {
+    pollFetch(id);  // a fetch may already be in progress (also started from another screen)
+    files = { id: id, state: "loading", data: null };
+    if (openId === id) openDrawer(id);
+    fetch("/api/printers/" + encodeURIComponent(id) + "/files", { credentials: "same-origin" })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
+      .then(function (res) { if (files.id !== id) return; files = { id: id, state: res[0] ? "ok" : "err", data: res[1] }; if (openId === id) openDrawer(id); })
+      .catch(function () { if (files.id !== id) return; files = { id: id, state: "err", data: {} }; if (openId === id) openDrawer(id); });
+  }
+  function fileDate(m) {
+    if (!m) return "";
+    var d = m.slice(0, 10).split("-"), out = Number(d[2]) + "." + Number(d[1]) + "." + d[0];
+    return m.length > 10 ? out + " " + m.slice(11, 16) : out;  // 24 timer
+  }
+  function fileSize(n) {
+    if (n == null) return "";
+    return n >= 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(n / 1024)) + " kB";
+  }
+  function filesHtml(p) {
+    if (files.id !== p.id) return "";
+    var body;
+    if (files.state === "loading") body = '<p class="muted" role="status">' + esc(t("printer_files.loading")) + "</p>";
+    else if (files.state === "err") body = '<p class="err" role="status">' + esc((files.data && files.data.error) || t("printer_files.err.read")) + "</p>";
+    else {
+      var list = (files.data && files.data.files) || [], canPrint = canOperate && files.data.can_print;
+      var fx = fetches[p.id], busy = !!(fx && fx.state === "running");
+      body = list.length ? '<ul class="pd-files">' + list.map(function (f) {
+        var meta = [fileSize(f.size), fileDate(f.mtime)].filter(Boolean).join(" · ");
+        return "<li><div><b>" + esc(f.display || f.name) + "</b>" + (meta ? '<small class="muted">' + esc(meta) + "</small>" : "") + "</div>" +
+          (canPrint ? '<button type="button" class="btn small" data-act="file-print" data-name="' + esc(f.name) + '" data-display="' + esc(f.display || f.name) + '"' +
+            (busy ? " disabled" : "") + ' aria-label="' + esc(t("printer_files.print_named", { name: f.display || f.name })) + '">' + esc(t("requests.submit")) + "</button>" : "") + "</li>";
+      }).join("") + "</ul>" : '<p class="muted">' + esc(t("printer_files.empty")) + "</p>";
+      if (files.data.more) body += '<p class="muted">' + esc(t("printer_files.more", { n: files.data.more })) + "</p>";
+      if (canPrint && list.length) body += '<p class="muted small">' + esc(t("printer_files.how")) + "</p>";
+    }
+    var fx2 = fetches[p.id], prog = "";
+    if (fx2 && (fx2.state === "running" || fx2.state === "failed")) {
+      var amount = fileSize(fx2.got) + (fx2.total ? " " + t("printer_files.of") + " " + fileSize(fx2.total) : "");
+      prog = fx2.state === "running"
+        ? '<div class="pd-fetch" role="status"><p>' + esc(t("printer_files.fetching", { name: fx2.display })) + " · " + esc(amount) + "</p>" +
+          (fx2.pct != null ? '<div class="bar"><i data-w="' + fx2.pct + '"></i></div>' : "") +
+          '<p class="muted small">' + esc(t("printer_files.fetch_note")) + "</p></div>"
+        : '<p class="err" role="alert">' + esc(fx2.error || t("printer_files.err.download")) + "</p>";
+    }
+    return '<section class="pd-files-wrap"><h4>' + esc(t("printer_files.title")) +
+      ' <button type="button" class="btn link" data-act="files-refresh">' + esc(t("printer_files.refresh")) + "</button></h4>" + prog + body + "</section>";
+  }
+
+  function openDrawer(id) {
+    var p = tiles[id];
+    if (!p) return;
+    var fresh = $drawer.hidden || openId !== id;
+    if (fresh && $drawer.hidden) {
+      var a = document.activeElement;
+      drawerReturn = a && a !== document.body && !$drawer.contains(a) ? a : null;
+    }
+    if (cam.where === "panel" && cam.id !== id) camStop();
+    openId = id;
+    var d = p.d, r = racksById()[p.rack];
+    var row = function (k, v) { return "<dt>" + esc(k) + "</dt><dd>" + v + "</dd>"; };
+    var where = r ? esc(rackTitle(r)) + (p.pos != null ? " · " + esc(t("detail.pos", { n: p.pos })) : "") : esc(t("wall.unassigned"));
+    var badges = (p.read_only ? '<span class="chip">' + esc(t("detail.read_only")) + "</span>" : "") +
+      (p.simulated ? '<span class="chip">' + esc(t("detail.simulated")) + "</span>" : "");
+
+    // 1. Topp
+    var head = '<header class="pd-head">' + modelVisual(p, 48, "pd-model") + '<div><h3 id="pdTitle" tabindex="-1">' + esc(p.name) + "</h3>" +
+      '<p class="pd-sub">' + esc(d.vendor + " " + p.model) + " · " + where + "</p>" +
+      (badges ? '<p class="pd-badges">' + badges + "</p>" : "") + "</div>" +
+      '<button type="button" class="pd-close" data-act="close" aria-label="' + esc(t("detail.close")) + '">×</button></header>';
+
+    // 2. Status: state, job, progress, and the cause when something needs a person
+    var running = p.cls === "print" || p.cls === "pause";
+    var job = p.cls !== "off" && d.job && !p.no_job && (running || p.state_code === "FINISHED") ? '<p class="pd-job">' + esc(d.job_full || d.job) + "</p>" : "";
+    var timeParts = [];
+    if (p.progress_value != null) timeParts.push(esc(d.progress));
+    if (p.remaining_known) timeParts.push(esc(d.remaining) + " " + esc(t("detail.left")));
+    if (p.eta_ts) timeParts.push(esc(t("detail.done_at", { time: when(p.eta_ts) })));
+    if (d.layers) timeParts.push(esc(t("detail.layer", { layers: d.layers })));
+    var progress = running && p.progress_value != null
+      ? '<div class="bar"><i data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></i></div><p class="pd-time">' + timeParts.join(" · ") + "</p>" : "";
+    var cause = "";
+    if (p.attention) {
+      var lines = (p.attention_text || []).map(function (x) { return "<li><b>" + esc(x) + "</b></li>"; });
+      if (p.hold_text) lines.push("<li>" + esc(p.hold_text) + "</li>");
+      (p.errors || []).forEach(function (e) { lines.push("<li><code>" + esc(e.code) + "</code> " + esc(e.text || "") + "</li>"); });
+      if ((p.cls === "off" || p.cls === "access") && d.connection_detail) lines.push("<li>" + esc(d.connection_detail) + "</li>");
+      cause = '<ul class="pd-cause">' + lines.join("") + "</ul>";
+    }
+    // What is waiting for the printer and why. Removing it needs operator access (operator 2026-12-07).
+    var next = p.next_request ? '<section class="pd-next"><p><b>' + esc(t("detail.next")) + ':</b> <a href="/jobs?tab=waiting#req-' +
+      encodeURIComponent(p.next_request) + '">' + esc(p.next_file || "") + "</a></p>" +
+      (p.next_why ? '<p class="small">' + esc(p.next_why) + "</p>" : "") +
+      (p.next_any ? '<p class="small muted">' + esc(t("detail.unqueue_any")) + "</p>" : "") +
+      (canOperate ? '<button type="button" class="btn" data-act="unqueue" data-rid="' + esc(String(p.next_request)) + '" data-file="' + esc(p.next_file || "") + '">' +
+      esc(t("detail.unqueue")) + " …</button>" : "") + "</section>" : "";
+    var status = '<section class="pd-status">' +
+      (p.thumb && running ? '<span class="jb-img pd-img"><img class="pd-thumb" alt="" src="' + esc(p.thumb) + '">' + modelVisual(p, 28, "jb-model") + "</span>" : "") +
+      '<div class="pd-status-main"><p class="pd-state">' + esc(stateText(p)) + stageSpan(p) +
+      (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</p>" + job + progress + "</div></section>" + cause;
+
+    // 3. Actions: the most important one filled, cancel as red text, log as a link
+    var acts = [], danger = "";
+    if (canOperate) {
+      var primary = p.card_action;
+      (p.control || []).forEach(function (a) {
+        var html = '<button type="button" class="' + (a === "stop" ? "btn danger" : (a === primary ? "btn primary" : "btn")) +
+          '" data-act="control" data-action="' + a + '">' +
+          esc(t("control.action." + a) + (p.control_confirm && p.control_confirm[a] ? " …" : "")) + "</button>";
+        // B4: Cancel is on its own row at the bottom of the panel, with space to Pause and Resume.
+        if (a === "stop") danger = '<div class="pd-danger">' + html + "</div>"; else acts.push(html);
+      });
+      if (p.start_job) acts.unshift('<a class="btn primary" href="/jobs/' + encodeURIComponent(p.start_job) + '">' + esc(t("control.start")) + "</a>");
+      if (hasJobs && !p.read_only && p.cls === "idle" && !p.start_job)
+        // The main action for an idle printer. The printer follows along to the archive and the file page
+        // (A2, 2026-11-24).
+        acts.unshift('<a class="btn primary" href="/files?printer=' + encodeURIComponent(p.id) + '">' + esc(t("detail.send_job")) + "</a>");
+      if (p.control_pending) acts.push('<span class="muted" role="status">' + esc(p.control_pending) + "</span>");
+    }
+    if (p.hold_queue) acts.push('<a class="btn" href="/attention">' + esc(t("attention.open_queue")) + "</a>");
+    if (p.camera) acts.push('<button type="button" class="btn" data-act="camera" aria-pressed="' + (cam.id === p.id && cam.where === "panel" ? "true" : "false") + '">' +
+      CAM_SVG + " " + esc(t("camera.button")) + "</button>");
+    if (p.files) acts.push('<button type="button" class="btn" data-act="files" aria-expanded="' + (files.id === p.id ? "true" : "false") + '">' +
+      esc(t("printer_files.button")) + "</button>");
+    if (canOperate) acts.push('<button type="button" class="btn" data-act="maintenance" aria-pressed="' + (p.maintenance ? "true" : "false") + '">' +
+      esc(p.maintenance ? t("act.maintenance_off") : t("act.maintenance_on")) + "</button>");
+    acts.push('<a class="btn link" href="/log?printer=' + encodeURIComponent(p.id) + '">' + esc(t("act.show_log")) + "</a>");
+    var actions = '<div class="pd-actions">' + acts.join("") + "</div>";
+
+    // 4. The printer now: temperatures on one row, material and nozzle
+    var temps = (p.temps || []).map(function (x) {
+      return '<div class="pd-temp"><span>' + esc(x.label) + (x.active ? ' <small>' + esc(t("detail.active")) + "</small>" : "") +
+        "</span><b>" + esc(x.value) + "</b></div>";
+    });
+    if (d.chamber) temps.push('<div class="pd-temp"><span>' + esc(t("tile.chamber")) + "</span><b>" + esc(d.chamber) + "</b></div>");
+    var online = !(p.cls === "off" || p.cls === "access");
+    // K7: the fans on one row, like the temperatures. Shown only when the printer reports them
+    var fans = online && p.fans && p.fans.length ? '<div class="pd-fans" role="group" aria-label="' + esc(t("detail.fans")) + '">' +
+      p.fans.map(function (f) { return '<div class="pd-temp"><span>' + esc(f.label) + "</span><b>" + esc(f.value) + "</b></div>"; }).join("") + "</div>" : "";
+    // K8: all feeders. The one in use has a frame and the text "in use", so it is not only colour
+    var trays = p.trays && p.trays.length > 1 || (p.trays || []).some(function (x) { return x.k; })
+      ? '<ul class="pd-trays">' + p.trays.map(function (x) {
+        return '<li' + (x.active ? ' class="on"' : "") + ">" + (x.color ? '<i class="swatch" data-color="' + esc(x.color) + '"></i>' : '<i class="swatch none"></i>') +
+          '<span class="tl">' + esc(x.label) + "</span><b>" + esc(x.type) + "</b>" +
+          (x.k ? '<span class="tk">' + esc(t("detail.k_value", { k: x.k })) + "</span>" : "") +
+          (x.active ? '<span class="tin">' + esc(t("detail.in_use")) + "</span>" : "") + "</li>";
+      }).join("") + "</ul>" : "";
+    var filRow = trays ? row(t("detail.feeders"), trays)
+      : row(t("tile.filament"), (p.color ? '<i class="swatch" data-color="' + esc(p.color) + '"></i>' : "") + esc(d.filament));
+    if (d.ams) filRow += row(t("detail.ams"), esc(d.ams));  // multi-filament: AMS or not
+    // K9: chamber light and speed. The buttons only for operators when the printer can accept them; otherwise
+    // only the value
+    var tune = "", canTune = canOperate && !p.read_only && !p.control_pending;
+    if (online && p.light_on != null) {
+      var lightVal = esc(t(p.light_on ? "tuning.light.on" : "tuning.light.off"));
+      tune += row(t("detail.light"), canTune && (p.tuning || []).indexOf("light") >= 0
+        ? '<button type="button" class="btn small" data-act="light" aria-pressed="' + (p.light_on ? "true" : "false") + '">' + lightVal + "</button>" : lightVal);
+    }
+    if (online && p.speed) {
+      var speedCtl = "";
+      if (canTune && (p.tuning || []).indexOf("speed") >= 0)
+        speedCtl = '<div class="seg pd-speed" role="group" aria-label="' + esc(t("detail.speed")) + '">' + [1, 2, 3, 4].map(function (n) {
+          return '<button type="button" data-act="speed" data-level="' + n + '" aria-pressed="' + (p.speed_level === n ? "true" : "false") + '">' + esc(t("tuning.speed." + n)) + "</button>";
+        }).join("") + "</div>";
+      tune += row(t("detail.speed"), speedCtl ? speedCtl + '<small class="muted">' + esc(p.speed) + "</small>" : esc(p.speed));
+    }
+    var now = '<section class="pd-now"><h4>' + esc(t("detail.now")) + '</h4><div class="pd-temps">' + temps.join("") + "</div>" + fans +
+      (online ? '<div class="pd-chart-wrap">' + chartHtml(p.id) + "</div>" : "") +
+      '<dl class="kv">' + filRow + row(t("tile.nozzle_size"), esc(d.nozzle)) + tune +
+      (p.hours ? row(t("detail.hours"), esc(p.hours)) : "") + "</dl></section>" + filesHtml(p);
+
+    // 5. Details (collapsed): technical, rarely needed, but always available
+    var details = '<details class="pd-details"><summary>' + esc(t("detail.details")) + '</summary><dl class="kv">' +
+      row(t("detail.connection"), esc(d.connection + " · " + d.freshness) + (d.connection_detail && !p.attention ? "<br>" + esc(d.connection_detail) : "")) +
+      row(t("tile.firmware"), esc(d.firmware)) +
+      row(t("detail.wifi"), esc(d.wifi)) +
+      row(t("tile.contact"), '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span>") +
+      row(t("detail.rack"), where) +
+      "</dl></details>";
+
+    var wasOpen = $drawer.querySelector(".pd-details") && $drawer.querySelector(".pd-details").open;
+    $drawer.className = "drawer c-" + p.cls;
+    $drawer.setAttribute("data-printer", p.id);  // feedback: which printer the panel shows
+    var camOpen = cam.id === p.id && cam.where === "panel";
+    $drawer.innerHTML = head + status + next + actions + (camOpen ? '<div class="pd-cam-slot"></div>' : "") + now + details + danger;
+    if (camOpen) $drawer.querySelector(".pd-cam-slot").appendChild(cam.fig);
+    if (wasOpen) $drawer.querySelector(".pd-details").open = true;
+    applyStyles($drawer);
+    $drawer.hidden = false;
+    var modal = matchMedia("(max-width: 480px)").matches;
+    if (modal) $drawer.setAttribute("aria-modal", "true"); else $drawer.removeAttribute("aria-modal");
+    setBackgroundInert(modal);
+    if (fresh) { var h = $drawer.querySelector("#pdTitle"); if (h) h.focus({ preventScroll: true }); }
+    fetchTemps(p.id, false);
+  }
+  // Modal panel (narrow screen): everything behind the panel is inert, so tab and the screen reader stay in
+  // the panel (finding 29).
+  function setBackgroundInert(on) {
+    // Every level from the panel up to the body: the tiles beside the panel too, not only the page head.
+    for (var node = $drawer; node.parentElement && node !== document.body; node = node.parentElement) {
+      Array.prototype.forEach.call(node.parentElement.children, function (el) {
+        if (el === node || el.tagName === "SCRIPT" || el.tagName === "DIALOG") return;
+        if (on) el.setAttribute("inert", ""); else el.removeAttribute("inert");
+      });
+    }
+  }
+  function closeDrawer() {
+    setBackgroundInert(false);
+    var id = openId;
+    $drawer.hidden = true; openId = null; if (cam.where === "panel") camStop();
+    var back = drawerReturn && document.contains(drawerReturn) ? drawerReturn
+      : id ? document.querySelector('.tile[data-id="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]') : null;
+    drawerReturn = null;
+    if (back) back.focus({ preventScroll: true });
+  }
+
+  // --- camera ------------------------------------------------------------------------
+  // One image at a time. Fetched every 10 seconds while it is shown, and not when the tab is hidden. The
+  // server caches the image, so several screens watching the same printer share one fetch.
+  var cam = { id: null, where: null, timer: null, fig: null, img: null, cap: null, dialog: null };
+  (function () {
+    cam.fig = document.createElement("figure");
+    cam.fig.className = "cam";
+    cam.img = document.createElement("img");
+    cam.img.decoding = "async";
+    cam.cap = document.createElement("figcaption");
+    cam.cap.setAttribute("aria-live", "polite");
+    cam.fig.appendChild(cam.img);
+    cam.fig.appendChild(cam.cap);
+    cam.img.addEventListener("load", function () {
+      cam.fig.classList.remove("cam-err");
+      var d = new Date();
+      cam.cap.textContent = t("camera.updated", { time: [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, "0"); }).join(":") });
+    });
+    cam.img.addEventListener("error", function () {
+      if (!cam.id) return;
+      var url = "/api/printers/" + encodeURIComponent(cam.id) + "/camera";
+      fetch(url).then(function (r) { return r.json(); })
+        .then(function (d) { cam.cap.textContent = d.text || t("camera.err"); })
+        .catch(function () { cam.cap.textContent = t("camera.err"); });
+      cam.fig.classList.add("cam-err");
+    });
+  })();
+  function camLoad() {
+    if (!cam.id || document.hidden) return;
+    cam.img.src = "/api/printers/" + encodeURIComponent(cam.id) + "/camera?t=" + Date.now();
+  }
+  function camStart(id, where) {
+    camStop();
+    var p = tiles[id];
+    cam.id = id; cam.where = where;
+    cam.img.alt = t("camera.alt", { name: p ? p.name : id });
+    cam.img.removeAttribute("src");
+    cam.fig.classList.remove("cam-err");
+    cam.cap.textContent = t("camera.loading");
+    camLoad();
+    cam.timer = setInterval(camLoad, 10000);
+  }
+  function camStop() {
+    clearInterval(cam.timer);
+    cam.timer = null; cam.id = null; cam.where = null;
+    cam.img.removeAttribute("src");
+    if (cam.fig.parentNode) cam.fig.parentNode.removeChild(cam.fig);
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) camLoad(); });
+  function camDialog(id) {
+    var p = tiles[id];
+    if (!p) return;
+    if (!cam.dialog) {
+      cam.dialog = document.createElement("dialog");
+      cam.dialog.className = "cam-dialog";
+      document.body.appendChild(cam.dialog);
+      cam.dialog.addEventListener("close", function () { if (cam.where === "dialog") camStop(); });
+      cam.dialog.addEventListener("click", function (e) {
+        if (e.target === cam.dialog || e.target.closest("[data-cam-close]")) cam.dialog.close();
+      });
+    }
+    camStart(id, "dialog");
+    cam.dialog.innerHTML = '<header class="cam-head"><h3>' + esc(p.name) + '</h3><button type="button" class="pd-close" data-cam-close aria-label="' +
+      esc(t("detail.close")) + '">×</button></header>';
+    cam.dialog.appendChild(cam.fig);
+    cam.dialog.showModal();
+  }
+
+  $drawer.addEventListener("pointermove", function (e) {
+    if (e.target.closest && e.target.closest(".pd-chart")) { chartHover(e); return; }
+    var box = $drawer.querySelector(".pd-chart");
+    if (box) chartHover({ type: "pointerleave", target: box });
+  });
+  $drawer.addEventListener("pointerleave", function () {
+    var box = $drawer.querySelector(".pd-chart");
+    if (box) chartHover({ type: "pointerleave", target: box });
+  });
+  $drawer.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-act]");
+    if (!b) return;
+    if (b.dataset.act === "close") closeDrawer();
+    if (b.dataset.act === "camera" && openId) {
+      if (cam.id === openId && cam.where === "panel") camStop(); else camStart(openId, "panel");
+      openDrawer(openId);
+    }
+    if (b.dataset.act === "control" && openId) runControl(openId, b.dataset.action, b);
+    if (b.dataset.act === "light" && openId && tiles[openId])
+      post("/api/printers/" + encodeURIComponent(openId) + "/tuning", { kind: "light", value: !tiles[openId].light_on }, b);
+    if (b.dataset.act === "speed" && openId)
+      post("/api/printers/" + encodeURIComponent(openId) + "/tuning", { kind: "speed", value: Number(b.dataset.level) }, b);
+    if (b.dataset.act === "files" && openId) { if (files.id === openId) { files = { id: null }; openDrawer(openId); } else loadFiles(openId); }
+    if (b.dataset.act === "files-refresh" && openId) loadFiles(openId);
+    if (b.dataset.act === "file-print" && openId) startFetch(openId, b.dataset.name, b.dataset.display, b);
+    if (b.dataset.act === "maintenance" && openId && tiles[openId])
+      post("/api/printers/" + encodeURIComponent(openId) + "/maintenance", { on: !tiles[openId].maintenance }, b);
+    if (b.dataset.act === "unqueue" && openId) {
+      var rid = b.dataset.rid;
+      window.pfConfirm({ text: t("detail.unqueue_confirm", { file: b.dataset.file || "" }), danger: true }).then(function (yes) {
+        if (yes) post("/api/requests/" + encodeURIComponent(rid) + "/cancel", null, b);
+      });
+    }
+  });
+
+  // --- styring ---------------------------------------------------------------------
+  function say(text, error) { if (window.pfToast) window.pfToast(text, { error: !!error }); }
+  function post(url, body, btn) {
+    if (btn) btn.disabled = true;
+    return fetch(url, { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : null })
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (d) { if (d && d.message) say(d.message); })
+      .catch(function () { say(t("control.err.network"), true); })
+      .then(function () { if (btn) btn.disabled = false; });
+  }
+  function runControl(id, action, btn) {
+    var p = tiles[id];
+    if (!p) return;
+    var send = function (confirmed) {
+      if (action !== "pause") {
+        post("/api/printers/" + encodeURIComponent(id) + "/control", { action: action, confirmed: confirmed }, btn);
+        return;
+      }
+      // B4: Pause is sent without a question, but can be undone for 5 seconds (resume, without a new
+      // confirmation).
+      if (btn) btn.disabled = true;
+      fetch("/api/printers/" + encodeURIComponent(id) + "/control", { method: "POST",
+        headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify({ action: "pause", confirmed: false }) })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
+        .then(function (res) {
+          if (!res[0]) { say((res[1] && res[1].message) || t("control.err.network"), true); return; }
+          if (!window.pfToast) return;
+          window.pfToast((res[1] && res[1].message) || t("control.paused_undo", { name: p.name }), {
+            ms: 5000, label: t("act.undo"),
+            run: function () { post("/api/printers/" + encodeURIComponent(id) + "/control", { action: "resume", confirmed: true }); }
+          });
+        })
+        .catch(function () { say(t("control.err.network"), true); })
+        .then(function () { if (btn) btn.disabled = false; });
+    };
+    if (!(p.control_confirm && p.control_confirm[action])) { send(false); return; }
+    var job = p.d.job_full || p.d.job || "";
+    var text = action === "stop"
+      ? t("control.confirm_stop", { name: p.name, job: job, progress: p.d.progress })
+      : t("control.confirm_resume", { name: p.name, cause: (p.errors || []).map(function (e) { return e.text || e.code; }).join("; ") });
+    if (action === "stop" && !p.app_job) text += " " + t("control.not_app_job");
+    window.pfConfirm({ text: text, ok: t("control.action." + action), cancel: t(action === "stop" ? "control.keep" : "control.not_now"),
+      danger: action === "stop" }).then(function (yes) { if (yes) send(true); });
+  }
+
+  // --- notifications in the browser ------------------------------------------------------
+  // Notifications are turned on under Settings › This device (operator 2026-11-24); the wall only sends them.
+  function notifySupported() { return "Notification" in window; }
+  function maybeNotify(before, after) {
+    var wasRunning = before && (before.cls === "print" || before.cls === "pause");
+    var newAttention = after.attention && before && !before.attention;
+    var newDone = wasRunning && after.state_code === "FINISHED";
+    var newFailed = wasRunning && (after.state_code === "FAILED" || after.state_code === "STOPPED");
+    var maintChanged = before && !!before.maintenance !== !!after.maintenance;
+    // The tile pulses when it changes to "needs attention".
+    if (after.attention && before && !before.attention) {
+      var el = $racks.querySelector('[data-id="' + CSS.escape(after.id) + '"]');
+      if (el) el.classList.add("pulse");
+    }
+    if (!notify || !notifySupported() || Notification.permission !== "granted") return;
+    var tag = { tag: "pf-" + after.id };
+    if (newFailed && notifyEvents.failed)
+      new Notification(t("wall.notify_failed", { name: after.name }), Object.assign({ body: after.d.job_full || after.d.job }, tag));
+    else if (newAttention && notifyEvents.attention)
+      new Notification(t("wall.notify_error", { name: after.name }), Object.assign({ body: (after.attention_text || []).join(" · ") }, tag));
+    else if (newDone && notifyEvents.done)
+      new Notification(t("wall.notify_done", { name: after.name }), Object.assign({ body: after.d.job_full || after.d.job }, tag));
+    if (maintChanged && notifyEvents.maint)
+      new Notification(t(after.maintenance ? "flash.maintenance_on" : "flash.maintenance_off", { name: after.name }), tag);
+  }
+
+  // --- stream --------------------------------------------------------------------
+  // #live is role=status: change the text only on real changes, so the screen reader does not repeat it
+  // (finding 31).
+  function setLive(state, text) { if ($live.dataset.state === state && $live.textContent === text) return; $live.dataset.state = state; $live.textContent = text; }
+  // Watchdog (step 5b): without a sign of life from the server for 45 s (three times the heartbeat) the wall
+  // is greyed out with the time of the last contact, so the TV never shows an old status as if it were true.
+  // The server also reports itself when the monitoring of the printers has stalled (health.ok = false).
+  var OFFLINE_MS = 45000, lastMsg = Date.now(), health = { ok: true, since: null };
+  var $watchdog = document.getElementById("watchdog");
+  function beat(h, build) { lastMsg = Date.now(); if (h) health = h; watch(); newVersion(build); }
+  // A new version on the server (after an update): reload the page, so the TVs show the new code without
+  // anyone having to walk over to them. Waits until no dialog or panel is open, so nobody loses what they are
+  // doing.
+  var myBuild = null, reloadDue = false;
+  function newVersion(build) {
+    if (!build) return;
+    if (myBuild === null) myBuild = build;
+    if (build !== myBuild) reloadDue = true;
+    if (reloadDue && (!openId || $drawer.hidden) && !document.querySelector("dialog[open]") && !selecting) location.reload();
+  }
+  function watch() {
+    var off = Date.now() - lastMsg > OFFLINE_MS, text = "";
+    if (off) text = t("wall.offline", { time: hhmm(lastMsg / 1000) });
+    else if (health && health.ok === false) text = health.since ? t("wall.stalled", { time: hhmm(health.since) }) : t("wall.stalled_never");
+    if (off) setLive("down", t("wall.reconnecting"));
+    body.toggleAttribute("data-offline", !!text);
+    if (!$watchdog) return;
+    $watchdog.hidden = !text;
+    if ($watchdog.textContent !== text) $watchdog.textContent = text;
+  }
+  setInterval(watch, 5000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) watch(); });
+  function applySnapshot(s) {
+    racks = s.racks || [];
+    tiles = {};
+    (s.tiles || []).forEach(function (p) { tiles[p.id] = p; });
+    serverSkew = (s.now || Date.now() / 1000) - Date.now() / 1000;
+    received = Date.now();
+    fillSelects();
+    render();
+  }
+  function connect() {
+    var es = new EventSource("/events");
+    es.addEventListener("snapshot", function (ev) { var sn = JSON.parse(ev.data); applySnapshot(sn); setLive("up", t("wall.live")); beat(sn.health, sn.build); });
+    es.addEventListener("update", function (ev) {
+      var u = JSON.parse(ev.data);
+      beat(u.health);
+      var changed = [];
+      (u.tiles || []).forEach(function (p) { changed.push([tiles[p.id], p]); tiles[p.id] = p; });
+      (u.removed || []).forEach(function (id) { delete tiles[id]; });
+      received = Date.now();
+      if ((u.removed || []).length) render(); else update(changed.map(function (pair) { return pair[1].id; }));
+      changed.forEach(function (pair) { maybeNotify(pair[0], pair[1]); });
+    });
+    es.addEventListener("tick", function (ev) {
+      setLive("up", t("wall.live"));
+      var k = {}; try { k = JSON.parse(ev.data); } catch (e) { /* empty heartbeat */ }
+      beat(k.health, k.build);
+    });
+    es.onopen = function () { setLive("up", t("wall.live")); };
+    es.onerror = function () { setLive("down", t("wall.reconnecting")); };
+  }
+
+  // The age of "last contact" is counted locally between the updates.
+  setInterval(function () {
+    document.querySelectorAll("[data-age]").forEach(function (el) {
+      var p = tiles[el.getAttribute("data-age")];
+      if (p) el.textContent = age(p);
+    });
+  }, 1000);
+
+  // --- betjening ------------------------------------------------------------------
+  $counts.addEventListener("click", function (e) {
+    var nf = e.target.closest("[data-next-free]");
+    if (nf) { openDrawer(nf.dataset.nextFree); return; }
+    var b = e.target.closest("[data-filter]");
+    if (!b) return;
+    filter = filter === b.dataset.filter ? null : b.dataset.filter;
+    render();
+  });
+  document.getElementById("sizes").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-size]");
+    if (!b) return;
+    size = b.dataset.size; body.dataset.size = size; store.set("pf-size", size); render();
+  });
+  document.getElementById("q").addEventListener("input", function (e) { query = e.target.value.trim(); render(); });
+  document.getElementById("model").addEventListener("change", function (e) { modelFilter = e.target.value; filterLabel(); render(); });
+  document.getElementById("rackSel").addEventListener("change", function (e) { rackFilter = e.target.value; store.set("pf-wall-racks", rackFilter); filterLabel(); render(); });
+  document.getElementById("filterClear").addEventListener("click", function () {
+    modelFilter = ""; rackFilter = ""; store.set("pf-wall-racks", "");
+    document.getElementById("model").value = ""; document.getElementById("rackSel").value = "";
+    filterLabel(); render();
+  });
+  $racks.addEventListener("click", function (e) {
+    var mb = e.target.closest("[data-map]");
+    if (mb) { mapAction(mb); return; }
+    var mp = e.target.closest(".map-p");
+    if (mp) { if (!floorEdit) openDrawer(mp.dataset.id); return; }
+    if (selecting) {
+      var st = e.target.closest(".tile");
+      if (st) toggleSel([st.dataset.id], !selected[st.dataset.id]);
+      return;
+    }
+    var cb = e.target.closest("[data-cam-for]");
+    if (cb) { camDialog(cb.dataset.camFor); return; }
+    var ca = e.target.closest("[data-card-act]");
+    if (ca) {
+      var id = ca.dataset.for, a = ca.dataset.cardAct, p = tiles[id];
+      if (!p) return;
+      if (a === "show_cause") openDrawer(id);
+      else if (a === "start") location.href = "/jobs/" + encodeURIComponent(p.start_job);
+      else if (a === "print") location.href = "/files?printer=" + encodeURIComponent(id);  // K13: the printer follows along (A2)
+      else runControl(id, a, ca);
+      return;
+    }
+    var tile = e.target.closest(".tile");
+    if (tile) openDrawer(tile.dataset.id);
+  });
+
+  // --- actions on selected printers (step 5b) --------------------------------------
+  // Each action applies only to printers where it makes sense; the others are skipped (the server checks the
+  // same).
+  var BULK = [
+    ["pause", "control.action.pause", function (p) { return (p.control || []).indexOf("pause") >= 0; }],
+    ["resume", "control.action.resume", function (p) { return (p.control || []).indexOf("resume") >= 0 && !(p.control_confirm || {}).resume; }],
+    ["maintenance_on", "act.maintenance_on", function (p) { return !p.maintenance; }],
+    ["maintenance_off", "act.maintenance_off", function (p) { return !!p.maintenance; }],
+    ["release", "wall.sel_release", function (p) { return !!p.hold_queue; }],
+  ];
+  var $selbar = document.getElementById("selbar"), $selectBtn = document.getElementById("selectBtn");
+  function selIds() { return Object.keys(selected).filter(function (id) { return tiles[id]; }); }
+  function setSelecting(on) {
+    if (!$selbar) return;
+    selecting = on;
+    if (!on) selected = {};
+    body.toggleAttribute("data-selecting", on);
+    $selbar.hidden = !on;
+    $selectBtn.setAttribute("aria-pressed", String(on));
+    if (on && openId) closeDrawer();
+    render();
+    if (on) renderSelbar();
+  }
+  function toggleSel(ids, on) {
+    ids.forEach(function (id) { if (on) selected[id] = 1; else delete selected[id]; });
+    update(ids);
+    syncSelection();
+  }
+  // The rack box: ticked when all visible cards in the rack are selected, partly when some are.
+  function syncSelection() {
+    if (!selecting) return;
+    $racks.querySelectorAll("[data-rack-sel]").forEach(function (cb) {
+      var sec = cb.closest(".rack"), ids = Array.prototype.map.call(sec.querySelectorAll(".tile[data-id]"), function (el) { return el.dataset.id; });
+      var n = ids.filter(function (id) { return selected[id]; }).length;
+      cb.checked = ids.length > 0 && n === ids.length;
+      cb.indeterminate = n > 0 && n < ids.length;
+    });
+    renderSelbar();
+  }
+  function renderSelbar() {
+    if (!selecting) return;
+    var ids = selIds();
+    document.getElementById("selCount").textContent = t("wall.sel_count", { n: ids.length });
+    var html = BULK.map(function (b) {
+      var n = ids.filter(function (id) { return b[2](tiles[id]); }).length;
+      if (!n) return "";
+      return '<button type="button" class="btn" data-bulk="' + b[0] + '">' + esc(t(b[1])) + ' <span class="muted">' + n + "</span></button>";
+    }).join("");
+    if (!html && ids.length) html = '<span class="muted">' + esc(t("wall.sel_nothing")) + "</span>";
+    var $acts = document.getElementById("selActs");
+    if ($acts.innerHTML !== html) keepFocus($acts, function () { $acts.innerHTML = html; });
+  }
+  function runBulk(action, btn) {
+    var b = BULK.filter(function (x) { return x[0] === action; })[0];
+    var all = selIds(), ids = all.filter(function (id) { return b[2](tiles[id]); });
+    if (!ids.length) return;
+    var label = t(b[1]);
+    var text = ids.length === all.length ? t("wall.sel_confirm_all", { action: label, n: ids.length })
+      : t("wall.sel_confirm", { action: label, n: ids.length, total: all.length });
+    if (action === "release") text += " " + t("wall.sel_release_note");
+    window.pfConfirm({ text: text, ok: label + " (" + ids.length + ")", cancel: t("control.not_now") }).then(function (yes) {
+      if (!yes) return;
+      btn.disabled = true;
+      fetch("/api/printers/bulk", { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: action, ids: ids }) })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
+        .then(function (res) { say((res[1] && res[1].message) || t("control.err.network"), !res[0] || !res[1].ok); })
+        .catch(function () { say(t("control.err.network"), true); })
+        .then(function () { btn.disabled = false; });
+    });
+  }
+  if ($selbar) {
+    $selectBtn.addEventListener("click", function () { setSelecting(!selecting); });
+    document.getElementById("selDone").addEventListener("click", function () { setSelecting(false); $selectBtn.focus(); });
+    document.getElementById("selNone").addEventListener("click", function () { var ids = selIds(); selected = {}; update(ids); syncSelection(); });
+    document.getElementById("selAll").addEventListener("click", function () {
+      toggleSel(Array.prototype.map.call($racks.querySelectorAll(".tile[data-id]"), function (el) { return el.dataset.id; }), true);
+    });
+    document.getElementById("selActs").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-bulk]");
+      if (b) runBulk(b.dataset.bulk, b);
+    });
+    $racks.addEventListener("change", function (e) {
+      var cb = e.target.closest("[data-rack-sel]");
+      if (!cb) return;
+      var sec = cb.closest(".rack");
+      toggleSel(Array.prototype.map.call(sec.querySelectorAll(".tile[data-id]"), function (el) { return el.dataset.id; }), cb.checked);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && selecting && !document.querySelector("dialog[open]")) { setSelecting(false); $selectBtn.focus(); }
+    });
+  }
+
+  // B2: wall view is for TVs and large screens. Below 768 px it does not apply (the choice in the browser is
+  // kept).
+  var narrowMq = window.matchMedia ? window.matchMedia("(max-width: 767px)") : { matches: false };
+  function setWall(mode, keep) {
+    if (narrowMq.matches) mode = "off";
+    if (mode !== "off" && selecting) setSelecting(false);
+    wallMode = mode;
+    clearInterval(rotateTimer);
+    fitReset();
+    $racks.style.fontSize = "";
+    if (mode === "off") {
+      body.removeAttribute("data-wall");
+      size = store.get("pf-size", defaultSize);
+    } else {
+      body.dataset.wall = mode;
+      size = mode === "map" ? "MAP" : "S";  // "Map" in the TV menu: the map of the room on the whole screen (operator 2026-12-03)
+      if (mode === "rotate") rotateTimer = setInterval(function () { rotateIdx++; render(); }, 10000);
+      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
+    }
+    body.dataset.size = size;
+    if (!keep) store.set("pf-wall", mode);
+    render();
+  }
+  // TV view: menu choice. A rack in the menu = "chosen rack" with that rack.
+  var $tvPop = document.getElementById("tvPop"), $filterPop = document.getElementById("filterPop");
+  $tvPop.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-wall], [data-wall-rack]");
+    if (!b) return;
+    $tvPop.open = false;
+    if (b.dataset.wallRack != null) {
+      rackFilter = b.dataset.wallRack;
+      store.set("pf-wall-racks", rackFilter);
+      fillSelects();
+      setWall("group");
+    } else setWall(b.dataset.wall);
+  });
+  // The menus are closed on a click outside and with Esc, and only one is open at a time.
+  document.addEventListener("click", function (e) {
+    [$tvPop, $filterPop].forEach(function (d) { if (d.open && !d.contains(e.target)) d.open = false; });
+  });
+  [$tvPop, $filterPop].forEach(function (d) {
+    d.addEventListener("toggle", function () {
+      if (d.open) [$tvPop, $filterPop].forEach(function (o) { if (o !== d) o.open = false; });
+    });
+    d.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && d.open) { e.stopPropagation(); d.open = false; d.querySelector("summary").focus(); }
+    });
+  });
+  document.getElementById("exitWall").addEventListener("click", function () { setWall("off"); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (!$drawer.hidden) closeDrawer(); else if (wallMode !== "off") setWall("off");
+  });
+  var resizeTimer = null;
+  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { fitReset(); render(); }, 150); });
+
+  body.dataset.size = size;
+  // The wall view is remembered per device (the TV starts in the right mode after a restart).
+  var savedWall = store.get("pf-wall", "off");
+  connect();
+  if (savedWall !== "off") setWall(savedWall, true);
+  if (narrowMq.addEventListener) narrowMq.addEventListener("change", function () {
+    if (narrowMq.matches && wallMode !== "off") setWall("off", true);
+    else if (!narrowMq.matches && wallMode === "off" && store.get("pf-wall", "off") !== "off") setWall(store.get("pf-wall", "off"), true);
+  });
+})();

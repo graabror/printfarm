@@ -1,0 +1,54 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('power.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('power.title') }}</h2>
+<p class="note">{{ t('power.help') }}</p>
+<p class="error-text">{{ t('power.not_only') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+<section class="panel">
+  {% if not relays %}<p class="empty">{{ t('power.none') }}</p>{% else %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('power.name') }}</th><th scope="col">{{ t('power.controls') }}</th><th scope="col">{{ t('power.state') }}</th><th scope="col"><span class="visually-hidden">{{ t('ui.actions') }}</span></th></tr></thead>
+    <tbody>
+    {% for r in relays %}
+      <tr>
+        <td><b>{{ r.name }}</b><br><span class="muted small">{{ r.kind }}{% if r.host %} · {{ r.host }}{% endif %} · {{ t('power.channel') }} {{ r.channel }}</span></td>
+        <td>{{ r.target }}</td>
+        <td class="tnum">{% if r.error %}<span class="chip bad">{{ t(r.error) }}</span>
+          {% elif r.status %}<span class="chip {{ 'ok' if r.status.on else 'bad' }}">{{ t('power.on') if r.status.on else t('power.off') }}</span>
+            {% if r.status.watts is not none %} {{ '%.0f' % r.status.watts }} W{% endif %}{% if r.status.temp is not none %} · {{ '%.0f' % r.status.temp }} °C{% endif %}
+            {% for e in r.status.errors %} <span class="chip bad">{{ e }}</span>{% endfor %}{% endif %}</td>
+        <td class="actions">
+          <form method="post" action="/admin/power/{{ r.id }}/switch" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="1"><button type="submit" class="btn">{{ t('power.turn_on') }}</button></form>
+          <form method="post" action="/admin/power/{{ r.id }}/switch" class="inline" data-confirm="{{ t('power.off_confirm', name=r.name, target=r.target) }}" data-confirm-ok="{{ t('power.turn_off') }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0">{% if force_rid == r.id %}<input type="hidden" name="force" value="1">{% endif %}<button type="submit" class="btn danger">{{ t('power.turn_off_anyway') if force_rid == r.id else t('power.turn_off') }} …</button></form>
+          <form method="post" action="/admin/power/{{ r.id }}/delete" class="inline" data-confirm="{{ t('power.delete_confirm', name=r.name) }}" data-confirm-ok="{{ t('firmware.delete') }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn link danger">{{ t('firmware.delete') }}</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel narrow" aria-labelledby="pw-add">
+  <h3 id="pw-add">{{ t('power.add') }}</h3>
+  <form method="post" action="/admin/power" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('power.name') }} <input name="name" required maxlength="80"></label>
+    <label>{{ t('power.kind') }} <select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ t('power.kind.' ~ k) }}</option>{% endfor %}</select></label>
+    <label>{{ t('power.host') }} <input name="host" maxlength="120" placeholder="192.168.1.60"></label>
+    <label>{{ t('power.channel') }} <input name="channel" type="number" min="0" max="7" value="0"></label>
+    <label>{{ t('power.controls') }}
+      <select name="target" required>
+        <optgroup label="{{ t('log.printer') }}">{% for pid, name in printers %}<option value="p:{{ pid }}">{{ name }}</option>{% endfor %}</optgroup>
+        <optgroup label="{{ t('wall.racks') }}">{% for r in rack_list %}<option value="r:{{ r.id }}">{{ r.name }}</option>{% endfor %}</optgroup>
+      </select></label>
+    <label>{{ t('power.password') }} <input name="password" type="password" autocomplete="new-password"></label>
+    <p class="muted small">{{ t('power.add_help') }}</p>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('power.add_button') }}</button></div>
+  </form>
+</section>
+{% endblock %}

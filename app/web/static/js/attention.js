@@ -1,0 +1,45 @@
+// The attention page: listens to the status stream and reloads the page when the list of what needs attention
+// changes. The page itself is drawn on the server, so it also works without scripts.
+(function () {
+  "use strict";
+  var body = document.body;
+  var shown = body.dataset.attnSig || "";
+  var tiles = {};
+  function sig() {
+    return Object.keys(tiles).map(function (k) { return tiles[k]; })
+      .filter(function (p) { return p.attention; })
+      .map(function (p) { return p.id + ":" + (p.attention_text || []).join("|"); })
+      .sort().join(";");
+  }
+  // Review 2026-11-25, finding 28: do not reload the page while the operator is in the list (focus in
+  // <main>). Then a button "The list has changed – update" is shown instead, and the operator chooses when.
+  var notice = null;
+  function check() {
+    if (sig() === shown || document.querySelector("form[data-busy]")) return;
+    var a = document.activeElement, main = document.querySelector("main");
+    if (!(a && a !== document.body && main && main.contains(a))) { location.reload(); return; }
+    if (notice) return;
+    notice = document.createElement("p");
+    notice.className = "attn-changed";
+    notice.setAttribute("role", "status");
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "btn";
+    b.textContent = body.dataset.attnChanged || "Oppdater";
+    b.addEventListener("click", function () { location.reload(); });
+    notice.appendChild(b);
+    main.insertBefore(notice, main.firstChild);
+  }
+  document.addEventListener("submit", function (e) { e.target.setAttribute("data-busy", ""); });
+  var es = new EventSource("/events");
+  es.addEventListener("snapshot", function (ev) {
+    tiles = {};
+    (JSON.parse(ev.data).tiles || []).forEach(function (p) { tiles[p.id] = p; });
+    check();
+  });
+  es.addEventListener("update", function (ev) {
+    var u = JSON.parse(ev.data);
+    (u.tiles || []).forEach(function (p) { tiles[p.id] = p; });
+    (u.removed || []).forEach(function (id) { delete tiles[id]; });
+    check();
+  });
+})();

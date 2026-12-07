@@ -1,0 +1,1 @@
+{"print": {"command": "push_status", "sequence_id": "4", "gcode_state": "PAUSE", "hms": [{"attr": 50331904, "code": 131074}, {"attr": 117441024, "code": 196609}], "print_error": 50348044}}

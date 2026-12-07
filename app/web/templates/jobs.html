@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ t('jobs.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block main %}
+<h2>{{ t('jobs.title') }}</h2>
+{# B6: one way to a new job: from the archive, where the file is checked against the printers before anything is sent #}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if user.has_role('operator') %}
+<div class="actions spaced"><a class="btn primary" href="/files">{{ t('jobs.new_from_archive') }}</a>
+  <span class="muted">{{ t('jobs.new_help_archive') }}</span></div>
+{% endif %}
+{% macro q(tb=tab, pr=printer, oc=outcome, qq=query, pg=1) -%}
+/jobs?tab={{ tb }}{% if pr %}&amp;printer={{ pr | urlencode }}{% endif %}{% if oc %}&amp;outcome={{ oc }}{% endif %}{% if qq %}&amp;q={{ qq | urlencode }}{% endif %}{% if pg > 1 %}&amp;page={{ pg }}{% endif %}
+{%- endmacro %}
+<nav class="seg log-levels" id="jobTabs" aria-label="{{ t('jobs.tabs') }}">
+  {% for tb in ('waiting', 'active', 'finished', 'hidden') %}
+  <a href="{{ q(tb=tb, oc='', pg=1) }}" {% if tab == tb %}aria-current="true"{% endif %}>{{ t('jobs.tab.' ~ tb) }} ({{ counts[tb] }})</a>
+  {% endfor %}
+</nav>
+{% if tab == 'waiting' %}
+{# The background queue (docs/features/queue-and-start.md): what is waiting, why, and how far it has got.
+   Updates itself (files.js): the content is replaced when it changes, without reloading the whole page. #}
+<section class="panel" id="waiting" data-live>
+  <p class="note">{{ t('requests.help') }}</p>
+  {% if not waiting %}<p class="empty">{{ t('requests.none') }} <a href="/files">{{ t('requests.none_link') }}</a></p>{% else %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('jobs.col_file') }}</th><th scope="col">{{ t('requests.col_target') }}</th><th scope="col">{{ t('requests.col_progress') }}</th><th scope="col">{{ t('requests.col_now') }}</th><th scope="col"><span class="visually-hidden">{{ t('requests.col_actions') }}</span></th></tr></thead>
+    <tbody>
+      {% for r in waiting %}
+      <tr id="req-{{ r.id }}">
+        <td>{% if r.file %}<a href="/files/{{ r.file_id }}">{{ r.file.original_name }}</a>{% else %}#{{ r.file_id }}{% endif %}</td>
+        <td>{{ r.target }}</td>
+        <td class="tnum">{{ t('requests.progress', done=r.done, copies=r.copies) }}{% if r.live %} · {{ t('requests.live', n=r.live) }}{% endif %}</td>
+        <td>{{ r.now or '' }}</td>
+        <td class="actions">
+          {% if user.has_role('operator') %}
+          <form method="post" action="/requests/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="up"><button class="btn" type="submit" aria-label="{{ t('requests.up') }}">↑</button></form>
+          <form method="post" action="/requests/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="down"><button class="btn" type="submit" aria-label="{{ t('requests.down') }}">↓</button></form>
+          {% endif %}
+          {% if r.owed and user.has_role('operator') %}<form method="post" action="/requests/{{ r.id }}/cancel" class="inline" data-confirm="{{ t('requests.cancel_confirm', n=r.owed) }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger" type="submit">{{ t('requests.cancel') }} …</button></form>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
+{% else %}
+{% if tab != 'active' %}
+<form method="get" action="/jobs" class="log-filters">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <label>{{ t('jobs.search') }} <input type="search" name="q" value="{{ query }}"></label>
+  <label>{{ t('log.printer') }}
+    <select name="printer"><option value="">{{ t('log.printer_all') }}</option>
+      {% for p in printer_choices %}<option value="{{ p[0] }}" {% if p[0] == printer %}selected{% endif %}>{{ p[1] }}</option>{% endfor %}
+    </select></label>
+  <label>{{ t('jobs.outcome') }}
+    <select name="outcome"><option value="">{{ t('jobs.outcome_all') }}</option>
+      {% for oc in ('FINISHED', 'FAILED', 'CANCELLED', 'UNKNOWN', 'DISCARDED', 'REJECTED') %}<option value="{{ oc }}" {% if oc == outcome %}selected{% endif %}>{{ t('jobs.oc.' ~ oc) }}</option>{% endfor %}
+    </select></label>
+  <button type="submit" class="btn">{{ t('log.apply') }}</button>
+  {% if printer or outcome or query %}<a class="btn link" href="{{ q(pr='', oc='', qq='') }}">{{ t('log.reset') }}</a>{% endif %}
+</form>
+{% endif %}
+<section class="panel">
+  {% if not jobs %}<p class="empty">{{ t('jobs.none_active') if tab == 'active' else t('jobs.none_finished') if tab == 'finished' else t('jobs.none_hidden') }}{% if tab == 'active' and user.has_role('operator') %} <a href="/files">{{ t('requests.none_link') }}</a>{% endif %}</p>{% else %}
+  <form method="post" action="/jobs/{{ 'unhide' if tab == 'hidden' else 'hide' }}" id="bulkForm">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ q() | replace('&amp;', '&') }}">
+  {% set selectable = tab != 'active' and user.has_role('operator') %}
+  {% if selectable %}
+  <div class="bulk-bar">
+    <label class="check"><input type="checkbox" id="selectAll"> {{ t('files.select_all') }}</label>
+    <span class="muted" id="selCount" data-template="{{ t('files.selected', n='§') }}"></span>
+    <button type="submit" class="btn" data-needs-selection data-needs-selection-show disabled>{{ t('jobs.unhide') if tab == 'hidden' else t('jobs.hide') }}</button>
+  </div>
+  {% endif %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr>{% if selectable %}<th scope="col"><span class="visually-hidden">{{ t('files.select_all') }}</span></th>{% endif %}<th scope="col">#</th><th scope="col">{{ t('jobs.col_file') }}</th><th scope="col">{{ t('jobs.col_printer') }}</th><th scope="col">{{ t('jobs.col_state') }}</th><th scope="col">{{ t('jobs.col_ended') if tab != 'active' else t('jobs.col_changed') }}</th></tr></thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr>
+        {% if selectable %}<td><label class="pick-hit"><input type="checkbox" name="ids" value="{{ j.id }}" class="file-pick" aria-label="{{ t('jobs.select', id=j.id) }}"></label></td>{% endif %}
+        <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
+        <td><a href="/jobs/{{ j.id }}">{{ j.original_name }}</a></td>
+        <td>{{ j.printer_name }}</td>
+        <td><span class="chip {{ j.state_class }}">{{ j.state_label }}</span>{% if j.note and j.note.key == 'job.note.stopped' %} <span class="chip bad">{{ t('jobs.stopped') }}</span>{% endif %}{% if j.why_text %}<div class="muted why-line" title="{{ j.why_text }}">{{ j.why_text }}</div>{% endif %}</td>
+        {% set when = j.ended_at or j.updated_at %}
+        <td class="muted tnum"><time datetime="{{ when }}" data-local="datetime">{{ when[:16].replace('T', ' ') }} UTC</time></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  </form>
+  <nav class="pager" aria-label="{{ t('log.pages') }}">
+    {% if page > 1 %}<a class="btn" href="{{ q(pg=page - 1) }}">{{ t('log.newer') }}</a>{% endif %}
+    {% if more %}<a class="btn" href="{{ q(pg=page + 1) }}">{{ t('log.older') }}</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endif %}{# tab == 'waiting' #}
+{% if user.has_role('operator') and tab == 'finished' %}
+<section class="panel">
+  <h3>{{ t('jobs.cleanup') }}</h3>
+  <p class="muted">{{ t('jobs.cleanup_help', days=auto_days) }}</p>
+  <form method="post" action="/jobs/hide-older" class="log-filters">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('jobs.older_than') }} <input type="number" name="days" min="0" max="3650" value="{{ auto_days }}" required></label>
+    <button type="submit" class="btn">{{ t('jobs.hide_older') }}</button>
+  </form>
+</section>
+{% endif %}
+{% if user.has_role('admin') and tab == 'hidden' %}
+<section class="panel">
+  <h3>{{ t('jobs.delete_title') }}</h3>
+  <p class="muted">{{ t('jobs.delete_help') }}</p>
+  <form method="post" action="/jobs/delete-hidden" class="log-filters" data-confirm="{{ t('jobs.delete_confirm') }}" data-confirm-ok="{{ t('jobs.delete') }}" data-confirm-danger>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('jobs.hidden_for') }} <input type="number" name="days" min="0" max="3650" value="90" required></label>
+    <button type="submit" class="btn danger">{{ t('jobs.delete') }} …</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

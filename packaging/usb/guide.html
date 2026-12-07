@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Install printfarm from a USB stick</title>
+<style>
+  @page { size: A4; margin: 16mm 16mm 18mm; }
+  :root { --ink: #1b1d21; --soft: #5b616b; --line: #d6d9de; --accent: #0b6bcb; --warn: #9a5b00; --tint: #f2f6fb; }
+  * { box-sizing: border-box; }
+  body { font: 13pt/1.45 -apple-system, "Segoe UI", Ubuntu, Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--ink); margin: 0; }
+  main { max-width: 178mm; margin: 0 auto; }
+  h1 { font-size: 26pt; line-height: 1.15; margin: 0 0 4pt; letter-spacing: -0.01em; }
+  .sub { color: var(--soft); margin: 0 0 16pt; }
+  h2 { font-size: 16pt; margin: 20pt 0 8pt; padding-bottom: 4pt; border-bottom: 2px solid var(--ink); break-after: avoid; }
+  h2 small { font-weight: 400; color: var(--soft); font-size: 12pt; }
+  ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s var(--start, 0); }
+  ol.steps > li { counter-increment: s; position: relative; padding: 2pt 0 10pt 40pt; break-inside: avoid; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 28pt; height: 28pt; border-radius: 50%;
+    background: var(--ink); color: #fff; font-weight: 700; font-size: 14pt; display: flex; align-items: center; justify-content: center; }
+  ol.steps > li b.t { display: block; font-size: 14pt; }
+  .cmd { font: 600 15pt/1.3 "SF Mono", "Ubuntu Mono", Menlo, Consolas, monospace; background: var(--tint); border: 2px solid var(--accent);
+    border-radius: 6pt; padding: 8pt 12pt; margin: 6pt 0; word-break: break-all; }
+  code { font-family: "SF Mono", "Ubuntu Mono", Menlo, Consolas, monospace; background: var(--tint); padding: 0 3pt; border-radius: 3pt; }
+  .need { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8pt; margin: 0 0 6pt; }
+  .need div { border: 1px solid var(--line); border-radius: 6pt; padding: 8pt 10pt; font-size: 11.5pt; }
+  .need b { display: block; font-size: 12.5pt; margin-bottom: 2pt; }
+  .note { border-left: 4px solid var(--warn); background: #fff7ea; padding: 6pt 10pt; margin: 6pt 0; font-size: 11.5pt; break-inside: avoid; }
+  .done { border: 2px solid var(--ink); border-radius: 8pt; padding: 10pt 14pt; margin: 8pt 0; break-inside: avoid; }
+  .write { display: block; border-bottom: 1.5px solid var(--ink); height: 26pt; margin-top: 6pt; }
+  figure { margin: 6pt 0; }
+  svg { display: block; max-width: 100%; height: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 11.5pt; }
+  td { border-top: 1px solid var(--line); padding: 6pt 6pt 6pt 0; vertical-align: top; }
+  td:first-child { width: 38%; font-weight: 600; }
+  .helper { border: 1px dashed var(--soft); border-radius: 6pt; padding: 8pt 12pt; font-size: 11pt; color: #2c3036; break-inside: avoid; }
+  .helper h3 { margin: 0 0 4pt; font-size: 12pt; }
+  .pb { break-before: page; }
+  footer { color: var(--soft); font-size: 10pt; margin-top: 14pt; }
+</style>
+</head>
+<body>
+<main>
+<h1>Install printfarm from a USB stick</h1>
+<p class="sub">Version @VERSION@. Takes about 10 minutes. You do not need to know anything about computers.</p>
+
+<div class="need">
+  <div><b>A USB stick</b>Any stick, at least 1 GB. What is already on it stays there.</div>
+  <div><b>Your usual PC or Mac</b>With internet, to download one file.</div>
+  <div><b>The printfarm machine</b>Raspberry Pi 4 or 5 with Raspberry Pi OS (64-bit), or a PC with Ubuntu. Connected to the same network as the printers.</div>
+</div>
+
+<h2>Part 1 <small>On your usual PC or Mac</small></h2>
+<ol class="steps">
+  <li><b class="t">Download the file <code>printfarm-installer.sh</code></b>
+    Use the link you were given. The file ends up in the "Downloads" folder.
+    If the browser asks whether to keep the file, choose "Keep".</li>
+  <li><b class="t">Copy the file to the USB stick</b>
+    Insert the USB stick. Drag the file from "Downloads" to the USB stick. Put it directly on the stick, not inside a folder.
+    <figure>
+      <svg viewBox="0 0 520 92" role="img" aria-label="The file is dragged from Downloads to the USB stick">
+        <rect x="2" y="14" width="170" height="70" rx="8" fill="#f2f6fb" stroke="#5b616b"/>
+        <text x="87" y="36" text-anchor="middle" font-size="13" fill="#5b616b">Downloads</text>
+        <rect x="10" y="46" width="154" height="26" rx="4" fill="#fff" stroke="#1b1d21"/>
+        <text x="87" y="63" text-anchor="middle" font-size="11" font-family="monospace">printfarm-installer.sh</text>
+        <path d="M190 49 H330" stroke="#0b6bcb" stroke-width="4" marker-end="url(#a)"/>
+        <defs><marker id="a" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#0b6bcb"/></marker></defs>
+        <text x="250" y="38" text-anchor="middle" font-size="13" fill="#0b6bcb">drag</text>
+        <rect x="350" y="26" width="120" height="46" rx="8" fill="#1b1d21"/>
+        <rect x="470" y="36" width="40" height="26" rx="3" fill="#9aa0a8"/>
+        <text x="410" y="54" text-anchor="middle" font-size="13" fill="#fff">USB STICK</text>
+      </svg>
+    </figure></li>
+  <li><b class="t">Eject the USB stick before you remove it</b>
+    Windows: right-click the USB stick and choose "Eject". Mac: click ⏏ next to the USB stick in Finder.</li>
+</ol>
+
+<div class="done">
+  <b>Moving an existing printfarm?</b> Then printers, jobs, files and settings can come along.
+  On the old printfarm: go to Settings › Backup. Type a passphrase (at least 10 characters, write it down) and
+  press "Back up now". Press "Download" on the backup, and put the zip file on the USB stick next to
+  <code>printfarm-installer.sh</code>. Without a passphrase, the printers' access codes must be entered again afterwards.
+</div>
+
+<h2>Part 2 <small>On the printfarm machine</small></h2>
+<ol class="steps" style="--start: 3">
+  <li><b class="t">Insert the USB stick in the printfarm machine</b>
+    Wait until a window for the USB stick appears (about 5 seconds). Close that window.</li>
+  <li><b class="t">Open Terminal</b>
+    <b>Raspberry Pi:</b> click the black icon <span aria-hidden="true">&gt;_</span> at the top of the screen.
+    Or: the raspberry menu › Accessories › Terminal.<br>
+    <b>Ubuntu:</b> hold down <code>Ctrl</code> and <code>Alt</code> and press <code>T</code>.</li>
+  <li><b class="t">Type this line, and press Enter</b>
+    Type it exactly like this, with spaces and stars:
+    <div class="cmd">sudo sh /media/*/*/printfarm-installer.sh</div>
+  </li>
+  <li><b class="t">Type your password if you are asked</b>
+    It is the password you log in to the machine with. <b>Nothing is shown while you type.</b> That is normal. Press Enter.</li>
+  <li><b class="t">Choose how to install, if you are asked</b>
+    This question appears only when the folder <code>printfarm-docker-…</code> is on the USB stick next to the file.
+    Press Enter for <code>1</code>, the simple way. Choose <code>2</code>, with Docker, if you want automatic slicing or
+    OrcaSlicer in the browser. The page "Simple, or with Docker?" further down says what to put on the USB stick for that.</li>
+  <li><b class="t">Choose who must log in</b>
+    This question appears the first time printfarm is installed. Type <code>1</code>, <code>2</code> or <code>3</code>, and press Enter.
+    Pressing Enter alone gives <code>2</code>: people on your own network need no password, and everyone else must log in.
+    Choose <code>1</code> only on a closed printer network. Then type a user name for the administrator, or press Enter for <code>admin</code>.
+    At the end you choose that user's password, at least 10 characters. Write the user name and password down somewhere safe.</li>
+  <li><b class="t">Did you put a backup on the USB stick?</b>
+    Then a numbered list of the backups appears. Type the number of the one you want to restore, and press Enter. Type the passphrase
+    when you are asked (nothing is shown while you type). To start with an empty printfarm, type <code>0</code>.
+    Without a backup on the USB stick, this question does not appear.</li>
+  <li><b class="t">Wait until it says "Done!"</b>
+    It takes 1 to 3 minutes. Under "Done!" is the address of printfarm, and under it a list: the addresses marked <b>Confirmed</b> have been tried by the installer and answer. Write the first one down here:
+    <span class="write"></span>
+    You can remove the USB stick now. printfarm starts by itself every time the machine is switched on.</li>
+</ol>
+
+<h2>Part 3 <small>Use printfarm</small></h2>
+<ol class="steps" style="--start: 11">
+  <li><b class="t">Open the web browser on a PC, Mac or phone on the same network</b>
+    Type the address at the top of the browser:
+    <div class="cmd">http://printfarm.local</div>
+    If that does not work (for example on Android), type the address with numbers that was shown under "Done!", for example <code>http://192.168.1.50</code>.</li>
+</ol>
+
+<div class="done">
+  <b>Updating to a new version later:</b> do exactly the same with the new file. Printers, jobs, files and settings
+  are kept. Prints in progress continue, and the installation waits if a printer is starting a job.
+</div>
+
+<h2 class="pb">Simple, or with Docker?</h2>
+<p>Parts 1 to 3 are the simple way, and it is enough for most. The Docker way adds two things printfarm can do itself:
+slice a model for the printers, and show the full OrcaSlicer in the web browser when a model needs fixing.</p>
+<table>
+  <tr><td></td><td><b>Simple</b></td><td><b>With Docker</b></td></tr>
+  <tr><td>On the USB stick</td><td>One file</td><td>The file, and folders next to it (the picture below)</td></tr>
+  <tr><td>Network on the printfarm machine during the installation</td><td>Not needed</td>
+      <td>Not needed when the stick is made for it (B below). Otherwise once (A)</td></tr>
+  <tr><td>Automatic slicing, OrcaSlicer in the browser</td><td>No</td><td>Yes, you are asked for each</td></tr>
+  <tr><td>The address</td><td><code>http://printfarm.local</code></td><td><code>http://printfarm.local:8000</code></td></tr>
+</table>
+<figure>
+  <svg viewBox="0 0 520 150" role="img" aria-label="The USB stick for the Docker way: the installer file, the folder with printfarm's images, and two folders the build tool adds">
+    <rect x="2" y="2" width="516" height="146" rx="8" fill="#f2f6fb" stroke="#5b616b"/>
+    <text x="14" y="22" font-size="13" fill="#5b616b">USB STICK</text>
+    <rect x="14" y="32" width="238" height="26" rx="4" fill="#fff" stroke="#1b1d21"/>
+    <text x="24" y="49" font-size="11" font-family="monospace">printfarm-installer.sh</text>
+    <rect x="14" y="64" width="238" height="26" rx="4" fill="#fff" stroke="#1b1d21"/>
+    <text x="24" y="81" font-size="11" font-family="monospace">printfarm-docker-…/</text>
+    <text x="264" y="49" font-size="11.5" fill="#1b1d21">always</text>
+    <text x="264" y="81" font-size="11.5" fill="#1b1d21">for the Docker way: download and unpack</text>
+    <rect x="14" y="96" width="238" height="20" rx="4" fill="#fff" stroke="#0b6bcb" stroke-dasharray="4 3"/>
+    <text x="24" y="110" font-size="11" font-family="monospace">docker/</text>
+    <rect x="14" y="120" width="238" height="20" rx="4" fill="#fff" stroke="#0b6bcb" stroke-dasharray="4 3"/>
+    <text x="24" y="134" font-size="11" font-family="monospace">third-party/</text>
+    <text x="264" y="110" font-size="11.5" fill="#0b6bcb">B: Docker itself, added by printfarm-stick</text>
+    <text x="264" y="134" font-size="11.5" fill="#0b6bcb">B: OrcaSlicer for the browser, if you chose it</text>
+  </svg>
+</figure>
+<ol class="steps">
+  <li><b class="t">Put the folder <code>printfarm-docker-…</code> on the USB stick</b>
+    Download it with the link you were given, unpack it, and drag the whole folder to the USB stick, next to
+    <code>printfarm-installer.sh</code>. Use a stick of at least 8 GB.</li>
+  <li><b class="t">A: the printfarm machine has internet</b>
+    Then you are done with the stick. The installation fetches Docker itself, and OrcaSlicer for the browser if you say yes to it.</li>
+  <li><b class="t">B: the printfarm machine has no internet</b>
+    Run the build tool on your usual PC, which has internet. It is in the same download: <code>printfarm-stick.ps1</code> for Windows
+    (right-click, "Run with PowerShell") and <code>printfarm-stick.sh</code> for Mac and Linux
+    (<code>sh printfarm-stick.sh</code> in Terminal). Put it on the USB stick next to the installer first. It asks which system the
+    printfarm machine runs, which processor it has, and whether you want OrcaSlicer for the browser (about 1.3 GB), and fetches
+    exactly that from the publishers of those programs to the stick.</li>
+  <li><b class="t">Install as in Part 2, and choose <code>2</code></b>
+    You are then asked two more things. <b>Automatic slicing:</b> printfarm slices models itself. <b>The full OrcaSlicer in the
+    browser:</b> opened from printfarm, for the same people who may use printfarm. Press Enter for no, or type <code>2</code> for yes.</li>
+  <li><b class="t">Open printfarm with <code>:8000</code> at the end</b>
+    <div class="cmd">http://printfarm.local:8000</div>
+    OrcaSlicer in the browser is opened with the button "Open OrcaSlicer" on the Files page. The browser warns the first
+    time, because the connection is locked with a certificate the machine made itself. Choose "Advanced" and continue.</li>
+</ol>
+<h3>Already running printfarm the simple way?</h3>
+<p>You can move it to Docker on the same machine, with the printers, jobs, files and users as they are. Make the stick as
+above and run the installer as in Part 2. It asks whether to update printfarm or move it to Docker: type <code>2</code> to move.
+printfarm is away for a few minutes while it happens, and prints in progress go on at the printers. The installation you had
+is stopped and kept, and a backup is put on the USB stick. If something goes wrong, the installer starts printfarm again as it
+was. The address is the same afterwards.</p>
+<div class="note">An installation that is already on the machine is never changed to the other way by this file. A simple
+installation stays simple when you update it.</div>
+
+<h2 class="pb">If something goes wrong</h2>
+<table>
+  <tr><td>It says "Can't open" or "No such file"</td>
+      <td>The machine has not found the USB stick yet. Remove it, insert it again, wait 10 seconds and type the line again.
+          Also check that the file is named exactly <code>printfarm-installer.sh</code> and lies directly on the USB stick.</td></tr>
+  <tr><td>It says "STOP:"</td>
+      <td>Read the text below it. It says what is wrong and what to do. The machine is not broken.</td></tr>
+  <tr><td>"STOP: The machine runs 32-bit Raspberry Pi OS"</td>
+      <td>Raspberry Pi OS must be installed again in the 64-bit edition. See "Does the machine have no operating system?" below.</td></tr>
+  <tr><td>"STOP: The installer is damaged"</td>
+      <td>Download the file again, copy it to the USB stick and remember to eject the USB stick before you remove it.</td></tr>
+  <tr><td>Wrong passphrase for the backup</td>
+      <td>The list comes back. Choose the same number and type the passphrase again. Or type <code>0</code> to start empty
+          and restore the backup later under Settings › Backup.</td></tr>
+  <tr><td>The password is not accepted</td>
+      <td>You are typing blind. Type slowly and press Enter. Check that Caps Lock is off.</td></tr>
+  <tr><td><code>printfarm.local</code> does not work</td>
+      <td>Use the address with numbers. Android and some older Windows computers do not understand <code>.local</code> addresses.</td></tr>
+  <tr><td>"STOP: Docker needs programs that are not on this machine"</td>
+      <td>The stick was made for another system. Run <code>printfarm-stick</code> again and choose the system the text names.</td></tr>
+  <tr><td>"The full OrcaSlicer could not be added"</td>
+      <td>printfarm itself is installed and works. OrcaSlicer can be added later; the person helping you will find how in <code>docs/operations/docker.md</code>.</td></tr>
+  <tr><td>Something else</td>
+      <td>The USB stick now has the file <code>printfarm-install.txt</code>. Send it to whoever is helping you.</td></tr>
+</table>
+
+<h2>Does the machine have no operating system?</h2>
+<p>For a new Raspberry Pi: download <b>Raspberry Pi Imager</b> from raspberrypi.com on your usual PC, and put
+<b>Raspberry Pi OS (64-bit)</b> on the memory card. Choose the edition <b>with desktop</b> (not "Lite"). Start the Pi with
+a screen, keyboard and mouse, follow the setup, and connect it to the network. Then continue with Part 2.</p>
+
+<div class="helper">
+  <h3>For the helper</h3>
+  The file is a shell script with the <code>.deb</code> packages for amd64 and arm64 inside. It fetches nothing from the network,
+  sets the machine name to <code>printfarm</code> on the first install (mDNS via avahi), and the app answers on ports 80 and 8000. On the first install, backups (.zip) next to the file are offered in a numbered list. On an update they are not touched.
+  Log: <code>/var/log/printfarm-install.log</code>. Check only, without changes: <code>sudo sh printfarm-installer.sh --check</code>.<br>
+  <b>Without a desktop</b> (Raspberry Pi OS Lite, Ubuntu Server, over SSH) mount the USB stick by hand:
+  <code>sudo mount /dev/sda1 /mnt</code> and then <code>sudo sh /mnt/printfarm-installer.sh</code>.
+  <b>The Docker way</b> installs Docker's own packages (from the stick, checked against Docker's signing key, or from
+  download.docker.com), loads the images from the folder and starts Compose in <code>/opt/printfarm-docker</code>. OrcaSlicer
+  for the browser is LinuxServer.io's image, behind a gate on port 8443 that follows printfarm's login.
+  More in <code>docs/operations/usb.md</code>, <code>docs/operations/docker.md</code> and <code>docs/operations/deb.md</code>.
+</div>
+
+<footer>printfarm @VERSION@ · Guide for installing from a USB stick</footer>
+</main>
+</body>
+</html>

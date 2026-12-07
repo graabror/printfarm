@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ t('files.trash') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+<p class="note"><a href="/files">← {{ t('files.title') }}</a></p>
+<h2>{{ t('files.trash') }}</h2>
+<p class="note">{{ t('files.trash_help') }}</p>
+{% if not files %}<p class="empty">{{ t('files.trash_empty') }}</p>{% else %}
+<section class="panel">
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>{{ t('files.col_name') }}</th><th>{{ t('files.col_profile') }}</th><th>{{ t('files.deleted_at') }}</th><th scope="col"><span class="visually-hidden">{{ t('ui.actions') }}</span></th></tr></thead>
+    <tbody>
+      {% for f in files %}
+      <tr>
+        <td>{{ f.original_name }}</td>
+        <td>{{ f.model_name }} · {{ f.nozzle or '?' }} mm · {{ f.materials }}</td>
+        <td class="muted"><time datetime="{{ f.deleted_at }}" data-local="datetime">{{ f.deleted_at[:16].replace('T', ' ') }} UTC</time></td>
+        <td>{% if user.has_role('operator') %}<form method="post" action="/files/{{ f.id }}/restore" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn">{{ t('files.restore') }}</button></form>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% if user.has_role('operator') %}
+<section class="panel narrow">
+  <h3>{{ t('files.purge_title') }}</h3>
+  <form method="post" action="/files/trash/purge" class="form" data-confirm="{{ t('files.purge_confirm') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('files.purge_days') }} <input name="days" inputmode="numeric" pattern="[0-9]{0,4}" placeholder="{{ t('files.purge_all') }}"></label>
+    <div class="actions"><button type="submit" class="btn danger">{{ t('files.purge') }}</button></div>
+  </form>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

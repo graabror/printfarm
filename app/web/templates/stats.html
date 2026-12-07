@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ t('stats.title') }} · {{ t('app.title') }}{% endblock %}
+{% macro dec(v) %}{% if lang == 'en' %}{{ v }}{% else %}{{ (v ~ '') | replace('.', ',') }}{% endif %}{% endmacro %}
+{% macro pct(v) %}{% if v is none %}<span class="muted">{{ t('ui.unknown') }}</span>{% else %}{{ v }} %{% endif %}{% endmacro %}
+{% block main %}
+{# Statistikk (docs/features/statistics.md): godkjent skisse 2026-11-30. #}
+<div class="panel-head stats-head">
+  <h2>{{ t('stats.title') }}</h2>
+  <nav class="seg" aria-label="{{ t('stats.period') }}">
+    {% for p in periods %}<a href="/stats?p={{ p }}" {% if st.period == p %}aria-current="true"{% endif %}>{{ t('stats.period.' ~ p) }}</a>{% endfor %}
+  </nav>
+</div>
+<div class="stats-kpis">
+  <div class="stats-kpi"><span>{{ t('stats.prints') }}</span><b>{{ st.prints }}</b><small>{{ t('stats.per_day', n=dec(st.per_day)) }}</small></div>
+  <div class="stats-kpi"><span>{{ t('stats.success') }}</span><b>{{ pct(st.success) }}</b><small>{{ t('stats.success_detail', f=st.finished, b=st.failed) }}</small></div>
+  <div class="stats-kpi"><span>{{ t('stats.util') }}</span><b>{{ pct(st.util) }}</b><small>{{ t('stats.util_detail') }}</small></div>
+  <div class="stats-kpi"><span>{{ t('stats.cancelled') }}</span><b>{{ st.cancelled }}</b><small>{{ t('stats.cancelled_detail') }}</small></div>
+</div>
+
+<section class="panel">
+  <h3>{{ t('stats.by_model') }}</h3>
+  {% if st.models %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{ t('stats.col.model') }}</th><th class="num">{{ t('stats.col.printers') }}</th><th class="num">{{ t('stats.col.prints') }}</th>
+      <th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.util') }}</th><th class="num">{{ t('stats.col.fail_100h') }}</th></tr></thead>
+    <tbody>{% for m in st.models %}<tr><td>{{ m.model }}</td><td class="num">{{ m.printers }}</td><td class="num">{{ m.prints }}</td>
+      <td class="num{% if m.success is not none and m.success < 70 %} bad{% endif %}">{{ pct(m.success) }}</td><td class="num">{{ pct(m.util) }}</td>
+      <td class="num">{% if m.fail_per_100h is none %}<span class="muted">–</span>{% else %}{{ dec(m.fail_per_100h) }}{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">{{ t('stats.none') }}</p>{% endif %}
+</section>
+
+<div class="stats-two">
+<section class="panel">
+  <h3>{{ t('stats.problems') }}</h3>
+  {% if st.problems %}
+  <table class="table">
+    <thead><tr><th>{{ t('stats.col.printer') }}</th><th class="num">{{ t('stats.col.failed') }}</th><th class="num">{{ t('stats.col.success') }}</th><th>{{ t('stats.col.common_error') }}</th></tr></thead>
+    <tbody>{% for p in st.problems %}<tr><td><a href="/log?printer={{ p.id | urlencode }}">{{ p.name }}</a></td><td class="num">{{ p.failed }}</td>
+      <td class="num{% if p.success is not none and p.success < 70 %} bad{% endif %}">{{ pct(p.success) }}</td><td class="muted">{{ p.error or '–' }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">{{ t('stats.no_problems') }}</p>{% endif %}
+</section>
+<section class="panel">
+  <h3>{{ t('stats.errors') }}</h3>
+  {% if st.errors %}
+  <table class="table">
+    <thead><tr><th>{{ t('stats.col.error') }}</th><th class="num">{{ t('stats.col.count') }}</th><th class="num">{{ t('stats.col.printers') }}</th></tr></thead>
+    <tbody>{% for e in st.errors %}<tr><td>{{ e.text or e.code }}{% if e.text %} <span class="muted code">{{ e.code }}</span>{% endif %}</td><td class="num">{{ e.n }}</td><td class="num">{{ e.printers }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">{{ t('stats.no_errors') }}</p>{% endif %}
+</section>
+</div>
+
+<section class="panel">
+  <h3>{{ t('stats.util_by_printer') }}</h3>
+  {% if st.utilization %}
+  <table class="table stats-util">
+    <thead><tr><th>{{ t('stats.col.printer') }}</th><th>{{ t('stats.col.share') }}</th><th class="num">{{ t('stats.col.printing') }}</th></tr></thead>
+    <tbody>{% for u in st.utilization %}<tr><td>{{ u.name }}</td>
+      <td><span class="stat-bar" role="img" aria-label="{{ t('stats.bar_label', p=u.pct.print, i=u.pct.idle, e=u.pct.error, o=u.pct.off) }}">{% for k in ('print', 'idle', 'error', 'off') %}{% if u.pct[k] %}<i class="sb-{{ k }}" data-w="{{ u.pct[k] }}"></i>{% endif %}{% endfor %}</span></td>
+      <td class="num">{{ u.print }} %</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="stats-legend muted"><span><i class="sb-print"></i>{{ t('stats.legend.print') }}</span><span><i class="sb-idle"></i>{{ t('stats.legend.idle') }}</span><span><i class="sb-error"></i>{{ t('stats.legend.error') }}</span><span><i class="sb-off"></i>{{ t('stats.legend.off') }}</span></p>
+  {% else %}<p class="empty">{{ t('stats.none') }}</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h3>{{ t('stats.by_file') }}{% if st.files_since %} <span class="muted stats-since">{{ t('stats.since') }} <time datetime="{{ st.files_since }}" data-local="datetime">{{ st.files_since[:16].replace('T', ' ') }} UTC</time></span>{% endif %}</h3>
+  {% if st.files %}
+  <table class="table">
+    <thead><tr><th>{{ t('stats.col.file') }}</th><th class="num">{{ t('stats.col.prints') }}</th><th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.avg_time') }}</th></tr></thead>
+    <tbody>{% for f in st.files %}<tr><td class="stats-file" title="{{ f.name }}">{{ f.name }}</td><td class="num">{{ f.prints }}</td>
+      <td class="num{% if f.success is not none and f.success < 70 %} bad{% endif %}">{{ pct(f.success) }}</td>
+      <td class="num">{% if f.avg_s %}{{ (f.avg_s // 3600) | int }} t {{ ((f.avg_s % 3600) // 60) | int }} min{% else %}<span class="muted">–</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">{{ t('stats.no_files') }}</p>{% endif %}
+</section>
+
+<p class="note">{{ t('stats.keep_note', n=keep_days) }}</p>
+{% if user.has_role('admin') %}
+<section class="panel narrow" id="stats-admin" aria-labelledby="stats-admin-title">
+  <h3 id="stats-admin-title">{{ t('stats.admin') }}</h3>
+  {% if saved %}<p class="ok-box" role="status">{{ t('stats.saved') }}</p>{% endif %}
+  {% if purged %}<p class="ok-box" role="status">{{ t('stats.purged') }}</p>{% endif %}
+  <form method="post" action="/stats/keep" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('stats.keep_label') }} <input type="number" name="days" min="{{ keep_range[0] }}" max="{{ keep_range[1] }}" value="{{ keep_days }}" required></label>
+    <button type="submit" class="btn">{{ t('stats.save') }}</button>
+  </form>
+  <p class="note">{{ t('stats.keep_help', lo=keep_range[0], hi=keep_range[1]) }}</p>
+  <form method="post" action="/stats/purge" class="actions" data-confirm="{{ t('stats.purge_confirm') }}" data-confirm-ok="{{ t('stats.purge') }}" data-confirm-cancel="{{ t('stats.purge_keep') }}" data-confirm-danger>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn danger">{{ t('stats.purge') }}</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

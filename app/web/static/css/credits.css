@@ -1,0 +1,32 @@
+/* The "created by" screen on Settings › About (operator 2026-12-07). A deliberate break from the design rules in
+   docs/features/design-rules.md: it looks like the small tools of around 2000. Everything here is scoped to
+   .credits, so nothing else in the app changes. tests/test_design.py reads app.css only. */
+.credits { --c-bg: #05070a; --c-fg: #39ff14; --c-dim: #1f9d0f; --c-hot: #ff3df2; --c-ice: #36e0ff;
+  background: var(--c-bg); color: var(--c-fg); border: 2px solid var(--c-fg); padding: 16px; max-width: 720px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.25;
+  box-shadow: 0 0 0 4px var(--c-bg), 0 0 24px rgba(57, 255, 20, 0.35); overflow: hidden; position: relative; }
+.credits::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.28) 2px 3px); }
+.credits pre { margin: 0; font: inherit; color: inherit; background: none; border: 0; padding: 0; white-space: pre; }
+.credits pre.credits-banner { color: var(--c-ice); text-shadow: 0 0 8px var(--c-ice); font-size: clamp(6px, 1.9vw, 13px); overflow: hidden; }
+.credits-line { margin: 10px 0 14px; color: var(--c-hot); text-shadow: 0 0 8px var(--c-hot); }
+.credits-body { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.credits-portrait { flex: none; border: 1px solid var(--c-dim); padding: 4px; background: #000; }
+.credits pre.credits-ascii { font-size: 5px; line-height: 1; letter-spacing: 0; width: max-content; text-shadow: 0 0 3px var(--c-fg); }
+.credits-text { flex: 1 1 240px; min-width: 0; }
+.credits-nfo { color: var(--c-fg); overflow-x: auto; }
+.credits-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+.credits-btn { font: inherit; color: var(--c-bg); background: var(--c-fg); border: 2px outset var(--c-fg); padding: 8px 14px;
+  min-height: 44px; cursor: pointer; }
+.credits-btn:hover { background: var(--c-ice); border-color: var(--c-ice); }
+.credits-btn:active { border-style: inset; }
+.credits-btn:focus-visible { outline: 2px solid var(--c-hot); outline-offset: 2px; }
+.credits-btn[aria-pressed="true"] { background: var(--c-hot); border-color: var(--c-hot); }
+.credits-bars { display: block; width: 240px; max-width: 100%; height: 40px; image-rendering: pixelated; }
+.credits-scroll { margin-top: 16px; border-top: 1px dashed var(--c-dim); padding-top: 8px; overflow: hidden; white-space: nowrap; color: var(--c-ice); }
+.credits-scroll p { display: inline-block; margin: 0; padding-left: 100%; animation: credits-scroll 38s linear infinite; }
+@keyframes credits-scroll { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .credits-scroll { white-space: normal; }
+  .credits-scroll p { animation: none; padding-left: 0; }
+}

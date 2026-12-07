@@ -1,0 +1,1 @@
+{"print": {"command": "push_status", "sequence_id": "1", "gcode_state": "RUNNING", "mc_percent": 37, "mc_remaining_time": 42, "subtask_name": "petg_testbrikke", "gcode_file": "/data/Metadata/plate_1.gcode", "layer_num": 58, "total_layer_num": 150, "nozzle_diameter": "0.4", "nozzle_temper": 245.0, "bed_temper": 80.0, "print_error": 0, "hms": []}}

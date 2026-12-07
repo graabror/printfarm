@@ -1,0 +1,8 @@
+{# Multi-filament F1 (docs/features/multi-filament.md): the filaments in the file with colour and consumption. Used in the file panel and on the file page. #}
+{% set fils = f.profile.get('filaments') or [] %}
+{% if fils %}
+<ul class="fp-filaments" aria-label="{{ t('files.filaments') }}">
+  {% for x in fils %}<li><svg class="sw" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">{% if x.color %}<circle cx="10" cy="10" r="8.6" fill="{{ x.color }}" stroke-opacity="0.3"/>{% else %}<circle cx="10" cy="10" r="8.6" stroke-opacity="0.45" stroke-dasharray="3 2.4"/>{% endif %}</svg>
+    {{ t('files.filament_row', n=x.id or loop.index, material=x.type, grams=('%g g' % (x.used_g | round(1))) if x.used_g is not none else t('ui.unknown')) }}</li>{% endfor %}
+</ul>
+{% endif %}

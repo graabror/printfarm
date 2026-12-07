@@ -1,0 +1,14 @@
+{
+  "_kommentar": "Simulerte skrivere for milepæl 1. Ingen vertsnavn eller hemmeligheter. Ekte skrivere registreres fra milepæl 2.",
+  "printers": [
+    {"id": "sim-p1s", "name": "P1S (simulert)", "vendor": "bambu", "model": "P1S", "transport": "sim", "scenario": "printing"},
+    {"id": "sim-coreone", "name": "CORE One (simulert)", "vendor": "prusa", "model": "CORE One", "transport": "sim", "scenario": "idle_with_dropouts"},
+    {"id": "sim-x1c-auth", "name": "X1C (simulert, feil tilgangskode)", "vendor": "bambu", "model": "X1C", "transport": "sim", "scenario": "auth_failure"},
+    {"id": "sim-coreonel-partial", "name": "CORE One L (simulert, delvise data)", "vendor": "prusa", "model": "CORE One L", "transport": "sim", "scenario": "partial_data"},
+    {"id": "sim-p1s-ams", "name": "P1S AMS (simulert)", "vendor": "bambu", "model": "P1S", "transport": "sim", "scenario": "idle_ams", "feeder": "ams:0"},
+    {"id": "sim-p2s-noams", "name": "P2S uten AMS (simulert)", "vendor": "bambu", "model": "P2S", "transport": "sim", "scenario": "idle_no_ams", "feeder": "external"},
+    {"id": "sim-h2s-ams", "name": "H2S AMS (simulert)", "vendor": "bambu", "model": "H2S", "transport": "sim", "scenario": "idle_ams", "feeder": "ams:0"},
+    {"id": "sim-p2s-fails", "name": "P2S start failures (simulated)", "vendor": "bambu", "model": "P2S", "transport": "sim", "scenario": "start_failures", "feeder": "external"},
+    {"id": "sim-coreone-fails", "name": "CORE One start failures (simulated)", "vendor": "prusa", "model": "CORE One", "transport": "sim", "scenario": "start_failures_prusa"}
+  ]
+}

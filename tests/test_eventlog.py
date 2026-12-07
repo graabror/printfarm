@@ -1,0 +1,141 @@
+"""The log: printer changes, app errors and job events in one place, with a filter for errors."""
+from __future__ import annotations
+
+import logging
+import threading
+
+from fastapi.testclient import TestClient
+
+from app.domain.eventlog import EventLog
+from app.domain.status import Connection, PrinterError, StatusDelta
+from app.i18n import Msg
+from app.web.app import create_app
+from tests.conftest import login, make_manager
+
+
+def _log(clock, services):
+    m, _ = make_manager(clock)
+    p = m.sink_for("p1s")
+    p.session_started()
+    p.update(StatusDelta(state="IDLE", errors=[]))
+    return m, p, EventLog(services.auth.db, m)
+
+
+def test_printer_changes_are_logged_after_baseline(clock, services):
+    m, p, ev = _log(clock, services)
+    ev.observe()
+    assert ev.query() == []  # the first reading is the baseline
+    p.update(StatusDelta(state="PRINTING"))
+    ev.observe()
+    p.update(StatusDelta(state="PAUSED", errors=[PrinterError("0300_400C", "Nozzle clog", "error")]))
+    ev.observe()
+    p.update(StatusDelta(errors=[]))
+    ev.observe()
+    rows = ev.query()
+    texts = [(r["level"], r["code"]) for r in reversed(rows)]
+    assert texts == [("info", "PRINTING"), ("warning", "PAUSED"), ("error", "0300_400C"), ("info", "0300_400C")]
+    assert [r["code"] for r in ev.query(level="error")] == ["0300_400C"]
+    assert {r["level"] for r in ev.query(level="warning")} == {"warning", "error"}
+    assert ev.query(printer="core") == []
+
+
+def test_startup_and_reconnect_are_not_noise(clock, services):
+    m, _ = make_manager(clock)
+    ev = EventLog(services.auth.db, m)
+    p = m.sink_for("p1s")
+    ev.observe()  # connecting: no baseline yet
+    p.session_started()
+    ev.observe()  # connected, but without a state yet
+    p.update(StatusDelta(state="PRINTING", errors=[]))
+    ev.observe()  # the first complete reading is the baseline
+    assert [r for r in ev.query() if r["printer_id"] == "p1s"] == []
+    p.update(StatusDelta(state="FINISHED"))
+    ev.observe()
+    assert [r["code"] for r in ev.query() if r["printer_id"] == "p1s"] == ["FINISHED"]
+
+
+def test_connection_loss_is_logged(clock, services):
+    m, p, ev = _log(clock, services)
+    ev.observe()
+    m.snapshot("p1s").set_connection(Connection.AUTH_FAILED, None)
+    ev.observe()
+    (row,) = ev.query(source="printer")
+    assert (row["level"], row["code"]) == ("error", "AUTH_FAILED")
+
+
+def test_app_warnings_from_other_threads_are_collected(clock, services):
+    m, p, ev = _log(clock, services)
+    logging.getLogger("app").addHandler(ev.handler)
+    try:
+        t = threading.Thread(target=lambda: logging.getLogger("app.adapters.bambu").warning("MQTT brutt for %s", "p1s"))
+        t.start()
+        t.join()
+        logging.getLogger("httpx").warning("ikke vår")  # only the app's own loggers
+        ev.flush()
+    finally:
+        logging.getLogger("app").removeHandler(ev.handler)
+    (row,) = ev.query(source="app")
+    assert row["level"] == "warning" and row["detail"] == "MQTT brutt for p1s" and row["code"] == "app.adapters.bambu"
+
+
+def test_job_events_are_included_with_level(clock, services):
+    m, p, ev = _log(clock, services)
+    db = services.auth.db
+    db.execute("INSERT INTO jobs (id, printer_id, printer_name, printer_model, original_name, stored_path, sha256, size, "
+               "material, profile, verdict, verdict_reasons, marker, remote_name, state, created_by, created_at, updated_at) "
+               "VALUES (1, 'p1s', 'P1S', 'P1S', 'a.3mf', 'x', 'h', 1, 'PLA', '{}', 'OK', '[]', 'm1', 'a', 'START_OBSERVED', "
+               "'ola', '2026-01-01', '2026-01-01')")
+    db.execute("INSERT INTO job_events (job_id, at, state, actor, detail) VALUES (1, '2026-11-24T10:00:00+00:00', "
+               "'START_OBSERVED', 'system', ?)", (Msg("job.ev.ended_failed").to_json(),))
+    db.execute("INSERT INTO job_events (job_id, at, state, actor, detail) VALUES (1, '2026-11-24T09:00:00+00:00', "
+               "'START_REQUESTED', 'ola', ?)", (Msg("job.ev.start_requested").to_json(),))
+    rows = ev.query(source="job")
+    assert [(r["level"], r["job_id"]) for r in rows] == [("error", 1), ("info", 1)]
+    assert len(ev.query(source="job", level="error")) == 1
+
+
+def test_log_page_filters_and_is_accessible(clock, services):
+    m, _ = make_manager(clock)
+    p = m.sink_for("p1s")
+    p.session_started()
+    p.update(StatusDelta(state="IDLE", errors=[]))
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    ev = app.state.eventlog
+    ev.observe()
+    p.update(StatusDelta(state="FAILED", errors=[PrinterError("E9", "Heater fault", "error")]))
+    ev.observe()
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/nb")
+        r = c.get("/log")
+        assert r.status_code == 200
+        assert "Heater fault" in r.text and "Tilstand:" in r.text
+        assert '<th scope="col">' in r.text and 'aria-labelledby="log-title"' in r.text
+        assert "Feil</span>" in r.text  # the level is shown as text, not only as colour
+        assert r.text.count("E9") == 1  # the code is shown once, next to the text
+        app.state.translator.set_override("nb", "hms.E9", "Varmeelementet svikter", "test", "2026-11-24T12:00:00+00:00")
+        assert "Varmeelementet svikter" in c.get("/log").text  # the same error code text as on the wall
+        only = c.get("/log?level=error&source=printer&printer=p1s").text
+        assert "Varmeelementet svikter" in only and 'aria-current="true">Bare feil' in only
+        assert "Ingenting i loggen passer filteret." in c.get("/log?printer=core").text
+        assert c.get("/log?level=<x>&source=evil&printer=nope&page=-3").status_code == 200
+
+
+def test_since_tracks_when_the_state_began_and_survives_a_restart(clock, services):
+    """The card shows "Finished 14:02" (operator 2026-11-29): the time comes from the transition, also after a
+    restart.
+    """
+    import time as _t
+    m, p, ev = _log(clock, services)
+    ev.observe()
+    assert ev.since("p1s", "IDLE") is None  # the baseline after start-up: unknown when it became idle
+    p.update(StatusDelta(state="FINISHED"))
+    before = _t.time()
+    ev.observe()
+    at = ev.since("p1s", "FINISHED")
+    assert at is not None and before - 1 <= at <= _t.time() + 1
+    assert ev.since("p1s", "IDLE") is None  # a state other than the printer has
+    # New start-up: the time is taken from the log when the last transition was to the same state
+    fresh = EventLog(services.auth.db, m)
+    fresh.observe()
+    assert fresh.since("p1s", "FINISHED") is not None and abs(fresh.since("p1s", "FINISHED") - at) < 2

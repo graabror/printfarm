@@ -1,0 +1,430 @@
+"""The tile model: what the browser needs to draw a printer, finished formatted and translated.
+
+The server owns all formatting and classification (tested in pytest, translated in one place). The browser
+chooses only which fields are shown per size (S/M/L/XL) and draws.
+
+Classification (visual class ``cls``):
+  print  – preparing or printing
+  pause  – paused
+  error  – error, or paused/finished with an error
+  idle   – idle, also finished and stopped (the plate is assessed at the next send, docs/features/queue-and-start.md)
+  off    – no contact (can come back by itself)
+  access – rejected login or certificate: needs a person (B3, 2026-11-24)
+  unknown – connected, but the state is unknown
+
+"Needs attention" (``attention``): error, paused with an error, no contact or an outdated status, and an
+unresolved start.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, List, Optional
+
+from app.domain.activity import clean_name
+from app.hms import HmsCatalog
+from app.i18n import Translator
+from app.models import form_family, model_photo
+
+CLASSES = ("print", "pause", "done", "error", "idle", "off", "access", "unknown", "maint")
+
+
+# K3: Bambu's print phase ("stg_cur") → a key in stage.*. The numbers follow the public description of Bambu's
+# local MQTT interface (OpenBambuAPI). -1, 0 and 255 mean the printer is not in a phase of its own. Physically
+# confirmed: only -1 and 0 (recordings in tests/fixtures/bambu/real). Unknown numbers are shown as "Phase n".
+STAGES = {
+    1: "bed_leveling",
+    2: "bed_heating",
+    3: "xy_sweep",
+    4: "changing_filament",
+    5: "m400_pause",
+    6: "filament_runout",
+    7: "nozzle_heating",
+    8: "extrusion_cali",
+    9: "bed_scan",
+    10: "first_layer_check",
+    11: "plate_detect",
+    12: "lidar_cali",
+    13: "homing",
+    14: "nozzle_clean",
+    15: "temp_check",
+    16: "paused_user",
+    17: "paused_cover",
+    18: "lidar_cali2",
+    19: "flow_cali",
+    20: "paused_nozzle_temp",
+    21: "paused_bed_temp",
+    22: "unloading",
+    23: "paused_skipped_step",
+    24: "loading",
+    25: "motor_noise_cali",
+    26: "paused_ams_lost",
+    27: "paused_heatbreak_fan",
+    28: "paused_chamber_temp",
+    29: "chamber_cooling",
+    30: "paused_gcode",
+    31: "motor_noise_demo",
+    32: "paused_nozzle_covered",
+    33: "paused_cutter",
+    34: "paused_first_layer",
+    35: "paused_nozzle_clog",
+}
+NO_STAGE = (-1, 0, 255)
+STAGE_STATES = ("PRINTING", "PAUSED", "PREPARING")
+
+
+def stage_text(code: Optional[int], state: Optional[str], t) -> Optional[str]:
+    """The phase as text, or None when it says nothing more than the state."""
+    if code is None or code in NO_STAGE or state not in STAGE_STATES:
+        return None
+    slug = STAGES.get(code)
+    return t(f"stage.{slug}") if slug else t("stage.other", n=code)
+
+
+def wifi_quality(dbm: int) -> str:
+    """A rough assessment of the Wi-Fi (a common rule of thumb): strong ≥ -60, fair ≥ -70, weak below."""
+    return "strong" if dbm >= -60 else "ok" if dbm >= -70 else "weak"
+
+
+def _t(tr: Translator, lang: str):
+    return lambda key, **p: tr.t(key, lang, **p)
+
+
+def fmt_duration(seconds: Optional[float], t) -> str:
+    s = int(round(seconds or 0))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    if h:
+        return t("dur.h_m", h=h, m=m)
+    if m:
+        return t("dur.m", m=m)
+    return t("dur.s", s=sec)
+
+
+def fmt_age(age_s: Optional[float], t) -> str:
+    if age_s is None:
+        return t("age.never")
+    a = int(age_s)
+    if a < 60:
+        return t("age.sec", n=a)
+    if a < 3600:
+        return t("age.min", n=a // 60)
+    return t("age.hour", n=a // 3600)
+
+
+def _date(iso: str) -> str:
+    """"2026-11-26T…" → "26.11.2026" (the date format in the app)."""
+    try:
+        y, m, d = iso[:10].split("-")
+        return f"{int(d)}.{int(m)}.{y}"
+    except ValueError:
+        return iso[:10]
+
+
+def feeder_text(source: Optional[str], t) -> str:
+    if not source:
+        return t("ui.unknown")
+    if source == "external":
+        return t("feeder.external")
+    if source.startswith("external:"):
+        return t("feeder.external_n", n=source.split(":", 1)[1])
+    if source == "single":
+        return t("feeder.single")
+    if source.startswith("ams:") and source[4:].isdigit():
+        n = int(source[4:])
+        return t("feeder.ams", unit=n // 4 + 1, slot=n % 4 + 1)
+    return source
+
+
+# Bambu print_error "The task was canceled.": remains after a cancel and is not an error in itself.
+LEFTOVER_CANCEL = "0300_400C"
+
+
+def classify(view: Dict[str, Any], *, start_uncertain: bool = False, maintenance: bool = False) -> Dict[str, Any]:
+    f = view["fields"]
+    conn = view["connection"]
+    state = f["state"]["value"] if f["state"]["known"] else None
+    errs = (f["errors"]["value"] or []) if f["errors"]["known"] else []
+    has_error = any(e.get("severity") == "error" for e in errs)
+    real_error = any(e.get("severity") == "error" and not str(e.get("code", "")).endswith(LEFTOVER_CANCEL) for e in errs)
+    stale = view["freshness"] == "STALE" and conn == "CONNECTED"
+    reasons: List[str] = []
+
+    if conn in ("AUTH_FAILED", "CERT_MISMATCH"):
+        cls = "access"
+        reasons.append("attn.conn_" + conn.lower())
+    elif conn != "CONNECTED":
+        cls = "off"
+        reasons.append("attn.off")
+    elif state in ("FAILED", "STOPPED") and not real_error:
+        # Stopped without finishing (cancelled): idle. The warning at the next send mentions it
+        # (docs/features/queue-and-start.md, K1).
+        cls = "idle"
+    elif state in ("ERROR", "ATTENTION", "FAILED") or (has_error and state not in ("IDLE", "FINISHED", None)):
+        cls = "error"
+        reasons.append("attn.error")
+    elif state == "PAUSED":
+        # Paused by the printer itself (all severities, for example a filament runout) waits for a person.
+        cls = "error" if has_error else "pause"
+        if errs:
+            reasons.append("attn.paused_error")
+    elif state in ("PRINTING", "PREPARING"):
+        cls = "print"
+    elif state == "FINISHED":
+        cls = "idle"
+        if has_error:
+            cls = "error"
+            reasons.append("attn.error")
+    elif state in ("IDLE", "BUSY"):
+        cls = "idle"
+        if has_error:
+            cls = "error"
+            reasons.append("attn.error")
+    else:
+        cls = "unknown"
+    if stale:
+        reasons.append("attn.stale")
+    if start_uncertain:
+        reasons.append("attn.uncertain")
+    if maintenance:
+        # To maintenance (P1): often turned off on purpose. Not attention, not idle. A print in progress is
+        # shown as before.
+        reasons = ["attn.uncertain"] if start_uncertain else []
+        if cls not in ("print", "pause"):
+            cls = "maint"
+    return {"cls": cls, "attention": bool(reasons), "reasons": reasons, "stale": stale}
+
+
+def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCatalog] = None,
+         rack: Optional[Dict[str, Any]] = None, start_uncertain: bool = False,
+         maintenance: bool = False, hours: Optional[Dict[str, Any]] = None,
+         now: Optional[float] = None, device: Optional[str] = None) -> Dict[str, Any]:
+    t = _t(tr, lang)
+    f = view["fields"]
+    unknown = t("ui.unknown")
+    none = t("ui.none")
+
+    def val(key: str):
+        x = f.get(key)  # fields newer than the view count as unknown
+        return (True, x["value"]) if x and x["known"] else (False, None)
+
+    cl = classify(view, start_uncertain=start_uncertain, maintenance=maintenance)
+
+    # tilstand
+    k, st = val("state")
+    _, raw = val("raw_state")
+    if not k:
+        state_text = unknown
+    else:
+        state_text = t(f"state.{st}" if st else "state.UNKNOWN")
+        if st == "UNKNOWN" and raw:
+            state_text += f" ({raw})"
+
+    ks, sc = val("stage")
+    stage = stage_text(sc if ks else None, st if k else None, t)
+
+    k, pr = val("progress_pct")
+    progress = unknown if not k else (none if pr is None else f"{pr:.0f} %")
+    progress_value = pr if k and pr is not None else None
+
+    k, rem = val("remaining_s")
+    remaining = unknown if not k else (none if rem is None else fmt_duration(rem, t))
+    # Rounded to the minute, so the signature does not change every second.
+    eta_ts = int(round(((now if now is not None else time.time()) + rem) / 60) * 60) if k and rem else None
+
+    k, job = val("job_name")
+    job_text = unknown if not k else (clean_name(job) if job else t("ui.no_job"))
+    if k and not job and cl["cls"] in ("print", "pause"):
+        job_text = t("ui.job_unnamed")  # printing, but does not report the job name (for example H2C): not "no job"
+    job_full = clean_name(job) if k and job else job_text  # the whole name when the pointer hovers
+
+    k, nz = val("nozzle_diameter")
+    nozzle = unknown if not k or nz is None else f"{nz:g} mm"
+    k, fw = val("firmware")
+    firmware = unknown if not k else (fw or unknown)
+    k_wifi, dbm = val("wifi_dbm")
+    k = k_wifi
+    wifi = unknown if not k or dbm is None else f"{dbm} dBm · {t('detail.wifi_' + wifi_quality(dbm))}"
+    kl, lay = val("layer")
+    kt, tot = val("layer_total")
+    layers = (f"{lay} / {tot}" if kl and kt and lay is not None and tot else None)  # only when both are known (R2)
+
+    def temp(a: str, b: str) -> str:
+        ka, va = val(a)
+        kb, vb = val(b)
+        if not ka or va is None:
+            return unknown
+        cur = f"{va:.0f}"
+        return f"{cur} / {vb:.0f} °C" if kb and vb else f"{cur} °C"
+
+    nozzle_t, bed_t = temp("nozzle_temp", "nozzle_target"), temp("bed_temp", "bed_target")
+
+    def heat(cur: Optional[float], target: Optional[float]) -> str:
+        """The panel: "77 °C", and "77 °C → 25 °C" only while it heats or cools towards a target."""
+        if cur is None:
+            return unknown
+        if target and abs(cur - target) > 2:
+            return f"{cur:.0f} °C → {target:.0f} °C"
+        return f"{cur:.0f} °C"
+
+    temps: List[Dict[str, Any]] = []
+    kn, nozzles = val("nozzles")
+    if kn and nozzles:
+        for n in nozzles:
+            temps.append({"label": t("tile.nozzle_n", n=n["id"] + 1), "value": heat(n["temp"], n["target"]),
+                          "active": bool(n.get("active"))})
+    else:
+        kt, nt = val("nozzle_temp")
+        _, ntg = val("nozzle_target")
+        temps.append({"label": t("tile.nozzle"), "value": heat(nt if kt else None, ntg), "active": False})
+    kb, bt = val("bed_temp")
+    _, btg = val("bed_target")
+    temps.append({"label": t("tile.bed"), "value": heat(bt if kb else None, btg), "active": False})
+    kc, ch = val("chamber_temp")
+    chamber = f"{ch:.0f} °C" if kc and ch is not None else ""
+
+    kf, fil = val("filament")
+    if not kf:
+        filament, color = unknown, None
+    elif not fil:
+        filament, color = none, None
+    else:
+        parts = [fil.get("type") or "", feeder_text(fil.get("source"), t)]
+        filament, color = " · ".join(p for p in parts if p), fil.get("color")
+
+    # Multi-filament: whether the printer has an AMS (docs/features/multi-filament.md). Empty when the printer
+    # has not reported it
+    kams, ams_n = val("ams_units")
+    ams = (t("detail.ams_units", n=ams_n) if ams_n else t("detail.ams_none")) if kams and ams_n is not None else ""
+
+    # K7: fans (the panel). Bambu in percent, Prusa in revolutions per minute. Unknown when the printer does
+    # not report them
+    kfan, fan_list = val("fans")
+    fans = [{"key": x["key"], "label": t(f"tile.fan.{x['key']}"),
+             "value": f"{x['pct']} %" if "pct" in x else t("tile.rpm", n=x.get("rpm"))}
+            for x in (fan_list or ()) if isinstance(x, dict) and x.get("key")] if kfan else None
+
+    # K8: all feeders with type, colour and K value. The feeder in use is marked with text, not only a frame
+    _, tray_list = val("trays")
+    _, kmap = val("tray_k")
+    active_src = fil.get("source") if kf and fil else None
+    trays = []
+    for x in tray_list or ():
+        if not isinstance(x, dict):
+            continue
+        kv = (kmap or {}).get(x.get("source"))
+        trays.append({"label": feeder_text(x.get("source"), t), "type": x.get("type") or unknown,
+                      "color": x.get("color"), "k": f"{kv:.3f}" if isinstance(kv, (int, float)) else None,
+                      "active": bool(active_src and x.get("source") == active_src)})
+    if not trays and kf and fil:  # one feeder without a list (for example Prusa)
+        trays.append({"label": feeder_text(fil.get("source"), t), "type": fil.get("type") or unknown,
+                      "color": fil.get("color"), "k": None, "active": True})
+
+    # K9: light and speed as the printer reports them
+    kl_, lights = val("lights")
+    light_on = (lights or {}).get("chamber") if kl_ and isinstance(lights, dict) else None
+    ksl, slv = val("speed_level")
+    ksp, spct = val("speed_pct")
+    speed_text = None
+    if ksl and slv:
+        speed_text = t(f"tuning.speed.{slv}") + (f" · {spct} %" if ksp and spct else "")
+    elif ksp and spct:
+        speed_text = f"{spct} %"
+
+    # K12: operating hours. Without a starting value, what the app has counted is shown, with the date the
+    # count began
+    hours_text = None
+    if hours is not None:
+        if hours.get("total_h") is not None:
+            hours_text = t("tile.hours", n=f"{hours['total_h']:.0f}")
+        elif hours.get("since"):
+            hours_text = t("tile.hours_since", n=f"{hours['counted_h']:.0f}", date=_date(hours["since"]))
+        else:
+            hours_text = t("tile.hours_counting")  # no print time stored yet
+
+    # errors, with text from Bambu's error codes when imported
+    ke, errs = val("errors")
+    items: List[Dict[str, Any]] = []
+    for e in (errs or []) if ke else []:
+        text = e.get("message")
+        if not text and hms is not None:
+            text = hms.text(e["code"], lang, tr, device=device)  # teksten for skriverens modell (#17)
+        items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error")})
+    if not ke:
+        errors_text = unknown
+    else:
+        errors_text = none if not items else "; ".join(i["text"] or i["code"] for i in items)
+
+    # K2: label line on the L and XL card. Text and icon, not only colour. Connection, Wi-Fi and firmware are
+    # always shown (unknown as unknown). Error and maintenance only when they apply.
+    connected = view["connection"] == "CONNECTED"
+    badges: List[Dict[str, Any]] = [{"kind": "conn", "tone": "ok" if connected else "bad",
+                                     "text": t(f"conn.{view['connection']}")}]
+    if dbm is not None and k_wifi:
+        q = wifi_quality(dbm)
+        badges.append({"kind": "wifi", "tone": "bad" if q == "weak" else "ok",
+                       "text": t("tile.badge.wifi", q=t("detail.wifi_" + q)), "title": f"{dbm} dBm"})
+    else:
+        badges.append({"kind": "wifi", "tone": "unknown", "text": t("tile.badge.wifi", q=unknown)})
+    if not ke:
+        if connected:
+            badges.append({"kind": "errors", "tone": "unknown", "text": t("tile.badge.errors_unknown")})
+    elif items:
+        badges.append({"kind": "errors", "tone": "bad", "text": t("tile.badge.errors", n=len(items)),
+                       "title": "; ".join(i["text"] or i["code"] for i in items)})
+    if maintenance:
+        badges.append({"kind": "maint", "tone": "warn", "text": t("cls.maint")})
+    badges.append({"kind": "fw", "tone": "unknown" if firmware == unknown else "plain",
+                   "text": t("tile.badge.fw", version=firmware)})
+    # On the card only when there is something to show: a total, or at least one counted hour (the panel
+    # always shows it)
+    if hours_text and hours is not None and (hours.get("total_h") is not None or hours.get("counted_h", 0) >= 1):
+        badges.append({"kind": "hours", "tone": "plain", "text": hours_text})
+
+    detail = view.get("connection_detail") or ""
+    detail_text = tr.t(detail, lang) if detail.startswith("conn.detail.") else detail
+
+    return {
+        "id": view["id"], "name": view["name"], "short": view.get("short_name") or None,
+        "vendor": view["vendor"], "model": view["model"], "simulated": view["simulated"],
+        "read_only": bool(view.get("read_only")),
+        "rack": view.get("rack_id"), "pos": view.get("position"),
+        "cls": cl["cls"], "attention": cl["attention"],
+        "attention_text": [t(r) for r in cl["reasons"]],
+        "state_code": (st if f["state"]["known"] and st else "UNKNOWN"),
+        "conn": view["connection"], "fresh": view["freshness"], "stale": cl["stale"],
+        "start_uncertain": bool(start_uncertain),
+        # The printer reports an empty job name (Prusa after finishing): the card shows nothing instead of "no
+        # job" (2026-11-28)
+        "no_job": bool(f["job_name"]["known"] and not f["job_name"]["value"]),
+        "progress_value": progress_value, "eta_ts": eta_ts, "remaining_known": bool(f["remaining_s"]["known"] and rem is not None),
+        "age_s": view["last_contact_age_s"],
+        "color": color,
+        "d": {
+            "state": state_text, "stage": stage, "progress": progress, "remaining": remaining, "job": job_text, "job_full": job_full,
+            "nozzle": nozzle, "firmware": firmware, "wifi": wifi, "layers": layers, "nozzle_temp": nozzle_t, "bed_temp": bed_t,
+            "chamber": chamber, "filament": filament, "ams": ams, "errors": errors_text,
+            "connection": t(f"conn.{view['connection']}"), "connection_detail": detail_text,
+            "freshness": t(f"fresh.{view['freshness']}"), "vendor": t(f"vendor.{view['vendor']}"),
+            "class_label": t(f"cls.{cl['cls']}"),
+        },
+        "errors": items,
+        "temps": temps,
+        "form": form_family(view["vendor"], view["model"]),
+        "photo": model_photo(view["vendor"], view["model"]),
+        "maintenance": bool(maintenance),
+        "badges": badges,
+        "fans": fans,
+        "trays": trays,
+        "light_on": light_on,
+        "speed": speed_text,
+        "speed_level": slv if ksl else None,
+        "hours": hours_text,
+        "thumb": None,
+    }
+
+
+def signature(tile_dict: Dict[str, Any]) -> str:
+    """Change signature without the age (which the browser counts itself). Used to send only changes."""
+    import json
+    d = {k: v for k, v in tile_dict.items() if k not in ("age_s",)}
+    return json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":"))

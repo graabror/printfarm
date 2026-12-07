@@ -1,0 +1,74 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('feedback.list_title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2 id="fb-title">{{ t('feedback.list_title') }}</h2>
+<p class="note">{{ t('feedback.list_help') }}</p>
+{# The button is on until an administrator turns it off. Reports leave only as an exported ZIP file. #}
+<section class="panel narrow" id="feedbackSwitch">
+  <h3>{{ t('feedback.switch.title') }}</h3>
+  <p class="note">{{ t('feedback.switch.help') }}</p>
+  <p class="small">{{ t('feedback.switch.on_now') if feedback_on else t('feedback.switch.off_now') }}</p>
+  {% if user.has_role('admin') %}
+  <form method="post" action="/feedback/enabled" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="on" value="{{ '0' if feedback_on else '1' }}">
+    <button type="submit" class="btn">{{ t('feedback.switch.turn_off') if feedback_on else t('feedback.switch.turn_on') }}</button>
+  </form>
+  {% endif %}
+  <p class="small muted">{{ t('feedback.switch.issues') }} <a href="{{ issues_url }}" target="_blank" rel="noopener noreferrer">{{ issues_url }}</a></p>
+</section>
+<nav class="seg log-levels" aria-label="{{ t('feedback.status') }}">
+  {% for st in ('new', 'exported', 'done', 'all') %}
+  <a href="/feedback?status={{ st }}" {% if status == st %}aria-current="true"{% endif %}>{{ t('feedback.status.' ~ st) }}{% if st != 'all' and counts[st] %} ({{ counts[st] }}){% endif %}</a>
+  {% endfor %}
+</nav>
+{% if user.has_role('admin') %}
+<form method="post" action="/feedback/keep" class="actions spaced fb-keep">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>{{ t('feedback.keep_label') }} <input type="number" name="days" min="1" max="3650" value="{{ keep_days }}" inputmode="numeric" class="field tnum fb-keep-days"></label>
+  <button type="submit" class="btn">{{ t('act.save') }}</button>
+</form>
+{% endif %}
+<p class="muted small">{{ t('feedback.keep_help', n=keep_days) }} <a href="/feedback/mine">{{ t('mine.title') }}</a></p>
+<form method="post" action="/feedback/export" class="actions spaced">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" name="scope" value="new" class="btn primary" {% if not counts.new %}disabled{% endif %}>{{ t('feedback.export_new', n=counts.new) }}</button>
+  <button type="submit" name="scope" value="all" class="btn">{{ t('feedback.export_all') }}</button>
+</form>
+{% if not items %}
+<section class="panel"><p class="empty">{{ t('feedback.none') }}</p></section>
+{% else %}
+<ul class="fb-list" aria-labelledby="fb-title">
+  {% for f in items %}
+  <li class="panel fb-item">
+    <div class="fb-head">
+      <span class="chip {{ 'bad' if f.kind == 'bug' else 'ok' if f.kind == 'idea' else '' }}">{{ t('feedback.kind.' ~ f.kind) }}{% if f.test_id %} {{ f.test_id }}{% endif %}</span>
+      {% if f.test_id and f.result %}<span class="chip {{ {'ok': 'ok', 'partial': 'busy', 'fail': 'bad'}.get(f.result, '') }}">{{ t('feedback.result.' ~ f.result) }}</span>{% endif %}
+      <span class="muted tnum"><time datetime="{{ f.at }}" data-local="datetime">{{ f.at[:16].replace('T', ' ') }} UTC</time></span>
+      <span class="muted">{{ f.created_by | who }}</span>
+      <code class="fb-page">{{ f.page }}</code>
+      <span class="chip">{{ t('feedback.status.' ~ f.status) }}</span>
+      {% if f.receipt %}<span class="chip {{ 'ok' if f.receipt == 'received' else 'busy' }}">{{ t('mine.receipt.' ~ f.receipt) }}</span>{% endif %}
+    </div>
+    <p class="fb-text-shown">{{ f.text }}</p>
+    {% if f.screenshot %}<a href="/feedback/{{ f.id }}/screenshot.png" target="_blank" rel="noopener"><img class="fb-shot-img" src="/feedback/{{ f.id }}/screenshot.png" alt="{{ t('feedback.screenshot_of', page=f.page) }}" loading="lazy"></a>{% endif %}
+    <details>
+      <summary>{{ t('feedback.attachments') }}</summary>
+      <dl class="kv">
+        <dt>{{ t('feedback.version') }}</dt><dd><code>{{ f.app_version }}</code></dd>
+        <dt>{{ t('feedback.browser') }}</dt><dd>{{ f.client.width }}×{{ f.client.height }} · {{ f.client.theme }} · {{ f.client.lang }}{% if f.client.view %} · {{ f.client.view }}{% endif %}<br><span class="muted small">{{ f.client.browser }}</span></dd>
+        <dt>{{ t('feedback.printers') }}</dt><dd>{% for p in f.printers %}{{ p.name }} ({{ p.model }}): {{ p.state }}{% if p.progress is not none %} {{ '%.0f' % p.progress }} %{% endif %}{% for e in p.errors %} · <code>{{ e.code }}</code>{% endfor %}<br>{% else %}<span class="muted">{{ t('ui.none') }}</span>{% endfor %}</dd>
+        <dt>{{ t('feedback.app_errors') }}</dt><dd>{% for e in f.app_errors %}<span class="muted tnum">{{ e.at[11:16] }}</span> {{ e.level }} {% if e.printer %}{{ e.printer }}: {% endif %}{{ e.text }}<br>{% else %}<span class="muted">{{ t('ui.none') }}</span>{% endfor %}</dd>
+      </dl>
+    </details>
+    <form method="post" action="/feedback/{{ f.id }}/done" class="actions">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ status }}">
+      {% if f.status == 'done' %}<input type="hidden" name="done" value="0"><button type="submit" class="btn">{{ t('feedback.reopen') }}</button>
+      {% else %}<button type="submit" class="btn">{{ t('feedback.mark_done') }}</button>{% endif %}
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

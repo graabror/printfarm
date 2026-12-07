@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block main %}
+{% set path = here.split('?')[0] %}
+<div class="settings-layout">
+  <nav class="settings-nav" aria-label="{{ t('nav.settings') }}">
+    <h2>{{ t('nav.settings') }}</h2>
+    <a href="/settings" {% if path == '/settings' %}aria-current="page"{% endif %}>{{ t('settings.general') }}</a>
+    <a href="/log" {% if path == '/log' %}aria-current="page"{% endif %}>{{ t('log.title') }}</a>
+    {% if user.has_role('operator') and 'firmware' not in HIDDEN_SETTINGS %}<a href="/firmware" {% if path.startswith('/firmware') %}aria-current="page"{% endif %}>{{ t('firmware.title') }}</a>{% endif %}
+    {% if user.has_role('operator') %}<a href="/feedback" {% if path == '/feedback' %}aria-current="page"{% endif %}>{{ t('feedback.list_title') }}{% if feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>{% endif %}
+    {% if user.has_role('admin') %}
+    <p class="settings-group">{{ t('settings.admin') }}</p>
+    <a href="/admin/printers" {% if path.startswith('/admin/printers') %}aria-current="page"{% endif %}>{{ t('nav.printers') }}</a>
+    <a href="/admin/racks" {% if path.startswith('/admin/racks') %}aria-current="page"{% endif %}>{{ t('nav.racks') }}</a>
+    {% if HAS_JOBS %}<a href="/admin/start-rules" {% if path.startswith('/admin/start-rules') %}aria-current="page"{% endif %}>{{ t('nav.start_rules') }}</a>
+    <a href="/admin/slicer" {% if path.startswith('/admin/slicer') %}aria-current="page"{% endif %}>{{ t('slicer.title') }}</a>{% endif %}
+    <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>{{ t('nav.users') }}</a>
+    <a href="/admin/translations" {% if path.startswith('/admin/translations') %}aria-current="page"{% endif %}>{{ t('nav.texts') }}</a>
+    <a href="/admin/hms" {% if path.startswith('/admin/hms') %}aria-current="page"{% endif %}>{{ t('nav.hms') }}</a>
+    {% if 'power' not in HIDDEN_SETTINGS %}<a href="/admin/power" {% if path.startswith('/admin/power') %}aria-current="page"{% endif %}>{{ t('power.title') }}</a>{% endif %}
+    <a href="/admin/notify" {% if path.startswith('/admin/notify') %}aria-current="page"{% endif %}>{{ t('notify.title') }}</a>
+    <a href="/admin/remote" {% if path.startswith('/admin/remote') %}aria-current="page"{% endif %}>{{ t('remote.title') }}</a>
+    <a href="/admin/backup" {% if path.startswith('/admin/backup') %}aria-current="page"{% endif %}>{{ t('nav.backup') }}</a>
+    <a href="/admin/update" {% if path.startswith('/admin/update') %}aria-current="page"{% endif %}>{{ t('update.title') }}</a>
+    {% endif %}
+    <a href="/help" {% if path == '/help' %}aria-current="page"{% endif %}>{{ t('help.title') }}</a>
+    <a href="/about" {% if path == '/about' %}aria-current="page"{% endif %}>{{ t('about.title') }}</a>
+  </nav>
+  <div class="settings-main">
+    {% block settings %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

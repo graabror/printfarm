@@ -1,0 +1,18 @@
+#!/bin/sh
+# Starts printfarm-slicer in the container. The key comes from printfarm.env (env_file in compose.yaml).
+set -u
+if [ -z "${PRINTFARM_SLICER_KEY:-}" ]; then
+  echo "printfarm-slicer: PRINTFARM_SLICER_KEY is missing. Set the same long, random text in printfarm.env" >&2
+  echo "  for both the app and the slicer, and restart: docker compose --profile slicer up -d" >&2
+  exit 1
+fi
+if ! touch /data/.write-test 2>/dev/null; then
+  echo "printfarm-slicer: cannot write to /data. The folder on the host must be owned by uid 10001:" >&2
+  echo "  sudo chown -R 10001:10001 ./slicer-data" >&2
+  exit 1
+fi
+rm -f /data/.write-test
+mkdir -p "$PRINTFARM_SLICER_DATADIR" "$PRINTFARM_SLICER_USER_PROFILES"
+cd /opt/printfarm-slicer
+exec /opt/printfarm-slicer/python/bin/python3 -I -m uvicorn printfarm_slicer.server:app \
+  --host 0.0.0.0 --port "${PRINTFARM_SLICER_PORT:-8091}" --workers 1 --no-server-header

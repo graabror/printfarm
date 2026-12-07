@@ -1,0 +1,64 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('rules.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('rules.title') }}</h2>
+<p class="note">{{ t('rules.help') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if saved %}<p class="note" role="status">{{ t('rules.saved') }}</p>{% endif %}
+<form method="post" action="/admin/start-rules" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="panel narrow">
+    <h3>{{ t('rules.batch_title') }}</h3>
+    <label class="check"><input type="checkbox" name="batch_on" value="1" {% if rules.batch_on %}checked{% endif %}> {{ t('rules.on') }}</label>
+    <div class="row2">
+      <label>{{ t('rules.n_starts') }} <input name="batch_n" inputmode="numeric" required value="{{ rules.batch_n }}"></label>
+      <label>{{ t('rules.gap_min') }} <input name="batch_gap_min" inputmode="decimal" required value="{{ '%g'|format(rules.batch_gap_min) }}"></label>
+    </div>
+    <p class="note">{{ t('rules.batch_help') }}</p>
+  </section>
+
+  <section class="panel">
+    <h3>{{ t('rules.group_title') }}</h3>
+    <p class="note">{{ t('rules.group_help') }}</p>
+    {% if not racks %}<p class="empty">{{ t('rules.no_racks') }}</p>{% else %}
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>{{ t('nav.racks') }}</th><th>{{ t('rules.on') }}</th><th>{{ t('rules.n_starts') }}</th><th>{{ t('rules.gap_min') }}</th></tr></thead>
+      <tbody>
+        {% for r in racks %}
+        <tr>
+          <td>{{ r.name }}</td>
+          <td><input type="checkbox" name="g_{{ r.id }}_on" value="1" {% if r.rule and r.rule.on %}checked{% endif %} aria-label="{{ t('rules.on') }} {{ r.name }}"></td>
+          <td><input name="g_{{ r.id }}_n" inputmode="numeric" size="4" value="{{ r.rule.n if r.rule else 2 }}" aria-label="{{ t('rules.n_starts') }} {{ r.name }}"></td>
+          <td><input name="g_{{ r.id }}_gap" inputmode="decimal" size="4" value="{{ '%g'|format(r.rule.gap_min) if r.rule else 2 }}" aria-label="{{ t('rules.gap_min') }} {{ r.name }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="panel narrow">
+    <h3>{{ t('rules.heat_title') }}</h3>
+    <label class="check"><input type="checkbox" name="heat_on" value="1" {% if rules.heat_on %}checked{% endif %}> {{ t('rules.on') }}</label>
+    <label>{{ t('rules.heat_n') }} <input name="heat_n" inputmode="numeric" required value="{{ rules.heat_n }}"></label>
+    <p class="note">{{ t('rules.heat_help') }}</p>
+    <p class="muted">{{ t('rules.heating_now', n=heating|length) }}</p>
+  </section>
+
+  <section class="panel narrow">
+    <h3>{{ t('rules.upload_title') }}</h3>
+    <label>{{ t('rules.max_uploads') }} <input name="max_uploads" inputmode="numeric" required value="{{ rules.max_uploads }}"></label>
+    <label>{{ t('rules.transfer_tries') }} <input name="transfer_tries" inputmode="numeric" required value="{{ rules.transfer_tries }}"></label>
+    <p class="note">{{ t('rules.upload_help') }}</p>
+  </section>
+
+  <section class="panel narrow">
+    <h3>{{ t('rules.expire_title') }}</h3>
+    <label>{{ t('rules.send_expire_min') }} <input name="send_expire_min" inputmode="numeric" required value="{{ '%g' % rules.send_expire_min }}"></label>
+    <p class="note">{{ t('rules.expire_help') }}</p>
+  </section>
+  <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+</form>
+{% endblock %}

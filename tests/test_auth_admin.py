@@ -1,0 +1,321 @@
+"""Login, roles, CSRF and manual registration of printers."""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.adapters.registry import AdapterFactory
+from app.domain.manager import StatusManager
+from app.web.app import SESSION_COOKIE, create_app
+from tests.conftest import ADMIN_PW, VIEWER_PW, Services, csrf_of, login
+
+
+@pytest.fixture
+def setup(tmp_path):
+    svc = Services(str(tmp_path / "db.sqlite3"))
+    manager = StatusManager([], AdapterFactory(svc.repo))
+    client = TestClient(create_app(manager, svc.auth, svc.repo, start_manager=False))
+    return svc, manager, client
+
+
+BAMBU = {"vendor": "bambu", "name": "P1S verksted", "model": "P1S", "host": "192.168.50.20",
+         "serial": "TESTSERIAL00001", "access_code": "ABCD1234"}
+PRUSA = {"vendor": "prusa", "name": "CORE One", "model": "CORE One", "host": "192.168.50.21",
+         "username": "maker", "password": "hemmelig-prusa-pw"}
+
+
+def test_pages_require_login(setup):
+    _, _, c = setup
+    with c:
+        assert c.get("/", follow_redirects=False).headers["location"] == "/login"
+        assert c.get("/api/printers").status_code == 401
+        assert c.get("/events").status_code == 401
+        assert c.get("/admin/printers", follow_redirects=False).status_code == 303
+
+
+def test_login_sets_hardened_cookie_and_logout_requires_csrf(setup):
+    _, _, c = setup
+    with c:
+        r = login(c)
+        assert r.status_code == 303
+        cookie = r.headers["set-cookie"]
+        assert SESSION_COOKIE in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
+        assert c.get("/").status_code == 200
+        assert c.post("/logout", data={"csrf": "feil"}).status_code == 403
+        assert c.get("/").status_code == 200
+        c.post("/logout", data={"csrf": csrf_of(c.get("/").text)})
+        assert c.get("/", follow_redirects=False).status_code == 303
+
+
+def test_wrong_password_and_lockout(setup):
+    _, _, c = setup
+    with c:
+        for _ in range(5):
+            assert login(c, password="feil-passord-x").status_code == 401
+        r = login(c, password=ADMIN_PW)
+        assert r.status_code == 429  # locked even with the right password
+
+
+def test_login_without_csrf_cookie_is_rejected(setup):
+    _, _, c = setup
+    with c:
+        r = c.post("/login", data={"username": "admin", "password": ADMIN_PW, "csrf": "x"})
+        assert r.status_code == 400
+
+
+def test_viewer_cannot_administer(setup):
+    _, _, c = setup
+    with c:
+        login(c, "leser", VIEWER_PW)
+        assert c.get("/").status_code == 200
+        assert c.get("/admin/printers").status_code == 403
+        assert c.post("/admin/printers", data={**BAMBU, "csrf": "x"}).status_code == 403
+
+
+def test_register_bambu_secret_encrypted_and_never_rendered(setup, tmp_path):
+    svc, manager, c = setup
+    with c:
+        login(c)
+        form = c.get("/admin/printers/new?vendor=bambu")
+        r = c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(form.text)}, follow_redirects=False)
+        assert r.status_code == 303
+        (row,) = svc.repo.list()
+        assert row["transport"] == "bambu_lan" and row["serial"] == "TESTSERIAL00001"
+        assert svc.repo.secret(row["id"]) == {"access_code": "ABCD1234"}
+        assert row["id"] in manager.configs
+        listing = c.get("/admin/printers").text
+        edit = c.get(f"/admin/printers/{row['id']}/edit").text
+        status = c.get("/").text
+    for page in (listing, edit, status):
+        assert "ABCD1234" not in page
+    assert "TESTSERIAL00001" not in listing  # maskert
+    raw = (tmp_path / "db.sqlite3").read_bytes() + (tmp_path / "db.sqlite3-wal").read_bytes()
+    assert b"ABCD1234" not in raw
+
+
+def test_edit_without_secret_keeps_secret(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**PRUSA, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        edit = {**PRUSA, "name": "CORE One B", "username": "", "password": "", "csrf": csrf_of(c.get("/").text)}
+        assert c.post(f"/admin/printers/{row['id']}", data=edit, follow_redirects=False).status_code == 303
+        assert svc.repo.get(row["id"])["name"] == "CORE One B"
+        assert svc.repo.secret(row["id"]) == {"username": "maker", "password": "hemmelig-prusa-pw"}
+
+
+@pytest.mark.parametrize("bad,msg", [
+    ({"host": "http://192.168.1.2/"}, "Invalid IP"),
+    ({"host": "printer;rm -rf"}, "Invalid IP"),
+    ({"serial": "kort"}, "serial number"),
+    ({"access_code": "123"}, "access code"),
+    ({"model": "CORE One"}, "model does not match"),
+])
+def test_validation_errors_do_not_echo_secret(setup, bad, msg):
+    svc, _, c = setup
+    with c:
+        login(c)
+        r = c.post("/admin/printers", data={**BAMBU, **bad, "csrf": csrf_of(c.get("/").text)})
+    assert r.status_code == 400 and msg in r.text
+    assert "ABCD1234" not in r.text
+    assert svc.repo.list() == []
+
+
+def test_delete_and_toggle_update_manager(setup):
+    svc, manager, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**PRUSA, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        pid = row["id"]
+        c.post(f"/admin/printers/{pid}/toggle", data={"csrf": csrf_of(c.get("/").text)})
+        assert pid not in manager.configs
+        c.post(f"/admin/printers/{pid}/toggle", data={"csrf": csrf_of(c.get("/").text)})
+        assert pid in manager.configs
+        c.post(f"/admin/printers/{pid}/delete", data={"csrf": csrf_of(c.get("/").text)})
+        assert pid not in manager.configs and svc.repo.list() == []
+        assert not svc.repo.has_secret(pid)
+
+
+def test_cannot_disable_self_or_last_admin(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        admin = next(u for u in svc.auth.users() if u.username == "admin")
+        r = c.post(f"/admin/users/{admin.id}/toggle", data={"csrf": csrf_of(c.get("/").text)})
+        assert r.status_code == 400 and "cannot disable yourself" in r.text
+
+
+def test_create_user_and_audit_log(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        r = c.post("/admin/users", data={"username": "operator1", "password": "operator-pw-123", "role": "operator",
+                                         "csrf": csrf_of(c.get("/").text)}, follow_redirects=False)
+        assert r.status_code == 303
+        r = c.post("/admin/users", data={"username": "kort", "password": "kort", "role": "operator",
+                                         "csrf": csrf_of(c.get("/").text)})
+        assert r.status_code == 400 and "at least 10" in r.text
+    actions = [row["action"] for row in svc.db.all("SELECT action FROM audit_log")]
+    assert "login" in actions and "user_created" in actions
+
+
+def test_cli_import_printers_creates_then_updates(tmp_path, monkeypatch, capsys):
+    import json as _json
+
+    from app import cli
+    from app.config import load_settings
+    from app.db import Database
+    from app.printers import PrinterRepo
+    from app.secretbox import SecretBox, load_or_create_key
+
+    monkeypatch.setenv("PRINTFARM_DATA_DIR", str(tmp_path / "data"))
+    f = tmp_path / "p.json"
+    f.write_text(_json.dumps({"printers": [
+        {"name": "P1S", "vendor": "bambu", "model": "P1S", "host": "192.0.2.10",
+         "serial": "TESTSERIAL00001", "access_code": "abcd1234"},
+        {"name": "L", "vendor": "prusa", "model": "CORE One L", "host": "192.0.2.11",
+         "username": "maker", "password": "pw-en", "_password_alt": "pw-to"},
+        {"name": "Av", "vendor": "bambu", "model": "P2S", "host": "192.0.2.12",
+         "serial": "TESTSERIAL00002", "access_code": "efgh5678", "enabled": False},
+    ]}))
+    assert cli.main(["import-printers", str(f)]) == 0
+    assert cli.main(["import-printers", str(f), "--password-alt"]) == 0
+    out = capsys.readouterr().out
+    assert "abcd1234" not in out and "pw-" not in out
+    s = load_settings()
+    repo = PrinterRepo(Database(s.db_path), SecretBox(load_or_create_key(s.key_file)))
+    rows = {r["vendor"]: r for r in repo.list() if r["name"] != "Av"}
+    assert len(repo.list()) == 3
+    assert [r["enabled"] for r in repo.list() if r["name"] == "Av"] == [0]  # added disabled
+    assert repo.secret(rows["prusa"]["id"])["password"] == "pw-to"
+    assert repo.secret(rows["bambu"]["id"]) == {"access_code": "abcd1234"}
+
+
+def test_new_password_in_form_reconnects_immediately(tmp_path):
+    """Operator test A4: the right password in the form is used at once, without a restart."""
+    svc = Services(str(tmp_path / "db.sqlite3"))
+    real, built = AdapterFactory(svc.repo), []
+
+    def spy(cfg):
+        built.append(svc.repo.secret(cfg.id)["password"])
+        return real(cfg)
+
+    manager = StatusManager([], spy)
+    c = TestClient(create_app(manager, svc.auth, svc.repo, start_manager=False))
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**PRUSA, "password": "feilfeil123", "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        edit = {**PRUSA, "csrf": csrf_of(c.get("/").text)}
+        assert c.post(f"/admin/printers/{row['id']}", data=edit, follow_redirects=False).status_code == 303
+    assert built == ["feilfeil123", "hemmelig-prusa-pw"]
+
+
+def _bambu_with_fingerprint(svc, c):
+    c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
+    (row,) = svc.repo.list()
+    svc.repo.set_fingerprint(row["id"], "AA:BB")
+    return row["id"]
+
+
+def test_accept_cert_hidden_and_refused_without_mismatch(setup):
+    """A mis-click must not be able to turn off the certificate check when the certificate is unchanged."""
+    svc, _, c = setup
+    with c:
+        login(c)
+        pid = _bambu_with_fingerprint(svc, c)
+        page = c.get("/admin/printers").text
+        assert "accept-cert" not in page
+        r = c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": csrf_of(page)})
+        assert r.status_code == 409
+    assert svc.repo.fingerprint(pid) == "AA:BB"
+
+
+def test_accept_cert_shown_and_resets_on_mismatch(setup):
+    from app.domain.status import Connection
+    svc, manager, c = setup
+    with c:
+        login(c)
+        pid = _bambu_with_fingerprint(svc, c)
+        manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "endret")
+        page = c.get("/admin/printers").text
+        assert f"/admin/printers/{pid}/accept-cert" in page
+        r = c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": csrf_of(page)}, follow_redirects=False)
+        assert r.status_code == 303
+    assert svc.repo.fingerprint(pid) is None
+
+
+def test_bambu_feeder_defaults_to_external_spool(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        assert svc.repo.to_config(row).feeder == "external"
+        assert "External spool" in c.get("/admin/printers").text
+        c.get("/lang/nb")
+        assert "Ekstern spole" in c.get("/admin/printers").text
+        c.post(f"/admin/printers/{row['id']}", data={**BAMBU, "access_code": "", "feeder": "ams:2",
+                                                      "csrf": csrf_of(c.get("/").text)})
+        assert svc.repo.to_config(svc.repo.get(row["id"])).feeder == "ams:2"
+
+
+def test_read_only_model_is_shown_locked_in_admin(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        form = c.get("/admin/printers/new?vendor=bambu")
+        c.post("/admin/printers", data={**BAMBU, "model": "H2D", "csrf": csrf_of(form.text)})
+        (row,) = svc.repo.list()
+        edit = c.get(f"/admin/printers/{row['id']}/edit").text
+        listing = c.get("/admin/printers").text
+    assert 'name="read_only" value="1" checked disabled' in edit
+    assert 'type="hidden" name="read_only"' not in edit  # not set on the printer, only locked by the model
+    assert "H2D" in listing and "chip busy" in listing
+
+
+def test_saving_read_only_model_keeps_own_flag(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        form = c.get("/admin/printers/new?vendor=bambu")
+        c.post("/admin/printers", data={**BAMBU, "model": "H2C", "read_only": "1", "csrf": csrf_of(form.text)})
+        (row,) = svc.repo.list()
+        edit = c.get(f"/admin/printers/{row['id']}/edit").text
+        assert 'type="hidden" name="read_only" value="1"' in edit
+        data = {**BAMBU, "model": "H2C", "read_only": "1", "csrf": csrf_of(edit)}  # as the browser sends it
+        assert c.post(f"/admin/printers/{row['id']}", data=data, follow_redirects=False).status_code == 303
+        assert svc.repo.get(row["id"])["read_only"] == 1
+
+
+def test_admin_sets_a_new_password_for_a_user_and_the_user_is_logged_out(setup):
+    """Settings › Users, "Set a new password": only an administrator, the old password stops working, and the
+    user's sessions end.
+    """
+    svc, manager, admin = setup
+    user = TestClient(create_app(manager, svc.auth, svc.repo, start_manager=False))
+    u = svc.auth.create_user("ola", "the-old-password", "operator")
+    with admin, user:
+        assert login(admin).status_code == 303
+        assert login(user, "ola", "the-old-password").status_code == 303
+        assert user.get("/", follow_redirects=False).status_code == 200
+        page = admin.get("/admin/users").text
+        assert "Set a new password" in page
+        # an operator cannot do it
+        r = user.post(f"/admin/users/{u.id}/password", data={"csrf": csrf_of(user.get("/").text), "password": "x" * 12},
+                      follow_redirects=False)
+        assert r.status_code in (403, 404)
+        # too short is refused and changes nothing
+        r = admin.post(f"/admin/users/{u.id}/password", data={"csrf": csrf_of(page), "password": "short"})
+        assert r.status_code == 400 and "at least 10" in r.text
+        assert user.get("/", follow_redirects=False).status_code == 200
+        r = admin.post(f"/admin/users/{u.id}/password", data={"csrf": csrf_of(page), "password": "the-new-password"},
+                       follow_redirects=False)
+        assert r.status_code == 303
+        assert "ola has a new password" in admin.get(r.headers["location"]).text
+        assert user.get("/", follow_redirects=False).status_code != 200  # logged out everywhere
+        assert login(user, "ola", "the-old-password").status_code != 303
+        assert login(user, "ola", "the-new-password").status_code == 303
+    assert "password_reset" in [row["action"] for row in svc.db.all("SELECT action FROM audit_log")]

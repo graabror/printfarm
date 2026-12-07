@@ -1,0 +1,28 @@
+printfarm-slicer @TAG@: licences and source code
+================================================
+
+OrcaSlicer @ORCA_VERSION@ (/opt/orcaslicer)
+  Licence:      GNU Affero General Public License v3.0 (AGPL-3.0), see OrcaSlicer-LICENSE.txt in this folder.
+  Program:      unchanged, unpacked from the official release
+                @APPIMAGE@
+                sha256 @APPIMAGE_SHA256@
+                @RELEASE_URL@
+  Source code:  exactly the same version (tag @ORCA_TAG@) is delivered next to the image as
+                @SOURCE_NAME@
+                sha256 @SOURCE_SHA256@
+                @SOURCE_URL@
+                The printer and filament profiles in /opt/printfarm-slicer/profiles are taken unchanged from this
+                tarball (resources/profiles).
+
+printfarm_slicer (/opt/printfarm-slicer/printfarm_slicer)
+  Our own wrapper. It runs OrcaSlicer as a separate program on the command line and contains no code from
+  OrcaSlicer (docs/design/licence-slicing.md).
+
+Python @PY_VERSION@ (/opt/printfarm-slicer/python)
+  python-build-standalone, PSF licence. The licences for the bundled libraries are in the Python folder.
+
+Ubuntu 24.04 and the packages from the Ubuntu archive
+  Base image: @BASE_IMAGE@ (@BASE_DIGEST@).
+  The packages are taken from @SNAPSHOT@. The licence for each package is in
+  /usr/share/doc/<package>/copyright. The source code for exactly these versions is in the same snapshot
+  (the source packages are listed in ubuntu-packages.txt).

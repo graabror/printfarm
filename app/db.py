@@ -1,0 +1,627 @@
+"""SQLite layer. One connection, protected by a lock; the volume is small."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterable, List, Optional, Union
+
+SCHEMA = [
+    # versjon 1
+    """
+    CREATE TABLE users (
+        id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        pw_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('viewer','operator','admin')),
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        csrf TEXT NOT NULL,
+        expires_at REAL NOT NULL
+    );
+    CREATE TABLE printers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        vendor TEXT NOT NULL CHECK (vendor IN ('bambu','prusa')),
+        model TEXT NOT NULL,
+        transport TEXT NOT NULL CHECK (transport IN ('bambu_lan','prusalink')),
+        host TEXT NOT NULL,
+        serial TEXT,
+        stale_after_s REAL,
+        cert_fingerprint TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE printer_secrets (
+        printer_id TEXT PRIMARY KEY REFERENCES printers(id) ON DELETE CASCADE,
+        blob BLOB NOT NULL
+    );
+    CREATE TABLE printer_firmware (
+        printer_id TEXT NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+        firmware TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        PRIMARY KEY (printer_id, firmware)
+    );
+    CREATE TABLE audit_log (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT,
+        action TEXT NOT NULL,
+        target TEXT,
+        detail TEXT
+    );
+    """,
+    # version 2: files, jobs and feeder setup (milestone 3)
+    """
+    ALTER TABLE printers ADD COLUMN feeder TEXT;
+    CREATE TABLE jobs (
+        id INTEGER PRIMARY KEY,
+        printer_id TEXT NOT NULL,
+        printer_name TEXT NOT NULL,
+        printer_model TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        stored_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        material TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        verdict_reasons TEXT NOT NULL,
+        marker TEXT NOT NULL UNIQUE,
+        remote_name TEXT NOT NULL,
+        remote TEXT,
+        state TEXT NOT NULL,
+        detail TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX jobs_printer ON jobs(printer_id, id);
+    -- Én aktiv startforespørsel per skriver, håndhevet av databasen (siste skranke mot dobbeltklikk).
+    CREATE UNIQUE INDEX jobs_one_active_start ON jobs(printer_id)
+        WHERE state IN ('START_REQUESTED', 'START_ACKED', 'START_UNCERTAIN');
+    CREATE TABLE job_events (
+        id INTEGER PRIMARY KEY,
+        job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        state TEXT NOT NULL,
+        actor TEXT,
+        detail TEXT
+    );
+    """,
+    # version 3: racks, placement, texts, HMS and plate cleared (milestone A)
+    """
+    CREATE TABLE racks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        sort INTEGER NOT NULL DEFAULT 0,
+        cols INTEGER,
+        require_plate_clear INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    ALTER TABLE printers ADD COLUMN rack_id TEXT REFERENCES racks(id) ON DELETE SET NULL;
+    ALTER TABLE printers ADD COLUMN position INTEGER;
+    ALTER TABLE printers ADD COLUMN short_name TEXT;
+    CREATE TABLE translation_overrides (
+        lang TEXT NOT NULL,
+        key TEXT NOT NULL,
+        text TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT,
+        PRIMARY KEY (lang, key)
+    );
+    CREATE TABLE hms_texts (
+        code TEXT NOT NULL,
+        lang TEXT NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (code, lang)
+    );
+    CREATE TABLE hms_imports (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT,
+        source TEXT NOT NULL,
+        files INTEGER NOT NULL,
+        codes INTEGER NOT NULL,
+        version TEXT
+    );
+    CREATE TABLE plate_status (
+        printer_id TEXT PRIMARY KEY,
+        needs_clear INTEGER NOT NULL DEFAULT 0,
+        finished_job TEXT,
+        finished_at TEXT,
+        cleared_at TEXT,
+        cleared_by TEXT
+    );
+    ALTER TABLE audit_log ADD COLUMN device TEXT;
+    ALTER TABLE audit_log ADD COLUMN origin TEXT;
+    """,
+    # version 4: read only per printer, a note on the job on a stop after the start (milestone B)
+    """
+    ALTER TABLE printers ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN note TEXT;
+    """,
+    # version 5: the feeder actually used at the start (chosen automatically from the loaded filament)
+    """
+    ALTER TABLE jobs ADD COLUMN feeder TEXT;
+    """,
+    # version 6: file archive with folders; the job points to the archive file (milestone C, part 1)
+    """
+    CREATE TABLE folders (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        parent_id INTEGER REFERENCES folders(id) ON DELETE RESTRICT,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE files (
+        id INTEGER PRIMARY KEY,
+        sha256 TEXT NOT NULL UNIQUE,
+        size INTEGER NOT NULL,
+        original_name TEXT NOT NULL,
+        stored_path TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        thumb_path TEXT,
+        folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX files_folder ON files(folder_id, id);
+    ALTER TABLE jobs ADD COLUMN file_id INTEGER REFERENCES files(id) ON DELETE SET NULL;
+    CREATE INDEX jobs_file ON jobs(file_id);
+    """,
+    # version 7: trash in the archive (deleted files can be restored until it is emptied)
+    """
+    ALTER TABLE files ADD COLUMN deleted_at TEXT;
+    """,
+    # version 8: multi-start (operations), start queue and settings for the start rules (milestone C, part 2)
+    """
+    CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT
+    );
+    CREATE TABLE operations (
+        id INTEGER PRIMARY KEY,
+        file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+        plate_mode TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        cancelled_at TEXT
+    );
+    ALTER TABLE jobs ADD COLUMN operation_id INTEGER REFERENCES operations(id) ON DELETE SET NULL;
+    ALTER TABLE jobs ADD COLUMN queued_at TEXT;
+    ALTER TABLE jobs ADD COLUMN queued_by TEXT;
+    CREATE INDEX jobs_queued ON jobs(queued_at) WHERE queued_at IS NOT NULL;
+    CREATE INDEX jobs_operation ON jobs(operation_id);
+    """,
+    # version 9: job outcome, hold/release and print queues (milestone C, part 3)
+    """
+    ALTER TABLE jobs ADD COLUMN outcome TEXT;
+    ALTER TABLE jobs ADD COLUMN ended_at TEXT;
+    ALTER TABLE jobs ADD COLUMN released_by TEXT;
+    ALTER TABLE jobs ADD COLUMN force_by TEXT;
+    ALTER TABLE jobs ADD COLUMN queue_item_id INTEGER;
+    CREATE TABLE print_queues (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        scope_type TEXT NOT NULL,
+        scope_value TEXT NOT NULL,
+        auto_start INTEGER NOT NULL DEFAULT 0,
+        wait_min REAL NOT NULL DEFAULT 5,
+        wait_signal INTEGER NOT NULL DEFAULT 0,
+        paused INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE queue_items (
+        id INTEGER PRIMARY KEY,
+        queue_id INTEGER NOT NULL REFERENCES print_queues(id) ON DELETE CASCADE,
+        file_id INTEGER NOT NULL REFERENCES files(id),
+        copies INTEGER NOT NULL,
+        sort INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        removed_at TEXT
+    );
+    CREATE INDEX jobs_queue_item ON jobs(queue_item_id);
+    """,
+    # version 10: log of printer changes and app errors (job events are read from job_events)
+    """
+    CREATE TABLE event_log (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        level TEXT NOT NULL,
+        source TEXT NOT NULL,
+        printer_id TEXT,
+        code TEXT,
+        detail TEXT NOT NULL
+    );
+    CREATE INDEX event_log_at ON event_log(at);
+    CREATE INDEX event_log_printer ON event_log(printer_id, at);
+    """,
+    # version 11: cancel from the app (docs/features/tiles-and-control.md), so the outcome becomes CANCELLED and not FAILED
+    """
+    ALTER TABLE jobs ADD COLUMN stop_requested_by TEXT;
+    ALTER TABLE jobs ADD COLUMN stop_requested_at TEXT;
+    """,
+    # version 12: "check the plate" after a print that stopped without finishing (cancelled or failed)
+    """
+    ALTER TABLE plate_status ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE plate_status ADD COLUMN stopped_job TEXT;
+    ALTER TABLE plate_status ADD COLUMN stopped_at TEXT;
+    """,
+    # version 13: feedback from the users (roadmap, before the user beta item 3)
+    """
+    CREATE TABLE feedback (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        page TEXT NOT NULL,
+        app_version TEXT NOT NULL,
+        client TEXT NOT NULL,
+        printers TEXT NOT NULL,
+        app_errors TEXT NOT NULL,
+        screenshot TEXT,
+        created_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new',
+        exported_at TEXT,
+        done_by TEXT
+    );
+    CREATE INDEX feedback_status ON feedback(status, id);
+    """,
+    # version 14: hidden jobs (clean-up of the job list; the jobs are kept for statistics and the log)
+    """
+    ALTER TABLE jobs ADD COLUMN hidden_at TEXT;
+    ALTER TABLE jobs ADD COLUMN hidden_by TEXT;
+    CREATE INDEX jobs_hidden ON jobs(hidden_at);
+    """,
+    # version 15: "To maintenance" per printer (P1). The history is kept in event_log.
+    """
+    CREATE TABLE printer_maintenance (
+        printer_id TEXT PRIMARY KEY,
+        since TEXT NOT NULL,
+        by_user TEXT NOT NULL
+    );
+    """,
+    # version 16: firmware (P6): approved version per model and locally uploaded files
+    """
+    CREATE TABLE firmware_approved (
+        model TEXT PRIMARY KEY,
+        version TEXT NOT NULL,
+        by_user TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    CREATE TABLE firmware_files (
+        id INTEGER PRIMARY KEY,
+        model TEXT NOT NULL,
+        version TEXT NOT NULL,
+        name TEXT NOT NULL,
+        stored TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        uploaded_by TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    CREATE INDEX firmware_files_model ON firmware_files(model, id);
+    """,
+    # version 17: safety alarms (P4): stay until an operator acknowledges
+    """
+    CREATE TABLE safety_alarms (
+        id INTEGER PRIMARY KEY,
+        printer_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        action TEXT,
+        acked_at TEXT,
+        acked_by TEXT
+    );
+    CREATE INDEX safety_alarms_open ON safety_alarms(acked_at, printer_id);
+    """,
+    # version 18: power relays (P4b). "Cut power on alarm" is off until the relay has been tested physically.
+    """
+    CREATE TABLE power_relays (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        host TEXT NOT NULL,
+        channel INTEGER NOT NULL DEFAULT 0,
+        printer_id TEXT,
+        rack_id TEXT,
+        input_id INTEGER,
+        secret BLOB,
+        cut_on_alarm INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    ALTER TABLE safety_alarms ADD COLUMN power_cut TEXT;
+    """,
+    # version 19: background queue (docs/features/queue-and-start.md). Requests replace queues and queue lines. A copy is
+    # owed until a job for it ended FINISHED. Holds per printer survive a restart.
+    """
+    CREATE TABLE print_requests (
+        id INTEGER PRIMARY KEY,
+        file_id INTEGER NOT NULL REFERENCES files(id),
+        kind TEXT NOT NULL,
+        printers TEXT NOT NULL DEFAULT '[]',
+        model TEXT,
+        racks TEXT NOT NULL DEFAULT '[]',
+        copies INTEGER NOT NULL,
+        sort INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        cancelled_at TEXT,
+        cancelled_by TEXT
+    );
+    ALTER TABLE jobs ADD COLUMN request_id INTEGER;
+    ALTER TABLE jobs ADD COLUMN return_reason TEXT;
+    CREATE INDEX jobs_request ON jobs(request_id);
+    CREATE TABLE printer_holds (
+        printer_id TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        since TEXT NOT NULL
+    );
+    """,
+    # version 20: multi-start with its own batches (operator 2026-11-25). Chosen on the plate confirmation,
+    # replaces the batch rule in the start rules for the jobs in the operation. NULL = the start rules apply.
+    """
+    ALTER TABLE operations ADD COLUMN batch_n INTEGER;
+    ALTER TABLE operations ADD COLUMN batch_gap_min REAL;
+    """,
+    # version 21: indexes from the review 2026-11-25. The log page sorts job events by time (finding 34), and
+    # the background queue looks for open jobs from requests every second (finding 36). Additions only.
+    """
+    CREATE INDEX IF NOT EXISTS job_events_at ON job_events(at);
+    CREATE INDEX IF NOT EXISTS jobs_open_request ON jobs(state) WHERE outcome IS NULL AND request_id IS NOT NULL;
+    ALTER TABLE jobs ADD COLUMN unqueue_reason TEXT;
+    """,
+    # version 22: automatic slicing (docs/features/slicing.md). A sliced file can have a source file and its
+    # slicing setup. Slicing jobs are tracked in their own table, so status and errors survive a restart.
+    """
+    ALTER TABLE files ADD COLUMN source_id INTEGER REFERENCES files(id);
+    ALTER TABLE files ADD COLUMN slice_info TEXT;
+    CREATE INDEX files_source ON files(source_id);
+    CREATE TABLE slice_jobs (
+        id INTEGER PRIMARY KEY,
+        source_id INTEGER NOT NULL REFERENCES files(id),
+        model TEXT NOT NULL,
+        nozzle REAL NOT NULL,
+        material TEXT NOT NULL,
+        printer_profile TEXT NOT NULL,
+        process_profile TEXT,
+        filament_profile TEXT NOT NULL,
+        keep_project INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        remote_id TEXT,
+        result_id INTEGER REFERENCES files(id),
+        error TEXT,
+        detail TEXT,
+        request_id INTEGER,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX slice_jobs_open ON slice_jobs(state) WHERE state IN ('queued', 'sent', 'slicing');
+    CREATE INDEX slice_jobs_source ON slice_jobs(source_id, id);
+    ALTER TABLE print_requests ADD COLUMN material TEXT;
+    """,
+    # 23: K12 operating hours per printer. The app counts the time the printer prints; the starting value is
+    # entered by hand.
+    """
+    CREATE TABLE printer_hours (
+        printer_id TEXT PRIMARY KEY,
+        counted_s REAL NOT NULL DEFAULT 0,
+        base_hours REAL,
+        since TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
+    # 24: beta test. An answer to a test is stored as feedback with the test's id and result.
+    """
+    ALTER TABLE feedback ADD COLUMN test_id TEXT;
+    ALTER TABLE feedback ADD COLUMN result TEXT;
+    CREATE INDEX feedback_test ON feedback(test_id, id) WHERE test_id IS NOT NULL;
+    """,
+    # 25: acknowledgement of feedback (received by the developers or exported by the user themselves), and own
+    # reports per user or device. Acknowledged ones are deleted after a number of days (Settings › Feedback).
+    """
+    ALTER TABLE feedback ADD COLUMN receipt TEXT;
+    CREATE INDEX feedback_by ON feedback(created_by, id);
+    CREATE INDEX feedback_exported ON feedback(exported_at) WHERE exported_at IS NOT NULL;
+    """,
+    # "Plate cleared" after a finished job from outside: the name of the job that was released (beta reports
+    # #14–#16, 2026-11-27)
+    """
+    ALTER TABLE plate_status ADD COLUMN foreign_cleared TEXT;
+    -- Bambu-feiltekster per modell (betarapport #17): hms_texts er felles tekster (lik på alle modellfilene),
+    -- hms_device_texts er teksten for én modell (endelsen i hms_<språk>_<enhet>.json = starten på serienummeret).
+    CREATE TABLE hms_device_texts (
+        code TEXT NOT NULL,
+        lang TEXT NOT NULL,
+        device TEXT NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (code, lang, device)
+    );
+    ALTER TABLE hms_imports ADD COLUMN devices TEXT;
+    """,
+    # 27: the queue as a safety net (docs/features/queue-and-start.md). "Send anyway" after the warning that the
+    # printer is not ready: who overrode the error code, material or nozzle, on the send and on the job it
+    # gave.
+    """
+    ALTER TABLE print_requests ADD COLUMN override_by TEXT;
+    ALTER TABLE jobs ADD COLUMN override_by TEXT;
+    """,
+    # 28: Files and the print dialog (docs/features/queue-and-start.md). Versions: files for the same part have
+    # the same group_id (the id of the first). Material override: the material the printer's slots are to be
+    # matched against instead of the one the file states.
+    """
+    ALTER TABLE files ADD COLUMN group_id INTEGER;
+    CREATE INDEX files_group ON files(group_id) WHERE group_id IS NOT NULL;
+    ALTER TABLE jobs ADD COLUMN material_override TEXT;
+    """,
+    # 29: Statistics (docs/features/statistics.md). One row per print the app saw, also those started
+    # outside the app. outcome: FINISHED, FAILED (error code from the printer) or CANCELLED (stopped without
+    # an error). source: live (recorded while it happened, with the job name) or log (built from the event
+    # log, without the job name).
+    """
+    CREATE TABLE prints (
+        id INTEGER PRIMARY KEY,
+        printer_id TEXT NOT NULL,
+        printer_name TEXT NOT NULL,
+        model TEXT NOT NULL,
+        job_name TEXT,
+        started_at TEXT,
+        ended_at TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('FINISHED', 'FAILED', 'CANCELLED')),
+        error_codes TEXT NOT NULL DEFAULT '[]',
+        job_id INTEGER,
+        source TEXT NOT NULL DEFAULT 'live' CHECK (source IN ('live', 'log'))
+    );
+    CREATE INDEX prints_ended ON prints(ended_at);
+    CREATE INDEX prints_printer ON prints(printer_id, ended_at);
+    """,
+    # 30: Stock (docs/features/stock.md, L1). Items (filament now, spare parts in L2) per location, counted in
+    # whole units. The stock changes only together with a row in stock_moves (the same transaction). The
+    # history has the names as they were, so it tolerates items and locations being deleted or renamed.
+    """
+    CREATE TABLE stock_locations (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        sort INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO stock_locations (name) VALUES ('Hovedlager');
+    CREATE TABLE stock_items (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('filament', 'part')),
+        maker TEXT NOT NULL DEFAULT '',
+        material TEXT NOT NULL DEFAULT '',
+        color_name TEXT NOT NULL DEFAULT '',
+        color_hex TEXT,
+        spool_g INTEGER,
+        name TEXT NOT NULL DEFAULT '',
+        part_no TEXT,
+        fits TEXT,
+        note TEXT,
+        low_below INTEGER CHECK (low_below IS NULL OR low_below >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX stock_filament_key ON stock_items(lower(maker), lower(material), lower(color_name), spool_g)
+        WHERE kind = 'filament';
+    CREATE TABLE stock_levels (
+        item_id INTEGER NOT NULL REFERENCES stock_items(id) ON DELETE CASCADE,
+        location_id INTEGER NOT NULL REFERENCES stock_locations(id),
+        qty INTEGER NOT NULL CHECK (qty >= 0),
+        PRIMARY KEY (item_id, location_id)
+    );
+    CREATE TABLE stock_moves (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        user TEXT NOT NULL,
+        item_id INTEGER NOT NULL,
+        item_text TEXT NOT NULL,
+        from_name TEXT,
+        to_name TEXT,
+        from_loc INTEGER,
+        to_loc INTEGER,
+        qty INTEGER NOT NULL CHECK (qty > 0),
+        kind TEXT NOT NULL CHECK (kind IN ('in', 'out', 'move', 'fix', 'undo')),
+        reason TEXT,
+        undo_of INTEGER,
+        undone INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX stock_moves_at ON stock_moves(at);
+    """,
+    # 31: Multi-filament (docs/features/multi-filament.md, F2). The mapping filament → slot as a JSON list
+    # (app/domain/slots.py): on the send (chosen in the print dialog) and on the job (used at the start).
+    """
+    ALTER TABLE print_requests ADD COLUMN slots TEXT;
+    ALTER TABLE jobs ADD COLUMN slots TEXT;
+    """,
+    # 32: Sliced by hand (docs/design/manual-slicing.md, A2–A3): who uploaded the file for a failed slice
+    # job, and when. NULL = sliced by the app.
+    """
+    ALTER TABLE slice_jobs ADD COLUMN manual_by TEXT;
+    ALTER TABLE slice_jobs ADD COLUMN manual_at TEXT;
+    """,
+    # 33: The job name the printer showed when a job was put in the start queue ('' = none, NULL = queued
+    # before this column). Kept so a restart of the app does not forget it: another name afterwards means the
+    # printer has printed something else, and the plate must be confirmed again.
+    """
+    ALTER TABLE jobs ADD COLUMN queued_name TEXT;
+    """,
+]
+
+
+class DatabaseTooNew(RuntimeError):
+    """The database is from a newer version of the app (see app/upgrade.py)."""
+
+
+class Database:
+    def __init__(self, path: Union[str, Path]) -> None:
+        self.path = str(path)
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        with self._lock:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            if str(path) != ":memory:":
+                self._conn.execute("PRAGMA journal_mode = WAL")
+            self._migrate()
+
+    def _migrate(self) -> None:
+        version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > len(SCHEMA):
+            # Block against downgrades (step 6): an older version must never write to a newer database.
+            raise DatabaseTooNew(f"database schema {version} is newer than this version ({len(SCHEMA)})")
+        for i, script in enumerate(SCHEMA[version:], start=version + 1):
+            try:
+                self._conn.executescript("BEGIN;" + script + f"PRAGMA user_version = {i}; COMMIT;")
+            except sqlite3.Error:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")  # each migration is all or nothing
+                raise
+
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, tuple(params))
+
+    def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
+        with self._lock:
+            self._conn.executemany(sql, (tuple(r) for r in rows))
+
+    @contextmanager
+    def transaction(self):
+        """All or nothing, and one write to disk (for example an import of thousands of rows)."""
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                yield self
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
+
+    def one(self, sql: str, params: Iterable[Any] = ()) -> Optional[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, tuple(params)).fetchone()
+
+    def all(self, sql: str, params: Iterable[Any] = ()) -> List[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, tuple(params)).fetchall()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()

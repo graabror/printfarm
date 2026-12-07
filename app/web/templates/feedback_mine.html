@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ t('mine.title') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+<h2 id="mine-title">{{ t('mine.title') }}</h2>
+<p class="note">{{ t('mine.help', n=keep_days) }}</p>
+<form method="post" action="/feedback/mine/export" class="actions spaced">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="btn primary" {% if not items %}disabled{% endif %}>{{ t('mine.export') }}</button>
+</form>
+<p class="muted small">{{ t('mine.export_help') }}</p>
+{% if not items %}
+<section class="panel"><p class="empty">{{ t('mine.none') }}</p></section>
+{% else %}
+<ul class="fb-list" aria-labelledby="mine-title">
+  {% for f in items %}
+  <li class="panel fb-item">
+    <div class="fb-head">
+      <span class="chip {{ 'bad' if f.kind == 'bug' else 'ok' if f.kind == 'idea' else '' }}">{{ t('feedback.kind.' ~ f.kind) }}{% if f.test_id %} {{ f.test_id }}{% endif %}</span>
+      {% if f.test_id and f.result %}<span class="chip {{ {'ok': 'ok', 'partial': 'busy', 'fail': 'bad'}.get(f.result, '') }}">{{ t('feedback.result.' ~ f.result) }}</span>{% endif %}
+      <span class="muted tnum"><time datetime="{{ f.at }}" data-local="datetime">{{ f.at[:16].replace('T', ' ') }} UTC</time></span>
+      <span class="chip {{ 'ok' if f.receipt == 'received' else 'busy' if f.receipt == 'self' else '' }}">{{ t('mine.receipt.' ~ (f.receipt or 'saved')) }}</span>
+    </div>
+    {% if f.text %}<p class="fb-text-shown">{{ f.text }}</p>{% endif %}
+    {% if f.delete_on %}<p class="muted small">{{ t('mine.delete_on', date=f.delete_on) }}</p>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

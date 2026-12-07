@@ -1,0 +1,1 @@
+{"mmu": false, "name": "anon", "location": "", "farm_mode": false, "nozzle_diameter": 0.4, "min_extrusion_temp": 170, "serial": "SERIAL-ANON", "sd_ready": false, "active_camera": false, "hostname": "anon-coreone", "port": "80", "network_error_chime": false}

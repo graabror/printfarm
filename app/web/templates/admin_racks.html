@@ -1,0 +1,64 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('racks.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/racks.js" defer></script>{% endblock %}
+{% block body_attrs %}data-csrf="{{ csrf }}"{% endblock %}
+{% block settings %}
+<h2>{{ t('racks.title') }}</h2>
+<p class="note">{{ t('racks.help') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<p class="error" id="dragError" hidden></p>
+
+<div class="rack-admin">
+{% for r in racks %}
+<section class="panel">
+  <div class="panel-head">
+    <h3>{{ r.name }} <span class="muted">· {{ t('racks.count', n=(members.get(r.id) or [])|length) }}</span></h3>
+    <div class="actions">
+      <form method="post" action="/admin/racks/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="up"><button class="btn" type="submit" aria-label="{{ t('racks.up') }}">↑</button></form>
+      <form method="post" action="/admin/racks/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="down"><button class="btn" type="submit" aria-label="{{ t('racks.down') }}">↓</button></form>
+    </div>
+  </div>
+  <div class="slots" data-rack="{{ r.id }}">
+    {% for p in members.get(r.id) or [] %}
+    <div class="slot" draggable="true" data-printer="{{ p.id }}">{{ p.short_name or p.name }}<small>{{ t('detail.pos', n=p.position) if p.position else '' }} {{ p.model }}</small></div>
+    {% endfor %}
+  </div>
+  <form method="post" action="/admin/racks/{{ r.id }}" class="form spaced">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row2">
+      <label>{{ t('racks.name') }} <input name="name" required maxlength="40" value="{{ r.name }}"></label>
+      <label>{{ t('racks.cols') }} <input name="cols" inputmode="numeric" pattern="[0-9]{0,2}" value="{{ r.cols or '' }}" placeholder="{{ t('racks.auto') }}"></label>
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn">{{ t('act.save') }}</button>
+    </div>
+  </form>
+  <form method="post" action="/admin/racks/{{ r.id }}/delete" class="actions" data-confirm="{{ t('racks.delete_confirm', name=r.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn danger">{{ t('act.delete') }}</button>
+  </form>
+</section>
+{% endfor %}
+
+<section class="panel">
+  <h3>{{ t('wall.unassigned') }}</h3>
+  <div class="slots" data-rack="">
+    {% for p in unplaced %}
+    <div class="slot" draggable="true" data-printer="{{ p.id }}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel narrow">
+  <h3>{{ t('racks.new') }}</h3>
+  <form method="post" action="/admin/racks" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row2">
+      <label>{{ t('racks.name') }} <input name="name" required maxlength="40" placeholder="RACK_1A"></label>
+      <label>{{ t('racks.cols') }} <input name="cols" inputmode="numeric" pattern="[0-9]{0,2}" placeholder="{{ t('racks.auto') }}"></label>
+    </div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.create') }}</button></div>
+  </form>
+</section>
+</div>
+{% endblock %}

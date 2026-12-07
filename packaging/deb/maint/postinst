@@ -1,0 +1,41 @@
+#!/bin/sh
+# After install and update: user, data folder, permissions and service. Data in /var/lib/printfarm
+# is never touched here; the app takes its own backup before it updates the database (docs/operations/update.md).
+set -e
+
+case "$1" in
+  configure)
+    if ! getent group printfarm >/dev/null; then
+      addgroup --system printfarm >/dev/null
+    fi
+    if ! getent passwd printfarm >/dev/null; then
+      adduser --system --ingroup printfarm --home /var/lib/printfarm --no-create-home \
+        --shell /usr/sbin/nologin --gecos "printfarm" printfarm >/dev/null
+    fi
+    install -d -o printfarm -g printfarm -m 0750 /var/lib/printfarm
+    install -d -o printfarm -g printfarm -m 0750 /var/lib/printfarm/updates /var/lib/printfarm/updates/approved
+    chown root:printfarm /etc/printfarm /etc/printfarm/printfarm.env
+    chmod 0750 /etc/printfarm
+    chmod 0640 /etc/printfarm/printfarm.env
+    # Precompiled Python gives a faster start (the service cannot write to /opt).
+    /opt/printfarm/python/bin/python3 -I -m compileall -q -j 0 /opt/printfarm/app \
+      /opt/printfarm/python/lib/python3.12 >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+      systemctl enable printfarm.service >/dev/null 2>&1 || true
+      systemctl enable --now printfarm-updater.path >/dev/null 2>&1 || true
+      if ! systemctl restart printfarm.service; then
+        echo "printfarm: the service did not start. See: journalctl -u printfarm -n 50" >&2
+      fi
+    fi
+    PORT=$(sed -n 's/^PRINTFARM_PORT=//p' /etc/printfarm/printfarm.env | tail -n 1)
+    PORT=${PORT%%,*}   # the first port (PRINTFARM_PORT=8000,80)
+    ADDR=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "printfarm is installed: http://${ADDR:-localhost}:${PORT:-8000}"
+    echo "Settings: /etc/printfarm/printfarm.env. Data: /var/lib/printfarm. Commands: sudo printfarm --help"
+    ;;
+  abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+esac
+
+exit 0

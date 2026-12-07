@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block main %}
+<p class="note"><a href="/files">← {{ t('files.title') }}</a>{% if f %} · <a href="/files/{{ f.id }}">{{ f.original_name }}</a>{% endif %}</p>
+<section class="panel" id="op" {% if busy %}data-busy{% endif %}>
+  <h2>{{ heading }}{% if op.cancelled_at %} · <span class="chip bad">{{ t('op.cancelled') }}</span>{% endif %}</h2>
+  {% if f %}<div class="op-file">{% if f.thumb %}<img class="op-thumb" src="{{ f.thumb }}" alt="" width="96" height="96">{% endif %}<p>{{ f.model_name }} · {{ f.nozzle or '?' }} mm · {{ f.materials }}</p></div>{% endif %}
+  {% if confirmable or waiting %}<p class="note">{{ t('op.help') }}</p>{% endif %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>{{ t('jobs.col_printer') }}</th><th>{{ t('jobs.col_state') }}</th><th>{{ t('op.col_start') }}</th><th scope="col"><span class="visually-hidden">{{ t('ui.actions') }}</span></th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><span class="with-mark">{{ model_mark(r.printer_model, None, 24) }}<span>{{ r.printer_name }} <span class="muted">({{ r.printer_model }})</span></span></span></td>
+        <td>{{ r.state_label }}{% if r.state in ('UPLOAD_FAILED', 'START_REJECTED', 'REJECTED') and r.detail_text %}<br><span class="muted">{{ r.detail_text }}</span>{% endif %}</td>
+        <td>
+          {% if r.queued_at %}{{ t('sched.queued', pos=r.queue_pos or '?', total=rows|selectattr('queued_at')|list|length) }}
+            {% if r.eta_min %} · {{ t('sched.eta', min=r.eta_min) }}{% endif %}
+            {% if r.wait %}<br><span class="muted">{{ r.wait }}</span>{% endif %}
+          {% elif r.not_ready %}<span class="muted">{{ t('op.not_ready') }}: {{ r.not_ready | join(' ') }}</span>
+          {% endif %}
+        </td>
+        <td><a href="/jobs/{{ r.id }}">#{{ r.id }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+{% if user.has_role('operator') and not op.cancelled_at %}
+{% if confirmable %}
+<section class="panel">
+  <h3>{{ t('op.confirm_title') }}</h3>
+  {# One confirmation, without an extra dialog: the checkbox names the printers, and the button says where the start is sent (A3). #}
+  <form method="post" action="/operations/{{ op.id }}/confirm" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% set per_printer = op.plate_mode == 'printer' and confirmable | length > 1 %}
+    {% if per_printer %}
+    <fieldset>
+      <legend>{{ t('op.pick_ready') }}</legend>
+      <label class="check"><input type="checkbox" data-select-all="job_ids"> {{ t('files.select_all') }}</label>
+      {% for r in confirmable %}<label class="check"><input type="checkbox" name="job_ids" value="{{ r.id }}" data-name="{{ r.printer_name }}"> {{ r.printer_name }} <span class="muted">({{ r.printer_model }})</span></label>{% endfor %}
+    </fieldset>
+    {% else %}
+    {% for r in confirmable %}<input type="hidden" name="job_ids" value="{{ r.id }}">{% endfor %}
+    {% endif %}
+    {% if confirmable | length > 1 %}
+    <fieldset class="stagger">
+      <legend>{{ t('op.stagger_title') }}</legend>
+      <label>{{ t('op.batch_n') }} <input type="number" name="batch_n" min="1" max="100" value="{{ batch_n }}" required inputmode="numeric"></label>
+      <label>{{ t('op.batch_gap') }} <input type="number" name="batch_gap_min" min="0" max="600" step="0.5" value="{{ batch_gap }}" required inputmode="decimal"></label>
+      <p class="muted">{{ t('op.stagger_help') }}</p>
+    </fieldset>
+    {% endif %}
+    {% set stopped = confirmable | selectattr('last_stopped') | map(attribute='printer_name') | list %}
+    {% if stopped %}<p class="note warn-note">{{ t('op.last_stopped', printers=stopped | join(', ')) }}</p>{% endif %}
+    <div class="actions">
+      {% if per_printer %}
+      <button type="submit" class="btn primary" data-needs-pick="job_ids" data-label-one="{{ t('op.start_one', printer='§') }}"
+              data-label-many="{{ t('op.start_many', n='§') }}" data-label-none="{{ t('op.hint_pick') }}">{{ t('op.start_many', n=confirmable|length) }}</button>
+      {% else %}
+      <button type="submit" class="btn primary">
+        {{ t('op.start_one', printer=confirmable[0].printer_name) if confirmable | length == 1 else t('op.start_many', n=confirmable|length) }}</button>
+      {% endif %}
+      <span class="muted pick-hint" aria-live="polite"></span>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% if can_cancel %}
+<form method="post" action="/operations/{{ op.id }}/cancel" class="actions spaced" data-confirm="{{ t('op.cancel_confirm') }}" data-confirm-danger>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="btn danger">{{ t('op.cancel') }}</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

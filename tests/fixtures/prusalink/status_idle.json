@@ -1,0 +1,1 @@
+{"storage": {"path": "/usb/", "name": "usb", "read_only": false}, "printer": {"state": "IDLE", "temp_nozzle": 23.1, "target_nozzle": 0, "temp_bed": 22.9, "target_bed": 0, "axis_z": 0.0, "speed": 100, "flow": 100}}

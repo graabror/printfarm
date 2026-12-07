@@ -1,0 +1,39 @@
+{# - Form for local notifications (step 5b). Used by Administration › Notifications and Settings › My notifications. - #}
+{% macro notify_form(action, nf, csrf, lang, can_delete) -%}
+{% set tg = nf.target %}
+<form method="post" action="{{ action }}" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if nf.error %}<p class="error" role="alert">{{ nf.error }}</p>{% endif %}
+  {% if nf.last %}<p class="{{ 'chip ok' if nf.last.ok else 'error' }}" {% if not nf.last.ok %}role="alert"{% else %}role="status"{% endif %}>{{ nf.last.text }}</p>{% endif %}
+  <label>{{ t('notify.url') }}
+    <input type="url" name="url" value="{{ tg.url }}" inputmode="url" autocomplete="off" spellcheck="false">
+  </label>
+  <p class="note">{{ t('notify.url_help') }}</p>
+  <label>{{ t('notify.format') }}
+    <select name="fmt">{% for k, label in nf.formats %}<option value="{{ k }}" {% if tg.fmt == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  </label>
+  <label>{{ t('notify.token') }}
+    <input type="password" name="token" value="" autocomplete="new-password" placeholder="{{ t('notify.token_saved') if nf.has_token else '' }}">
+  </label>
+  <p class="note">{{ t('notify.token_help') }}</p>
+  {% if nf.has_token %}<label class="check"><input type="checkbox" name="token_clear" value="1"> {{ t('notify.token_clear') }}</label>{% endif %}
+  <label>{{ t('notify.lang') }}
+    <select name="lang">{% for code, name in LANGS.items() %}<option value="{{ code }}" {% if tg.lang == code %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  </label>
+  <fieldset>
+    <legend>{{ t('notify.events') }}</legend>
+    {% for k, label in nf.events %}<label class="check"><input type="checkbox" name="events" value="{{ k }}" {% if k in tg.events %}checked{% endif %}> {{ label }}</label>{% endfor %}
+  </fieldset>
+  <label class="check"><input type="checkbox" name="enabled" value="1" {% if tg.enabled %}checked{% endif %}> {{ t('notify.enabled') }}</label>
+  <div class="actions">
+    <button type="submit" name="op" value="save" class="btn primary">{{ t('notify.save') }}</button>
+    <button type="submit" name="op" value="test" class="btn">{{ t('notify.test') }}</button>
+  </div>
+</form>
+{% if can_delete %}
+<form method="post" action="{{ action }}" class="inline" data-confirm="{{ t('notify.delete_confirm') }}" data-confirm-ok="{{ t('notify.delete') }}" data-confirm-danger>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="op" value="delete">
+  <button type="submit" class="btn danger">{{ t('notify.delete') }}</button>
+</form>
+{% endif %}
+{%- endmacro %}

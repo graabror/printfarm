@@ -1,0 +1,95 @@
+# Release checklist
+
+The app, its guides and its installer must say the same thing at all times, and above all when a version goes out. This page is the routine that keeps them together. Claude follows it without being reminded; the operator can use it to see what was checked.
+
+The principle behind it ([direction.md](direction.md)): **a person with little technical knowledge can install and use printfarm with the defaults, and a professional can adapt it.** Every change is checked from both sides. Does the default still work without reading anything? Is the way to change it written down?
+
+## Who reads what
+
+| Reader | Document | Must always be true |
+|---|---|---|
+| Someone who installs from a USB stick | `packaging/usb/guide.html` (on the stick), [operations/usb.md](operations/usb.md) for the helper | Every question the installer asks is in the guide, with the same words |
+| Someone who uses the app | [user-guide.md](../app/web/help/user-guide.md) | Every page and button named there exists under that name |
+| Someone who adapts the installation | [operations/configuration.md](operations/configuration.md), [operations/docker.md](operations/docker.md), [operations/deb.md](operations/deb.md), [operations/update.md](operations/update.md) | Every setting the code reads is listed, with the default the code has |
+| Someone who wants to know exactly how a function behaves | [features/](features/) and [glossary.md](glossary.md) | Describes what the code does now. What was removed is said to be removed, with the date |
+| Someone who decides whether to use it | `README.md`, `CHANGELOG.md`, [compat-matrix.md](compat-matrix.md), [release-1.0.md](release-1.0.md) | Version, what is new, and what is tested on real printers and what is only simulated |
+
+Plans, test logs and beta reports are records. They are not rewritten when the app changes.
+
+## When this changes, update that
+
+Done in the same commit as the change, not afterwards.
+
+| Change | Update |
+|---|---|
+| A page, button or menu name (`app/web/i18n/en.json`, templates) | `app/web/help/user-guide.md`; the feature document; `packaging/usb/guide.html` if it names it; `nb.json` and `uk.json` |
+| What a function does (start, queue, hold, files, stock …) | The feature document; `app/web/help/user-guide.md` if a user notices; `glossary.md` if a word changes meaning; `CHANGELOG.md` |
+| Something is removed | Every document that names it (search for the name); unused texts in the language files; the feature document says "Removed" with the date |
+| A setting (environment variable) is added, removed or gets a new default | `operations/configuration.md`; both `printfarm.env` examples (`packaging/docker/`, `packaging/deb/files/`); `docker.md` or `deb.md` when they show it |
+| The USB installer or the stick tool (a question, a default, a step) | `packaging/usb/guide.html`; `operations/usb.md`; `operations/configuration.md` when a variable changes; both stick tools (`.sh` and `.ps1`) stay alike |
+| `compose.yaml` or an image | `operations/docker.md`; `operations/ghcr.md` when it applies there too |
+| The update or backup format | `operations/update.md`; `features/updates.md` or `features/operations.md`; the user guide's "Keeping printfarm running" |
+| A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
+| A new term | `glossary.md`, and the same word in the app, the guides and the code |
+| A new page under Settings | The table in `app/web/help/user-guide.md`, section 8 |
+| The version number | `app/__init__.py`, `pyproject.toml`, the version line in `README.md`, a new section in `CHANGELOG.md` |
+
+## What the tests check
+
+These run with every test run, so a mismatch is found when it is made:
+
+- **`tests/test_docs_consistency.py`:** every setting in the code is in `configuration.md` and the other way round; every "Settings › X" in the current documents is a page in the settings menu; every bold name in the user guide is a text the app has; the version is the same in the app, the package, the README and the changelog.
+- **`tests/test_docs_links.py`:** every relative link points at a file that exists.
+- **`tests/test_design.py`:** the design rules, the 24-hour clock, help texts of at most 140 characters, and the three language files have the same keys.
+
+What no test can check is whether a text is easy to understand. That is the list for a person below.
+
+### How the tests are kept
+
+One command runs all of them, in under a minute: `.venv/bin/python -m pytest`. A single file or test: `.venv/bin/python -m pytest tests/test_usb.py -k address`.
+
+- **A test says what the app does, not how the code is written.** It runs the code and looks at the result. A test that only searches the source for a line of text is kept for promises that cannot be run on the development machine (the installer's order of steps), and each of those has a trial in a container behind it.
+- **A fault that is fixed gets a test that fails without the fix.**
+- **No waiting.** A test that needs time to pass uses the fake clock (`clock` in `tests/conftest.py`) or sets the delay to zero. No test may take more than a few seconds; `--durations=10` shows the slowest.
+- **One check, one place.** What holds for every file of a kind (every shell script parses, every text is used, every link resolves) is one test that finds the files itself, so a new file is covered without anyone remembering it.
+- **A check that guards other checks has its own test** (`test_the_check_finds_a_dead_text…`), so a mistake in it cannot let everything through.
+- **Nothing is left open.** Files, sockets and servers a test opens are closed by the test.
+- **No network and no printer.** Tests that need real hardware are in "Hands-on tests at the end" in [roadmap.md](roadmap.md), not in the test run.
+
+## Before every merge to main
+
+One command runs the automatic part and prints the rest:
+
+```bash
+.venv/bin/python scripts/release_check.py
+```
+
+It checks that the working tree is clean, that `CHANGELOG.md` has a section for the version and changed when the code did, and that every test passes. It also points out when pages, the installer or the compose files changed and their documents did not.
+
+## By a person, before every merge to main
+
+- [ ] Read the diff of `dev` against `main` once more with the table "When this changes, update that" next to it
+- [ ] Every new or changed text in the app: plain English, no direct translation, the glossary's words, and present in Norwegian and Ukrainian
+- [ ] Every new function works with its default, without a setting having to be changed first
+- [ ] Every new setting has a place in the app or in `configuration.md` that says what it does and what the default is
+- [ ] The changelog section says what a user will notice, in the user's words, with simulated and physically verified on separate lines
+- [ ] Trial installation against a copy of the VM's database (`scripts/trial_install.py`) when the database or the start-up changed
+- [ ] After installing on the VM: the smoke test (`scripts/smoke_test.py`), and a look at the changed pages on a PC and on a phone
+
+Merging, tagging, pushing and installing happen only when the operator asks ([direction.md](direction.md), "Branches and releases").
+
+## Before a public release
+
+Everything above, and:
+
+- [ ] Read `README.md`, `app/web/help/user-guide.md` and `packaging/usb/guide.html` from the top as someone who has never seen printfarm. Follow the steps as written in the simulator; a step that needs knowledge the text does not give is an error in the text
+- [ ] Walk through every page in the simulator with the user guide next to it, on a PC and on a phone (the design test)
+- [ ] Install from the built packages the way the guides say: the USB stick with the simple way and with Docker, and `docker compose` from the image file. Without a network
+- [ ] Update from the previous public version with the signed package, and restore a backup from it
+- [ ] `compat-matrix.md` and `release-1.0.md` say what is tested on real printers, what is assumed and what is read-only
+- [ ] `THIRD_PARTY.md` matches the locked dependencies and the images; no third-party image is inside our packages
+- [ ] No connection data, addresses of the operator's network or usage data in the repository, the packages or the examples
+- [ ] The version has no `-rc` or `-beta`, the tag `v<version>` is on the merge commit on `main`, and the packages are built from that commit
+- [ ] The release notes are the changelog section, and they name the known limits
+- [ ] The `printfarm-update-….tar` files are attached to the GitHub release, and a release candidate is marked pre-release. An installation on the Stable and one on the Beta channel show what they should
+- [ ] Nothing is uploaded to ghcr.io or any other registry before the operator says so

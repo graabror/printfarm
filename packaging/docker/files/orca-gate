@@ -1,0 +1,12 @@
+#!/bin/sh
+# Starts the gate in front of the full OrcaSlicer (docs/design/orca-gui.md). Used as the entrypoint of the
+# service "orca-gate" in compose.yaml, from the printfarm image. "orca-gate --check" is its health check.
+set -u
+cd /opt/printfarm
+if [ "${1:-}" != "--check" ] && ! touch /data/.write-test 2>/dev/null; then
+  echo "orca-gate: cannot write to /data. The folder on the host must be owned by uid 10001:" >&2
+  echo "  sudo chown -R 10001:10001 ./orca-gate-data" >&2
+  exit 1
+fi
+rm -f /data/.write-test
+exec /opt/printfarm/python/bin/python3 -I -c 'import sys; sys.path.insert(0, "/opt/printfarm"); from app.orca_gate import main; sys.exit(main())' "$@"

@@ -1,0 +1,157 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('nav.backup') }} · {{ t('app.title') }}{% endblock %}
+{% macro size(n) -%}{% if n >= 1048576 %}{{ '%.1f' % (n / 1048576) }} MB{% else %}{{ (n / 1024) | round | int }} KB{% endif %}{%- endmacro %}
+{% block settings %}
+<h2>{{ t('nav.backup') }}</h2>
+<p class="note">{{ t('backup.help') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+{% if staged %}
+<section class="panel ok-box" role="status">
+  <h3>{{ t('backup.staged_title') }}</h3>
+  <p>{{ t('backup.staged_auto') if supervised else t('backup.staged_manual') }}</p>
+  <p class="muted">{{ t('backup.safety_copy', name=staged) }}</p>
+</section>
+{% endif %}
+
+{% if check %}
+<section class="panel" aria-labelledby="chk-title">
+  <h3 id="chk-title">{{ t('backup.check_title') }}</h3>
+  <dl class="kv">
+    <dt>{{ t('backup.created') }}</dt><dd><time datetime="{{ check.created_at }}" data-local="datetime">{{ check.created_at[:16].replace('T', ' ') }} UTC</time></dd>
+    <dt>{{ t('backup.version') }}</dt><dd><code>{{ check.app_version }}</code> · {{ t('backup.schema', n=check.schema_version) }}</dd>
+    <dt>{{ t('backup.parts') }}</dt><dd>{% for p in check.sections %}{{ t('backup.section.' ~ p) }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+    <dt>{{ t('backup.contents') }}</dt><dd class="tnum">{{ t('backup.counts', printers=check.counts.printers, users=check.counts.users, files=check.counts.files, jobs=check.counts.jobs) }}</dd>
+    <dt>{{ t('backup.key') }}</dt><dd>{% if check.key_included %}{{ t('backup.key_included') }}{% elif check.secrets_ok %}{{ t('backup.key_current_ok') }}{% elif check.secrets_ok is none %}{{ t('backup.key_none_needed') }}{% else %}<span class="error-text">{{ t('backup.key_mismatch') }}</span>{% endif %}</dd>
+  </dl>
+  <p>{{ t('backup.check_ok') }}</p>
+  <form method="post" action="/admin/backup/restore" class="form"
+        data-confirm="{{ t('backup.restore_confirm') }}" data-confirm-ok="{{ t('backup.restore') }}" data-confirm-danger>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if check.key_included %}<label>{{ t('backup.passphrase_again') }} <input type="password" name="passphrase" required autocomplete="off"></label>{% endif %}
+    <div class="actions"><button type="submit" class="btn danger">{{ t('backup.restore') }} …</button>
+      <a class="btn link" href="/admin/backup">{{ t('dialog.cancel') }}</a></div>
+  </form>
+</section>
+{% endif %}
+
+{% if setup_check %}
+{% set sc = setup_check %}
+<section class="panel" aria-labelledby="sc-title">
+  <h3 id="sc-title">{{ t('setup.check_title') }}</h3>
+  <p class="muted">{{ t('setup.from', at=(sc.exported_at or '')[:16].replace('T', ' '), version=sc.app_version or '–') }}</p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">{{ t('setup.part') }}</th><th scope="col">{{ t('setup.new') }}</th><th scope="col">{{ t('setup.changed') }}</th><th scope="col">{{ t('setup.same') }}</th></tr></thead>
+    <tbody>
+    {% for key, label in [('printers', t('setup.sec.printers')), ('racks', t('setup.sec.racks')), ('settings', t('setup.sec.settings')), ('users', t('setup.sec.users')), ('translations', t('setup.sec.translations')), ('hms_texts', t('setup.sec.hms')), ('firmware_approved', t('setup.sec.firmware')), ('power_relays', t('setup.sec.power'))] %}
+      {% set sec = sc.sections[key] %}
+      <tr><th scope="row">{{ label }}</th>
+        <td class="tnum">{{ sec.new | length }}{% if sec.new and key in ('printers', 'racks', 'users', 'power_relays') %} <span class="muted">({{ sec.new[:8] | join(', ') }}{% if sec.new | length > 8 %} …{% endif %})</span>{% endif %}</td>
+        <td class="tnum">{{ sec.changed | length }}{% if sec.changed and key in ('printers', 'racks', 'power_relays') %} <span class="muted">({{ sec.changed[:8] | join(', ') }}{% if sec.changed | length > 8 %} …{% endif %})</span>{% endif %}</td>
+        <td class="tnum">{{ sec.same | length }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if sc.secrets == 'ok' %}<p>{{ t('setup.secrets_ok') }}</p>
+  {% elif sc.secrets == 'missing' %}<p class="error-text">{{ t('setup.secrets_missing') }}</p>
+  {% else %}<p class="muted">{{ t('setup.secrets_none') }}</p>{% endif %}
+  {% if sc.printers_without_secret %}<p class="error-text">{{ t('setup.no_secret', names=sc.printers_without_secret[:8] | join(', ')) }}</p>{% endif %}
+  {% if sc.sections.users.new %}<p class="muted">{{ t('setup.users_note') }}</p>{% endif %}
+  <p class="muted">{{ t('setup.merge_note') }}</p>
+  <form method="post" action="/admin/setup/import" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ setup_token }}">
+    {% if sc.secrets != 'none' %}<label>{{ t('setup.phrase_again') }} <input type="password" name="passphrase" autocomplete="off"></label>{% endif %}
+    <div class="actions"><button type="submit" class="btn primary">{{ t('setup.import') }}</button>
+      <a class="btn link" href="/admin/backup">{{ t('dialog.cancel') }}</a></div>
+  </form>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="new-title">
+  <h3 id="new-title">{{ t('backup.new') }}</h3>
+  <form method="post" action="/admin/backup/create" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="plain">
+      <legend>{{ t('backup.parts') }}</legend>
+      <label class="check"><input type="checkbox" checked disabled> {{ t('backup.section.settings') }}</label>
+      <label class="check"><input type="checkbox" name="history" value="1" checked> {{ t('backup.section.history') }}</label>
+      <label class="check"><input type="checkbox" name="files" value="1" checked> {{ t('backup.section.files') }}</label>
+    </fieldset>
+    <p class="muted">{{ t('backup.passphrase_help') }}</p>
+    <label>{{ t('backup.passphrase') }} <input type="password" name="passphrase" minlength="10" autocomplete="new-password"></label>
+    <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('backup.create') }}</button></div>
+  </form>
+</section>
+
+<section class="panel" aria-labelledby="list-title">
+  <h3 id="list-title">{{ t('backup.list') }}</h3>
+  <p class="muted">{{ t('backup.auto_help') }}</p>
+  {% if not items %}<p class="empty">{{ t('backup.none') }}</p>{% else %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('backup.created') }}</th><th scope="col">{{ t('backup.kind') }}</th><th scope="col">{{ t('backup.parts') }}</th><th scope="col">{{ t('backup.size') }}</th><th scope="col"><span class="visually-hidden">{{ t('ui.actions') }}</span></th></tr></thead>
+    <tbody>
+    {% for b in items %}
+      <tr>
+        <td class="tnum">{% if b.created_at %}<time datetime="{{ b.created_at }}" data-local="datetime">{{ b.created_at[:16].replace('T', ' ') }} UTC</time>{% else %}<span class="error-text">{{ t('backup.broken') }}</span>{% endif %}</td>
+        <td>{{ t('backup.kind.' ~ b.kind) }}{% if b.key %} · {{ t('backup.with_key') }}{% endif %}</td>
+        <td>{% for p in b.sections or [] %}{{ t('backup.short.' ~ p) }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
+        <td class="tnum">{{ size(b.size) }}</td>
+        <td><a class="btn link" href="/admin/backup/download/{{ b.name | urlencode }}">{{ t('backup.download') }}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="rs-title">
+  <h3 id="rs-title">{{ t('backup.restore_title') }}</h3>
+  <p class="muted">{{ t('backup.restore_help') }}</p>
+  <form method="post" action="/admin/backup/check" enctype="multipart/form-data" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('backup.file') }} <input type="file" name="file" accept=".zip" required></label>
+    <label>{{ t('backup.passphrase_if') }} <input type="password" name="passphrase" autocomplete="off"></label>
+    <div class="actions"><button type="submit" class="btn">{{ t('backup.check') }}</button></div>
+  </form>
+</section>
+
+<section class="panel" aria-labelledby="setup-title">
+  <h3 id="setup-title">{{ t('setup.title') }}</h3>
+  <p class="muted">{{ t('setup.help') }}</p>
+  <h4>{{ t('setup.export_head') }}</h4>
+  <form method="post" action="/admin/setup/export" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="muted">{{ t('setup.phrase_help') }}</p>
+    <label>{{ t('backup.passphrase') }} <input type="password" name="passphrase" minlength="10" autocomplete="new-password"></label>
+    <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
+    <div class="actions"><button type="submit" class="btn">{{ t('setup.export') }}</button></div>
+  </form>
+  <h4>{{ t('setup.import_head') }}</h4>
+  <form method="post" action="/admin/setup/check" enctype="multipart/form-data" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('setup.file') }} <input type="file" name="file" accept=".json,application/json" required></label>
+    <label>{{ t('setup.phrase_if') }} <input type="password" name="passphrase" autocomplete="off"></label>
+    <div class="actions"><button type="submit" class="btn">{{ t('setup.check') }}</button></div>
+  </form>
+</section>
+
+{% if upgrade_copies %}
+<section class="panel" aria-labelledby="up-title">
+  <h3 id="up-title">{{ t('upgrade.copies_title') }}</h3>
+  <p class="muted">{{ t('upgrade.copies_help') }}</p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">{{ t('backup.created') }}</th><th scope="col">{{ t('upgrade.from_to') }}</th><th scope="col">{{ t('upgrade.folder') }}</th></tr></thead>
+    <tbody>{% for c in upgrade_copies %}
+      <tr><td class="tnum"><time datetime="{{ c.created_at }}" data-local="datetime">{{ (c.created_at or '')[:16].replace('T', ' ') }} UTC</time></td>
+        <td class="tnum">{{ c.from_version or t('backup.schema', n=c.from_schema) }} → {{ c.to_version }}</td>
+        <td><code>backups/{{ c.name }}</code></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% endblock %}

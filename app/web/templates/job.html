@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}{{ t('job.title', id=job.id) }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/job.js" defer></script>{% endblock %}
+{% block main %}
+<span hidden data-printer-id="{{ job.printer_id }}"></span>
+<p><a href="/jobs">← {{ t('jobs.title') }}</a></p>
+<h2>{{ t('job.title', id=job.id) }}: {{ job.original_name }}</h2>
+
+<section class="panel" id="job" data-job-id="{{ job.id }}" data-state="{{ job.state }}" {% if transient or sig %}data-poll{% endif %} data-sig="{{ sig }}">
+  <div class="job-head">
+    {% if job.thumb %}<img class="job-thumb" alt="" src="{{ job.thumb }}">{% endif %}
+    <div>
+      <p class="job-headline {{ job.headline_class }}">{{ job.headline }}</p>
+      <p class="muted">{{ job.printer_name }} · {{ display_model(job.profile.printer_key) if job.profile.printer_key else job.printer_model }} · {{ job.material }}</p>
+      {% if job.live %}
+      <div class="job-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ (job.live.pct or 0)|round|int }}"><i data-w="{{ job.live.pct or 0 }}"></i></div>
+      <p class="muted tnum">{% if job.live.pct is not none %}{{ job.live.pct|round|int }} %{% endif %}{% if job.live.remaining_s %} · {{ t('job.remaining', min=(job.live.remaining_s / 60)|round|int) }}{% endif %}</p>
+      {% endif %}
+    </div>
+  </div>
+  <ol class="timeline" aria-label="{{ t('job.lifecycle') }}">
+    {% for s in job.steps %}
+    <li class="{% if s.bad %}bad{% elif s.done %}done{% elif loop.index0 == job.current %}current{% endif %}"{% if loop.index0 == job.current and not s.done %} aria-current="step"{% endif %}>
+      <span class="dot" aria-hidden="true"></span>
+      <span class="lbl">{{ s.label }}</span>{% if s.bad %}<span class="visually-hidden"> ({{ t('job.step_failed') }})</span>{% elif s.done %}<span class="visually-hidden"> ({{ t('job.step_done') }})</span>{% endif %}
+      {% if s.at %}<time class="muted tnum" datetime="{{ s.at }}" data-local="time">{{ s.at[11:16] }}</time>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if job.detail_text and job.state_bad %}<p class="error">{{ job.detail_text }}</p>{% endif %}
+  {% if job.note_text %}<div class="error"><b>{{ job.note_text }}</b>
+    {% if job.note_errors %}<ul class="reasons">{% for e in job.note_errors %}<li><code>{{ e.code }}</code>{% if e.text %}: {{ e.text }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+    {% if job.note_earlier %}<p class="note">{{ t('job.note.earlier') }}</p><ul class="reasons note">{% for e in job.note_earlier %}<li><code>{{ e.code }}</code>{% if e.text %}: {{ e.text }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+  </div>{% endif %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <dl class="kv">
+    <dt>{{ t('job.printer') }}</dt>
+    <dd>{{ job.printer_name }} ({{ job.printer_model }}){% if job.printer_tile %} · {{ job.printer_tile.d.state }}{% if job.printer_tile.d.freshness != job.printer_tile.d.connection %} · {{ job.printer_tile.d.connection }}{% endif %}{% endif %}</dd>
+    <dt>{{ t('job.feeder') }}</dt><dd>{% if job.feeder_blocker %}<span class="chip bad">{{ job.feeder_blocker }}</span>{% else %}{{ job.feeder_label }}{% if job.feeder_known_material %} · {{ t('job.feeder_verified', feeder=job.feeder_label, material=job.feeder_known_material) }}{% if job.feeder_auto %} {{ t('job.feeder_auto_note') }}{% endif %}{% endif %}{% endif %}</dd>
+    {% if job.slot_lines %}<dt>{{ t('job.slots') }}</dt><dd><ul class="reasons">{% for l in job.slot_lines %}<li>{{ l.text }}{% if l.by %} · {{ t('job.slot_by', user=(l.by | who)) }}{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
+    <dt>{{ t('job.profile') }}</dt>
+    <dd>
+      {{ display_model(job.profile.printer_key) if job.profile.printer_key else t('ui.unknown') }}
+      · {{ '%g mm'|format(job.profile.nozzle) if job.profile.nozzle else t('ui.unknown') }}
+      · {{ job.profile.materials|join(', ') or t('ui.unknown') }}
+      {% if job.reasons_text %}<ul class="reasons">{% for r in job.reasons_text %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+    </dd>
+  </dl>
+  <details class="spaced">
+    <summary>{{ t('job.details') }}</summary>
+    <dl class="kv">
+      <dt>{{ t('job.remote_name') }}</dt><dd><code>{{ job.remote_name }}</code>{% if job.remote and job.remote.name != job.remote_name %} ({{ t('job.stored_as') }} <code>{{ job.remote.name }}</code>){% endif %}</dd>
+      <dt>{{ t('job.marker') }}</dt><dd><code>{{ job.marker }}</code> <span class="muted">{{ t('job.marker_help') }}</span></dd>
+      <dt>{{ t('job.size') }}</dt><dd>{{ job.size }} B · <code class="small">{{ job.sha256[:16] }}…</code></dd>
+      {% if job.detail_text and not job.state_bad %}<dt>{{ t('job.col_detail') }}</dt><dd>{{ job.detail_text }}</dd>{% endif %}
+    </dl>
+  </details>
+</section>
+
+<div id="job-actions">
+{% if user.has_role('operator') and job.state not in ('START_OBSERVED', 'CANCELLED', 'UPLOADING', 'START_REQUESTED') %}
+<section class="panel">
+  {% if job.state in ('VALIDATED', 'UPLOAD_FAILED', 'START_REJECTED', 'NOT_STARTED') %}
+  <form method="post" action="/jobs/{{ job.id }}/transfer" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>{{ t('job.transfer_help') }}</p>
+    <button type="submit" class="btn">{{ t('job.transfer') }}</button>
+  </form>
+  {% endif %}
+
+  {% if job.queue %}
+  <h3>{{ t('job.queue_title') }}</h3>
+  <p>{{ t('sched.queued', pos=job.queue.position, total=job.queue.total) }}{% if job.queue.eta_min %} · {{ t('sched.eta', min=job.queue.eta_min) }}{% endif %}</p>
+  {% if job.queue.reason %}<p class="note">{{ job.queue.reason }}</p>{% endif %}
+  <p class="note">{{ t('job.queue_help', user=job.queue.by | who) }}</p>
+  {% if user.has_role('operator') %}
+  <div class="actions">
+  <form method="post" action="/jobs/{{ job.id }}/unqueue" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('job.unqueue') }}</button></form>
+  {% if not job.force_by %}
+  <form method="post" action="/jobs/{{ job.id }}/force" class="inline" data-confirm="{{ t('job.force_confirm', printer=job.printer_name) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn override">{{ t('job.force') }}</button></form>
+  {% endif %}
+  </div>
+  {% endif %}
+  {% elif job.state in ('UPLOADED', 'START_REJECTED', 'NOT_STARTED') %}
+  <h3>{{ t('job.start_title') }}</h3>
+  {% if blockers %}
+  <p class="error">{{ t('job.cannot_start') }}</p>
+  <ul class="reasons">{% for b in blockers %}<li>{{ b }}</li>{% endfor %}</ul>
+  <p class="note">{{ t('job.reload_hint') }}</p>
+  {% else %}
+  <form method="post" action="/jobs/{{ job.id }}/start" class="form" data-once data-confirm="{{ t('job.start_confirm', file=job.original_name, printer=job.printer_name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if job.last_stopped %}<p class="note warn-note">{{ t('job.last_stopped', printer=job.printer_name) }}</p>{% endif %}
+    {% if job.feeder_known_material %}<p class="note">{{ t('job.feeder_verified', feeder=job.feeder_label, material=job.feeder_known_material) }}{% if job.feeder_auto %} {{ t('job.feeder_auto_note') }}{% endif %}</p>
+    {% else %}<p class="note">{{ t('job.feeder_unverified') }}</p>{% endif %}
+    <div class="actions"><button type="submit" class="btn primary">{{ t('job.start') }}</button></div>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% if job.state in ('START_ACKED', 'START_UNCERTAIN') %}
+  <h3>{{ t('job.resolve_title') }}</h3>
+  <p>{{ t('job.resolve_help') }}</p>
+  <div class="actions">
+    <form method="post" action="/jobs/{{ job.id }}/resolve" class="inline" data-confirm="{{ t('job.resolve_started_confirm') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="outcome" value="observed">
+      <button type="submit" class="btn">{{ t('job.resolve_started') }}</button>
+    </form>
+    <form method="post" action="/jobs/{{ job.id }}/resolve" class="inline" data-confirm="{{ t('job.resolve_not_started_confirm') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="outcome" value="not_started">
+      <button type="submit" class="btn">{{ t('job.resolve_not_started') }}</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if job.state in ('VALIDATED', 'REJECTED', 'UPLOADED', 'UPLOAD_FAILED', 'START_REJECTED', 'NOT_STARTED') %}
+  <form method="post" action="/jobs/{{ job.id }}/cancel" class="actions" data-confirm="{{ t('job.discard_confirm') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn link">{{ t('job.discard') }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+</div>
+
+{% if job.ended and job.file_id and user.has_role('operator') %}
+<form method="post" action="/jobs/{{ job.id }}/again" class="actions">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="btn">{{ t('job.print_again') }}</button>
+  <span class="muted small">{{ t('job.print_again_help') }}</span>
+</form>
+{% endif %}
+{% if job.hidden_at or job.ended %}
+<form method="post" action="/jobs/{{ 'unhide' if job.hidden_at else 'hide' }}" class="actions">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="ids" value="{{ job.id }}">
+  <input type="hidden" name="back" value="/jobs/{{ job.id }}">
+  {% if job.hidden_at %}<span class="muted">{{ t('jobs.is_hidden') }}</span>{% endif %}
+  {% if user.has_role('operator') %}<button type="submit" class="btn link">{{ t('jobs.unhide') if job.hidden_at else t('jobs.hide') }}</button>{% endif %}
+</form>
+{% endif %}
+
+<section class="panel">
+  <h3>{{ t('job.history') }}</h3>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>{{ t('job.col_time') }}</th><th>{{ t('job.col_state') }}</th><th>{{ t('job.col_by') }}</th><th>{{ t('job.col_detail') }}</th></tr></thead>
+    <tbody>
+      {% for e in events %}
+      <tr><td class="muted tnum"><time datetime="{{ e.at }}" data-local="datetime">{{ e.at[:16].replace('T', ' ') }} UTC</time></td><td>{{ t('job.state.' ~ e.state) }}</td><td>{{ (e.actor or '') | who }}</td><td>{{ e.detail_text | who }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

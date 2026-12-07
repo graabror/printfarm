@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('wall.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="/static/js/wall.js" defer></script>{% endblock %}
+{% block body_attrs %}data-size="M" data-csrf="{{ csrf }}" data-can-operate="{{ 1 if can_operate else 0 }}" data-has-jobs="{{ 1 if HAS_JOBS else 0 }}"{% endblock %}
+{% block main %}
+<script type="application/json" id="i18n">{{ bundle | tojson }}</script>
+<p class="watchdog" id="watchdog" role="alert" hidden></p>
+<section class="counts" id="counts" aria-label="{{ t('wall.summary') }}"></section>
+<div class="tools" id="tools">
+  <input type="search" id="q" placeholder="{{ t('wall.search') }}" aria-label="{{ t('wall.search') }}">
+  <button type="button" class="btn tools-btn" id="toolsBtn" aria-expanded="false" aria-controls="tools">{{ t('wall.more') }}</button>
+  {# Filter: model and rack behind one button with the number of active filters (operator 2026-11-24) #}
+  <details class="pop" id="filterPop">
+    <summary class="btn" id="filterBtn">{{ icon('filter') }} <span id="filterLabel">{{ t('wall.filter') }}</span></summary>
+    <div class="pop-body menu">
+      <label>{{ t('wall.model') }} <select id="model"><option value="">{{ t('wall.all_models') }}</option></select></label>
+      <label>{{ t('wall.racks') }} <select id="rackSel"><option value="">{{ t('wall.all_racks') }}</option></select></label>
+      <button type="button" class="btn link" id="filterClear">{{ t('wall.filter_clear') }}</button>
+    </div>
+  </details>
+  <div class="seg" role="group" aria-label="{{ t('wall.size') }}" id="sizes">
+    <button type="button" data-size="S">S</button><button type="button" data-size="M">M</button><button type="button" data-size="L">L</button><button type="button" data-size="XL">XL</button><button type="button" data-size="MAP">{{ t('wall.map') }}</button>
+  </div>
+  {# TV view: one button with a menu. "Off" is not a choice; you leave with Exit or Esc (operator 2026-11-24) #}
+  <details class="pop pop-right" id="tvPop">
+    <summary class="btn" id="tvBtn">{{ icon('tv') }} {{ t('wall.tv') }}</summary>
+    <div class="pop-body menu">
+      <button type="button" class="pop-item" data-wall="fit">{{ t('wall.tv_fit') }}<span class="muted">{{ t('wall.tv_fit_help') }}</span></button>
+      <button type="button" class="pop-item" data-wall="rotate">{{ t('wall.tv_rotate') }}<span class="muted">{{ t('wall.tv_rotate_help') }}</span></button>
+      <button type="button" class="pop-item" data-wall="map">{{ t('wall.tv_map') }}<span class="muted">{{ t('wall.tv_map_help') }}</span></button>
+      <p class="pop-head" id="tvRacksHead">{{ t('wall.tv_rack') }}</p>
+      <div id="tvRacks" role="group" aria-labelledby="tvRacksHead"></div>
+    </div>
+  </details>
+  {% if can_operate %}<button type="button" class="btn" id="selectBtn" aria-pressed="false">{{ t('wall.sel_start') }}</button>{% endif %}
+  <span class="live" id="live" data-state="connecting" role="status">{{ t('wall.connecting') }}</span>
+</div>
+<h2 class="visually-hidden">{{ t('nav.status') }}</h2>
+<div id="racks" aria-live="off"><p class="empty">{{ t('wall.loading') }}</p></div>
+<p class="note">{{ t('wall.note_unknown') }}</p>
+{% endblock %}
+{% block after %}
+<div class="wallbar"><span class="zoominfo" id="zoomInfo" role="status" hidden></span><button type="button" class="btn" id="exitWall">{{ t('wall.exit') }}</button></div>
+{% if can_operate %}
+{# Actions on selected printers (step 5b): checkboxes on cards and racks, the actions here #}
+<div class="selbar" id="selbar" hidden role="region" aria-label="{{ t('wall.sel_region') }}">
+  <span class="selcount" id="selCount" role="status"></span>
+  <button type="button" class="btn link" id="selAll">{{ t('wall.sel_all') }}</button>
+  <button type="button" class="btn link" id="selNone">{{ t('wall.sel_none') }}</button>
+  <div class="selacts" id="selActs" role="group" aria-label="{{ t('wall.sel_actions') }}"></div>
+  <button type="button" class="btn" id="selDone">{{ t('wall.sel_done') }}</button>
+</div>
+{% endif %}
+<aside class="drawer" id="drawer" hidden role="dialog" aria-labelledby="pdTitle"></aside>
+{% endblock %}

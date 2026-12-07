@@ -1,0 +1,345 @@
+"""Export and import of the setup (step 6): an extra safeguard and moving to a new machine.
+
+The file is JSON (``printfarm-config``) with printers, racks, settings (with the start rules), users without
+passwords, own texts, error codes, approved firmware and power relays. Addresses and serial numbers are in
+plain text. Access codes, API keys and relay passwords are encrypted with a passphrase (scrypt + Fernet), and
+left out when no phrase is given. Notification recipients are included without address and key.
+
+Import merges: what exists already is updated, what is new is added, and nothing is deleted. ``preview`` shows
+what will happen without changing anything. Existing users are never changed. New users get a random password
+that nobody knows, and must get a new password from the administrator.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import secrets
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from app.backup import SCRYPT, _kdf
+
+FORMAT = "printfarm-config"
+FORMAT_VERSION = 1
+NOTIFY_PREFIX = "notify."
+SKIP_SETTINGS = ("app.version",)  # applies to this machine, not the setup
+MIN_PHRASE = 10
+
+
+class SetupError(Exception):
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _rows(db: Any, sql: str) -> List[Dict[str, Any]]:
+    return [dict(r) for r in db.all(sql)]
+
+
+def _cols(db: Any, table: str) -> List[str]:
+    return [r[1] for r in db.all(f"PRAGMA table_info({table})")]  # noqa: S608 (fast liste)
+
+
+def _strip_notify(value: str) -> str:
+    try:
+        d = json.loads(value)
+    except ValueError:
+        return value
+    for k in ("sealed", "url", "token"):
+        d.pop(k, None)
+    return json.dumps(d)
+
+
+# --- eksport --------------------------------------------------------------------------------------
+def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: str = "") -> Dict[str, Any]:
+    if passphrase is not None and len(passphrase) < MIN_PHRASE:
+        raise SetupError("setup.err.phrase_short")
+    printers = _rows(db, "SELECT * FROM printers ORDER BY name")
+    relays = _rows(db, "SELECT * FROM power_relays ORDER BY id")
+    hidden: Dict[str, Dict[str, Any]] = {"printers": {}, "power": {}}
+    for p in printers:
+        blob = db.one("SELECT blob FROM printer_secrets WHERE printer_id = ?", (p["id"],))
+        if blob and passphrase:
+            hidden["printers"][p["id"]] = box.open(blob["blob"])
+    for r in relays:
+        if r.get("secret") and passphrase:
+            hidden["power"][str(r["id"])] = box.open(r["secret"])
+        r.pop("secret", None)
+    settings = []
+    for r in _rows(db, "SELECT key, value FROM settings ORDER BY key"):
+        if r["key"] in SKIP_SETTINGS:
+            continue
+        if r["key"].startswith(NOTIFY_PREFIX):
+            r["value"] = _strip_notify(r["value"])
+        settings.append(r)
+    out: Dict[str, Any] = {
+        "format": FORMAT, "format_version": FORMAT_VERSION, "app_version": app_version, "exported_at": _now(),
+        "printers": printers,
+        "racks": _rows(db, "SELECT * FROM racks ORDER BY sort"),
+        "settings": settings,
+        "users": _rows(db, "SELECT username, role, active FROM users ORDER BY username"),
+        "translations": _rows(db, "SELECT lang, key, text FROM translation_overrides ORDER BY lang, key"),
+        "hms_texts": _rows(db, "SELECT code, lang, text FROM hms_texts ORDER BY code, lang"),
+        "firmware_approved": _rows(db, "SELECT model, version, by_user, at FROM firmware_approved ORDER BY model"),
+        "power_relays": relays,
+        "secrets": None,
+    }
+    if passphrase:
+        salt = os.urandom(16)
+        token = Fernet(_kdf(passphrase, salt)).encrypt(json.dumps(hidden).encode("utf-8"))
+        out["secrets"] = {"kdf": "scrypt", "salt": base64.b64encode(salt).decode(), **SCRYPT,
+                          "data": token.decode("ascii"),
+                          "count": len(hidden["printers"]) + len(hidden["power"])}
+    return out
+
+
+# --- read and check -----------------------------------------------------------------------------
+def parse(raw: bytes) -> Dict[str, Any]:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise SetupError("setup.err.not_json") from exc
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
+        raise SetupError("setup.err.format")
+    if int(data.get("format_version", 0)) > FORMAT_VERSION:
+        raise SetupError("setup.err.newer")
+    for k in ("printers", "racks", "settings", "users", "translations", "hms_texts", "firmware_approved",
+              "power_relays"):
+        if not isinstance(data.get(k, []), list):
+            raise SetupError("setup.err.format")
+    return data
+
+
+def open_secrets(data: Dict[str, Any], passphrase: Optional[str]) -> Tuple[str, Dict[str, Dict[str, Any]]]:
+    """(status, secrets). Status: none (the file has none), missing (no phrase), wrong or ok."""
+    s = data.get("secrets")
+    if not s:
+        return "none", {"printers": {}, "power": {}}
+    if not passphrase:
+        return "missing", {"printers": {}, "power": {}}
+    try:
+        key = _kdf(passphrase, base64.b64decode(s["salt"]))
+        hidden = json.loads(Fernet(key).decrypt(s["data"].encode("ascii")))
+    except (InvalidToken, KeyError, ValueError):
+        return "wrong", {"printers": {}, "power": {}}
+    return "ok", {"printers": hidden.get("printers", {}), "power": hidden.get("power", {})}
+
+
+def _diff(new: Dict[str, Any], old: Optional[Dict[str, Any]], fields: List[str]) -> str:
+    if old is None:
+        return "new"
+    return "changed" if any(k in new and new[k] != old.get(k) for k in fields) else "same"
+
+
+PRINTER_FIELDS = ["name", "vendor", "model", "transport", "host", "serial", "stale_after_s", "feeder", "rack_id",
+                  "position", "short_name", "read_only", "cert_fingerprint"]
+RACK_FIELDS = ["name", "sort", "cols", "require_plate_clear"]
+RELAY_FIELDS = ["name", "kind", "host", "channel", "printer_id", "rack_id", "input_id", "cut_on_alarm"]
+
+
+def match_ids(db: Any, data: Dict[str, Any]) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Which racks and printers in the file are the same as here, also with another id: a rack with the same
+    name,
+        a printer with the same vendor and address (like import-printers). Returns (rack id, printer id) file → here.
+    """
+    racks = {r["id"]: r["id"] for r in db.all("SELECT id FROM racks")}
+    by_name = {r["name"].lower(): r["id"] for r in db.all("SELECT id, name FROM racks")}
+    rmap = {}
+    for r in data.get("racks", []):
+        rid = r.get("id")
+        rmap[rid] = racks.get(rid) or by_name.get(str(r.get("name", "")).lower()) or rid
+    ids = {r["id"] for r in db.all("SELECT id FROM printers")}
+    by_host = {(r["vendor"], r["host"]): r["id"] for r in db.all("SELECT id, vendor, host FROM printers") if r["host"]}
+    pmap = {}
+    for p in data.get("printers", []):
+        pid = p.get("id")
+        pmap[pid] = pid if pid in ids else by_host.get((p.get("vendor"), p.get("host")), pid)
+    return rmap, pmap
+
+
+def _mapped(p: Dict[str, Any], rmap: Dict[str, str], pmap: Dict[str, str]) -> Dict[str, Any]:
+    q = dict(p)
+    if "id" in q and q["id"] in pmap:
+        q["id"] = pmap[q["id"]]
+    if q.get("rack_id") in rmap:
+        q["rack_id"] = rmap[q["rack_id"]]
+    if q.get("printer_id") in pmap:
+        q["printer_id"] = pmap[q["printer_id"]]
+    return q
+
+
+def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> Dict[str, Any]:
+    """What the import will do, without changing anything."""
+    status, hidden = open_secrets(data, passphrase)
+    rmap, pmap = match_ids(db, data)
+    old_p = {r["id"]: r for r in _rows(db, "SELECT * FROM printers")}
+    out: Dict[str, Any] = {"secrets": status, "exported_at": data.get("exported_at"),
+                           "app_version": data.get("app_version"), "sections": {}}
+
+    def section(name: str, items: List[Tuple[str, str]]) -> None:
+        out["sections"][name] = {k: [n for n, s in items if s == k] for k in ("new", "changed", "same")}
+
+    pr = []
+    no_secret = []
+    for raw in data.get("printers", []):
+        p = _mapped(raw, rmap, pmap)
+        st = _diff(p, old_p.get(p.get("id")), PRINTER_FIELDS)
+        pr.append((p.get("name", p.get("id")), st))
+        if st == "new" and p.get("transport") != "sim" and raw.get("id") not in hidden["printers"]:
+            no_secret.append(p.get("name", p.get("id")))
+    section("printers", pr)
+    out["printers_without_secret"] = no_secret
+    old_r = {r["id"]: r for r in _rows(db, "SELECT * FROM racks")}
+    section("racks", [(r.get("name", r.get("id")), _diff(r, old_r.get(rmap.get(r.get("id"))), RACK_FIELDS))
+                      for r in data.get("racks", [])])
+    old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
+    section("settings", [(s["key"], "new" if s["key"] not in old_s else
+                          ("same" if _setting_value(s, old_s.get(s["key"])) == old_s[s["key"]] else "changed"))
+                         for s in data.get("settings", []) if s.get("key") not in SKIP_SETTINGS])
+    old_u = {r["username"].lower() for r in db.all("SELECT username FROM users")}
+    section("users", [(u["username"], "same" if u["username"].lower() in old_u else "new") for u in data.get("users", [])])
+    old_t = {(r["lang"], r["key"]): r["text"] for r in db.all("SELECT lang, key, text FROM translation_overrides")}
+    section("translations", [(f'{t["lang"]}:{t["key"]}', "new" if (t["lang"], t["key"]) not in old_t else
+                               ("same" if old_t[(t["lang"], t["key"])] == t["text"] else "changed"))
+                              for t in data.get("translations", [])])
+    old_h = {(r["code"], r["lang"]): r["text"] for r in db.all("SELECT code, lang, text FROM hms_texts")}
+    section("hms_texts", [(f'{h["code"]}:{h["lang"]}', "new" if (h["code"], h["lang"]) not in old_h else
+                           ("same" if old_h[(h["code"], h["lang"])] == h["text"] else "changed"))
+                          for h in data.get("hms_texts", [])])
+    old_f = {r["model"]: r["version"] for r in db.all("SELECT model, version FROM firmware_approved")}
+    section("firmware_approved", [(f'{f["model"]} {f["version"]}', "new" if f["model"] not in old_f else
+                                   ("same" if old_f[f["model"]] == f["version"] else "changed"))
+                                  for f in data.get("firmware_approved", [])])
+    old_rl = {r["id"]: r for r in _rows(db, "SELECT * FROM power_relays")}
+    section("power_relays", [(r.get("name", str(r.get("id"))), _diff(_mapped(r, rmap, pmap), old_rl.get(r.get("id")),
+                                                                     RELAY_FIELDS)) for r in data.get("power_relays", [])])
+    return out
+
+
+def _setting_value(s: Dict[str, Any], old: Optional[str]) -> str:
+    """The value that is stored: for notification recipients the address and key on this machine are kept."""
+    if not s["key"].startswith(NOTIFY_PREFIX) or old is None:
+        return s["value"]
+    try:
+        new, prev = json.loads(s["value"]), json.loads(old)
+    except ValueError:
+        return s["value"]
+    for k in ("sealed", "url", "token"):
+        if k in prev:
+            new[k] = prev[k]
+    return json.dumps(new)
+
+
+# --- import ---------------------------------------------------------------------------------------
+def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] = None, user: str = "") -> Dict[str, Any]:
+    """Merge the setup into the database (one transaction). Returns the preview of what was done and
+        which printers were changed (``printer_ids``), so the app can connect them again.
+    """
+    from argon2 import PasswordHasher
+
+    summary = preview(db, data, passphrase)
+    if summary["secrets"] == "wrong":
+        raise SetupError("setup.err.phrase_wrong")
+    _, hidden = open_secrets(data, passphrase)
+    rmap, pmap = match_ids(db, data)
+    now = _now()
+    touched: List[str] = []
+    pcols = set(_cols(db, "printers"))
+    rcols = set(_cols(db, "racks"))
+    lcols = set(_cols(db, "power_relays"))
+    with db._lock:
+        db.execute("BEGIN")
+        try:
+            for r in data.get("racks", []):
+                row = {k: v for k, v in r.items() if k in rcols}
+                row["id"] = rmap.get(row.get("id"), row.get("id"))
+                row.setdefault("created_at", now)
+                row["updated_at"] = now
+                _upsert(db, "racks", "id", row)
+            old_p = {r["id"]: r for r in _rows(db, "SELECT * FROM printers")}
+            for p in data.get("printers", []):
+                secret = hidden["printers"].get(p.get("id"))
+                row = {k: v for k, v in _mapped(p, rmap, pmap).items() if k in pcols}
+                pid = row.get("id")
+                if not pid:
+                    continue
+                if pid in old_p:
+                    if old_p[pid]["vendor"] != row.get("vendor", old_p[pid]["vendor"]):
+                        continue  # the vendor cannot be changed (the same rule as the form)
+                    upd = {k: row[k] for k in PRINTER_FIELDS if k in row and k != "vendor"}
+                    upd["updated_at"] = now
+                    sets = ", ".join(f"{k} = ?" for k in upd)
+                    db.execute(f"UPDATE printers SET {sets} WHERE id = ?", (*upd.values(), pid))  # noqa: S608
+                    changed = any(upd.get(k) != old_p[pid].get(k) for k in upd if k != "updated_at")
+                else:
+                    row.setdefault("created_at", now)
+                    row["updated_at"] = now
+                    if row.get("transport") != "sim" and secret is None:
+                        row["enabled"] = 0  # without an access code it cannot be connected yet
+                    cols = ", ".join(row)
+                    db.execute(f"INSERT INTO printers ({cols}) VALUES ({', '.join('?' * len(row))})",  # noqa: S608
+                               tuple(row.values()))
+                    changed = True
+                if secret is not None:
+                    db.execute("INSERT INTO printer_secrets (printer_id, blob) VALUES (?, ?) "
+                               "ON CONFLICT(printer_id) DO UPDATE SET blob = excluded.blob", (pid, box.seal(secret)))
+                    changed = True
+                if changed:
+                    touched.append(pid)
+            old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
+            for s in data.get("settings", []):
+                key = s.get("key")
+                if not key or key in SKIP_SETTINGS:
+                    continue
+                db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                           "updated_by = excluded.updated_by", (key, _setting_value(s, old_s.get(key)), now, user))
+            ph = PasswordHasher()
+            existing = {r["username"].lower() for r in db.all("SELECT username FROM users")}
+            for u in data.get("users", []):
+                name = str(u.get("username", "")).strip()
+                if not name or name.lower() in existing or u.get("role") not in ("viewer", "operator", "admin"):
+                    continue
+                # Nobody knows this password: the administrator sets a new one under Users.
+                db.execute("INSERT INTO users (username, pw_hash, role, active, created_at) VALUES (?,?,?,?,?)",
+                           (name, ph.hash(secrets.token_urlsafe(32)), u["role"], 1 if u.get("active", 1) else 0, now))
+            for t in data.get("translations", []):
+                db.execute("INSERT INTO translation_overrides (lang, key, text, updated_at, updated_by) VALUES (?,?,?,?,?) "
+                           "ON CONFLICT(lang, key) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at, "
+                           "updated_by = excluded.updated_by", (t["lang"], t["key"], t["text"], now, user))
+            for h in data.get("hms_texts", []):
+                db.execute("INSERT INTO hms_texts (code, lang, text) VALUES (?,?,?) "
+                           "ON CONFLICT(code, lang) DO UPDATE SET text = excluded.text", (h["code"], h["lang"], h["text"]))
+            for f in data.get("firmware_approved", []):
+                db.execute("INSERT INTO firmware_approved (model, version, by_user, at) VALUES (?,?,?,?) "
+                           "ON CONFLICT(model) DO UPDATE SET version = excluded.version, by_user = excluded.by_user, "
+                           "at = excluded.at", (f["model"], f["version"], f.get("by_user") or user, f.get("at") or now))
+            for r in data.get("power_relays", []):
+                row = {k: v for k, v in _mapped(r, rmap, pmap).items() if k in lcols and k != "secret"}
+                if "id" not in row:
+                    continue
+                row.setdefault("created_at", now)
+                sec = hidden["power"].get(str(row["id"]))
+                if sec is not None:
+                    row["secret"] = box.seal(sec)
+                _upsert(db, "power_relays", "id", row)
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+    summary["printer_ids"] = touched
+    return summary
+
+
+def _upsert(db: Any, table: str, key: str, row: Dict[str, Any]) -> None:
+    cols = list(row)
+    upd = ", ".join(f"{c} = excluded.{c}" for c in cols if c not in (key, "created_at"))
+    db.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) "  # noqa: S608
+               f"ON CONFLICT({key}) DO UPDATE SET {upd}", tuple(row.values()))

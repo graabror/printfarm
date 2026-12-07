@@ -1,0 +1,11 @@
+# Starts the update helper when the app has approved an update (docs/operations/update.md).
+# Installed with: sudo ./printfarm-update install
+[Unit]
+Description=printfarm: se etter godkjent oppdatering
+
+[Path]
+PathExists=@DIR@/data/updates/approved/request.json
+Unit=printfarm-update.service
+
+[Install]
+WantedBy=multi-user.target

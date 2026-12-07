@@ -1,0 +1,47 @@
+name: Something does not work
+description: The app does something wrong, or does not do what the guide says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Take out printer addresses, serial numbers and access codes before you paste anything.
+        A security problem does not go here: see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: printfarm version
+      description: Settings › About
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it is installed
+      options: [Docker, The .deb package, USB installer, From source]
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer model and firmware
+      description: If it is about one printer. For example "P1S, 01.08.02.00".
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where you saw it
+      options: [On a real printer, In the simulator, Both, Not about a printer]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or screenshot
+      description: Settings › Log, or the Feedback button's export. Optional.

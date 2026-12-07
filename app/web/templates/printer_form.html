@@ -1,0 +1,84 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('printer.edit_title') if editing else t('printer.new_title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<section class="panel narrow">
+  <h2>{{ t('printer.edit_title') if editing else t('printer.new_title') }} · {{ t('vendor.' ~ vendor) }}</h2>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ '/admin/printers/' ~ printer.id if editing else '/admin/printers' }}" class="form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="vendor" value="{{ vendor }}">
+    <label>{{ t('printer.name') }}
+      <input name="name" required maxlength="80" value="{{ printer.name or '' }}">
+    </label>
+    <label>{{ t('printer.model') }}
+      <select name="model" required>
+        {% for m in models %}<option value="{{ m }}" {% if printer.model == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>{{ t('printer.host') }}
+      <input name="host" required value="{{ printer.host or '' }}" placeholder="192.168.50.20" inputmode="url">
+      <small>{{ t('printer.host_help') }}</small>
+    </label>
+    {% if vendor == 'bambu' %}
+    <label>{{ t('printer.serial') }}
+      <input name="serial" required value="{{ printer.serial or '' }}" pattern="[0-9A-Za-z]{8,20}">
+      <small>{{ t('printer.serial_help') }}</small>
+    </label>
+    <label>{{ t('printer.access_code') }}
+      <input name="access_code" type="password" {% if not editing %}required{% endif %} pattern="[0-9A-Za-z]{8}" autocomplete="new-password">
+      <small>{% if editing %}{{ t('printer.keep_secret') }} {% endif %}{{ t('printer.access_code_help') }}</small>
+    </label>
+    <label>{{ t('printer.feeder') }}
+      <select name="feeder">
+        {% for value, _label in feeder_choices('bambu') %}
+        <option value="{{ value }}" {% if (printer.feeder or 'external') == value %}selected{% endif %}>{{ feeder_text(value) }}{% if value == 'external' %} ({{ t('printer.default') }}){% endif %}</option>
+        {% endfor %}
+      </select>
+      <small>{{ t('printer.feeder_help') }}</small>
+    </label>
+    {% else %}
+    <label>{{ t('printer.username') }}
+      <input name="username" {% if not editing %}required{% endif %} autocomplete="off">
+    </label>
+    <label>{{ t('printer.password') }}
+      <input name="password" type="password" {% if not editing %}required{% endif %} autocomplete="new-password">
+      <small>{% if editing %}{{ t('printer.keep_login') }} {% endif %}{{ t('printer.password_help') }}</small>
+    </label>
+    <p class="note">{{ t('printer.feeder_single') }}</p>
+    {% endif %}
+    <div class="row2">
+      <label>{{ t('printer.rack') }}
+        <select name="rack_id">
+          <option value="">{{ t('wall.unassigned') }}</option>
+          {% for r in racks %}<option value="{{ r.id }}" {% if printer.rack_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>{{ t('printer.position') }}
+        <input name="position" inputmode="numeric" pattern="[0-9]{1,3}" value="{{ printer.position or '' }}">
+      </label>
+      <label>{{ t('printer.short_name') }}
+        <input name="short_name" maxlength="16" value="{{ printer.short_name or '' }}" placeholder="4-01">
+      </label>
+    </div>
+    <small class="note">{{ t('printer.place_help') }}</small>
+    {% set model_ro = read_only_model(printer.model) if printer.model else False %}
+    <label class="check"><input type="checkbox" name="read_only" value="1" {% if printer.read_only or model_ro %}checked{% endif %}{% if model_ro %} disabled{% endif %}>
+      {% if model_ro and printer.read_only %}<input type="hidden" name="read_only" value="1">{% endif %}
+      <span>{{ t('printer.read_only') }}<br><small>{{ t('printer.read_only_help') }}</small></span></label>
+    {% if vendor == 'bambu' %}<small class="note">{{ t('printer.read_only_models', models=', '.join(READ_ONLY_MODELS)) }}</small>{% endif %}
+    <label>{{ t('printer.stale') }}
+      <input name="stale_after_s" inputmode="decimal" value="{{ printer.stale_after_s or '' }}" placeholder="{{ '45' if vendor == 'bambu' else '10' }}">
+    </label>
+    {% if editing and hours_info is defined and hours_info %}
+    <label>{{ t('printer.base_hours') }}
+      <input name="base_hours" inputmode="decimal" maxlength="10" value="{{ '%g' % hours_info.base_h if hours_info.base_h is not none else '' }}">
+      <small>{{ t('printer.base_hours_help', n='%.0f' % hours_info.counted_h) }}</small>
+    </label>
+    {% endif %}
+    <div class="actions">
+      <button type="submit" class="btn primary">{{ t('act.save') }}</button>
+      <a class="btn" href="/admin/printers">{{ t('act.cancel') }}</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,319 @@
+"""Stock L1 (docs/features/stock.md): filament per location, whole spools, log, undo and access."""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import Database
+from app.domain.stock import StockError, StockRepo, parse_filament
+from app.web.app import create_app
+from tests.conftest import VIEWER_PW, csrf_of, login, make_manager
+
+OP_PW = "operator-passord-123"
+
+
+def pla(**kw):
+    form = {"maker": "Bambu Lab", "material": "PLA Basic", "color_name": "Svart", "color_hex": "#111111",
+            "spool_g": "1000"}
+    form.update(kw)
+    return parse_filament(form)
+
+
+@pytest.fixture
+def repo():
+    return StockRepo(Database(":memory:"))
+
+
+def main_loc(repo):
+    return repo.locations()[0]["id"]
+
+
+# --- domenet --------------------------------------------------------------------------------------
+def test_starts_with_one_location(repo):
+    assert [l["name"] for l in repo.locations()] == ["Hovedlager"]
+
+
+def test_same_filament_on_same_location_is_merged(repo):
+    loc = main_loc(repo)
+    a, _, before = repo.add_filament("op", pla(), loc, 2)
+    b, _, before2 = repo.add_filament("op", pla(maker="bambu lab", color_name=" svart "), loc, 4)
+    assert a == b and before == 0 and before2 == 2
+    rows = repo.rows()["rows"]
+    assert len(rows) == 1 and rows[0]["qty"] == 6
+
+
+def test_quantity_never_goes_negative_and_every_change_is_logged(repo):
+    loc = main_loc(repo)
+    item, _, _ = repo.add_filament("op", pla(), loc, 1)
+    repo.step("op", item, loc, -1)
+    with pytest.raises(StockError) as e:
+        repo.step("op", item, loc, -1)
+    assert e.value.msg.key == "stock.err.too_few"
+    assert repo.qty(item, loc) == 0
+    kinds = [m["kind"] for m in repo.history()]
+    assert kinds == ["out", "in"]
+
+
+def test_move_take_out_and_fix(repo):
+    loc = main_loc(repo)
+    shelf = repo.add_location("Reol 2")
+    item, _, _ = repo.add_filament("op", pla(), loc, 5)
+    repo.move("op", item, loc, shelf, 2)
+    assert (repo.qty(item, loc), repo.qty(item, shelf)) == (3, 2)
+    with pytest.raises(StockError):
+        repo.move("op", item, loc, loc, 1)
+    repo.take_out("op", item, shelf, 1, "wet")
+    assert repo.qty(item, shelf) == 1
+    repo.set_qty("op", item, loc, 7)  # telling
+    assert repo.qty(item, loc) == 7
+    fix = repo.history()[0]
+    assert fix["kind"] == "fix" and fix["qty"] == 4 and fix["to_name"] == "Hovedlager"
+    assert repo.set_qty("op", item, loc, 7) is None  # no change, no log
+
+
+def test_undo_only_own_recent_and_once(repo):
+    loc = main_loc(repo)
+    item, move, _ = repo.add_filament("op", pla(), loc, 3)
+    with pytest.raises(StockError):
+        repo.undo("annen", move)
+    repo.undo("op", move)
+    assert repo.qty(item, loc) == 0
+    with pytest.raises(StockError):
+        repo.undo("op", move)
+    _, old, _ = repo.add_filament("op", pla(), loc, 1)
+    long_ago = (datetime.now(timezone.utc) - timedelta(minutes=11)).isoformat(timespec="seconds")
+    repo.db.execute("UPDATE stock_moves SET at = ? WHERE id = ?", (long_ago, old))
+    with pytest.raises(StockError) as e:
+        repo.undo("op", old)
+    assert e.value.msg.key == "stock.err.undo_late"
+
+
+def test_location_rules(repo):
+    loc = main_loc(repo)
+    with pytest.raises(StockError):
+        repo.add_location("hovedlager")  # the same name, regardless of upper and lower case
+    with pytest.raises(StockError):
+        repo.delete_location(loc)  # the last location
+    shelf = repo.add_location("Reol 2")
+    item, _, _ = repo.add_filament("op", pla(), shelf, 1)
+    with pytest.raises(StockError) as e:
+        repo.delete_location(shelf)
+    assert e.value.msg.key == "stock.err.loc_not_empty"
+    repo.step("op", item, shelf, -1)
+    repo.delete_location(shelf)
+    assert repo.rows()["rows"] == []  # the item was only there and is gone
+    assert repo.history()[0]["from_name"] == "Reol 2"  # historikken beholder navnet
+
+
+def test_unknown_colour_is_not_guessed(repo):
+    f = pla(color_name="", color_unknown="1")
+    assert f.color_hex is None
+    repo.add_filament("op", f, main_loc(repo), 1)
+    assert repo.rows()["rows"][0]["color_hex"] is None
+
+
+@pytest.mark.parametrize("bad, key", [({"maker": ""}, "stock.err.maker"), ({"color_hex": "red"}, "stock.err.color"),
+                                      ({"spool_g": "0"}, "stock.err.spool"), ({"low_below": "-1"}, "stock.err.low")])
+def test_validation(bad, key):
+    with pytest.raises(StockError) as e:
+        pla(**bad)
+    assert e.value.msg.key == key
+
+
+def test_filters_and_facet_counts(repo):
+    loc = main_loc(repo)
+    shelf = repo.add_location("Reol 2")
+    repo.add_filament("op", pla(), loc, 4)
+    repo.add_filament("op", pla(material="PETG", color_name="Oransje", color_hex="#f07c1b", low_below="3"), shelf, 2)
+    d = repo.rows(materials=["petg"])
+    assert [r["material"] for r in d["rows"]] == ["PETG"] and d["rows"][0]["state"] == "low"
+    mats = {e["label"]: e["n"] for e in d["facets"]["material"]}
+    assert mats == {"PETG": 2, "PLA Basic": 4}  # the numbers for the group itself are computed without the group's own filter
+    assert repo.rows(low=True)["spools"] == 2
+    assert repo.rows(q="oransje reol")["spools"] == 2
+    assert repo.rows(locs=[str(loc)])["grams"] == 4000
+
+
+# --- nettsiden ------------------------------------------------------------------------------------
+@pytest.fixture
+def client(clock, services):
+    services.auth.create_user("op", OP_PW, "operator")
+    m, _ = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    with TestClient(app) as c:
+        yield c
+
+
+def test_operator_adds_steps_and_undoes(client):
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    assert page.status_code == 200 and 'href="/stock"' in page.text
+    csrf = csrf_of(page.text)
+    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    r = client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "Prusament", "material": "PETG",
+                                        "color_name": "Prusa Orange", "color_hex": "#f07c1b", "spool_g": "1000",
+                                        "loc_id": loc, "qty": "2"}, follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get("/stock")
+    assert "Prusa Orange" in page.text and "/stock/undo" in page.text  # the message has "Undo"
+    item = re.search(r'data-item="(\d+)"', page.text).group(1)
+    client.post("/stock/step", data={"csrf": csrf, "back": "/stock", "item": item, "loc": loc, "d": "1"},
+                follow_redirects=False)
+    page = client.get("/stock")
+    move = re.search(r'name="move" value="(\d+)"', page.text).group(1)
+    client.post("/stock/undo", data={"csrf": csrf, "back": "/stock", "move": move})
+    assert re.search(r"<b>2</b>", client.get("/stock").text)
+
+
+def test_bad_input_and_foreign_back_url(client):
+    login(client, "op", OP_PW)
+    csrf = csrf_of(client.get("/stock").text)
+    r = client.post("/stock/add", data={"csrf": csrf, "back": "https://evil.example/", "maker": "", "material": "PLA",
+                                        "spool_g": "1000", "loc_id": "1", "qty": "1"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/stock"
+    assert "Not saved: Enter the manufacturer." in client.get("/stock").text
+
+
+def test_viewer_sees_but_cannot_change(client):
+    login(client, "leser", VIEWER_PW)
+    page = client.get("/stock")
+    assert page.status_code == 200 and "addDlg" not in page.text
+    r = client.post("/stock/locations", data={"csrf": csrf_of(page.text), "name": "X"}, follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_only_admin_deletes_locations(client):
+    login(client, "op", OP_PW)
+    csrf = csrf_of(client.get("/stock").text)
+    client.post("/stock/locations", data={"csrf": csrf, "back": "/stock", "name": "Reol 9"})
+    page = client.get("/stock")
+    lid = re.search(r'action="/stock/locations/(\d+)" class="loc-row">\s*<input[^>]*>\s*<input[^>]*>\s*'
+                    r'<input class="field" name="name" value="Reol 9"', page.text).group(1)
+    assert f"/stock/locations/{lid}/delete" not in page.text
+    r = client.post(f"/stock/locations/{lid}/delete", data={"csrf": csrf, "back": "/stock"}, follow_redirects=False)
+    assert r.status_code == 403
+    client.cookies.clear()
+    login(client)
+    page = client.get("/stock")
+    assert f"/stock/locations/{lid}/delete" in page.text
+    client.post(f"/stock/locations/{lid}/delete", data={"csrf": csrf_of(page.text), "back": "/stock"})
+    assert "Reol 9" not in client.get("/stock").text
+
+
+def test_history_page(client):
+    login(client, "op", OP_PW)
+    r = client.get("/stock/history?start=2026-01-01&end=bad")
+    assert r.status_code == 200 and 'type="date"' in r.text
+
+
+# --- L2: reservedeler -----------------------------------------------------------------------------
+from starlette.datastructures import FormData  # noqa: E402
+
+from app.domain.stock import parse_part  # noqa: E402
+
+
+def part(**kw):
+    base = {"name": "Dyse 0,4 mm herdet", "part_no": "FAP017", "low_below": ""}
+    base.update({k: v for k, v in kw.items() if not isinstance(v, list)})
+    items = list(base.items()) + [(k, m) for k, v in kw.items() if isinstance(v, list) for m in v]
+    return parse_part(FormData(items))
+
+
+def test_parts_merge_and_fit_filter(repo):
+    loc = main_loc(repo)
+    a, _, _ = repo.add_part("op", part(fits=["P1S", "P2S"]), loc, 3)
+    b, _, before = repo.add_part("op", part(name="dyse 0,4 mm  herdet", part_no="fap017"), loc, 2)
+    assert a == b and before == 3
+    repo.add_part("op", part(name="PEI-plate", part_no=""), loc, 4)  # fits all
+    repo.add_part("op", part(name="Nextruder-dyse", part_no="", fits=["CORE One"]), loc, 1)
+    d = repo.part_rows(fits=["P1S"])
+    assert sorted(r["name"] for r in d["rows"]) == ["Dyse 0,4 mm herdet", "PEI-plate"]
+    counts = {e["label"]: e["n"] for e in d["facets"]["fits"]}
+    assert counts == {"CORE One": 5, "P1S": 9, "P2S": 9}
+    assert repo.part_rows(q="fap017")["count"] == 5
+    assert repo.rows()["rows"] == []  # parts are not shown among filament
+
+
+def test_part_update_and_kind_guard(repo):
+    loc = main_loc(repo)
+    item, _, _ = repo.add_part("op", part(), loc, 1)
+    repo.update_part("op", item, part(name="Dyse 0,6 mm", fits=["H2S"], note="Ikke for TPU"))
+    r = repo.part_rows()["rows"][0]
+    assert (r["name"], r["fits"], r["note"]) == ("Dyse 0,6 mm", ["H2S"], "Ikke for TPU")
+    with pytest.raises(StockError):
+        repo.update_filament("op", item, pla())
+    assert repo.history()[0]["item_text"] == "Dyse 0,4 mm herdet (FAP017)"
+    with pytest.raises(StockError) as e:
+        part(name=" ")
+    assert e.value.msg.key == "stock.err.part_name"
+
+
+def test_parts_tab_add_and_step(client):
+    login(client, "op", OP_PW)
+    page = client.get("/stock?tab=parts")
+    assert page.status_code == 200 and 'name="kind" value="part"' in page.text and "dlMaker" not in page.text
+    csrf = csrf_of(page.text)
+    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "part", "name": "PEI-plate",
+                                    "part_no": "", "loc_id": loc, "qty": "2", "fits": ["P1S"]})
+    page = client.get("/stock?tab=parts")
+    assert "PEI-plate" in page.text and 'data-fits="P1S"' in page.text
+    item = re.search(r'data-item="(\d+)"', page.text).group(1)
+    client.post("/stock/step", data={"csrf": csrf, "back": "/stock?tab=parts", "item": item, "loc": loc, "d": "-1"},
+                follow_redirects=False)
+    assert "One out: PEI-plate, now 1." in client.get("/stock?tab=parts").text
+    assert "PEI-plate" not in client.get("/stock").text
+
+
+def test_existing_json_cannot_close_the_script(client):
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf = csrf_of(page.text)
+    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "</script><b>x", "material": "PLA",
+                                    "spool_g": "1000", "loc_id": loc, "qty": "1"})
+    page = client.get("/stock").text
+    blob = re.search(r'id="stockExisting">(.*?)</script>', page, re.S).group(1)
+    assert "<" not in blob
+
+
+# --- L3: CSV --------------------------------------------------------------------------------------
+import csv as _csv  # noqa: E402
+import io as _io  # noqa: E402
+
+
+def _read_csv(r):
+    assert r.headers["content-type"].startswith("text/csv") and "attachment" in r.headers["content-disposition"]
+    assert r.text.startswith("\ufeff")
+    return list(_csv.reader(_io.StringIO(r.text[1:]), delimiter=";"))
+
+
+def test_csv_follows_tab_and_filter_and_blocks_formulas(client):
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf = csrf_of(page.text)
+    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    for maker, mat, n in (("=HYPERLINK(\"x\")", "PLA", 2), ("Prusament", "PETG", 3)):
+        client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": maker, "material": mat,
+                                        "spool_g": "1000", "loc_id": loc, "qty": str(n), "color_unknown": "1"})
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "kind": "part", "name": "PEI-plate",
+                                    "loc_id": loc, "qty": "4"})
+    assert 'href="/stock/export.csv?material=PETG"' in client.get("/stock?material=PETG").text
+    rows = _read_csv(client.get("/stock/export.csv"))
+    assert rows[0][:3] == ["Manufacturer", "Material", "Colour"] and len(rows) == 3
+    assert ["'=HYPERLINK(\"x\")", "PLA", "unknown", "", "1000", "Hovedlager", "2", "2000", "", ""] in rows
+    assert len(_read_csv(client.get("/stock/export.csv?material=PETG"))) == 2
+    parts = _read_csv(client.get("/stock/export.csv?tab=parts"))
+    assert parts[1][:6] == ["PEI-plate", "", "All", "", "Hovedlager", "4"]
+    hist = _read_csv(client.get("/stock/history.csv"))
+    assert hist[0][0] == "Time" and len(hist) == 4 and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", hist[1][0])
+    assert hist[1][2] == "In" and hist[-1][4] == "PEI-plate"  # oldest first
+
+
+def test_viewer_can_download_csv(client):
+    login(client, "leser", VIEWER_PW)
+    assert client.get("/stock/export.csv").status_code == 200
+    assert client.get("/stock/history.csv?start=bad").status_code == 200

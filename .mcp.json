@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "printfarm": {
+      "command": ".venv/bin/python",
+      "args": ["-m", "tools.mcp_printfarm"]
+    }
+  }
+}

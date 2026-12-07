@@ -1,0 +1,7 @@
+# Python in the package (python-build-standalone, PSF licence). Locked release and checksum per architecture.
+# Change only on purpose: a new release = new checksums from the release's page, and the whole test suite is run with it.
+release 20261026
+version 3.12.16
+amd64 cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz ce4f6d0a6cfdb3bed6e44c2f9affd85943c76a42e25ad3a259002f31d6fb8a20
+arm64 cpython-3.12.16+20261026-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz bb4b6392670c5d3f93876996fcaa19858a4a413a0c7720144c18b0d6f1f0db2d
+macos-arm64 cpython-3.12.16+20261026-aarch64-apple-darwin-install_only_stripped.tar.gz 353d5f1b4fd2715e7053f12f068435d5bbad16b91e057006b5d01e0925709a7e
