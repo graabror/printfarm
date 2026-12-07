@@ -87,13 +87,31 @@
     });
     return keys.map(function (k) { return by[k]; });
   }
+  // Rows of racks (optional, Settings › Features): the row a rack stands in, and one box per row above its
+  // racks that ticks every printer in the row that can take the job now.
+  function rowOfRack(rid) {
+    return (data.rows || []).filter(function (w) { return w.racks.indexOf(rid) >= 0; })[0] || null;
+  }
+  function rowTitle(w) { return /^[0-9A-Za-z][0-9A-Za-z-]{0,5}$/.test(w.name) ? L("row") + " " + w.name : w.name; }
+  function rowBox(w, list) {
+    var inRow = list.filter(function (p) { return w.racks.indexOf(p.rack_id) >= 0; });
+    var can = inRow.filter(selectable), on = can.filter(function (p) { return picked[p.id]; }).length;
+    return '<label class="print-rack print-row"><input type="checkbox" data-row-all="' + esc(w.id) + '"' + (can.length && on === can.length ? " checked" : "") +
+      (can.length ? "" : " disabled") + (on && on < can.length ? ' data-some="1"' : "") +
+      ' aria-label="' + esc(L("row_all", { row: rowTitle(w) })) + '"><b>' + esc(rowTitle(w)) + '</b><span class="muted">' +
+      esc(L("rack_can", { n: can.length, m: inRow.length })) + "</span></label>";
+  }
   function rackGroups(list) {
     var gs = groupsOf(list);
     if (gs.length < 2 && !(gs[0] && gs[0].id)) return list.map(printerCard).join("");
+    var lastRow = null;
     return gs.map(function (g) {
       var can = g.list.filter(selectable), on = can.filter(function (p) { return picked[p.id]; }).length;
       var title = g.id ? L("rack") + " " + g.name : L("no_rack");
-      return '<label class="print-rack"><input type="checkbox" data-rack-all="' + esc(g.id) + '"' + (can.length && on === can.length ? " checked" : "") +
+      var w = g.id ? rowOfRack(g.id) : null, head = "";
+      if (w && w.id !== lastRow) head = rowBox(w, list);
+      lastRow = w ? w.id : null;
+      return head + '<label class="print-rack"><input type="checkbox" data-rack-all="' + esc(g.id) + '"' + (can.length && on === can.length ? " checked" : "") +
         (can.length ? "" : " disabled") + (on && on < can.length ? ' data-some="1"' : "") +
         ' aria-label="' + esc(L("rack_all", { rack: title })) + '"><b>' + esc(title) + '</b><span class="muted">' +
         esc(L("rack_can", { n: can.length, m: g.list.length })) + "</span></label>" + g.list.map(printerCard).join("");
@@ -163,6 +181,7 @@
       html += '<label>' + esc(L("model")) + ' <select data-any-model>' + data.models.map(function (m) {
         return '<option value="' + esc(m) + '">' + esc(m) + "</option>"; }).join("") + "</select></label>";
       html += '<label>' + esc(L("rack")) + ' <select data-any-rack><option value="">' + esc(L("any_rack")) + "</option>" +
+        (data.rows || []).map(function (w) { return '<option value="row:' + esc(w.id) + '">' + esc(rowTitle(w)) + "</option>"; }).join("") +
         data.racks.map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(r.name) + "</option>"; }).join("") + "</select></label>";
       html += '<p class="note">' + esc(L("any_help")) + "</p>";
     }
@@ -216,7 +235,11 @@
       b.mode = "any";
       b.model = (body.querySelector("[data-any-model]") || {}).value || "";
       var r = (body.querySelector("[data-any-rack]") || {}).value;
-      b.racks = r ? [r] : [];
+      if (r && r.indexOf("row:") === 0) {
+        // A row: every rack in it
+        var row = (data.rows || []).filter(function (w) { return "row:" + w.id === r; })[0];
+        b.racks = row ? row.racks.slice() : [];
+      } else b.racks = r ? [r] : [];
     } else {
       b.printers = Object.keys(picked).filter(function (k) { return picked[k]; });
       if (timelapse) b.timelapse = true;
@@ -296,6 +319,14 @@
   dlg.addEventListener("change", function (e) {
     var tl = e.target.closest("input[data-timelapse]");
     if (tl) { timelapse = tl.checked; return; }
+    var wa = e.target.closest("input[data-row-all]");
+    if (wa) {
+      var row = (data.rows || []).filter(function (w) { return w.id === wa.getAttribute("data-row-all"); })[0];
+      data.printers.forEach(function (p) {
+        if (row && row.racks.indexOf(p.rack_id) >= 0 && selectable(p) && (showAll || p.status !== "other")) picked[p.id] = wa.checked;
+      });
+      render(); return;
+    }
     var ra = e.target.closest("input[data-rack-all]");
     if (ra) {
       var rid = ra.getAttribute("data-rack-all");

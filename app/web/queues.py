@@ -55,11 +55,14 @@ def register(
         return form
 
     def back(request: Request, default: str) -> str:
+        """The page a queue action returns to: the one it was sent from when the browser says so, else `default`.
+
+        The app asks browsers to send no Referer, so `default` is the normal answer."""
         ref = request.headers.get("referer", "")
-        for p in ("/attention", "/jobs", "/files", "/"):
-            if ref.split("//", 1)[-1].split("/", 1)[-1:] and ("/" + ref.split("//", 1)[-1].split("/", 1)[-1]).startswith(p):
-                return "/" + ref.split("//", 1)[-1].split("/", 1)[-1]
-        return default
+        if not ref:
+            return default
+        path = "/" + ref.split("//", 1)[-1].partition("/")[2]
+        return path if path == "/" or path.startswith(("/attention", "/jobs", "/files")) else default
 
     # --- gamle lenker ----------------------------------------------------------------------
     @app.get("/queues")
@@ -158,6 +161,9 @@ def register(
                              per_printer={w["pid"]: w["file"]["id"] for w in plan["ok"]},
                              slots={w["pid"]: w["slots"] for w in plan["ok"] if w.get("slots")},
                              timelapse=bool(plan.get("timelapse")))
+
+    # The same road for a send that comes from OrcaSlicer on a PC (app/web/printhost.py)
+    app.state.plan_send, app.state.do_send = plan_send, do_send
 
     def send_data(f: Any) -> Dict[str, Any]:
         return {"file_id": f.get("file_id"), "file_ids": [str(v) for v in f.getlist("file_ids")], "copies": f.get("copies", "1"), "mode": f.get("mode", "printers"),

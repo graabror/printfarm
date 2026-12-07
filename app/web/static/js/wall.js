@@ -19,7 +19,7 @@
   var hasJobs = body.dataset.hasJobs === "1";
 
   // --- tilstand ---------------------------------------------------------------
-  var racks = [], tiles = {}, received = Date.now(), serverSkew = 0;
+  var racks = [], rows = [], tiles = {}, received = Date.now(), serverSkew = 0;
   var filter = null, query = "", modelFilter = "";
   var rackFilter = store.get("pf-wall-racks", "");
   var defaultSize = window.matchMedia && window.matchMedia("(max-width: 600px)").matches ? "S" : "M";
@@ -130,6 +130,8 @@
   function applyStyles(root) {
     root.querySelectorAll("[data-w]").forEach(function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
     root.querySelectorAll("[data-cols]").forEach(function (el) { el.style.setProperty("--cols", el.getAttribute("data-cols")); });
+    root.querySelectorAll("[data-rw]").forEach(function (el) { el.style.setProperty("--rw", el.getAttribute("data-rw")); });
+    root.querySelectorAll("[data-tile-min]").forEach(function (el) { el.style.setProperty("--tile-min", el.getAttribute("data-tile-min") + "px"); });
     root.querySelectorAll("[data-color]").forEach(function (el) {
       var c = el.getAttribute("data-color");
       if (COLOR_RE.test(c)) el.style.background = c;
@@ -420,7 +422,7 @@
     if (filter && p.cls !== filter) return false;
     if (modelFilter && p.model !== modelFilter) return false;
     var rf = wallMode === "group" || rackFilter ? rackFilter : "";
-    if (rf && (p.rack || "") !== rf) return false;
+    if (rf && (rf.indexOf("row:") === 0 ? (racksById()[p.rack] || {}).row !== rf.slice(4) : (p.rack || "") !== rf)) return false;
     if (query) {
       var q = query.toLowerCase();
       if (![p.name, p.short || "", p.d.job_full || p.d.job || "", p.model, (racksById()[p.rack] || {}).name || ""].some(function (v) { return String(v).toLowerCase().indexOf(q) >= 0; })) return false;
@@ -430,15 +432,24 @@
 
   // Even rows: preferably a column count that divides the number (16 → 8×2 or 4×4). "Everything on one
   // screen": each rack gets √(1.5·n) columns with equally wide cards, so the racks can stand side by side.
+  function tileMin() { return wallMode !== "off" ? 150 : ({ S: 128, M: 210, L: 250, XL: 290 }[size] || 210); }
+  // Rows of racks (optional, Settings › Features): a rack that stands in a row shares the width with its
+  // neighbours, so it gets a column count of its own, as in "Everything on one screen".
+  function rowOf(rack) { return rows.length && rack && rack.row ? rack.row : ""; }
+  function rowName(id) {
+    var w = rows.filter(function (x) { return x.id === id; })[0], n = String((w && w.name) || "");
+    return /^[0-9A-Za-z][0-9A-Za-z-]{0,5}$/.test(n) ? t("wall.row") + " " + n : n;
+  }
   function columnsFor(rack, n, width, height) {
     if (rack && rack.cols) return Math.min(rack.cols, n);
     if (wallMode === "fit") return Math.max(1, Math.min(n, Math.round(Math.sqrt(n * 1.5))));
+    // In a row: as many columns as the rack's share of the width has room for, and two at the least (the
+    // racks then wrap onto a new line instead of becoming one long column).
+    if (rowOf(rack)) return Math.max(Math.min(2, n), Math.min(n, Math.floor((width + 6) / (tileMin() + 6))));
     // Feedback 8: equally wide cards in all racks, and never so narrow that the name is cut. All racks
     // therefore get the same column count from the width, also those with few printers (they get free space
     // at the end of the row).
-    var tileMin = { S: 128, M: 210, L: 250, XL: 290 }[size] || 210;
-    if (wallMode !== "off") tileMin = 150;
-    return Math.max(1, Math.floor((width + 6) / (tileMin + 6)));
+    return Math.max(1, Math.floor((width + 6) / (tileMin() + 6)));
   }
 
   // A rack with levels (operator 2026-12-07): one row per level, the top level first, as the rack stands in
@@ -523,21 +534,34 @@
   // replaced.
   function layout() {
     var gs = groups();
-    if (wallMode === "rotate" && gs.length) gs = [gs[rotateIdx % gs.length]];
+    if (wallMode === "rotate" && gs.length) {
+      // One rack at a time; with rows in use one row at a time, and the racks in no row one by one after them
+      var units = [];
+      gs.forEach(function (g) {
+        var w = rowOf(g.rack), last = units[units.length - 1];
+        if (w && last && last.row === w) last.gs.push(g); else units.push({ row: w, gs: [g] });
+      });
+      gs = units[rotateIdx % units.length].gs;
+    }
     var rackCols = wallMode === "fit" ? Math.max(1, Math.min(3, Math.round(Math.sqrt(gs.length / 1.5)))) : 1;
     var width = ($racks.clientWidth || window.innerWidth) / rackCols - 50;
     // The height each rack gets in "Everything on one screen": the screen minus the counter line, divided by
     // the rows of racks.
     var height = Math.max(200, (window.innerHeight - 90) / Math.max(1, Math.ceil(gs.length / rackCols)));
     var parts = [];
+    // How many racks with something to show share each row: they share the width of the page between them
+    var inRow = {};
+    gs.forEach(function (g) { var w = rowOf(g.rack); if (w && g.list.some(visible)) inRow[w] = (inRow[w] || 0) + 1; });
     gs = gs.map(function (g) {
-      var list = g.list.filter(visible), sh = shape(list);
-      var cols = sh ? sh.cols : list.length ? columnsFor(g.rack, list.length, width, height) : 0;
+      var list = g.list.filter(visible), sh = shape(list), w = rowOf(g.rack);
+      var share = w && wallMode !== "fit" ? (($racks.clientWidth || window.innerWidth) - 10 * (inRow[w] - 1)) / inRow[w] - 48 : width;
+      var cols = sh ? sh.cols : list.length ? columnsFor(g.rack, list.length, share, height) : 0;
       var cells = sh ? sh.cells : list;
-      parts.push(g.rack.id + ":" + cols + ":" + cells.map(function (p) { return p ? p.id : "-"; }).join(","));
+      parts.push(g.rack.id + ":" + rowOf(g.rack) + ":" + cols + ":" + cells.map(function (p) { return p ? p.id : "-"; }).join(","));
       return { rack: g.rack, list: list, cols: cols, cells: cells, rows: sh ? sh.rows : null };
     });
-    return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting].concat(parts).join("|") };
+    return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting,
+      rows.map(function (w) { return w.id + "=" + w.name; }).join(",")].concat(parts).join("|") };
   }
   var lastLayout = "", tileCache = {};
 
@@ -545,10 +569,16 @@
   // height, and are aligned across the whole screen. Each rack starts on a new row, with the name as a thin
   // label above.
   function fitGridHTML(L) {
+    var lastRow = null;
     return '<div class="fitgrid">' + L.gs.map(function (g) {
       if (!g.list.length) return "";
+      var w = rowOf(g.rack), rowLabel = "";
+      if (rows.length && w !== lastRow) {
+        rowLabel = '<div class="fit-label fit-row" role="heading" aria-level="3">' + esc(w ? rowName(w) : t("wall.no_row")) + "</div>";
+        lastRow = w;
+      }
       // The grid is shared by all racks, so a level starts on a new row instead of being filled out.
-      return '<div class="fit-label" role="heading" aria-level="3">' + esc(rackTitle(g.rack)) + "</div>" +
+      return rowLabel + '<div class="fit-label" role="heading" aria-level="' + (rows.length ? 4 : 3) + '">' + esc(rackTitle(g.rack)) + "</div>" +
         (g.rows || [g.list]).map(function (row) {
           return row.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("");
         }).join('<div class="fit-break" aria-hidden="true"></div>');
@@ -622,7 +652,8 @@
       bar = floorEdit
         ? '<button type="button" class="btn primary" data-map="done">' + esc(t("wall.map_done")) + '</button><button type="button" class="btn" data-map="cancel">' +
           esc(t("wall.map_cancel")) + '</button><button type="button" class="btn" data-map="label">' + esc(t("wall.map_add_label")) +
-          '</button><span class="muted">' + esc(t("wall.map_help")) + "</span>"
+          "</button>" + (rows.length ? '<button type="button" class="btn" data-map="byrows">' + esc(t("wall.map_by_rows")) + "</button>" : "") +
+          '<span class="muted">' + esc(t("wall.map_help")) + "</span>"
         : '<button type="button" class="btn" data-map="edit">' + esc(t("wall.map_edit")) + "</button>";
     }
     var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (floorEdit ? " editing" : "") + '" id="floor">';
@@ -705,6 +736,19 @@
       if (text && text.trim()) draft.labels.push({ text: text.trim().slice(0, 40), x: 2, y: 2 });
     } else if (a === "dellabel") {
       draft.labels.splice(+b.dataset.labelI, 1);
+    } else if (a === "byrows") {
+      // A starting point: each row on a line of its own with its racks side by side, and the racks in no row
+      // on the last line. Nothing is saved before "Done", and every rack can be dragged afterwards.
+      var x = 1, y = 1, tall = 0, cur = null;
+      groups().forEach(function (g) {
+        if (!g.rack.id) return;
+        var w = rowOf(g.rack), d = rackDims(g, 0);
+        if (cur !== null && w !== cur) { x = 1; y += tall + 3; tall = 0; }
+        cur = w;
+        draft.racks[g.rack.id] = { x: x, y: y, rot: 0 };
+        x += Math.ceil(d.w / UNIT) + 2;
+        tall = Math.max(tall, Math.ceil(d.h / UNIT));
+      });
     }
     render();
   }
@@ -756,13 +800,30 @@
     var L = layout();
     body.style.setProperty("--rack-cols", L.rackCols);
     tileCache = {};
-    var html = wallMode === "fit" ? fitGridHTML(L) : L.gs.map(function (g) {
+    var rackHTML = function (g) {
       if (!g.list.length) return "";
       var pick = selecting ? '<label class="rack-sel"><input type="checkbox" data-rack-sel="' + esc(g.rack.id) + '"><span class="visually-hidden">' +
         esc(t("wall.sel_rack", { name: rackTitle(g.rack) })) + "</span></label>" : "";
-      return '<section class="rack" data-rack="' + esc(g.rack.id) + '" aria-label="' + esc(rackTitle(g.rack)) + '"><div class="rack-head">' + pick + "<h3>" + esc(rackTitle(g.rack)) + "</h3></div>" +
+      return '<section class="rack" data-rack="' + esc(g.rack.id) + '" data-rw="' + g.cols + '" aria-label="' + esc(rackTitle(g.rack)) + '"><div class="rack-head">' + pick + "<h3>" + esc(rackTitle(g.rack)) + "</h3></div>" +
         '<div class="tiles" data-cols="' + g.cols + '">' + g.cells.map(function (p) { return p ? (tileCache[p.id] = tileHTML(p)) : EMPTY_TILE; }).join("") + "</div></section>";
-    }).join("");
+    };
+    // With rows in use: the row's name as a heading and its racks side by side, as they stand in the room
+    // (they wrap on a narrow screen). The racks in no row come last, one under the other as before.
+    var rowsHTML = function () {
+      var out = [], cur = null;
+      L.gs.forEach(function (g) {
+        if (!g.list.length) return;
+        var w = rowOf(g.rack);
+        if (!cur || cur.row !== w) out.push(cur = { row: w, html: [] });
+        cur.html.push(rackHTML(g));
+      });
+      return out.map(function (x) {
+        var name = x.row ? rowName(x.row) : t("wall.no_row");
+        return '<section class="rack-row' + (x.row ? "" : " rack-row-loose") + '" aria-label="' + esc(name) + '"><div class="row-head" role="heading" aria-level="3">' + esc(name) +
+          '</div><div class="row-racks" data-tile-min="' + tileMin() + '">' + x.html.join("") + "</div></section>";
+      }).join("");
+    };
+    var html = wallMode === "fit" ? fitGridHTML(L) : rows.length ? rowsHTML() : L.gs.map(rackHTML).join("");
     keepFocus($racks, function () {
       $racks.innerHTML = html || '<p class="empty">' + esc(Object.keys(tiles).length ? t("wall.no_match") : t("wall.no_printers")) + "</p>";
     });
@@ -802,9 +863,11 @@
   function setTileH() {
     var max = 0;
     Object.keys(tileH).forEach(function (id) { max = Math.max(max, tileH[id]); });
+    if (wallMode === "fit") max = 0;
     if (max === tileHSet) return;
     tileHSet = max;
-    if (max) $racks.style.setProperty("--tile-h", max + "px"); else $racks.style.removeProperty("--tile-h");
+    // "Everything on one screen" sets the tile height in em itself; a height in px would stop the fit.
+    if (max && wallMode !== "fit") $racks.style.setProperty("--tile-h", max + "px"); else $racks.style.removeProperty("--tile-h");
   }
   function equalize() {
     $racks.querySelectorAll(".tile .job").forEach(function (el) { if (el.offsetParent) fitMiddle(el); });
@@ -877,13 +940,20 @@
     ms.innerHTML = '<option value="">' + esc(t("wall.all_models")) + "</option>" + Object.keys(models).sort().map(function (m) {
       return "<option" + (m === modelFilter ? " selected" : "") + ">" + esc(m) + "</option>";
     }).join("");
-    rs.innerHTML = '<option value="">' + esc(t("wall.all_racks")) + "</option>" + racks.map(function (r) {
+    rs.innerHTML = '<option value="">' + esc(t("wall.all_racks")) + "</option>" + rows.map(function (w) {
+      return '<option value="row:' + esc(w.id) + '"' + ("row:" + w.id === rackFilter ? " selected" : "") + ">" + esc(rowName(w.id)) + "</option>";
+    }).join("") + racks.map(function (r) {
       return '<option value="' + esc(r.id) + '"' + (r.id === rackFilter ? " selected" : "") + ">" + esc(rackTitle(r)) + "</option>";
     }).join("");
+    if (rackFilter.indexOf("row:") === 0 && !rows.some(function (w) { return "row:" + w.id === rackFilter; })) rackFilter = "";  // the row is gone
+    var rotHelp = document.querySelector('#tvPop [data-wall="rotate"] .muted');
+    if (rotHelp) rotHelp.textContent = t(rows.length ? "wall.rotate_rows" : "wall.tv_rotate_help");
     // The TV menu: one line per rack
     var tr = document.getElementById("tvRacks");
     document.getElementById("tvRacksHead").hidden = !racks.length;
-    tr.innerHTML = racks.map(function (r) {
+    tr.innerHTML = rows.map(function (w) {
+      return '<button type="button" class="pop-item" data-wall-rack="row:' + esc(w.id) + '">' + esc(rowName(w.id)) + "</button>";
+    }).join("") + racks.map(function (r) {
       return '<button type="button" class="pop-item" data-wall-rack="' + esc(r.id) + '">' + esc(rackTitle(r)) + "</button>";
     }).join("");
     filterLabel();
@@ -1448,6 +1518,7 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) watch(); });
   function applySnapshot(s) {
     racks = s.racks || [];
+    rows = s.rows || [];
     tiles = {};
     (s.tiles || []).forEach(function (p) { tiles[p.id] = p; });
     serverSkew = (s.now || Date.now() / 1000) - Date.now() / 1000;

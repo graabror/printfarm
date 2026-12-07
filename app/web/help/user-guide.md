@@ -82,6 +82,20 @@ A rack can have levels, one for each shelf. Level 1 is the bottom shelf, and the
 
 On the Status page a rack with levels has one row per level, the top level first. Where a level has fewer printers than the longest one, the rest of the row is shown as empty places. The map draws such a rack from the front in the same way. A rack without levels is laid out by its number of columns, as before.
 
+#### Rows of racks
+
+When the racks stand in rows in the room, the app can show them that way. Rows are off until an administrator ticks **Rows of racks** under **Settings › Features**; with the box empty, nothing in the app mentions rows.
+
+With rows on, **Settings › Racks** has a part called Rows. Make a row, give it a name, and put racks in it. The arrows move a rack left or right in its row, and a row up or down. A rack stands in one row or in none, and deleting a row does not delete its racks.
+
+What rows change:
+
+- The Status page shows each row with its name, the racks of the row side by side, from left to right. Racks in no row come last, under "Not in a row". On a narrow screen the racks of a row wrap below each other.
+- The filter and full screen list the rows before the racks, so a screen can show one row. "One rack at a time" becomes one row at a time.
+- The print dialog has a box per row that ticks every printer in the row that can take the job now, and "Any free printer" can be limited to a row.
+- On the map, **Place by rows** in edit mode lays the racks out row by row. Nothing is saved until you press Save.
+- The order used everywhere, also by "Any free printer", is row by row, then the racks in no row.
+
 ## 3. The Status page
 
 Each tile is one printer. Its colour and text show the state:
@@ -107,7 +121,7 @@ Useful on this page:
 
 - **Filter** and the search field narrow the page down to a model, a rack or a name.
 - **Select** lets you tick several printers and pause, resume, release or set them to maintenance together.
-- **TV view** fills a screen on the wall: everything at once, one rack at a time, or a map of the room.
+- **Full screen** fills a screen on the wall: everything at once, one rack at a time, or a map of the room. What does not fill the screen stands in the middle of it.
 - **Tile size** goes from S to XL.
 
 ## 4. Print a file
@@ -119,6 +133,21 @@ Open **Files** and choose **Upload**. The app takes sliced files (`.gcode.3mf` f
 Where the full OrcaSlicer runs beside printfarm, **Open OrcaSlicer** is at the top of the page. In OrcaSlicer the archive is the folder `printfarm › archive`: open files from there. Save in `printfarm` or in one of the archive's folders, and the file shows up here a few seconds later, marked "From OrcaSlicer".
 
 A file stays in the archive and can be printed as many times as you like. Folders keep the archive tidy. A deleted file goes to the trash and can be restored until the trash is emptied.
+
+### Straight from OrcaSlicer on your PC
+
+When an administrator has switched on **Slicer link** (Settings › Features), OrcaSlicer on a PC on the local network can send to printfarm as to a print server:
+
+1. Open **Settings › Slicer link** and press **Make a key**. The key stays the same, and stays on that page, until someone presses **Revoke the key**. With login off, everyone who uses printfarm shares the one key.
+   The same page offers **Ready profiles for OrcaSlicer**: download one, or all of them, and open it in OrcaSlicer with File › Import › Import Configs. The printer "printfarm P1S 0.4 nozzle" is then in OrcaSlicer's printer list with the address and your key in it, and you can skip step 2. A profile file holds the key: give it only to those who may send to the farm.
+2. To set it up by hand instead: in OrcaSlicer, press the connection button beside the printer's name. Choose host type "Octo/Klipper", paste the address for the printer's model from the page, and paste the key as the API key. Press "Test". For a Bambu printer, first tick "Use 3rd-party print host" in the printer settings and save that as a preset of its own.
+3. Slice and press "Print" in OrcaSlicer. "Upload" puts the file in the archive. "Upload and Print" also sends it to a free printer of that model, through the queue and with the same checks as Print in the app.
+
+If no printer is free, or printfarm would have asked you to confirm something, the file stays in the archive and OrcaSlicer shows why. Send it from the app then.
+
+If a PC is lost or a person leaves, press **Revoke the key** and make a new one; every OrcaSlicer then needs the new key or new profile files. An administrator can revoke anyone's key on the same page.
+
+The other way: **Open in OrcaSlicer** on a file's page opens that file in OrcaSlicer on the PC you are sitting at.
 
 ### Send it
 
@@ -193,7 +222,7 @@ Select a printer and choose "Set to maintenance" to take it out of use. The queu
 
 ## 7. Stock
 
-**Stock** has two tabs, **Filament** and **Spare parts**. Add what you have with "+ Add", with a location and a number. Set "Warn below" and the list marks an item **Low** when it runs down. How the stock follows what the printers use is described in [features/stock.md](../../../docs/features/stock.md).
+**Stock** has two tabs, **Filament** and **Spare parts**. Add what you have with "+ Add", with a location and a number. Set "Warn below" and the list marks an item **Low** when it runs down. How the stock follows what the printers use is described in [features/stock.md](../../../docs/features/stock.md). A long list shows 200 lines at a time; search or filter to find an item, or press "Show 200 more" under the list.
 
 ## 8. Keeping printfarm running
 
@@ -203,18 +232,37 @@ These are for the administrator. Each is one page under Settings.
 |---|---|
 | **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails |
 | **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. See [operations/update.md](../../../docs/operations/update.md) |
+| **Features** | Parts of the app you can switch on or off, listed below |
 | **Start rules** | How many printers may start or heat up at the same time, for the whole farm and per rack. Use it when many printers share a power circuit. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never) |
 | **Notifications** | Messages inside the local network when a print finishes or a printer needs attention |
 | **Users** | People and their roles, and a new password for someone who has forgotten theirs |
 | **Remote access** | Whether the app can be used from outside the local network, and who has logged in from there |
-| **Firmware** | Which firmware the printers run and which version you have approved |
-| **Power** | Relays that switch the power to a printer or a rack |
+| **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
+| **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
 | **Slicing** | The slicer service, its profiles and OrcaSlicer in the browser |
+| **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
 | **Texts** | Change any text in the app, per language. Your changes survive updates |
 | **Log** | What the app and the users have done |
 | **Feedback** | Notes and error reports written with the Feedback button |
 | **Help** | This guide, inside the app. It needs no internet |
 | **About** | The version and the licence |
+
+### Features you can switch off
+
+**Settings › Features** lists the parts of the app that not every farm needs. Tick the ones you use and press Save. A part that is off is hidden: it is out of the menus, and its pages cannot be opened. Nothing it has stored is deleted, so it is all there again when you tick the box.
+
+| Feature | When it is off | To begin with |
+|---|---|---|
+| **Rows of racks** | Racks are shown one by one, and nothing mentions rows | Off |
+| **Stock** | The Stock page is out of the menu | On |
+| **Statistics** | The Statistics page is out of the menu. The log is kept, so the numbers are complete when you switch it on | On |
+| **Slicing** | The Slicing page, the slicing part of a file's page and the link to OrcaSlicer are gone. Files that are already sliced print as before; a file that must be sliced for a printer cannot be sent to it | On |
+| **Slicer link** | OrcaSlicer on a PC cannot send files to the app, and "Open in OrcaSlicer" is gone. Keys that are made are kept | Off |
+| **Firmware** | The Firmware page is out of Settings | Off |
+| **Power relays** | The Power page is out of Settings. A relay that is set up keeps its settings | Off |
+| **Feedback button** | The Feedback button at the top of every page is gone. The list of reports under Settings stays | On |
+
+Sign-in, roles, the log, backup, update and the questions the app asks before a start are not features, and cannot be switched off.
 
 ### Moving to a new machine
 
@@ -222,7 +270,7 @@ These are for the administrator. Each is one page under Settings.
 
 ### Reporting a problem
 
-The **Feedback** button is on every page. Write what you did and what happened. The app attaches the page, the version, the printers on the page and the latest errors from the log. It never attaches addresses, serial numbers or access codes.
+The **Feedback** button is on every page, unless an administrator has switched it off under Settings › Features. Write what you did and what happened. The app attaches the page, the version, the printers on the page and the latest errors from the log. It never attaches addresses, serial numbers or access codes.
 
 printfarm sends nothing by itself. Reports stay on the printfarm machine until an administrator exports them under **Settings › Feedback** as a ZIP file. When the machine has no internet, carry the file on a USB stick to one that has, and attach it to an issue at <https://github.com/graabror/printfarm/issues>.
 

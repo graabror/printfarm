@@ -46,6 +46,7 @@ from app.printers import (
     ValidationError,
     feeder_choices,
 )
+from app.features import FEATURES, Features
 from app.racks import MAX_LEVEL, RackError, RackRepo
 from app.secretbox import mask_serial
 from app.camera import CameraService
@@ -103,9 +104,6 @@ class Forbidden(Exception):
     pass
 
 
-HIDDEN_SETTINGS = frozenset({"firmware", "power"})
-
-
 def create_app(
     manager: StatusManager,
     auth: AuthService,
@@ -125,6 +123,7 @@ def create_app(
     notifier: Optional[Notifier] = None,
 ) -> FastAPI:
     db = auth.db
+    features = Features(db)
     access = access or AccessPolicy(auth, mode="all")
     tr = translator or Translator(db)
     racks = racks or RackRepo(db)
@@ -151,7 +150,8 @@ def create_app(
     if jobs is not None:
         from app.domain.slicing import SliceService, SlicerClient, SlicerConfig
         slicing = SliceService(db, jobs.archive, slicer or SlicerClient(SlicerConfig.from_env()),
-                               vendor_of=lambda m: BY_MODEL[m].vendor if m in BY_MODEL else None, audit=auth.audit)
+                               vendor_of=lambda m: BY_MODEL[m].vendor if m in BY_MODEL else None, audit=auth.audit,
+                               feature_on=lambda: features.on("slicing"))
         from app.domain.orca_exchange import Exchange
         slicing.exchange = Exchange.from_env(jobs.archive.max_file_bytes)
         jobs.slicing = slicing
@@ -251,7 +251,7 @@ def create_app(
         tasks.append(asyncio.ensure_future(control_loop()))
         tasks.append(asyncio.ensure_future(temp_history.run()))
         tasks.append(asyncio.ensure_future(notifier.run(manager, tile_for)))
-        if slicing is not None and slicing.enabled:
+        if slicing is not None and slicing.client.cfg.enabled:  # the loop rests while the feature is off
             tasks.append(asyncio.ensure_future(slicing.run()))
         if orca_mirror is not None:
             tasks.append(asyncio.ensure_future(orca_mirror_loop()))
@@ -300,9 +300,6 @@ def create_app(
     app.state.hms = hms
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["HAS_JOBS"] = jobs is not None
-    # Settings pages that are built but not in use yet: left out of the menu until something is done with them
-    # (operator 2026-12-06). The pages still answer on their addresses.
-    templates.env.globals["HIDDEN_SETTINGS"] = HIDDEN_SETTINGS
     templates.env.globals["LANGS"] = LANGS
     templates.env.globals["LANG_SHORT"] = {"en": "EN", "nb": "NO", "uk": "УКР"}
     templates.env.globals["feeder_choices"] = feeder_choices
@@ -330,7 +327,8 @@ def create_app(
     templates.env.filters["who"] = who
     templates.env.globals["READ_ONLY_MODELS"] = [p.model for p in PROFILES if p.support == READ_ONLY]
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
-    # The installation's own pictures of printer models (app/models.py): from the data folder, by fixed names.
+    # Pictures of printer models (app/models.py), by fixed names: the installation's own from the data folder
+    # when it has them, else the ones that come with the app.
     from app import models as models_mod
     models_mod.PHOTO_DIR = None if db.path == ":memory:" else Path(db.path).parent / "printer-images"
 
@@ -356,6 +354,14 @@ def create_app(
             text = html.escape(tr.t("remote.blocked_text", lang))
             return HTMLResponse(f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>{title}</title>'
                                 f'<h1>{title}</h1><p>{text}</p></html>', status_code=403)
+        return await call_next(request)
+
+    # A feature that is switched off (Settings › Features) answers "not found" on its addresses.
+    @app.middleware("http")
+    async def feature_gate(request: Request, call_next: Any) -> Any:
+        name = features.for_path(request.url.path)
+        if name and not features.on(name):
+            return PlainTextResponse("Not found", status_code=404)
         return await call_next(request)
 
     # The largest upload per route (review 2026-11-25, finding 46). Without Content-Length (chunked) the
@@ -474,6 +480,7 @@ def create_app(
             "app_version": APP_VERSION,
             "feedback_new": feedback.counts()["new"] if s and s.user.has_role("operator") else 0,
             "feedback_on": feedback.enabled(),
+            "feature": features.on,
             "lang_switch": lang_switch(),
             "flash": flash_ctx(request, lang),
             "here": quote(str(request.url.path) + (("?" + request.url.query) if request.url.query else ""), safe="/?=&"),
@@ -680,6 +687,7 @@ def create_app(
 
     def snapshot(lang: str) -> Dict[str, Any]:
         return {"racks": [r.to_dict() for r in racks.list()],
+                "rows": [w.to_dict() for w in racks.rows()] if racks.rows_on() else [],
                 "tiles": [tile_for(v, lang) for v in manager.views()], "now": time.time(), "health": manager.health(),
                 "build": APP_VERSION}
 
@@ -2077,9 +2085,15 @@ def create_app(
             if loose or not top:
                 out.append({"level": None, "new": False, "printers": loose})
             shelves[rid] = out
+        # Rows of racks (optional, Settings › Features): each row with its racks in order, and the racks in
+        # no row. The simulator's racks are listed too, so rows can be tried without real printers.
+        every = racks.list()
         return render(request, "admin_racks.html", s, status_code=status_code,
                       racks=real, members=members, shelves=shelves,
-                      unplaced=members.get(None, []), error=error)
+                      unplaced=members.get(None, []), error=error, rows_on=racks.rows_on(),
+                      rows=[{"id": w.id, "name": w.name, "racks": [r for r in every if r.row_id == w.id]}
+                            for w in racks.rows()],
+                      no_row=[r for r in every if not r.row_id])
 
     def rack_form(data: Dict[str, str]) -> tuple:
         cols = (data.get("cols") or "").strip()
@@ -2340,6 +2354,53 @@ def create_app(
         sync_placements()
         return RedirectResponse("/admin/racks", status_code=303)
 
+    # --- rows of racks (optional, Settings › Features) ------------------------------------------
+    @app.post("/admin/rows", response_class=HTMLResponse)
+    async def change_rows(request: Request) -> Response:
+        """One address for every change to rows: ``do`` says which."""
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        do, row_id, rack_id = data.get("do", ""), data.get("row", ""), data.get("rack", "")
+        try:
+            if do == "create":
+                row_id = racks.create_row(data.get("name", ""))
+            elif do == "rename":
+                racks.rename_row(row_id, data.get("name", ""))
+            elif do == "delete":
+                racks.delete_row(row_id)
+            elif do in ("up", "down"):
+                racks.move_row(row_id, -1 if do == "up" else 1)
+            elif do == "put":
+                racks.set_row(rack_id, row_id or None)
+            elif do in ("left", "right"):
+                racks.move_in_row(rack_id, -1 if do == "left" else 1)
+            else:
+                return HTMLResponse("Unknown change", status_code=400)
+        except RackError as exc:
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        audit(request, s, "rack_rows_changed", row_id or rack_id, do)
+        bump_layout()
+        return RedirectResponse("/admin/racks#rows", status_code=303)
+
+    # --- features that can be switched off (operator 2026-12-07) --------------------------------
+    @app.get("/admin/features", response_class=HTMLResponse)
+    async def features_page(request: Request, saved: str = "") -> HTMLResponse:
+        s = require(request, "admin")
+        return render(request, "admin_features.html", s, names=list(FEATURES), state=features.all(), saved=bool(saved))
+
+    @app.post("/admin/features")
+    async def save_features(request: Request) -> Response:
+        """The form sends every box: one that is not ticked is switched off."""
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        for name in FEATURES:
+            on = data.get(name) == "1"
+            if features.set(name, on, s.user.username):
+                audit(request, s, "feature_changed", name, "on" if on else "off")
+                if name == "rows":
+                    bump_layout()
+        return RedirectResponse("/admin/features?saved=1", status_code=303)
+
     @app.post("/admin/racks/{rid}/delete")
     async def delete_rack(request: Request, rid: str) -> Response:
         s = require(request, "admin")
@@ -2530,9 +2591,22 @@ def create_app(
                             error_text=lambda code, lang, pid=None: hms.text(code, lang, tr, device=hms_device(pid))
                             if hms is not None else None)
         jobs.requests.rack_order = lambda: [r.id for r in racks.list()]
+
+        def rack_rows() -> List[Dict[str, Any]]:
+            if not racks.rows_on():
+                return []
+            every = racks.list()
+            return [{"id": w.id, "name": w.name, "racks": [r.id for r in every if r.row_id == w.id]}
+                    for w in racks.rows()]
+        jobs.requests.rack_rows = rack_rows
         from app.web import queues as queue_routes
         queue_routes.register(app, jobs=jobs, racks=racks, require=require, render=render, forbidden=Forbidden, tr=tr,
                               lang_of=lang_of, err_text=err_text)
+        from app.web import printhost
+        printhost.register(app, db=db, jobs=jobs, auth=auth, access=access, require=require, render=render,
+                           audit=audit, tr=tr, lang_of=lang_of, err_text=err_text, forbidden=Forbidden,
+                           scheme_of=lambda request: "https" if cookie_secure else request.url.scheme,
+                           box=repo.box if repo is not None else None)
         from app.web import files as file_routes
         file_routes.register(app, jobs=jobs, require=require, render=render, forbidden=Forbidden, tr=tr,
                              lang_of=lang_of, err_text=err_text)

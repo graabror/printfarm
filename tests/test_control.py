@@ -346,7 +346,9 @@ def test_enclosed_bambu_models_use_the_operator_photos(tmp_path, monkeypatch):
     from app import models
     from app.models import model_photo
     monkeypatch.setattr(models, "PHOTO_DIR", tmp_path)
-    # Changed 2026-12-07: the pictures are the installation's own, in its data folder. Without them: drawings.
+    built_in = models.BUILT_IN_PHOTO_DIR
+    monkeypatch.setattr(models, "BUILT_IN_PHOTO_DIR", None)
+    # With no picture of the installation's own and none with the app: drawings.
     assert model_photo("bambu", "H2D") is None and model_photo("prusa", "CORE One") is None
     for name in models.PHOTO_NAMES:
         (tmp_path / name).write_bytes(b"\x89PNG" + b"0" * 100)
@@ -364,5 +366,9 @@ def test_enclosed_bambu_models_use_the_operator_photos(tmp_path, monkeypatch):
     (tmp_path / "prusa-core-one.png").symlink_to(tmp_path / "bambu-enclosed.png")
     assert model_photo("bambu", "H2D") is None and model_photo("prusa", "CORE One") is None
     assert models.photo_file("../secret.key") is None and models.photo_file("other.png") is None
-    # Nothing of the kind is in the code any more
-    assert not (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "img" / "printers").exists()
+    # Changed again 2026-12-07: the app comes with a picture by each name, and the installation's own wins
+    monkeypatch.setattr(models, "BUILT_IN_PHOTO_DIR", built_in)
+    for name in models.PHOTO_NAMES:
+        assert (built_in / name).is_file() and models.photo_file(name) is not None, name
+    assert models.photo_file("bambu-h2.png") == built_in / "bambu-h2.png"  # the own one is too large
+    assert models.photo_file("bambu-enclosed.png") == tmp_path / "bambu-enclosed.png"

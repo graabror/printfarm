@@ -68,6 +68,30 @@
         "./scripts/start-sim.sh"
       ],
       "port": 8020
+    },
+    {
+      "name": "printfarm-sim-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PRINTFARM_PORT=8021",
+        "PRINTFARM_DATA_DIR=data/sim-demo",
+        "PRINTFARM_REQUIRE_LOGIN=off",
+        "PRINTFARM_SIM_FLEET=config/demo-fleet.json",
+        "./scripts/start-sim.sh"
+      ],
+      "port": 8021
+    },
+    {
+      "name": "printfarm-sim-perf",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PRINTFARM_PORT=8022",
+        "PRINTFARM_DATA_DIR=data/sim-perf",
+        "PRINTFARM_REQUIRE_LOGIN=off",
+        "PRINTFARM_SIM_FLEET=config/demo-fleet.json",
+        "./scripts/start-sim.sh"
+      ],
+      "port": 8022
     }
   ]
 }

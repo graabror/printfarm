@@ -1,5 +1,7 @@
 # Statistics and read access for Claude
 
+An administrator can switch Statistics off under Settings › Features ([tiles-and-control.md](tiles-and-control.md)). It is on by default.
+
 ## Statistics
 
 Approved by the operator 2026-11-30. A page "Statistics" in the menu, 7 days by default, with 24 hours and 30 days.

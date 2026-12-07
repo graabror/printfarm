@@ -150,6 +150,19 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 .rack-head { display: flex; flex-direction: column; align-items: center; gap: 8px; align-self: center; justify-self: center; }
 .rack h3 { margin: 0; writing-mode: vertical-rl; transform: rotate(180deg); font: 600 0.8125em var(--sans); color: var(--muted); white-space: nowrap; }
 .tiles { display: grid; gap: 6px; grid-template-columns: repeat(var(--cols, 8), minmax(0, 1fr)); min-width: 0; }
+/* Rows of racks (optional): the racks of a row side by side, each as wide as its columns need, so the tiles
+   are equally wide along the row. They wrap when the screen is too narrow. */
+.rack-row { margin-bottom: 14px; }
+.row-head { font: 600 0.8125em var(--sans); color: var(--muted); margin: 0 2px 6px; }
+.row-racks { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.row-racks > .rack { flex: var(--rw, 4) 1 calc(var(--rw, 4) * (var(--tile-min, 128px) + 6px) + 48px); max-width: min(100%, calc(var(--rw, 4) * (var(--tile-min, 128px) * 1.6 + 6px) + 48px)); margin-bottom: 0; }
+/* The upper limit keeps a rack that wraps onto a line of its own from stretching into a few very wide tiles. */
+.rack-row-loose .row-racks { display: block; }
+.rack-row-loose .row-racks > .rack { margin-bottom: 10px; }
+.fit-row { color: var(--ink); padding-top: 0.9em; }
+.row-admin { border-top: 1px solid var(--line); padding: 10px 0; }
+.row-racks-admin { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.row-racks-admin li { display: flex; align-items: center; gap: 6px; }
 .tile { position: relative; display: grid; gap: 4px; align-content: start; min-width: 0; text-align: left; padding: 7px 8px 8px; border-radius: var(--r-ctrl); border: 1px solid transparent; background: var(--sbg); color: var(--ink); cursor: pointer; font: inherit; }
 .tile .name { display: flex; align-items: baseline; gap: 6px; font: 600 0.9em var(--sans); min-width: 0; }
 .tile .name .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -259,6 +272,10 @@ body[data-wall] .rack { margin: 0 0 6px; padding: 4px; grid-template-columns: 22
 body[data-wall] .tile { padding: 0.3em 0.45em 0.4em; gap: 0.2em; }
 body[data-wall] .tiles { gap: 3px; }
 body[data-wall] .counts { margin-bottom: 6px; }
+/* Full screen (operator 2026-12-07): what does not fill the screen stands in the middle of it, both ways */
+body[data-wall] main.wrap { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; }
+body[data-wall] #racks { margin-block: auto; }
+body[data-wall] .map-wrap { margin-inline: auto; }
 
 /* administrasjon: reoler */
 .rack-admin { display: grid; gap: 10px; }
@@ -765,7 +782,7 @@ body[data-wall] .tile { padding: 0.6em 0.7em; gap: 0.45em; }
    starts on a new row under a thin label. The card has a fixed height: name, one line (job, or state/error),
    progress and time. wall.js chooses the column count that gives the largest font. */
 body[data-wall="fit"] #racks { display: block; }
-.fitgrid { display: grid; grid-template-columns: repeat(var(--cols, 8), 13em); gap: 0.35em; justify-content: start; }
+.fitgrid { display: grid; grid-template-columns: repeat(var(--cols, 8), 13em); gap: 0.35em; justify-content: center; }
 .fit-label { grid-column: 1 / -1; font: 600 0.8em var(--sans); color: var(--muted); padding: 0.5em 0.2em 0; }
 .fitgrid .fit-label:first-child { padding-top: 0; }
 .fitgrid .tile-wrap { height: 8.3em; }
@@ -842,6 +859,8 @@ body[data-wall] .act-stack { display: none; }
 /* A heading per rack in the print dialog, with one box for the whole rack; and the dialog's own small choices. */
 .print-rack { display: flex !important; align-items: center; gap: 10px; margin-top: 6px; padding: 4px 12px; min-height: 44px; cursor: pointer; }
 .print-rack:first-child { margin-top: 0; }
+.print-row { border-top: 1px solid var(--line); margin-top: 10px; }
+.print-row + .print-rack { margin-top: 0; }
 .print-rack input { width: 22px; height: 22px; flex: none; }
 .print-rack .muted { margin-left: auto; font-size: var(--fs-s); }
 .print-opt { display: flex !important; align-items: center; gap: 10px; margin-top: 10px; min-height: 44px; cursor: pointer; }
@@ -1072,3 +1091,4 @@ body[data-wall] .act-stack { display: none; }
 .help-body li { margin: 4px 0; }
 .help-body pre { overflow-x: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); }
 .help-body .doc-ref { font-style: italic; }
+.key-shown { overflow-wrap: anywhere; user-select: all; }

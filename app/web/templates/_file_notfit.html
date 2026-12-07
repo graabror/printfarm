@@ -6,7 +6,8 @@
     <h3 id="notfitTitle">{{ t('files.not_fitting', n=other|length) }}</h3>
     {% set fixable = notfit | selectattr('reslice') | list %}
     {% if fixable %}
-    {% if not slice_enabled %}<p class="note">{{ t('files.notfit.no_slicer') }}</p>
+    {% if not feature('slicing') %}
+    {% elif not slice_enabled %}<p class="note">{{ t('files.notfit.no_slicer') }}</p>
     {% elif reslice_source %}<p class="note">{{ t('slice.auto_note') }}</p>
     {% else %}<p class="note">{{ t('slice.need_source') }}</p>{% endif %}
     {% endif %}

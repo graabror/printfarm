@@ -8,13 +8,7 @@
   <h3>{{ t('feedback.switch.title') }}</h3>
   <p class="note">{{ t('feedback.switch.help') }}</p>
   <p class="small">{{ t('feedback.switch.on_now') if feedback_on else t('feedback.switch.off_now') }}</p>
-  {% if user.has_role('admin') %}
-  <form method="post" action="/feedback/enabled" class="actions">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="on" value="{{ '0' if feedback_on else '1' }}">
-    <button type="submit" class="btn">{{ t('feedback.switch.turn_off') if feedback_on else t('feedback.switch.turn_on') }}</button>
-  </form>
-  {% endif %}
+  {% if user.has_role('admin') %}<p class="small"><a href="/admin/features">{{ t('feedback.switch.where') }}</a></p>{% endif %}
   <p class="small muted">{{ t('feedback.switch.issues') }} <a href="{{ issues_url }}" target="_blank" rel="noopener noreferrer">{{ issues_url }}</a></p>
 </section>
 <nav class="seg log-levels" aria-label="{{ t('feedback.status') }}">

@@ -195,11 +195,11 @@ def test_navigation_has_four_main_items_and_settings(services):
         assert page.status_code == 200 and 'id="themes"' in page.text and 'href="/admin/printers"' in page.text
         users = c.get("/admin/users").text
         assert 'class="settings-nav"' in users
-        # Firmware and Power are built but not in use: out of the menu, still on their addresses (operator 2026-12-06)
+        # Firmware and Power are off until an administrator switches them on under Settings › Features
         menu = re.search(r'<nav class="settings-nav".*?</nav>', users, re.S).group(0)
         assert 'href="/firmware"' not in menu and 'href="/admin/power"' not in menu
         assert 'href="/admin/remote"' in menu and 'href="/admin/notify"' in menu
-        assert c.get("/firmware").status_code == 200 and c.get("/admin/power").status_code == 200
+        assert c.get("/firmware").status_code == 404 and c.get("/admin/power").status_code == 404
 
 
 def test_attention_page_lists_what_needs_a_person(clock, services):

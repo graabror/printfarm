@@ -590,6 +590,12 @@ def test_request_pages(web):
         assert 'href="/queues"' not in w  # the menu item is gone
         assert 'id="waiting" data-live' in w and 'id="jobTabs"' in w  # selvoppdaterende (files.js)
         rid = jobs.requests.open()[0]["id"]
+        # A queue action returns to the waiting list: browsers send no Referer here, and that must not mean Status.
+        m = c.post(f"/requests/{rid}/move", data={"csrf": csrf_of(w), "dir": "down"}, follow_redirects=False)
+        assert m.status_code == 303 and m.headers["location"] == "/jobs?tab=waiting"
+        m = c.post(f"/requests/{rid}/move", data={"csrf": csrf_of(w), "dir": "up"}, follow_redirects=False,
+                   headers={"referer": "http://testserver/files/3"})
+        assert m.headers["location"] == "/files/3"
         c.post(f"/requests/{rid}/cancel", data={"csrf": csrf_of(w)})
         assert jobs.requests.get(rid)["cancelled_at"]
 

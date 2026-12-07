@@ -1,5 +1,7 @@
 # Automatic slicing
 
+An administrator can switch Slicing off under Settings › Features ([tiles-and-control.md](tiles-and-control.md)). It is on by default.
+
 How the app slices files with OrcaSlicer. Licence clarification: [licence-slicing.md](../design/licence-slicing.md). Manual setup: [manual-slicing.md](../design/manual-slicing.md). The design history is in Git (`docs/design/slicing.md`).
 
 ## Structure

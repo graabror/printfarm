@@ -18,6 +18,8 @@ Opened from the archive (card or selection), the file page and the printer panel
 
 When printers stand in racks, the list has a heading per rack, in the wall's order. The box in the heading ticks every printer in that rack that can take the job now; a printer that is printing, disconnected or blocked cannot be ticked, with or without the heading, and is left out. The heading says how many that is ("5 of 8 can take it now"), and shows a dash when only some are ticked.
 
+With rows of racks switched on ([tiles-and-control.md](tiles-and-control.md)), `print-options` also gives `rows`: the rows that have a printer in the list. The dialog then has a heading with a box per row above the row's racks, which ticks every printer in the row that can take the job now, and "Any free [model]" can be limited to a row; the dialog sends the row as its racks, so `POST /api/requests` is unchanged.
+
 "Record a timelapse" is one box under the list, shown when a Bambu Lab printer fits the file, and off every time the dialog opens. It is stored on the send and the job (`timelapse`) and goes out as `timelapse` in the printer's start command. It has no meaning for a Prusa printer. Not yet tried on a printer.
 
 ## Sending
@@ -84,3 +86,9 @@ During development, starts are tried in the simulator. Claude starts prints only
 
 - Simulated: the archive, file first, skipped re-upload, multi-start with 50 printers and all three rules, the queue with holds and retries (`tests/test_milestone_c.py`, `tests/test_background_queue.py`), the limit for a waiting send (`tests/test_send_expiry.py`), and the queue across a restart and the silent acknowledged start (`tests/test_queue_restart.py`).
 - Verified on printer (observed in use, see [checklist.md](../operations/checklist.md)): start now and multi-start (B10–B11), a send that starts after "Send anyway" and a send stopped because the printer started something else (B12–B13), a finished job from the app (B16), a stop after cancelling (B17).
+
+## Closed requests
+
+A request is closed (`print_requests.closed_at`) when as many of its jobs have started as it has copies and none is on its way. A started job never leaves that state, so a closed request stays closed. `PrintRequests.open` reads only requests that are neither cancelled nor closed (the index `print_requests_open`) and closes the ones it finds finished; the upgrade to schema 37 closes the history in one statement. The order (`move`) is among open requests only. The Files page's count of finished prints per file reads the index `jobs_file_finished` (schema 38), which holds only the finished jobs.
+
+Measured 2026-12-07 on a simulated farm with a year of history (220 000 requests and jobs, 300 waiting): before, one round of the queue took 8 s and held the database, so every page stalled; after, the list of open requests takes 5 ms. The same schema step adds the indexes `job_events_job`, `jobs_printer_state` and `jobs_unsettled`, which the Jobs page and the tiles needed (the Jobs page went from 2.4 s to 0.02 s, the tile model from 0.23 s to 0.01 s).

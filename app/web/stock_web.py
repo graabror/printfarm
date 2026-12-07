@@ -71,6 +71,8 @@ def _back(value: Any) -> str:
     return v if v == "/stock" or v.startswith("/stock?") else "/stock"
 
 
+SHOW = 200  # lines of the stock list drawn at a time
+
 def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Callable[..., HTMLResponse],
              forbidden: Callable[[], Exception], tr: Translator, lang_of: Callable[[Request], str],
              audit: Callable[..., None], models: Callable[[], List[str]] = lambda: []) -> StockRepo:
@@ -115,7 +117,19 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
                       can_edit=s.user.has_role("operator"), can_admin=s.user.has_role("admin"))
         flt = filters(qp)
         data = data_for(flt)
-        csv_url = "/stock/export.csv" + (("?" + urlencode(keep)) if keep else "")
+        # The list draws SHOW lines at a time: every line carries its own buttons, and a stock of 1 500 items
+        # in four places made a page of 9.5 MB (measured 2026-12-07). The sums and the filter counts are for
+        # everything that matches; the CSV file has every line.
+        try:
+            show = max(SHOW, min(int(qp.get("show", SHOW)), 100000))
+        except ValueError:
+            show = SHOW
+        lines = len(data["rows"])
+        data["rows"] = data["rows"][:show]
+        rest = [(k, v) for k, v in keep if k != "show"]
+        common["shown"] = {"n": len(data["rows"]), "of": lines, "step": min(SHOW, lines - len(data["rows"])),
+                           "more_url": "/stock?" + urlencode(rest + [("show", show + SHOW)]) + "#stockMore"}
+        csv_url = "/stock/export.csv" + (("?" + urlencode(rest)) if rest else "")
         common["csv_url"] = csv_url
         if flt["tab"] == "parts":  # reservedeler (L2)
             again = {k: qp.get("a_" + k, "") for k in ("loc_id",)} if qp.get("again") else None

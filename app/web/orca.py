@@ -62,8 +62,9 @@ def host_name(host_header: str) -> str:
 class Tickets:
     """Tickets live in memory, for one use and a short time. Only their hash is kept."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, ttl_s: float = TICKET_TTL_S) -> None:
         self.clock = clock
+        self.ttl_s = ttl_s
         self._items: Dict[str, Tuple[float, str, str]] = {}
 
     @staticmethod
@@ -77,7 +78,7 @@ class Tickets:
         while len(self._items) >= MAX_TICKETS:  # the oldest go first
             del self._items[min(self._items, key=lambda k: self._items[k][0])]
         ticket = secrets.token_urlsafe(32)
-        self._items[self._h(ticket)] = (now + TICKET_TTL_S, ref, user)
+        self._items[self._h(ticket)] = (now + self.ttl_s, ref, user)
         return ticket
 
     def redeem(self, ticket: str) -> Optional[Tuple[str, str]]:

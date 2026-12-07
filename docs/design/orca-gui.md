@@ -262,6 +262,8 @@ The browser OrcaSlicer is in a container nobody is logged in to, on a network wi
 - **Not proposed: writing into OrcaSlicer's own settings folder.** Its presets are files in its config folder, in a format that follows the OrcaSlicer version, and in the browser set-up that folder belongs to the untrusted container. The app shares only the exchange folder with it, and that boundary is worth more than the convenience.
 - **Never:** printer addresses, serial numbers or access codes in anything the app gives OrcaSlicer. OrcaSlicer does not talk to the printers here; the app does.
 
+The study of every connection OrcaSlicer has, in both directions, is in [orca-link.md](orca-link.md) (2026-12-07). It confirms that the setting "Use 3rd-party print host" exists in the source.
+
 ### To decide with the operator
 
 1. Build proposal 1? And if so, does "upload and print" make a queue request (b) or only an archive file (a)?

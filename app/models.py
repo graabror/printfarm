@@ -134,27 +134,33 @@ BY_MODEL: Dict[str, ModelProfile] = {p.model: p for p in PROFILES}
 
 
 # Form family for the small model image on the tiles (operator test B): our own simple line drawings.
-# Pictures (operator 2026-11-25, changed 2026-12-07): an installation can show its own pictures of the
-# enclosed Bambu models and the CORE One instead of the drawings. They are read from the folder
-# ``printer-images`` in the data folder and are never part of the code or the packages, since printfarm has no
-# pictures of its own that it may publish. Without a picture the drawing is shown.
+# Pictures (operator 2026-11-25, changed twice 2026-12-07): the tiles show a picture of the enclosed Bambu
+# models, the CORE One, the MK4 family and the XL. An
+# installation can put its own pictures by the same names in ``printer-images`` in the data folder: those win.
+# Without a picture the drawing is shown.
 PHOTO_NAMES = ("bambu-h2.png", "bambu-enclosed.png", "prusa-core-one.png", "prusa-mk4.png", "prusa-xl.png",
                "prusa-xl-multi.png")
 PHOTO_MAX_BYTES = 200_000  # small enough for a wall with hundreds of tiles
-PHOTO_DIR: Optional[Path] = None  # set by the app at start-up
+PHOTO_DIR: Optional[Path] = None  # the installation's own pictures; set by the app at start-up
+BUILT_IN_PHOTO_DIR: Optional[Path] = Path(__file__).parent / "web" / "static" / "img" / "printers"
 
 
 def photo_file(name: str) -> Optional[Path]:
-    """The installation's own picture by this name, when it is there, is a plain file and is small enough."""
-    if PHOTO_DIR is None or name not in PHOTO_NAMES:
+    """The picture by this name: the installation's own when it is there, is a plain file and is small enough,
+    else the one that comes with the app.
+    """
+    if name not in PHOTO_NAMES:
         return None
-    p = PHOTO_DIR / name
-    try:
-        if p.is_symlink() or not p.is_file() or not 0 < p.stat().st_size <= PHOTO_MAX_BYTES:
-            return None
-    except OSError:
-        return None
-    return p
+    for folder in (PHOTO_DIR, BUILT_IN_PHOTO_DIR):
+        if folder is None:
+            continue
+        p = folder / name
+        try:
+            if not p.is_symlink() and p.is_file() and 0 < p.stat().st_size <= PHOTO_MAX_BYTES:
+                return p
+        except OSError:
+            continue
+    return None
 
 
 OPEN_FRAME = {"P1P", "XL", "XL 2T", "XL 5T"}
@@ -173,7 +179,7 @@ def form_family(vendor: str, model: str) -> str:
 
 
 def model_photo(vendor: str, model: str) -> Optional[str]:
-    """The address of the installation's own picture of the printer, for the enclosed Bambu models (the H2
+    """The address of the picture of the printer, for the enclosed Bambu models (the H2
     series and the rest: P1S, P2S, X1) and Prusa CORE One and CORE One L, the MK4 family, and XL with one
     tool head or with several. None when there is no such picture or the model has none: then the line drawing
     is shown.

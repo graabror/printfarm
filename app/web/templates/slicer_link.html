@@ -1,0 +1,77 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('slicer_link.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('slicer_link.title') }}</h2>
+<p class="note">{{ t('slicer_link.help') }}</p>
+<section class="panel narrow" id="slicerLinkKey">
+  <h3>{{ t('slicer_link.key.shared_title') if shared else t('slicer_link.key.title') }}</h3>
+  {% if key %}
+  {% if shown %}<p><code class="key-shown">{{ shown }}</code></p>
+  {% else %}<p class="small">{{ t('slicer_link.key.unreadable', hint=key.hint) }}</p>{% endif %}
+  <p class="small muted">{{ t('slicer_link.key.made') }} <time datetime="{{ key.created_at }}" data-local="datetime">{{ key.created_at[:16].replace('T', ' ') }} UTC</time>{% if key.last_used_at %} · {{ t('slicer_link.key.used') }} <time datetime="{{ key.last_used_at }}" data-local="datetime">{{ key.last_used_at[:16].replace('T', ' ') }} UTC</time>{% endif %}</p>
+  {% else %}
+  <p class="small">{{ t('slicer_link.key.none') }}</p>
+  {% endif %}
+  <p class="note">{{ t('slicer_link.key.shared') if shared else t('slicer_link.key.help') }} {{ t('slicer_link.key.stays') }}</p>
+  {% if profiles %}
+  <form method="post" action="/settings/slicer-link/profiles" class="form" id="slicerLinkProfiles">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h4>{{ t('slicer_link.profiles.title') }}</h4>
+    <p class="note">{{ t('slicer_link.profiles.help') }}</p>
+    <div class="actions">
+      {% for p in profiles %}<button type="submit" name="profile" value="{{ p.id }}" class="btn">{{ p.model }} · {{ '%g' % p.nozzle }} mm</button>
+      {% endfor %}<button type="submit" class="btn primary">{{ t('slicer_link.profiles.all') }}</button>
+    </div>
+    <p class="note">{{ t('slicer_link.profiles.secret') }}</p>
+  </form>
+  {% endif %}
+  {% if key %}
+  <form method="post" action="/settings/slicer-link/key" class="actions" data-confirm="{{ t('slicer_link.key.revoke_confirm') }}" data-confirm-danger>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revoke" value="">
+    <button type="submit" class="btn danger">{{ t('slicer_link.key.revoke') }}</button>
+  </form>
+  {% else %}
+  <form method="post" action="/settings/slicer-link/key" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn primary">{{ t('slicer_link.key.make') }}</button>
+  </form>
+  {% endif %}
+</section>
+{% if all_keys and not shared %}
+<section class="panel" id="slicerLinkKeys">
+  <h3>{{ t('slicer_link.keys.title') }}</h3>
+  <p class="note">{{ t('slicer_link.keys.help') }}</p>
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('slicer_link.keys.owner') }}</th><th scope="col">{{ t('slicer_link.keys.ends') }}</th><th scope="col">{{ t('slicer_link.key.made') }}</th><th scope="col">{{ t('slicer_link.key.used') }}</th><th scope="col"></th></tr></thead>
+    <tbody>
+      {% for k in all_keys %}<tr>
+        <td>{{ k.username }}</td><td><code>…{{ k.hint }}</code></td>
+        <td><time datetime="{{ k.created_at }}" data-local="datetime">{{ k.created_at[:16].replace('T', ' ') }} UTC</time></td>
+        <td>{% if k.last_used_at %}<time datetime="{{ k.last_used_at }}" data-local="datetime">{{ k.last_used_at[:16].replace('T', ' ') }} UTC</time>{% else %}–{% endif %}</td>
+        <td><form method="post" action="/settings/slicer-link/key" class="inline" data-confirm="{{ t('slicer_link.key.revoke_confirm') }}" data-confirm-danger>
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revoke" value="{{ k.username }}">
+          <button type="submit" class="btn danger">{{ t('slicer_link.key.revoke') }}</button></form></td>
+      </tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+<section class="panel" id="slicerLinkSetup">
+  <h3>{{ t('slicer_link.setup.title') }}</h3>
+  <ol class="steps">
+    <li>{{ t('slicer_link.setup.1') }}</li>
+    <li>{{ t('slicer_link.setup.2') }}</li>
+    <li>{{ t('slicer_link.setup.3') }}</li>
+    <li>{{ t('slicer_link.setup.4') }}</li>
+  </ol>
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('slicer_link.col.model') }}</th><th scope="col">{{ t('slicer_link.col.url') }}</th></tr></thead>
+    <tbody>
+      {% for r in rows %}<tr><td>{{ r.model }}</td><td><code>{{ r.url }}</code></td></tr>{% endfor %}
+      <tr><td>{{ t('slicer_link.any_model') }}</td><td><code>{{ base }}</code></td></tr>
+    </tbody>
+  </table>
+  <p class="note">{{ t('slicer_link.setup.print') }}</p>
+  <p class="note">{{ t('slicer_link.setup.network') }}</p>
+</section>
+{% endblock %}

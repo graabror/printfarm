@@ -335,3 +335,22 @@ document.addEventListener("click", function (e) {
   if (/^\/(settings|admin|help|about|log|firmware|feedback|login)(\/|$)/.test(p)) return;
   try { sessionStorage.setItem("pfLastPage", p); } catch (e) { /* private mode: Help opens at the top */ }
 })();
+
+// "Open in OrcaSlicer" (docs/features/slicer-link.md): the app makes an address that is good once, and the
+// browser hands it to OrcaSlicer on this PC. A form cannot do it: the page's policy lets a form lead only to
+// the app itself.
+(function () {
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest("[data-slicer-open]") : null;
+    if (!b || b.disabled) return;
+    e.preventDefault();
+    b.disabled = true;
+    fetch("/print-host/open", {
+      method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": b.getAttribute("data-csrf") || "" },
+      body: b.getAttribute("data-slicer-open")
+    }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) { b.disabled = false; window.location.href = d.url; })
+      .catch(function () { b.disabled = false; b.textContent = b.getAttribute("data-fail") || b.textContent; });
+  });
+})();

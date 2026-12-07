@@ -258,10 +258,12 @@ def pick_filament(names: List[str], vendor: str, material: str, model: str = "")
 # --- tjenesten i appen ----------------------------------------------------------------------------
 class SliceService:
     def __init__(self, db: Any, archive: Any, client: SlicerClient, *, vendor_of: Callable[[str], Optional[str]],
-                 audit: Optional[Callable[..., None]] = None) -> None:
+                 audit: Optional[Callable[..., None]] = None,
+                 feature_on: Callable[[], bool] = lambda: True) -> None:
         self.db = db
         self.archive = archive
         self.client = client
+        self.feature_on = feature_on  # Settings › Features: slicing can be switched off
         self.vendor_of = vendor_of  # modell → "bambu" | "prusa"
         self.audit = audit or (lambda *a, **k: None)
         self.on_done: Callable[[Dict[str, Any]], None] = lambda job: None  # the background queue (part 4c)
@@ -272,7 +274,7 @@ class SliceService:
 
     @property
     def enabled(self) -> bool:
-        return self.client.cfg.enabled
+        return self.client.cfg.enabled and self.feature_on()
 
     # --- kilder ------------------------------------------------------------------------------
     def has_model(self, f: Dict[str, Any]) -> bool:

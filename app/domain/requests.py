@@ -40,6 +40,7 @@ KINDS = ("printer", "any")  # "any" exists only in older data: new sends always 
 LIVE_STATES = ("VALIDATED", "UPLOADING", "UPLOADED", "START_REQUESTED", "START_ACKED", "START_UNCERTAIN",
                "START_OBSERVED")
 PENDING_STATES = tuple(x for x in LIVE_STATES if x != "START_OBSERVED")  # sent, but not started yet
+OPEN_SQL = "cancelled_at IS NULL AND closed_at IS NULL"  # the index print_requests_open (migration 37)
 BACKOFF_MIN = (1.0, 5.0, 15.0)  # pause before the next attempt on the same printer after 1, 2 and 3 errors
 MAX_COPIES = 1  # one job per printer (K4)
 # The warning before sending (K1): the printer is free enough to get the job, but something suggests it is not
@@ -105,6 +106,7 @@ class PrintRequests:
         self.db = jobs.db
         self.rack_order: Callable[[], List[str]] = self._db_rack_order
         self.rack_name: Callable[[str], str] = lambda rid: rid  # set by the web app (rack names)
+        self.rack_rows: Callable[[], List[Dict[str, Any]]] = lambda: []  # set by the web app (rows of racks, if in use)
         self.printer_status: Dict[str, PrinterStatus] = {}  # printer → the latest assessment
         self.request_status: Dict[int, Msg] = {}  # request → what is happening now
         self._tick_errors: Dict[str, float] = {}  # what failed in tick() → when it was last logged
@@ -173,10 +175,15 @@ class PrintRequests:
     def open(self) -> List[Dict[str, Any]]:
         """Requests that are not cancelled and have copies owed or in progress, in order."""
         out = []
-        for r in self.db.all("SELECT * FROM print_requests WHERE cancelled_at IS NULL ORDER BY sort, id"):
+        for r in self.db.all(f"SELECT * FROM print_requests WHERE {OPEN_SQL} ORDER BY sort, id"):  # noqa: S608
             v = self._view(dict(r))
             if v["owed"] > 0 or v["live"] > 0:
                 out.append(v)
+            else:
+                # Every copy has started: closed for good, so the queue does not read it again (a started job
+                # never leaves that state, and the history of a farm is far longer than its queue).
+                self.db.execute("UPDATE print_requests SET closed_at = ? WHERE id = ? AND closed_at IS NULL",
+                                (now_iso(), v["id"]))
         return out
 
     def _view(self, r: Dict[str, Any]) -> Dict[str, Any]:
@@ -210,7 +217,7 @@ class PrintRequests:
         self.jobs._audit(user, "request_cancelled", str(rid), None)
 
     def move(self, rid: int, direction: int) -> None:
-        rows = [dict(x) for x in self.db.all("SELECT id FROM print_requests WHERE cancelled_at IS NULL ORDER BY sort, id")]
+        rows = [dict(x) for x in self.db.all(f"SELECT id FROM print_requests WHERE {OPEN_SQL} ORDER BY sort, id")]  # noqa: S608
         ids = [x["id"] for x in rows]
         if rid not in ids:
             return

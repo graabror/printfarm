@@ -81,7 +81,7 @@ The operator thinks in racks and many printers: selecting many (5b), "any", batc
 
 ## 3. How it is to look
 
-- **The status wall:** equal tiles in a grid per rack, with S, M, L and XL and the TV view. The tile shows name, model, state, progress, time and the file image. Errors are shown as "!" with text on hover and in the panel. An idle printer has "Print".
+- **The status wall:** equal tiles in a grid per rack, with S, M, L and XL and full screen. The tile shows name, model, state, progress, time and the file image. Errors are shown as "!" with text on hover and in the panel. An idle printer has "Print".
 - **The panel for a printer:** state and job, "Next: …" with the reason, control, camera and files on the printer.
 - **The archive:** status line, folder tree, large tiles or a list with thumbnails, filters, a selection bar (Print with options, Group as versions, Move, Delete).
 - **The print dialog:** file or options, "Specific printers" as tiles or "Any [model]", material, and the warning in the dialog.

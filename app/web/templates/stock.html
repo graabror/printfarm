@@ -103,6 +103,10 @@
       </tbody>
     </table>
     </div>
+    {% if shown.of > shown.n %}
+    <p class="note" id="stockMore">{{ t('stock.shown', n=shown.n, of=shown.of) }}
+      <a class="btn" href="{{ shown.more_url }}">{{ t('stock.show_more', n=shown.step) }}</a></p>
+    {% endif %}
     <p class="note">{{ t('stock.list_help_part') }}</p>
     {% elif data.rows %}
     <div class="table-wrap">
@@ -129,6 +133,10 @@
       </tbody>
     </table>
     </div>
+    {% if shown.of > shown.n %}
+    <p class="note" id="stockMore">{{ t('stock.shown', n=shown.n, of=shown.of) }}
+      <a class="btn" href="{{ shown.more_url }}">{{ t('stock.show_more', n=shown.step) }}</a></p>
+    {% endif %}
     <p class="note">{{ t('stock.list_help') }}</p>
     {% elif data.total_rows %}
     <p class="empty">{{ t('stock.no_match' ~ sfx) }}</p>

@@ -9,6 +9,54 @@
 <p class="error" id="dragError" hidden></p>
 <p class="visually-hidden" id="rackLive" role="status" aria-live="polite" data-moved="{{ t('racks.moved') }}"></p>
 
+{% if rows_on %}
+<section class="panel" id="rows">
+  <h3>{{ t('rows.title') }}</h3>
+  <p class="note">{{ t('rows.help') }}</p>
+  {% macro change(do, label, row='', rack='', cls='btn', aria='') %}<form method="post" action="/admin/rows" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="{{ do }}"><input type="hidden" name="row" value="{{ row }}"><input type="hidden" name="rack" value="{{ rack }}"><button class="{{ cls }}" type="submit"{% if aria %} aria-label="{{ aria }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+  {% for w in rows %}
+  <div class="row-admin">
+    <div class="panel-head">
+      <form method="post" action="/admin/rows" class="inline row-name"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="rename"><input type="hidden" name="row" value="{{ w.id }}"><input name="name" required maxlength="40" value="{{ w.name }}" aria-label="{{ t('rows.name') }}"><button class="btn" type="submit">{{ t('act.save') }}</button></form>
+      <div class="actions">
+        {{ change('up', '↑', row=w.id, aria=t('rows.up', name=w.name)) }}
+        {{ change('down', '↓', row=w.id, aria=t('rows.down', name=w.name)) }}
+        <form method="post" action="/admin/rows" class="inline" data-confirm="{{ t('rows.delete_confirm', name=w.name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="delete"><input type="hidden" name="row" value="{{ w.id }}"><button class="btn danger" type="submit">{{ t('act.delete') }}</button></form>
+      </div>
+    </div>
+    <ul class="row-racks-admin">
+      {% for r in w.racks %}
+      <li><b>{{ r.name }}</b>
+        {{ change('left', '←', rack=r.id, aria=t('rows.left', name=r.name)) }}
+        {{ change('right', '→', rack=r.id, aria=t('rows.right', name=r.name)) }}
+        {{ change('put', t('rows.take_out'), rack=r.id) }}</li>
+      {% else %}
+      <li class="muted">{{ t('rows.empty') }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+  {% if rows and no_row %}
+  <div class="row-admin">
+    <h4>{{ t('wall.no_row') }}</h4>
+    <ul class="row-racks-admin">
+      {% for r in no_row %}
+      <li><b>{{ r.name }}</b>
+        <form method="post" action="/admin/rows" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="put"><input type="hidden" name="rack" value="{{ r.id }}">
+          <select name="row" aria-label="{{ t('rows.put_in', name=r.name) }}">{% for w in rows %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select>
+          <button class="btn" type="submit">{{ t('rows.put') }}</button></form></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <form method="post" action="/admin/rows" class="form spaced">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="create">
+    <div class="row2"><label>{{ t('rows.new') }} <input name="name" required maxlength="40" placeholder="A"></label></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.create') }}</button></div>
+  </form>
+</section>
+{% endif %}
+
 <div class="rack-admin">
 {% for r in racks %}
 <section class="panel">

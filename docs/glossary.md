@@ -11,8 +11,10 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | printer model, model | skrivermodell, modell | |
 | model key | modellnøkkel | The key in a sliced file that names the printer model (`C12`, `COREONE`, `XLP2T` …) |
 | rack | reol | Racks group the printers on the status wall |
+| row (of racks) | rad | Racks that stand next to each other, in order. Optional. Not the same as a level, which is a shelf inside one rack |
+| feature | funksjon | A part of the app an administrator can switch on or off under Settings › Features. Off means hidden, never deleted |
 | status wall, wall | statusvegg, vegg | **Status** in the menu |
-| wall view | veggvisning | Full-screen TV view |
+| full screen | fullskjerm | The Status page filling a whole screen, for a screen on the wall (was "TV view" and "wall view") |
 | tile, tile size | flis, flisstørrelse | S/M/L/XL |
 | test printer | testskriver | A printer the operator has approved for tests |
 | production printer | produksjonsskriver | |

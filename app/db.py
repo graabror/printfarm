@@ -571,6 +571,68 @@ SCHEMA = [
     ALTER TABLE print_requests ADD COLUMN timelapse INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE jobs ADD COLUMN timelapse INTEGER NOT NULL DEFAULT 0;
     """,
+    # 36: rows of racks (operator 2026-12-07). Optional: used only when "Rows" is switched on under Settings ›
+    # Features. A rack stands in at most one row, at a place in it. The membership is its own table and not a
+    # column on racks, so the simulator's racks (in memory, id "sim:<name>") can stand in rows too.
+    """
+    CREATE TABLE rack_rows (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        sort INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE rack_row_members (
+        rack_id TEXT PRIMARY KEY,
+        row_id TEXT NOT NULL REFERENCES rack_rows(id) ON DELETE CASCADE,
+        sort INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX rack_row_members_row ON rack_row_members(row_id, sort);
+    """,
+    # 37: A request whose copies have all started is closed, and is never read again by the queue. Before,
+    # every round of the queue went through every request ever made (measured 2026-12-07: 8 s a round with
+    # 220 000 finished requests). A request is closed when as many jobs have started as it has copies and
+    # none is on its way; a started job never leaves that state, so a closed request stays closed.
+    """
+    ALTER TABLE print_requests ADD COLUMN closed_at TEXT;
+    UPDATE print_requests SET closed_at = COALESCE(
+            (SELECT MAX(updated_at) FROM jobs WHERE jobs.request_id = print_requests.id), created_at)
+        WHERE cancelled_at IS NULL
+          AND (SELECT COUNT(*) FROM jobs WHERE jobs.request_id = print_requests.id AND state = 'START_OBSERVED') >= copies
+          AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.request_id = print_requests.id AND outcome IS NULL
+                          AND state IN ('VALIDATED', 'UPLOADING', 'UPLOADED', 'START_REQUESTED', 'START_ACKED',
+                                        'START_UNCERTAIN'));
+    CREATE INDEX print_requests_open ON print_requests(sort, id) WHERE cancelled_at IS NULL AND closed_at IS NULL;
+    -- The events of one job (the Jobs page reads them per row): without this, every read went through every
+    -- event of every job (32 ms a job with 1.1 million events).
+    CREATE INDEX job_events_job ON job_events(job_id, id);
+    -- What a printer has on its way. The tiles ask this for every printer; before, each question read every
+    -- job the printer has ever had.
+    CREATE INDEX jobs_printer_state ON jobs(printer_id, state, id);
+    CREATE INDEX jobs_unsettled ON jobs(printer_id, state) WHERE outcome IS NULL;
+    """,
+    # 38: "Printed n times" on the Files page counts the finished jobs per file. With a year of jobs the count
+    # read every job on every visit (0.09 s with 220 000 jobs); this index holds just what is counted.
+    """
+    CREATE INDEX jobs_file_finished ON jobs(file_id) WHERE outcome = 'FINISHED' AND file_id IS NOT NULL;
+    """,
+    # 39: the keys OrcaSlicer on a PC sends files with (docs/features/slicer-link.md). One key per person, and
+    # only its hash is stored: the key itself is shown once, when it is made.
+    """
+    CREATE TABLE host_keys (
+        username TEXT PRIMARY KEY,
+        key_hash TEXT NOT NULL UNIQUE,
+        hint TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+    );
+    """,
+    # 40: a key stays the same and stays readable on its page until someone revokes it (operator 2026-12-07:
+    # several PCs and several operators use the same key). The key is kept sealed with the installation's own
+    # key, as the printers' access codes are; the hash is still what a request is checked against.
+    """
+    ALTER TABLE host_keys ADD COLUMN key_sealed BLOB;
+    """,
 ]
 
 

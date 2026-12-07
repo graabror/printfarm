@@ -6,18 +6,20 @@
     <h2>{{ t('nav.settings') }}</h2>
     <a href="/settings" {% if path == '/settings' %}aria-current="page"{% endif %}>{{ t('settings.general') }}</a>
     <a href="/log" {% if path == '/log' %}aria-current="page"{% endif %}>{{ t('log.title') }}</a>
-    {% if user.has_role('operator') and 'firmware' not in HIDDEN_SETTINGS %}<a href="/firmware" {% if path.startswith('/firmware') %}aria-current="page"{% endif %}>{{ t('firmware.title') }}</a>{% endif %}
+    {% if user.has_role('operator') and feature('firmware') %}<a href="/firmware" {% if path.startswith('/firmware') %}aria-current="page"{% endif %}>{{ t('firmware.title') }}</a>{% endif %}
     {% if user.has_role('operator') %}<a href="/feedback" {% if path == '/feedback' %}aria-current="page"{% endif %}>{{ t('feedback.list_title') }}{% if feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>{% endif %}
+    {% if user.has_role('operator') and HAS_JOBS and feature('slicer_link') %}<a href="/settings/slicer-link" {% if path.startswith('/settings/slicer-link') %}aria-current="page"{% endif %}>{{ t('slicer_link.title') }}</a>{% endif %}
     {% if user.has_role('admin') %}
     <p class="settings-group">{{ t('settings.admin') }}</p>
     <a href="/admin/printers" {% if path.startswith('/admin/printers') %}aria-current="page"{% endif %}>{{ t('nav.printers') }}</a>
     <a href="/admin/racks" {% if path.startswith('/admin/racks') %}aria-current="page"{% endif %}>{{ t('nav.racks') }}</a>
+    <a href="/admin/features" {% if path.startswith('/admin/features') %}aria-current="page"{% endif %}>{{ t('features.title') }}</a>
     {% if HAS_JOBS %}<a href="/admin/start-rules" {% if path.startswith('/admin/start-rules') %}aria-current="page"{% endif %}>{{ t('nav.start_rules') }}</a>
-    <a href="/admin/slicer" {% if path.startswith('/admin/slicer') %}aria-current="page"{% endif %}>{{ t('slicer.title') }}</a>{% endif %}
+    {% if feature('slicing') %}<a href="/admin/slicer" {% if path.startswith('/admin/slicer') %}aria-current="page"{% endif %}>{{ t('slicer.title') }}</a>{% endif %}{% endif %}
     <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>{{ t('nav.users') }}</a>
     <a href="/admin/translations" {% if path.startswith('/admin/translations') %}aria-current="page"{% endif %}>{{ t('nav.texts') }}</a>
     <a href="/admin/hms" {% if path.startswith('/admin/hms') %}aria-current="page"{% endif %}>{{ t('nav.hms') }}</a>
-    {% if 'power' not in HIDDEN_SETTINGS %}<a href="/admin/power" {% if path.startswith('/admin/power') %}aria-current="page"{% endif %}>{{ t('power.title') }}</a>{% endif %}
+    {% if feature('power') %}<a href="/admin/power" {% if path.startswith('/admin/power') %}aria-current="page"{% endif %}>{{ t('power.title') }}</a>{% endif %}
     <a href="/admin/notify" {% if path.startswith('/admin/notify') %}aria-current="page"{% endif %}>{{ t('notify.title') }}</a>
     <a href="/admin/remote" {% if path.startswith('/admin/remote') %}aria-current="page"{% endif %}>{{ t('remote.title') }}</a>
     <a href="/admin/backup" {% if path.startswith('/admin/backup') %}aria-current="page"{% endif %}>{{ t('nav.backup') }}</a>

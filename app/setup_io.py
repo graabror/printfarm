@@ -83,6 +83,7 @@ def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: 
         "format": FORMAT, "format_version": FORMAT_VERSION, "app_version": app_version, "exported_at": _now(),
         "printers": printers,
         "racks": _rows(db, "SELECT * FROM racks ORDER BY sort"),
+        "rack_rows": _rack_rows(db),
         "settings": settings,
         "users": _rows(db, "SELECT username, role, active FROM users ORDER BY username"),
         "translations": _rows(db, "SELECT lang, key, text FROM translation_overrides ORDER BY lang, key"),
@@ -100,6 +101,15 @@ def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: 
     return out
 
 
+def _rack_rows(db: Any) -> List[Dict[str, Any]]:
+    """The rows of racks, each with its racks from left to right."""
+    out = []
+    for r in db.all("SELECT id, name, sort FROM rack_rows ORDER BY sort, name"):
+        members = db.all("SELECT rack_id FROM rack_row_members WHERE row_id = ? ORDER BY sort, rack_id", (r["id"],))
+        out.append({"name": r["name"], "sort": r["sort"], "racks": [m["rack_id"] for m in members]})
+    return out
+
+
 # --- read and check -----------------------------------------------------------------------------
 def parse(raw: bytes) -> Dict[str, Any]:
     try:
@@ -110,7 +120,7 @@ def parse(raw: bytes) -> Dict[str, Any]:
         raise SetupError("setup.err.format")
     if int(data.get("format_version", 0)) > FORMAT_VERSION:
         raise SetupError("setup.err.newer")
-    for k in ("printers", "racks", "settings", "users", "translations", "hms_texts", "firmware_approved",
+    for k in ("printers", "racks", "rack_rows", "settings", "users", "translations", "hms_texts", "firmware_approved",
               "power_relays"):
         if not isinstance(data.get(k, []), list):
             raise SetupError("setup.err.format")
@@ -199,6 +209,14 @@ def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> 
     old_r = {r["id"]: r for r in _rows(db, "SELECT * FROM racks")}
     section("racks", [(r.get("name", r.get("id")), _diff(r, old_r.get(rmap.get(r.get("id"))), RACK_FIELDS))
                       for r in data.get("racks", [])])
+    old_rows = {r["name"].lower(): r for r in _rack_rows(db)}
+    rows = []
+    for r in data.get("rack_rows", []):
+        old = old_rows.get(str(r.get("name", "")).lower())
+        racks = [rmap.get(x, x) for x in r.get("racks", [])]
+        rows.append((r.get("name", ""), "new" if old is None else
+                     ("same" if old["racks"] == racks and old["sort"] == r.get("sort", old["sort"]) else "changed")))
+    section("rack_rows", rows)
     old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
     section("settings", [(s["key"], "new" if s["key"] not in old_s else
                           ("same" if _setting_value(s, old_s.get(s["key"])) == old_s[s["key"]] else "changed"))
@@ -263,6 +281,19 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
                 row.setdefault("created_at", now)
                 row["updated_at"] = now
                 _upsert(db, "racks", "id", row)
+            for n, r in enumerate(data.get("rack_rows", [])):
+                name = " ".join(str(r.get("name", "")).split())
+                if not name:
+                    continue
+                db.execute("INSERT INTO rack_rows (id, name, sort, created_at, updated_at) VALUES (?,?,?,?,?) "
+                           "ON CONFLICT(name) DO UPDATE SET sort = excluded.sort, updated_at = excluded.updated_at",
+                           ("row-" + os.urandom(4).hex(), name, int(r.get("sort", n)), now, now))
+                row_id = db.one("SELECT id FROM rack_rows WHERE name = ?", (name,))["id"]
+                db.execute("DELETE FROM rack_row_members WHERE row_id = ?", (row_id,))
+                for m, rack in enumerate(r.get("racks", [])):
+                    db.execute("INSERT INTO rack_row_members (rack_id, row_id, sort) VALUES (?,?,?) "
+                               "ON CONFLICT(rack_id) DO UPDATE SET row_id = excluded.row_id, sort = excluded.sort",
+                               (str(rmap.get(rack, rack)), row_id, m))
             old_p = {r["id"]: r for r in _rows(db, "SELECT * FROM printers")}
             for p in data.get("printers", []):
                 secret = hidden["printers"].get(p.get("id"))

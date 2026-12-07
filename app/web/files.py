@@ -258,7 +258,7 @@ def register(
         facets = archive.facets()
         sl = getattr(jobs, "slicing", None)
         return render(request, "files.html", s, status_code=status_code, folder_id=folder_id,
-                      slice_gui_url=open_link(sl.db) if sl is not None else "",
+                      slice_gui_url=open_link(sl.db) if sl is not None and sl.feature_on() else "",
                       orca_mirror=bool(sl is not None and getattr(sl, "mirror", None) is not None),
                       crumbs=archive.path(folder_id), folders=[] if searching else archive.folders(folder_id),
                       tree=archive.tree(), all_folders=archive.all_folders(), stats=st, flt=flt, searching=searching,
@@ -458,7 +458,7 @@ def register(
         return {"slice_enabled": sl.enabled, "slice_jobs": rows, "slice_busy": any(r["state"] in ("queued", "sent", "slicing") for r in rows),
                 "slice_targets": slice_targets(), "slice_materials": MATERIALS,
                 "slice_variants": [v for v in sl.variants(f["id"]) if v],
-                "slice_source": src, "slice_info": info, "slice_gui_url": open_link(sl.db),
+                "slice_source": src, "slice_info": info, "slice_gui_url": open_link(sl.db) if sl.feature_on() else "",
                 "reslice_source": (sl.source_for(f) or {}).get("id") if f["profile"].get("format") != "source" else None,
                 "slice_problem": tr.text(sl.last_error, lang) if sl.last_error else None}
 
@@ -739,6 +739,9 @@ def register(
             # The wall's order of racks, for the rack headings in the dialog; and whether the choice to record
             # a timelapse has anything to act on (Bambu only).
             "rack_order": reqs.rack_order(),
+            # Rows of racks, when they are in use (Settings › Features): the rows that have a printer here
+            "rows": [w for w in getattr(reqs, "rack_rows", lambda: [])()
+                     if any(manager.configs[p["id"]].rack_id in w["racks"] for p in printers)],
             "timelapse": any(p["vendor"] == "bambu" and p["fits"] for p in printers)}, headers={"Cache-Control": "no-store"})
 
     @app.get("/files/{file_id}/thumb.png")

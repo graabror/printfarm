@@ -23,7 +23,11 @@
 </section>
 
 {% set is_source = f.profile.format == 'source' %}
-{% include "_file_slice.html" %}
+{% if feature('slicing') %}{% include "_file_slice.html" %}{% endif %}
+{% if feature('slicer_link') and user.has_role('operator') %}
+<p><button type="button" class="btn" data-slicer-open='{"file_id": {{ f.id }}}' data-csrf="{{ csrf }}" data-fail="{{ t('slicer_link.open.fail') }}">{{ t('slicer_link.open') }}</button>
+  <span class="muted small">{{ t('slicer_link.open.help') }}</span></p>
+{% endif %}
 
 {% if user.has_role('operator') and not is_source %}
 <section class="panel">

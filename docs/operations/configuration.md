@@ -28,7 +28,7 @@ A restart does not stop prints in progress. The status wall is away while the ap
 | `PRINTFARM_SECRET_KEY_FILE` | `secret.key` in the data folder | The key that encrypts the printers' access codes. Without this file the stored codes cannot be read |
 | `TZ` | the machine's time zone, `Etc/UTC` in Docker when unset | The time zone for times in logs and backup names (Docker) |
 
-**Your own pictures of printer models.** The tiles show line drawings of the printers. To show pictures instead, put PNG files of at most 200 kB in the folder `printer-images` in the data folder, with exactly these names: `bambu-h2.png` (the H2 series), `bambu-enclosed.png` (P1S, P2S, X1 and the other enclosed Bambu models), `prusa-core-one.png` (CORE One and CORE One L), `prusa-mk4.png` (MK4, MK4S and MK3.9), `prusa-xl.png` (XL with one tool head) and `prusa-xl-multi.png` (XL with two or five tool heads). They are picked up without a restart. printfarm comes with no such pictures: use pictures you have the right to use.
+**Your own pictures of printer models.** The tiles show a picture of the common printer models and a line drawing of the rest. To show your own pictures instead, put PNG files of at most 200 kB in the folder `printer-images` in the data folder, with exactly these names: `bambu-h2.png` (the H2 series), `bambu-enclosed.png` (P1S, P2S, X1 and the other enclosed Bambu models), `prusa-core-one.png` (CORE One and CORE One L), `prusa-mk4.png` (MK4, MK4S and MK3.9), `prusa-xl.png` (XL with one tool head) and `prusa-xl-multi.png` (XL with two or five tool heads). They are picked up without a restart, and a picture of your own replaces the one that comes with printfarm. Use pictures you have the right to use.
 
 ### Login and networks
 

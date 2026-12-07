@@ -317,3 +317,24 @@ def test_viewer_can_download_csv(client):
     login(client, "leser", VIEWER_PW)
     assert client.get("/stock/export.csv").status_code == 200
     assert client.get("/stock/history.csv?start=bad").status_code == 200
+
+
+def test_a_long_list_is_drawn_two_hundred_lines_at_a_time(client, services):
+    """Measured 2026-12-07: 1 500 items in four places made a page of 9.5 MB, every line with its own buttons."""
+    repo = StockRepo(services.db)
+    loc = main_loc(repo)
+    for i in range(250):
+        repo.add_filament("op", pla(color_name=f"Farge {i:03d}", maker="Maker" if i % 2 else "Other"), loc, 1 + i % 3)
+    login(client, "op", OP_PW)
+    first = client.get("/stock").text
+    assert first.count("<tr data-item=") == 200
+    assert "Showing 200 of 250 lines" in first and 'href="/stock?show=400#stockMore"' in first and "Show 50 more" in first
+    assert "499" in re.search(r'class="muted tnum">(.*?)</span>', first, re.S).group(1)  # the sum is for all 250
+    everything = client.get("/stock?show=400").text
+    assert everything.count("<tr data-item=") == 250 and 'id="stockMore"' not in everything
+    narrowed = client.get("/stock?maker=Maker").text  # a filter keeps its place in the link, and counts what matches
+    assert narrowed.count("<tr data-item=") == 125 and 'id="stockMore"' not in narrowed
+    assert client.get("/stock?show=abc").text.count("<tr data-item=") == 200  # nonsense is the standard
+    assert client.get("/stock?show=1").text.count("<tr data-item=") == 200  # and never fewer
+    csv = client.get("/stock/export.csv?show=400").text
+    assert csv.count("\n") >= 250  # the file has every line, whatever the page shows

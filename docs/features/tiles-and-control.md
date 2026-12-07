@@ -4,7 +4,7 @@ What the printer tiles show and how printers are controlled from the wall, the p
 
 ## One action on the tile, every action in the panel
 
-A tile (M and larger, not in TV view) shows at most one safe action, the one that fits the printer's current state. The detail panel has all actions. The TV wall shows no buttons, and read-only printers show no control anywhere.
+A tile (M and larger, not in full screen) shows at most one safe action, the one that fits the printer's current state. The detail panel has all actions. The TV wall shows no buttons, and read-only printers show no control anywhere.
 
 | State | On the tile | In the panel |
 |---|---|---|
@@ -36,6 +36,28 @@ A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1
 - **The map** draws a rack with levels from the front, in the same rows. Turned a quarter, each level is a column, the top level to the left.
 - **Start order** ("Any free printer") follows the wall: rack, then the top level first, then the place.
 
+## Features that can be switched off
+
+`app/features.py` names them and says which are on when nothing is saved: rows off, stock, statistics, slicing and the Feedback button on, firmware, power and the slicer link ([slicer-link.md](slicer-link.md)) off. The choice is a setting (`feature.<name>`, "1" or "0"; the Feedback button keeps its older key `feedback.enabled`), changed by an administrator on Settings › Features and written to the log. Off means hidden, never deleted.
+
+- **Addresses:** `Features.PATHS` maps the start of an address to a feature (`/stock`, `/stats`, `/admin/slicer`, `/slice-jobs`, `/orca`, `/print-host`, `/settings/slicer-link`, `/firmware`, `/admin/power`). A middleware answers 404 on them while the feature is off, for every method.
+- **Menus and pages:** templates ask `feature('name')`. The top menu leaves out Stock and Statistics, the Settings menu leaves out Slicing, Firmware and Power, and the file page leaves out the slicing part.
+- **Slicing:** `SliceService.enabled` is false while the feature is off, whatever `PRINTFARM_SLICER_URL` says, so everything that asks it (the queue, the print dialog, "slice for this printer") behaves as on an installation without a slicer. The loop keeps running and does nothing.
+- **Statistics:** only the page is closed. Events and prints are stored as before.
+- **Power:** only the page is closed. Relays that are set up are not changed.
+- **A new feature** is one line in `FEATURES`, its addresses in `PATHS`, and the texts `features.<name>` and `features.<name>_help` (a test asks for them in every language).
+
+## Rows of racks (optional)
+
+Off by default: the setting `feature.rows` (see above). With it off, `RackRepo.list` gives the racks in their own order, `/api/wall` has `rows: []`, and no page shows rows. What is stored about rows stays when the feature is switched off.
+
+- **Data:** `rack_rows` (id, name unique without regard to case, sort) and `rack_row_members` (rack, row, sort). A rack is in one row or none. Membership is its own table and not a column on `racks`, so the simulator's racks can stand in rows too. Deleting a row or a rack removes the memberships; the racks of a deleted row stay.
+- **Order:** with rows on, `RackRepo.list` gives row by row, each row from its first rack, then the racks in no row. Everything that reads the rack order follows: the wall, lists, "Any free printer".
+- **Settings › Racks** has the Rows panel: new, rename, delete, a row up or down, a rack into a row, left or right in it, or out of it. All through `POST /admin/rows` with `do`.
+- **The wall** draws a row as a section with its name and its racks side by side; a rack's share of the width decides its columns, so the racks of a row stay on one line where the screen allows, and wrap where it does not. Racks in no row come last under "Not in a row". The filter and the TV menu take `row:<id>`; the rotating TV view shows a row at a time; the one-screen view has a label per row.
+- **The map:** "Place by rows" in edit mode places the racks row by row. It is a starting point, saved like any other move.
+- **The setup file** carries the rows by name with their racks (`rack_rows`), and the setting.
+
 ## Confirmations and follow-up
 
 - Pause and Resume without an error need no confirmation. Resume after a pause with an error shows the cause first.
@@ -57,7 +79,7 @@ The Bambu echo is a receipt, not proof; the effect is read from `gcode_state`. F
 
 ## Actions on selected printers
 
-"Select" on the wall (operators, not TV view) gives checkboxes per tile and per rack. The action bar offers Pause, Resume (without confirmation), To maintenance and back, and Release, with counts. `POST /api/printers/bulk` checks each printer on the server, pauses at most eight at a time, reports done, skipped and failed, and writes the audit log. Cancel is never a bulk action.
+"Select" on the wall (operators, not in full screen) gives checkboxes per tile and per rack. The action bar offers Pause, Resume (without confirmation), To maintenance and back, and Release, with counts. `POST /api/printers/bulk` checks each printer on the server, pauses at most eight at a time, reports done, skipped and failed, and writes the audit log. Cancel is never a bulk action.
 
 ## What the L and XL tiles show
 

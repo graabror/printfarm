@@ -44,10 +44,10 @@
   <div class="table-wrap"><table class="table">
     <thead><tr><th scope="col">{{ t('setup.part') }}</th><th scope="col">{{ t('setup.new') }}</th><th scope="col">{{ t('setup.changed') }}</th><th scope="col">{{ t('setup.same') }}</th></tr></thead>
     <tbody>
-    {% for key, label in [('printers', t('setup.sec.printers')), ('racks', t('setup.sec.racks')), ('settings', t('setup.sec.settings')), ('users', t('setup.sec.users')), ('translations', t('setup.sec.translations')), ('hms_texts', t('setup.sec.hms')), ('firmware_approved', t('setup.sec.firmware')), ('power_relays', t('setup.sec.power'))] %}
+    {% for key, label in [('printers', t('setup.sec.printers')), ('racks', t('setup.sec.racks')), ('rack_rows', t('setup.sec.rows')), ('settings', t('setup.sec.settings')), ('users', t('setup.sec.users')), ('translations', t('setup.sec.translations')), ('hms_texts', t('setup.sec.hms')), ('firmware_approved', t('setup.sec.firmware')), ('power_relays', t('setup.sec.power'))] %}
       {% set sec = sc.sections[key] %}
       <tr><th scope="row">{{ label }}</th>
-        <td class="tnum">{{ sec.new | length }}{% if sec.new and key in ('printers', 'racks', 'users', 'power_relays') %} <span class="muted">({{ sec.new[:8] | join(', ') }}{% if sec.new | length > 8 %} …{% endif %})</span>{% endif %}</td>
+        <td class="tnum">{{ sec.new | length }}{% if sec.new and key in ('printers', 'racks', 'rack_rows', 'users', 'power_relays') %} <span class="muted">({{ sec.new[:8] | join(', ') }}{% if sec.new | length > 8 %} …{% endif %})</span>{% endif %}</td>
         <td class="tnum">{{ sec.changed | length }}{% if sec.changed and key in ('printers', 'racks', 'power_relays') %} <span class="muted">({{ sec.changed[:8] | join(', ') }}{% if sec.changed | length > 8 %} …{% endif %})</span>{% endif %}</td>
         <td class="tnum">{{ sec.same | length }}</td></tr>
     {% endfor %}

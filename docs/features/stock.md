@@ -1,5 +1,7 @@
 # Stock: filament and spare parts
 
+An administrator can switch Stock off under Settings › Features ([tiles-and-control.md](tiles-and-control.md)). It is on by default.
+
 How the stock page works. Built 2026-12-03 (L1–L3), simulated. The design history, with the sketch, is in Git (`docs/design/stock.md` and `docs/design/lager-skisse.html`).
 
 ## Principles
@@ -39,3 +41,8 @@ How the stock page works. Built 2026-12-03 (L1–L3), simulated. The design hist
 
 - Simulated: data model and merging, no negative counts, undo, permissions, translations, CSV and the design test.
 - Verified in operation: not yet recorded.
+
+## Long lists
+
+The list draws 200 lines at a time (`SHOW` in `app/web/stock_web.py`); `?show=400` and so on draws more, and the link "Show 200 more" under the list adds a step. The sums in the toolbar, the counts beside the filters and the CSV file are for everything that matches, not for what is drawn. Measured 2026-12-07 with 1 500 items in four places (4 800 lines): the page was 9.5 MB and is 0.9 MB.
+

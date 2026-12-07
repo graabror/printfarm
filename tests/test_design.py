@@ -447,6 +447,8 @@ def test_model_mark_size_and_place_per_card_size():
     """
     wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
     assert 'modelVisual(p, 20, "form-ico form-badge")' in wall and '"thumb model-big" + dim' in wall
+    # "Everything on one screen" (operator 2026-12-07): the equal height in px is not set there, or nothing fits
+    assert 'if (wallMode === "fit") max = 0;' in wall
     assert 'modelVisual(p, size === "XL" ? 32 : 24, "jb-model")' in wall
     css = " ".join(sel + "{" + body for _, sel, body in RULES).replace(" ", "")
     assert 'body[data-size="S"].tile.form-line' in css and 'body[data-size="M"]:not([data-wall]).tile.form-badge' in css
@@ -481,8 +483,9 @@ def test_review_2026_11_25_accessibility_and_coherence():
 
 def test_model_mark_helper_matches_wall():
     from app.web.model_icons import model_mark
-    assert "<svg" in model_mark("CORE One")  # no picture of its own in the installation: the drawing
-    assert "<svg" in model_mark("MK4S") and 'data-px="24"' in model_mark("MK4S", px=24)
+    assert "/printer-images/prusa-core-one.png" in model_mark("CORE One")  # the picture that comes with the app
+    assert "<svg" in model_mark("MINI+")  # a model with no picture: the drawing
+    assert 'data-px="24"' in model_mark("MK4S", px=24)
     wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
     from app.web.model_icons import FORM_PATHS
     for d in FORM_PATHS.values():

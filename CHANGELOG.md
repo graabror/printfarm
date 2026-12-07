@@ -2,6 +2,27 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.8 (2026-12-07)
+
+- **"TV view" is now called "Full screen"**, and what does not fill the screen stands in the middle of it. "Everything on one screen" fits the screen again; it could end up as three narrow columns.
+- **Pictures of the printer models are back on the tiles**: the H2 series, the other enclosed Bambu models, CORE One and CORE One L, the MK4 family and the XL. Your own pictures in `printer-images` in the data folder still replace them.
+- New, off until you switch it on (Settings › Features › Slicer link): send files straight from OrcaSlicer on a PC. Each person has a key under Settings › Slicer link (one shared key when login is off), which stays the same until it is revoked, and puts the app's address in OrcaSlicer as an Octo/Klipper print host. "Upload" puts the file in the archive; "Upload and Print" also sends it to a free printer of that model, through the queue and with the same checks as Print in the app. When the app would have asked you to confirm something, the file stays in the archive and OrcaSlicer shows why. It answers on the local network only.
+- The page with the key also gives ready printer profiles for OrcaSlicer, one per model or all in one file. Import one with File › Import › Import Configs, and the printer is in OrcaSlicer's list with the app's address and the key in it.
+- New with the same switch: "Open in OrcaSlicer" on a file's page and on a failed slice job opens the file in OrcaSlicer on the PC you sit at.
+- Rows of racks, as an optional feature. An administrator switches it on under the new page Settings › Features; it is off by default, and then nothing in the app mentions rows. With it on, Settings › Racks has a part for rows: name a row and put racks in it, in order.
+- With rows on, the Status page shows each row with its racks side by side and the racks in no row last. The filter and full screen can show one row, and the rotating TV view shows a row at a time.
+- With rows on, the print dialog has a box per row that ticks the printers in it that can take the job now, and "Any free printer" can be limited to a row.
+- With rows on, the map has "Place by rows" in edit mode, which lays the racks out row by row.
+- The setup file carries the rows.
+- Settings › Features also switches Stock, Statistics, Slicing, Firmware, Power relays and the Feedback button on or off. A part that is off is out of the menus and its pages cannot be opened; what it has stored stays. Stock, Statistics, Slicing and the Feedback button are on as before.
+- A farm with a long history is fast again. The queue read every print request ever made, on every round, and the other pages waited for it. Measured with a year of history (220 000 jobs): the Jobs page took 9 seconds and other pages stalled for 6 seconds at a time; now the Jobs page takes 0.02 seconds and nothing stalls. A request whose copies have all started is marked as closed, and jobs and job events have the indexes they lacked. The Files page counts how often each file is printed from an index (0.09 seconds a visit before, 0.004 now).
+- The Stock page shows 200 lines at a time, with "Show 200 more" below the list. The sums, the filter counts and the CSV file still cover everything. Measured with 1 500 items in four places: the page was 9.5 MB, and is 0.9 MB now.
+- Moving a request up or down in the queue now moves it past the next waiting request. Before, finished requests counted as places in the order, so a move could seem to do nothing.
+- Changed: Firmware and Power, which were out of the Settings menu, can now be switched on under Features. Until then their pages do not open; before, they answered on their addresses.
+- Changed: the switch for the Feedback button has moved from the Feedback page to Settings › Features. The setting itself is kept.
+- Corrected: moving or removing a waiting file left you on Status. You now stay on the waiting list.
+- Tried: everything in this version is tried in the simulator and by the tests, on a simulated farm of 96 printers. The slicer link is tried with OrcaSlicer 2.5.3 on a Mac against simulated printers on the same machine, not yet across a network or with a real printer. None of it changes what is sent to a printer, and none of it is tried on a real farm yet.
+
 ## 1.0.7 (2026-12-07)
 
 - With a large log, opening Log or Statistics no longer makes the other pages wait. The two pages read on a connection of their own. Measured with 800 000 log events: other pages waited up to 6 seconds before.

@@ -30,6 +30,8 @@ def _app(tmp_path, clock):
     services = Services(str(tmp_path / "data" / "printfarm.sqlite3"))
     services.auth.create_user("ola", "operatør-passord-1", "operator")
     m, _ = make_manager(clock)
+    from app.features import Features
+    Features(services.db).set("firmware", True, "test")  # off by default (Settings › Features)
     return create_app(m, services.auth, services.repo, start_manager=False), m
 
 
