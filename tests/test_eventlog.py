@@ -139,3 +139,38 @@ def test_since_tracks_when_the_state_began_and_survives_a_restart(clock, service
     fresh = EventLog(services.auth.db, m)
     fresh.observe()
     assert fresh.since("p1s", "FINISHED") is not None and abs(fresh.since("p1s", "FINISHED") - at) < 2
+
+
+def test_the_log_page_gets_the_newest_lines_from_each_source_and_pages_through_them(clock, services):
+    """Each source is read by its own index and the lists are merged (the whole log was sorted for every
+    page, measured 2026-12-07)."""
+    db = services.auth.db
+    ev = EventLog(db, make_manager(clock)[0])
+    for i in range(30):
+        db.execute("INSERT INTO event_log (at, level, source, printer_id, code, detail) VALUES (?,?,?,?,?,?)",
+                   (f"2026-12-01T10:{i:02d}:00+00:00", "error" if i % 10 == 0 else "info", "printer" if i % 2 else "app",
+                    "p1s" if i % 2 else None, None, f"line {i}"))
+    every = ev.query(limit=100)
+    assert [r["detail"] for r in every] == [f"line {i}" for i in range(29, -1, -1)]
+    assert [r["detail"] for r in ev.query(limit=10, offset=10)] == [f"line {i}" for i in range(19, 9, -1)]
+    assert [r["detail"] for r in ev.query(level="error")] == ["line 20", "line 10", "line 0"]
+    assert len(ev.query(source="printer")) == 15 and len(ev.query(printer="p1s", limit=5)) == 5
+    assert ev.query(source="job") == [] and "n" not in every[0]
+
+
+def test_a_large_read_does_not_wait_for_the_connection_the_app_writes_on(tmp_path):
+    """The log and the statistics read on their own connection: a write in progress does not hold them up,
+    and they do not hold up the status wall (measured 2026-12-07: other pages waited up to 6 s)."""
+    from app.db import Database
+    db = Database(tmp_path / "x.sqlite3")
+    db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('a', '1', 'now', 'test')")
+    assert db.read_one("SELECT value FROM settings WHERE key = 'a'")["value"] == "1"  # sees what is written
+    got = []
+    with db._lock:  # the main connection is busy
+        t = threading.Thread(target=lambda: got.append(len(db.read_all("SELECT key FROM settings WHERE key = 'a'"))))
+        t.start()
+        t.join(5)
+        assert got == [1]
+    db.close()
+    mem = Database(":memory:")
+    assert mem.read_all("SELECT 1 AS x")[0]["x"] == 1  # one connection only: the same answers

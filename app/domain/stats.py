@@ -236,22 +236,46 @@ def utilization(db: Any, since: float, now: float, purged: Optional[float] = Non
         if c and until > frm:
             out[pid][c] += until - frm
 
-    rows = db.all("SELECT at, printer_id, code, detail FROM event_log WHERE source = 'printer' AND printer_id IS NOT NULL "
-                  "AND (detail LIKE '%\"log.ev.state\"%' OR detail LIKE '%\"log.ev.connection\"%') AND at < ? ORDER BY id",
-                  (_iso(now),))
-    for r in rows:
-        at = _ts(r["at"])
-        if at is None:
+    # Only the period is read. What each printer was doing when the period began is its last state and its
+    # last connection change before it, one indexed look-up each; before, the whole log was read on every
+    # visit (measured 2026-12-07 with 800 000 events).
+    read, read_one = getattr(db, "read_all", db.all), getattr(db, "read_one", db.one)
+    first = _iso(start)
+    seed = ("SELECT id, at, code FROM event_log WHERE printer_id = ? AND source = 'printer' AND at >= ? AND at < ? "
+            "AND id > ? AND detail LIKE ? ORDER BY at DESC, id DESC LIMIT 1")
+    for p in read("SELECT DISTINCT printer_id FROM event_log WHERE printer_id IS NOT NULL"):
+        pid = p["printer_id"]
+        st_row = read_one(seed, (pid, "", first, 0, '%"log.ev.state"%'))
+        # A connection change counts only when it came after the last status, so the search stops there
+        conn_row = read_one(seed, (pid, st_row["at"] if st_row else "", first, st_row["id"] if st_row else 0,
+                                   '%"log.ev.connection"%'))
+        if conn_row:
+            state[pid] = (conn_row["code"], st_row["code"] if st_row else None, start)
+        elif st_row:
+            state[pid] = ("CONNECTED", st_row["code"], start)
+    # The database gives the time as a number and says which kind of line it is, so the app neither parses a
+    # date nor reads the text for each of what can be hundreds of thousands of lines.
+    rows = read("SELECT CAST(strftime('%s', at) AS INTEGER) AS ts, printer_id, code, "
+                "detail LIKE '%\"log.ev.connection\"%' AS is_conn FROM event_log WHERE source = 'printer' "
+                "AND printer_id IS NOT NULL AND (detail LIKE '%\"log.ev.state\"%' OR detail LIKE '%\"log.ev.connection\"%') "
+                "AND at >= ? AND at < ? ORDER BY id", (first, _iso(now)))
+    for ts, pid, code, is_conn in rows:
+        if ts is None:
             continue
-        pid = r["printer_id"]
-        conn, st, _f = state.get(pid, (None, None, start))
-        if pid in state:
-            close(pid, max(start, at))
-        if '"log.ev.connection"' in (r["detail"] or ""):
-            conn = r["code"]
+        at = ts if ts > start else start
+        cur = state.get(pid)
+        if cur is not None:
+            conn, st, frm = cur
+            c = cat(conn, st)
+            if c and at > frm:
+                out[pid][c] += at - frm
         else:
-            st, conn = r["code"], "CONNECTED"
-        state[pid] = (conn, st, max(start, at))
+            conn, st = None, None
+        if is_conn:
+            conn = code
+        else:
+            st, conn = code, "CONNECTED"
+        state[pid] = (conn, st, at)
     for pid in state:
         close(pid, now)
     return dict(out)
@@ -261,11 +285,19 @@ def compute(db: Any, period: str, now: float, *, text_for: Callable[[str, Option
             purged: Optional[float] = None, printer_names: Optional[Dict[str, Tuple[str, str]]] = None) -> Dict[str, Any]:
     secs = PERIODS.get(period, PERIODS["7d"])
     since = now - secs
-    rows = [dict(r) for r in db.all("SELECT * FROM prints WHERE ended_at >= ? ORDER BY ended_at", (_iso(since),))]
+    # The database counts; the app does not go through the prints one by one (132 000 of them took seconds,
+    # measured 2026-12-07). The order of the groups is the order of the first print in each, as before.
+    read, read_one = getattr(db, "read_all", db.all), getattr(db, "read_one", db.one)
+    frm = (_iso(since),)
+    groups = [dict(r) for r in read(
+        "SELECT printer_id, model, outcome, COUNT(*) AS n, MIN(ended_at) AS first, printer_name FROM prints "
+        "WHERE ended_at >= ? GROUP BY printer_id, model, outcome ORDER BY first", frm)]
     names = dict(printer_names or {})
-    for r in rows:
-        names.setdefault(r["printer_id"], (r["printer_name"], r["model"]))
-    by = Counter(r["outcome"] for r in rows)
+    for g in groups:
+        names.setdefault(g["printer_id"], (g["printer_name"], g["model"]))
+    by: Counter = Counter()
+    for g in groups:
+        by[g["outcome"]] += g["n"]
     f, bad, canc = by["FINISHED"], by["FAILED"], by["CANCELLED"]
     days = max(secs / 86400.0, 1.0)
 
@@ -282,10 +314,10 @@ def compute(db: Any, period: str, now: float, *, text_for: Callable[[str, Option
         if u:
             m["print"] += u["print"]
             m["known"] += sum(u.values())
-    for r in rows:
-        m = models.setdefault(r["model"], {"model": r["model"], "printers": set(), "F": 0, "B": 0, "C": 0, "print": 0.0, "known": 0.0})
-        m["printers"].add(r["printer_id"])
-        m[{"FINISHED": "F", "FAILED": "B", "CANCELLED": "C"}[r["outcome"]]] += 1
+    for g in groups:
+        m = models.setdefault(g["model"], {"model": g["model"], "printers": set(), "F": 0, "B": 0, "C": 0, "print": 0.0, "known": 0.0})
+        m["printers"].add(g["printer_id"])
+        m[{"FINISHED": "F", "FAILED": "B", "CANCELLED": "C"}[g["outcome"]]] += g["n"]
     model_rows = []
     for m in sorted(models.values(), key=lambda x: (-(x["F"] + x["B"] + x["C"]), x["model"])):
         hours = m["print"] / 3600.0
@@ -296,15 +328,17 @@ def compute(db: Any, period: str, now: float, *, text_for: Callable[[str, Option
 
     # problemskrivere
     per: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        p = per.setdefault(r["printer_id"], {"F": 0, "B": 0, "codes": Counter()})
-        if r["outcome"] == "FINISHED":
-            p["F"] += 1
-        elif r["outcome"] == "FAILED":
-            p["B"] += 1
-            for c in json.loads(r["error_codes"] or "[]"):
-                if not str(c).endswith(LEFTOVER_CANCEL):
-                    p["codes"][c] += 1
+    for g in groups:
+        p = per.setdefault(g["printer_id"], {"F": 0, "B": 0, "codes": Counter()})
+        if g["outcome"] == "FINISHED":
+            p["F"] += g["n"]
+        elif g["outcome"] == "FAILED":
+            p["B"] += g["n"]
+    for r in read("SELECT printer_id, error_codes FROM prints WHERE ended_at >= ? AND outcome = 'FAILED' "
+                  "AND error_codes IS NOT NULL AND error_codes != '[]' ORDER BY ended_at", frm):
+        for c in json.loads(r["error_codes"] or "[]"):
+            if not str(c).endswith(LEFTOVER_CANCEL):
+                per[r["printer_id"]]["codes"][c] += 1
     problems = []
     for pid, p in sorted(per.items(), key=lambda kv: (-kv[1]["B"], _rate(kv[1]["F"], kv[1]["B"]) or 0)):
         if not p["B"]:
@@ -317,7 +351,7 @@ def compute(db: Any, period: str, now: float, *, text_for: Callable[[str, Option
 
     # error types (all error codes the printers reported in the period, not only those that stopped a print)
     errs: Dict[str, Dict[str, Any]] = {}
-    for r in db.all("SELECT printer_id, code FROM event_log WHERE source = 'printer' AND level = 'error' AND at >= ? "
+    for r in read("SELECT printer_id, code FROM event_log WHERE source = 'printer' AND level = 'error' AND at >= ? "
                     "AND detail LIKE '%\"log.ev.error_code\"%'", (_iso(max(since, purged or 0)),)):
         if str(r["code"]).endswith(LEFTOVER_CANCEL):
             continue
@@ -342,20 +376,22 @@ def compute(db: Any, period: str, now: float, *, text_for: Callable[[str, Option
     # per file (only prints recorded with a job name)
     from app.domain.activity import clean_name
     files: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        if not r["job_name"]:
-            continue
+    dur = "CAST(strftime('%s', ended_at) AS INTEGER) - CAST(strftime('%s', started_at) AS INTEGER)"
+    for r in read(
+            "SELECT job_name, outcome, COUNT(*) AS n, MIN(ended_at) AS first, "
+            f"SUM(CASE WHEN outcome = 'FINISHED' AND started_at IS NOT NULL AND {dur} > 0 THEN {dur} END) AS dur_s, "
+            f"COUNT(CASE WHEN outcome = 'FINISHED' AND started_at IS NOT NULL AND {dur} > 0 THEN 1 END) AS dur_n "
+            "FROM prints WHERE ended_at >= ? AND job_name IS NOT NULL AND job_name != '' "
+            "GROUP BY job_name, outcome ORDER BY first", frm):
         k = clean_name(r["job_name"])
-        x = files.setdefault(k, {"name": k, "F": 0, "B": 0, "C": 0, "dur": []})
-        x[{"FINISHED": "F", "FAILED": "B", "CANCELLED": "C"}[r["outcome"]]] += 1
-        if r["outcome"] == "FINISHED" and r["started_at"]:
-            a, b = _ts(r["started_at"]), _ts(r["ended_at"])
-            if a and b and b > a:
-                x["dur"].append(b - a)
+        x = files.setdefault(k, {"name": k, "F": 0, "B": 0, "C": 0, "dur_s": 0.0, "dur_n": 0})
+        x[{"FINISHED": "F", "FAILED": "B", "CANCELLED": "C"}[r["outcome"]]] += r["n"]
+        x["dur_s"] += r["dur_s"] or 0
+        x["dur_n"] += r["dur_n"]
     file_rows = [{"name": x["name"], "prints": x["F"] + x["B"] + x["C"], "success": _rate(x["F"], x["B"]),
-                  "avg_s": sum(x["dur"]) / len(x["dur"]) if x["dur"] else None}
+                  "avg_s": x["dur_s"] / x["dur_n"] if x["dur_n"] else None}
                  for x in sorted(files.values(), key=lambda x: -(x["F"] + x["B"] + x["C"]))[:15]]
-    first_live = db.one("SELECT MIN(ended_at) AS t FROM prints WHERE source = 'live'")
+    first_live = read_one("SELECT MIN(ended_at) AS t FROM prints WHERE source = 'live'")
 
     return {"period": period if period in PERIODS else "7d", "prints": f + bad + canc,
             "per_day": round((f + bad + canc) / days, 1), "finished": f, "failed": bad, "cancelled": canc,

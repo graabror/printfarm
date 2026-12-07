@@ -200,3 +200,33 @@ def test_gcode_suffix_is_removed_from_job_names():
     from app.domain.activity import clean_name
     assert clean_name("TESTSpool_holder_PETG_8h15m_gcode_pf2eb51234") == "TESTSpool_holder_PETG_8h15m"
     assert clean_name("lokk_gcode_gcode") == "lokk"
+
+
+def test_utilization_reads_only_the_period_and_starts_from_what_each_printer_was_doing(services):
+    """The whole log was read on every visit (measured 2026-12-07). Now the period is read, and the last state
+    and connection change before it say what each printer was doing when the period began."""
+    db = services.auth.db
+    day = 86400
+    # p1s started a print two days before the period and says nothing in it: printing the whole period
+    _ev(db, T0 - 3 * day, "p1s", "CONNECTED", "log.ev.connection")
+    _ev(db, T0 - 3 * day, "p1s", "IDLE", "log.ev.state")
+    _ev(db, T0 - 2 * day, "p1s", "PRINTING", "log.ev.state")
+    # core lost contact after its last status, before the period, and comes back idle two hours into it
+    _ev(db, T0 - 2 * day, "core", "IDLE", "log.ev.state")
+    _ev(db, T0 - day, "core", "DISCONNECTED", "log.ev.connection")
+    _ev(db, T0 + 2 * 3600, "core", "IDLE", "log.ev.state")
+    # h2s had a connection change first and a status after it: the status counts
+    _ev(db, T0 - 2 * day, "h2s", "DISCONNECTED", "log.ev.connection")
+    _ev(db, T0 - day, "h2s", "PAUSED", "log.ev.state")
+    u = utilization(db, T0, T0 + 10 * 3600)
+    assert u["p1s"] == {"print": 10 * 3600.0, "idle": 0.0, "error": 0.0, "off": 0.0}
+    assert u["core"]["off"] == 2 * 3600 and u["core"]["idle"] == 8 * 3600
+    assert u["h2s"]["error"] == 10 * 3600
+    seen = []
+    real = db.read_all
+    db.read_all = lambda sql, params=(): seen.append(sql) or real(sql, params)
+    try:
+        utilization(db, T0, T0 + 10 * 3600)
+    finally:
+        db.read_all = real
+    assert all("at >= ?" in s or "DISTINCT" in s for s in seen)  # no read of the log without a lower limit

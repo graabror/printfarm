@@ -182,3 +182,57 @@ def test_job_list_and_page_show_the_printers_reason(web):
         jobs._set_note(jid, Msg("job.note.failed", codes="SIM_RUNOUT", earlier="", message="The filament ran out."))
         assert "The printer stopped during the print: The filament ran out." in c.get(f"/jobs/{jid}").text
         assert 'class="muted why-line"' in c.get("/jobs").text and "The filament ran out" in c.get("/jobs").text
+
+
+def test_simulated_printers_keep_the_pace_of_real_ones(monkeypatch):
+    """A simulated print takes the time it says, and an idle printer drops out a few times a day at most. A
+    demo fleet wrote 134 000 log lines a day at the old pace (measured 2026-12-07)."""
+    import random
+
+    class Ctl:
+        in_session = True
+
+        def __init__(self):
+            self.current, self.events = {}, []
+
+        def set_initial(self, **f):
+            self.current.update(f)
+
+        def push(self, **f):
+            self.current.update(f)
+            if "state" in f:
+                self.events.append(("state", clock[0]))
+
+        def drop(self, **_):
+            self.events.append(("drop", clock[0]))
+
+        def restore(self):
+            self.events.append(("back", clock[0]))
+
+    clock = [0.0]
+
+    class Done(Exception):
+        pass
+
+    async def sleep(s):
+        clock[0] += s
+        if clock[0] > 6 * 3600:
+            raise Done
+
+    monkeypatch.setattr(scenarios.asyncio, "sleep", sleep)
+    monkeypatch.setattr(random, "uniform", lambda a, b: a)  # the fastest the scenario can go
+
+    def run(scenario):
+        clock[0] = 0.0
+        ctl = Ctl()
+        try:
+            asyncio.run(scenario(ctl))
+        except Done:
+            pass
+        return ctl
+
+    p = run(scenarios.printing)
+    ends = [t for kind, t in p.events if kind == "state"]
+    assert 2 * 6 * 3600 / (45 * 60) - 2 <= len(ends) <= 2 * 6 * 3600 / (45 * 60)  # finished and started again, per 45 minutes
+    d = run(scenarios.idle_with_dropouts)
+    assert 0 < len([1 for kind, _ in d.events if kind == "drop"]) <= 6 * 3  # at most one every 20 minutes

@@ -12,6 +12,13 @@ from app.domain.status import PrinterError, PrintState
 from app.i18n import Msg
 
 TICK_S = 1.0
+# The simulated printers keep the pace of real ones (2026-12-07). Before, a "45 minute" print was done in
+# 3.5 minutes and an idle printer dropped off the network every 52 seconds; a demo fleet of 96 printers then
+# wrote 134 000 log lines and 22 000 prints a day, which no real farm does, and the log and the statistics
+# became slow from it.
+FINISHED_S = 120.0  # the plate is "cleared" before the next print starts
+DROPOUT_EVERY_S = (20 * 60.0, 90 * 60.0)  # between two dropouts, drawn per printer so they do not go in step
+DROPOUT_FOR_S = (12.0, 60.0)
 
 
 async def _wait_session(ctl: SimControl) -> None:
@@ -46,10 +53,11 @@ async def printing(ctl: SimControl) -> None:
         if phases:
             ctl.push(stage=phases.pop(0))
             continue
-        progress = (progress + 0.5) % 100
-        if progress < 0.5:
+        step = 100.0 * TICK_S / total_s  # the print takes the time it says it takes
+        progress = (progress + step) % 100
+        if progress < step:
             ctl.push(state=PrintState.FINISHED, raw_state="FINISH", progress_pct=100.0, remaining_s=0, stage=-1)
-            await asyncio.sleep(8)
+            await asyncio.sleep(FINISHED_S)
             ctl.push(state=PrintState.PRINTING, raw_state="RUNNING", progress_pct=0.0, remaining_s=total_s, stage=2)
             phases = [2, 1, 1, 0]
             continue
@@ -64,11 +72,11 @@ async def idle_with_dropouts(ctl: SimControl) -> None:
     )
     while True:
         await _wait_session(ctl)
-        for _ in range(20):
-            await asyncio.sleep(2)  # pollingintervall
+        for _ in range(int(random.uniform(*DROPOUT_EVERY_S) / 2)):
+            await asyncio.sleep(2)  # the polling interval
             ctl.push()
         ctl.drop(reachable=False)
-        await asyncio.sleep(12)
+        await asyncio.sleep(random.uniform(*DROPOUT_FOR_S))
         ctl.restore()
 
 

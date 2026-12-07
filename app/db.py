@@ -591,6 +591,15 @@ class Database:
             if str(path) != ":memory:":
                 self._conn.execute("PRAGMA journal_mode = WAL")
             self._migrate()
+        # A second connection, only for reading, for the pages that read much (the log, the statistics). With
+        # WAL a reader does not stop the writer, so such a page no longer holds up the status wall and the
+        # printers' updates while it is built (measured 2026-12-07: other pages waited up to 6 s). A database
+        # in memory has one connection only.
+        self._read: Optional[sqlite3.Connection] = None
+        self._read_lock = threading.Lock()
+        if str(path) != ":memory:":
+            self._read = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+            self._read.row_factory = sqlite3.Row
 
     def _migrate(self) -> None:
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
@@ -633,6 +642,23 @@ class Database:
         with self._lock:
             return self._conn.execute(sql, tuple(params)).fetchall()
 
+    def read_all(self, sql: str, params: Iterable[Any] = ()) -> List[sqlite3.Row]:
+        """As ``all``, on the connection for reading: for large reads away from the event loop. It sees
+        everything written before the call."""
+        if self._read is None:
+            return self.all(sql, params)
+        with self._read_lock:
+            return self._read.execute(sql, tuple(params)).fetchall()
+
+    def read_one(self, sql: str, params: Iterable[Any] = ()) -> Optional[sqlite3.Row]:
+        if self._read is None:
+            return self.one(sql, params)
+        with self._read_lock:
+            return self._read.execute(sql, tuple(params)).fetchone()
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+        if self._read is not None:
+            with self._read_lock:
+                self._read.close()

@@ -2,6 +2,13 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.7 (2026-12-07)
+
+- With a large log, opening Log or Statistics no longer makes the other pages wait. The two pages read on a connection of their own. Measured with 800 000 log events: other pages waited up to 6 seconds before.
+- The Log page fetches only the lines it shows. Measured with 800 000 events: 0.5 s before, under 0.01 s now.
+- The Statistics page reads only the chosen period from the log, not the whole log, and the database counts the prints. The numbers are the same as before, checked against the old calculation on the same data.
+- The simulated printers keep the pace of real ones: a simulated print takes the 45 minutes it shows, and an idle simulated printer drops off the network every 20 to 90 minutes. Before, a demo with 96 simulated printers wrote 134 000 log lines a day.
+
 ## 1.0.6 (2026-12-07)
 
 - Corrected: the Status page no longer jumps to the top when it is scrolled down and the printers send new status. It happened most with "Everything on one screen" zoomed in.
