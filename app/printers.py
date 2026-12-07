@@ -214,7 +214,8 @@ class PrinterRepo:
             stale_after_s=float(row["stale_after_s"] or DEFAULT_STALE_S[row["transport"]]),
             host=row["host"], serial=row["serial"], secret_ref=row["id"],
             feeder=row.get("feeder") or DEFAULT_FEEDER[row["vendor"]],
-            rack_id=row.get("rack_id"), position=row.get("position"), short_name=row.get("short_name"),
+            rack_id=row.get("rack_id"), position=row.get("position"), level=row.get("level"),
+            short_name=row.get("short_name"),
             read_only=bool(row.get("read_only")) or read_only_model(row["model"]),
         )
 

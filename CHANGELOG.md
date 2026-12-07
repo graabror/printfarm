@@ -2,6 +2,14 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.4 (2026-12-07)
+
+- Racks have levels. A printer stands on a level of its rack (1 is the bottom shelf) and at a place in the row. Settings › Racks shows each rack shelf by shelf; move a printer by dragging it, by tapping it and then where it goes, or with the arrow keys. A level has no gaps: the others move along.
+- The Status page and the map show a rack with levels one row per level, the top level first, with empty places where a level is shorter than the longest. "Any free printer" follows the same order.
+- Level and place can be set on the printer's page, and both follow the setup export.
+- Settings › About links to the source code and to the licences of other people's software in the app. The "created by" screen is redone as a demo: the portrait is an ellipse on the centre line, colour bars move behind the name, and the scrolling line rides a wave and is on screen from the start.
+- Dropping a printer on a place that is taken no longer swaps the two; it goes in there and the others move along.
+
 ## 1.0.3 (2026-12-07)
 
 This version replaces 1.0.0, 1.0.1 and 1.0.2, which are withdrawn and can no longer be downloaded.

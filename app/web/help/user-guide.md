@@ -78,6 +78,10 @@ Tick **Read-only** for a printer the app should watch but never send anything to
 
 A rack is a group of printers that stand together. Make racks under **Settings › Racks** and drag the printers into place. The Status page then shows the printers the way they stand in the room, and a start rule can apply to one rack.
 
+A rack can have levels, one for each shelf. Level 1 is the bottom shelf, and the page shows it at the bottom, as the rack stands. Drag a printer to the level it stands on and to its place in the row; the others move along, so a level never has gaps. Drop a printer on "New level" to start a shelf above the others. Without a mouse: tap a printer and then tap where it goes, or choose it with Enter and move it with the arrow keys. The level and the place can also be typed on the printer's own page.
+
+On the Status page a rack with levels has one row per level, the top level first. Where a level has fewer printers than the longest one, the rest of the row is shown as empty places. The map draws such a rack from the front in the same way. A rack without levels is laid out by its number of columns, as before.
+
 ## 3. The Status page
 
 Each tile is one printer. Its colour and text show the state:

@@ -125,6 +125,7 @@ class PrinterConfig:
     # connection.
     rack_id: Optional[str] = None
     position: Optional[int] = None
+    level: Optional[int] = None  # the shelf in the rack, 1 = the bottom one; None = the rack has no levels
     short_name: Optional[str] = None
     # Read only: the app never sends files or start commands to the printer (for example production).
     read_only: bool = False

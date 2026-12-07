@@ -218,22 +218,24 @@ class StatusManager:
         self._publish(cfg.id)
 
     def update_placement(self, pid: str, rack_id: Optional[str], position: Optional[int],
-                         short_name: Optional[str]) -> None:
+                         short_name: Optional[str], level: Optional[int] = None) -> None:
         """Move the printer in the view without touching the connection."""
         cfg = self.configs.get(pid)
         if cfg is None:
             return
-        self.configs[pid] = dataclasses.replace(cfg, rack_id=rack_id, position=position, short_name=short_name)
+        self.configs[pid] = dataclasses.replace(cfg, rack_id=rack_id, position=position, short_name=short_name,
+                                                level=level)
         self._publish(pid)
 
     def update_placements(self, mapping: Dict[str, tuple]) -> None:
         """Set the placement of many printers at once (without one message per printer). Call ``poke()``
         afterwards.
         """
-        for pid, (rack_id, position, short_name) in mapping.items():
+        for pid, (rack_id, position, short_name, *rest) in mapping.items():
             cfg = self.configs.get(pid)
             if cfg is not None:
-                self.configs[pid] = dataclasses.replace(cfg, rack_id=rack_id, position=position, short_name=short_name)
+                self.configs[pid] = dataclasses.replace(cfg, rack_id=rack_id, position=position, short_name=short_name,
+                                                        level=rest[0] if rest else None)
 
     def refresh(self, pid: str) -> None:
         """Publish the printer's view again (for example after "Plate cleared")."""
@@ -332,6 +334,7 @@ class StatusManager:
             "simulated": cfg.transport == "sim",
             "rack_id": cfg.rack_id,
             "position": cfg.position,
+            "level": cfg.level,
             "short_name": cfg.short_name,
             "read_only": cfg.read_only,
             "connection": snap.connection.value,

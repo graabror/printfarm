@@ -187,13 +187,63 @@ def test_racks_create_place_swap_and_delete(services):
     racks.place(ids[1], rid, None, "4-02")
     pos = {r["id"]: r["position"] for r in services.repo.list()}
     assert (pos[ids[0]], pos[ids[1]]) == (1, 2)
-    racks.place(ids[1], rid, 1, "4-02")  # drop on place 1 → swaps
+    racks.place(ids[1], rid, 1, "4-02")  # dropped on place 1: goes in there, and the other moves along
     pos = {r["id"]: r["position"] for r in services.repo.list()}
     assert (pos[ids[0]], pos[ids[1]]) == (2, 1)
     with pytest.raises(RackError):
         racks.place(ids[0], rid, None, "ugyldig navn!")
     racks.delete(rid)
     assert all(r["rack_id"] is None for r in services.repo.list())
+
+
+def test_rack_levels_keep_each_level_close_and_in_order(services):
+    """Operator 2026-12-07: a printer stands on a level of the rack (1 = the bottom shelf) and in an order on
+    that level. A level has no gaps: putting a printer in moves the others along, taking one out closes up."""
+    from app.printers import PrinterInput
+    racks = RackRepo(services.db)
+    rid = racks.create("RACK_2A", None, True)
+    a, b, c, d = [services.repo.create(PrinterInput(name=f"L{i}", vendor="prusa", model="CORE One", host=f"10.0.1.{i}",
+                                                    username="m", password="p")) for i in (1, 2, 3, 4)]
+
+    def rows():
+        out = {}
+        for r in sorted(services.repo.list(), key=lambda r: (r["level"] or 0, r["position"] or 0)):
+            if r["rack_id"] == rid:
+                out.setdefault(r["level"], []).append(r["id"])
+        return out
+
+    for pid in (a, b, c):
+        racks.place(pid, rid, None, None, level=1)
+    assert rows() == {1: [a, b, c]}
+    racks.place(d, rid, 2, None, level=1)                      # in between: the others move along
+    assert rows() == {1: [a, d, b, c]}
+    racks.place(a, rid, None, None, level=2)                   # up one level: the level it left closes up
+    assert rows() == {1: [d, b, c], 2: [a]}
+    assert sorted(r["position"] for r in services.repo.list() if r["id"] in (d, b, c)) == [1, 2, 3]
+    racks.place(c, rid, 1, None, level=1)                      # a new order on the same level
+    assert rows() == {1: [c, d, b], 2: [a]}
+    racks.place(b, rid, 99, None, level=2)                     # past the end is the end
+    assert rows() == {1: [c, d], 2: [a, b]}
+    for bad in (0, 21):
+        with pytest.raises(RackError):
+            racks.place(a, rid, None, None, level=bad)
+    racks.place(a, None, None, None, level=3)                  # out of the rack: no level either
+    row = next(r for r in services.repo.list() if r["id"] == a)
+    assert (row["rack_id"], row["level"], row["position"]) == (None, None, None)
+    assert rows() == {1: [c, d], 2: [b]}
+    racks.delete(rid)
+    assert all(r["rack_id"] is None and r["level"] is None for r in services.repo.list())
+
+
+def test_start_order_takes_the_top_level_first():
+    from types import SimpleNamespace as NS
+    from app.domain.requests import PrintRequests
+    cfgs = {"low": NS(rack_id="r", level=1, position=1, name="low"),
+            "top2": NS(rack_id="r", level=3, position=2, name="top2"),
+            "top1": NS(rack_id="r", level=3, position=1, name="top1"),
+            "flat": NS(rack_id="q", level=None, position=1, name="flat")}
+    me = NS(rack_order=lambda: ["r", "q"], jobs=NS(manager=NS(configs=cfgs)))
+    assert PrintRequests._printer_order(me, ["flat", "low", "top2", "top1"]) == ["top1", "top2", "low", "flat"]
 
 
 def test_placement_change_does_not_reconnect(clock):

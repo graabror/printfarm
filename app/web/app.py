@@ -45,7 +45,7 @@ from app.printers import (
     ValidationError,
     feeder_choices,
 )
-from app.racks import RackError, RackRepo
+from app.racks import MAX_LEVEL, RackError, RackRepo
 from app.secretbox import mask_serial
 from app.camera import CameraService
 from app.temp_history import TempHistory
@@ -1554,7 +1554,7 @@ def create_app(
 
     def sync_placements() -> None:
         if repo is not None:
-            manager.update_placements({r["id"]: (r.get("rack_id"), r.get("position"), r.get("short_name"))
+            manager.update_placements({r["id"]: (r.get("rack_id"), r.get("position"), r.get("short_name"), r.get("level"))
                                        for r in repo.list()})
         bump_layout()
 
@@ -1595,11 +1595,16 @@ def create_app(
 
     def placement_from(data: Dict[str, str]) -> tuple:
         pos = (data.get("position") or "").strip()
+        lvl = (data.get("level") or "").strip()
         try:
             position = int(pos) if pos else None
         except ValueError:
             raise RackError(Msg("rack.err.position"))
-        return (data.get("rack_id") or None, position, data.get("short_name"))
+        try:
+            level = int(lvl) if lvl else None
+        except ValueError:
+            raise RackError(Msg("rack.err.level"))
+        return (data.get("rack_id") or None, position, data.get("short_name"), level)
 
     async def apply_to_manager(pid: str) -> None:
         r = require_repo()
@@ -2042,8 +2047,22 @@ def create_app(
         members: Dict[Optional[str], List[Dict[str, Any]]] = {}
         for p in sorted(rows, key=lambda x: (x.get("position") or 10 ** 6, x["name"].lower())):
             members.setdefault(p.get("rack_id"), []).append(p)
+        # Each rack as rows, the top level first: an empty row above for a new level, every level down to 1
+        # (also one nobody stands on, so a printer can be put there), and last the printers without a level.
+        real = [r for r in racks.list() if not r.simulated]
+        shelves: Dict[str, List[Dict[str, Any]]] = {}
+        for rid in [r.id for r in real]:
+            ps = members.get(rid, [])
+            top = max([(p.get("level") or 0) for p in ps], default=0)
+            out = [{"level": top + 1, "new": True, "printers": []}] if top < MAX_LEVEL else []
+            out += [{"level": n, "new": False, "printers": [p for p in ps if p.get("level") == n]}
+                    for n in range(top, 0, -1)]
+            loose = [p for p in ps if not p.get("level")]
+            if loose or not top:
+                out.append({"level": None, "new": False, "printers": loose})
+            shelves[rid] = out
         return render(request, "admin_racks.html", s, status_code=status_code,
-                      racks=[r for r in racks.list() if not r.simulated], members=members,
+                      racks=real, members=members, shelves=shelves,
                       unplaced=members.get(None, []), error=error)
 
     def rack_form(data: Dict[str, str]) -> tuple:
@@ -2091,7 +2110,7 @@ def create_app(
     async def about_page(request: Request) -> HTMLResponse:
         """Settings › About: the version, the licence and the "created by" screen (operator 2026-12-07)."""
         s = require(request)
-        return render(request, "about.html", s)
+        return render(request, "about.html", s, source_url=ISSUES_URL.rsplit("/", 1)[0])
 
     LOG_PAGE = 100
 
@@ -2334,13 +2353,14 @@ def create_app(
         if row is None:
             return JSONResponse({"detail": "not found"}, status_code=404)
         try:
-            rack_id, position, _ = placement_from(data)
-            racks.place(pid, rack_id, position, data["short_name"] if "short_name" in data else row.get("short_name"))
+            rack_id, position, _, level = placement_from(data)
+            racks.place(pid, rack_id, position, data["short_name"] if "short_name" in data else row.get("short_name"),
+                        level)
         except RackError as exc:
             if is_json:
                 return JSONResponse({"detail": err_text(exc, lang_of(request))}, status_code=400)
             return rack_page(request, s, err_text(exc, lang_of(request)), 400)
-        audit(request, s, "printer_placed", pid, f"{rack_id or '-'}:{position or '-'}")
+        audit(request, s, "printer_placed", pid, f"{rack_id or '-'}:{level or '-'}:{position or '-'}")
         sync_placements()
         if is_json:
             return JSONResponse({"ok": True})

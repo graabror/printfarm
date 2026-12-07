@@ -7,6 +7,7 @@
 <p class="note">{{ t('racks.help') }}</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <p class="error" id="dragError" hidden></p>
+<p class="visually-hidden" id="rackLive" role="status" aria-live="polite" data-moved="{{ t('racks.moved') }}"></p>
 
 <div class="rack-admin">
 {% for r in racks %}
@@ -18,9 +19,17 @@
       <form method="post" action="/admin/racks/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="down"><button class="btn" type="submit" aria-label="{{ t('racks.down') }}">↓</button></form>
     </div>
   </div>
-  <div class="slots" data-rack="{{ r.id }}">
-    {% for p in members.get(r.id) or [] %}
-    <div class="slot" draggable="true" data-printer="{{ p.id }}">{{ p.short_name or p.name }}<small>{{ t('detail.pos', n=p.position) if p.position else '' }} {{ p.model }}</small></div>
+  <div class="shelves">
+    {% for sh in shelves[r.id] %}
+    {% set where = t('racks.level', n=sh.level) if sh.level else t('racks.no_level') %}
+    <div class="shelf{% if sh.new %} shelf-new{% endif %}">
+      <span class="shelf-name">{{ where }}{% if sh.new %} · {{ t('racks.level_new') }}{% endif %}</span>
+      <div class="slots" data-rack="{{ r.id }}" data-level="{{ sh.level or '' }}" aria-label="{{ r.name }}, {{ where }}">
+        {% for p in sh.printers %}
+        <div class="slot" draggable="true" tabindex="0" role="button" aria-pressed="false" data-printer="{{ p.id }}" data-name="{{ p.short_name or p.name }}" aria-label="{{ p.short_name or p.name }}, {{ r.name }}, {{ where }}, {{ t('detail.pos', n=loop.index) }}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>
+        {% endfor %}
+      </div>
+    </div>
     {% endfor %}
   </div>
   <form method="post" action="/admin/racks/{{ r.id }}" class="form spaced">
@@ -42,9 +51,9 @@
 
 <section class="panel">
   <h3>{{ t('wall.unassigned') }}</h3>
-  <div class="slots" data-rack="">
+  <div class="slots" data-rack="" data-level="" aria-label="{{ t('wall.unassigned') }}">
     {% for p in unplaced %}
-    <div class="slot" draggable="true" data-printer="{{ p.id }}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>
+    <div class="slot" draggable="true" tabindex="0" role="button" aria-pressed="false" data-printer="{{ p.id }}" data-name="{{ p.short_name or p.name }}" aria-label="{{ p.short_name or p.name }}, {{ t('wall.unassigned') }}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>
     {% endfor %}
   </div>
 </section>

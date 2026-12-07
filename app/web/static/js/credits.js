@@ -7,6 +7,25 @@
   var playBtn = document.getElementById('creditsPlay');
   var bars = document.getElementById('creditsBars');
 
+  // The scrolling line goes round without a gap: a second copy follows the first.
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var line = root.querySelector('.credits-scroll p');
+  if (line && !still) {
+    // Each letter rides a wave and has its own colour.
+    var chars = line.textContent.split('');
+    line.textContent = '';
+    chars.forEach(function (ch, i) {
+      var s = document.createElement('span');
+      s.textContent = ch;
+      s.style.setProperty('--i', i);
+      s.style.animationDelay = (-i * 0.07) + 's';
+      line.appendChild(s);
+    });
+  }
+  if (line && !still) {
+    line.parentNode.appendChild(line.cloneNode(true));
+  }
+
   // --- the tune -------------------------------------------------------------------------------
   // Sixteenth notes at 125 beats a minute. Four bars of four chords, an arpeggio on top, a bass and a
   // lead line, with noise for the drum. Written for this page.
@@ -48,24 +67,30 @@
       step++;
     }
   }
-  function draw() {
-    var g = bars.getContext('2d'), n = 24, data = new Uint8Array(analyser.frequencyBinCount);
-    analyser.getByteFrequencyData(data);
+  // With no music the bars rest at one step, so the field is never an empty hole.
+  function paint(data) {
+    var g = bars.getContext('2d'), n = 24;
     g.clearRect(0, 0, bars.width, bars.height);
     var style = getComputedStyle(root);
     for (var i = 0; i < n; i++) {
-      var v = data[Math.floor(i * data.length * 0.6 / n)] / 255, h = Math.round(v * bars.height / 4) * 4;
+      var v = data ? data[Math.floor(i * data.length * 0.6 / n)] / 255 : 0, h = Math.max(4, Math.round(v * bars.height / 4) * 4);
       g.fillStyle = style.getPropertyValue(i % 2 ? '--c-fg' : '--c-ice');
       g.fillRect(i * 10, bars.height - h, 8, h);
     }
+  }
+  function draw() {
+    var data = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(data);
+    paint(data);
     raf = requestAnimationFrame(draw);
   }
+  if (bars) paint(null);
   function stop() {
     if (timer) clearInterval(timer);
     timer = null;
     cancelAnimationFrame(raf);
     if (ctx) { ctx.close(); ctx = null; }
-    if (bars) bars.getContext('2d').clearRect(0, 0, bars.width, bars.height);
+    if (bars) paint(null);
     playBtn.textContent = playBtn.dataset.play;
     playBtn.setAttribute('aria-pressed', 'false');
   }

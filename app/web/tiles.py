@@ -387,7 +387,7 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         "id": view["id"], "name": view["name"], "short": view.get("short_name") or None,
         "vendor": view["vendor"], "model": view["model"], "simulated": view["simulated"],
         "read_only": bool(view.get("read_only")),
-        "rack": view.get("rack_id"), "pos": view.get("position"),
+        "rack": view.get("rack_id"), "pos": view.get("position"), "level": view.get("level"),
         "cls": cl["cls"], "attention": cl["attention"],
         "attention_text": [t(r) for r in cl["reasons"]],
         "state_code": (st if f["state"]["known"] and st else "UNKNOWN"),

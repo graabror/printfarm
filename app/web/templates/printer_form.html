@@ -53,6 +53,9 @@
           {% for r in racks %}<option value="{{ r.id }}" {% if printer.rack_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}
         </select>
       </label>
+      <label>{{ t('printer.level') }}
+        <input name="level" inputmode="numeric" pattern="[0-9]{1,2}" value="{{ printer.level or '' }}">
+      </label>
       <label>{{ t('printer.position') }}
         <input name="position" inputmode="numeric" pattern="[0-9]{1,3}" value="{{ printer.position or '' }}">
       </label>

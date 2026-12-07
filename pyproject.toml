@@ -1,6 +1,6 @@
 [project]
 name = "printfarm"
-version = "1.0.3"
+version = "1.0.4"
 description = "A local print farm for Bambu Lab and Prusa printers"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.9"

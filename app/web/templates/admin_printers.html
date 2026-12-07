@@ -24,7 +24,7 @@
         {% if not p.enabled %}<br><span class="chip">{{ t('printers.disabled') }}</span>{% endif %}
         {% if p.read_only or read_only_model(p.model) %}<br><span class="chip busy">{{ t('printer.read_only') }}</span>{% endif %}</td>
       <td>{{ t('vendor.' ~ p.vendor) }} {{ p.model }}<br><span class="muted">{{ p.host }}{% if p.serial %} · SN {{ p.serial_masked }}{% endif %}</span></td>
-      <td>{% if p.rack_name %}{{ p.rack_name }}{% if p.position %} · {{ t('detail.pos', n=p.position) }}{% endif %}{% else %}<span class="muted">{{ t('wall.unassigned') }}</span>{% endif %}</td>
+      <td>{% if p.rack_name %}{{ p.rack_name }}{% if p.level %} · {{ t('detail.level', n=p.level) }}{% endif %}{% if p.position %} · {{ t('detail.pos', n=p.position) }}{% endif %}{% else %}<span class="muted">{{ t('wall.unassigned') }}</span>{% endif %}</td>
       <td>{% if p.live %}{{ p.live.d.connection }} · {{ p.live.d.freshness }}{% else %}–{% endif %}</td>
       <td>{{ p.feeder_label }}</td>
       <td class="small">

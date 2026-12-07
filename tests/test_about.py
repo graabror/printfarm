@@ -18,6 +18,8 @@ def test_about_page_shows_version_credits_and_loads_only_its_own_files(clock, se
         page = c.get("/about").text
         assert 'href="/about"' in c.get("/settings").text
         assert "AGPL-3.0" in page and "created by" in page and 'id="creditsPlay"' in page
+        # AGPL-3.0 section 13: the page offers the source code, and names the software of others.
+        assert 'href="https://github.com/graabror/printfarm"' in page and "THIRD_PARTY.md" in page
         assert "<audio" not in page and "autoplay" not in page  # music only after a press
         assert "<img" not in page.split('id="credits"')[1].split("</section>")[0]  # the portrait is text
         assert "%%%%%%%%" in page

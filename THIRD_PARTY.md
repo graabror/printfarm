@@ -68,11 +68,6 @@ These are fetched by the user from their makers. printfarm does not distribute t
 
 Bambu Lab and Prusa are named only to say which printers printfarm talks to. printfarm is not affiliated with them. It is written against the printers' documented local interfaces.
 
-## To settle before the repository is published
-
-- printfarm has no pictures of printer models: the tiles show our own line drawings. An installation can put its own pictures in its data folder (`printer-images/`); they are never part of the code or the packages.
-- The licences above were read from package information, not from each licence text.
-
 ## For development only
 
 `requirements-dev.txt` (pytest and its plugins) is used to run the tests and is not in any package.

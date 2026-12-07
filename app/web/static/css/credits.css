@@ -1,32 +1,62 @@
 /* The "created by" screen on Settings › About (operator 2026-12-07). A deliberate break from the design rules in
-   docs/features/design-rules.md: it looks like the small tools of around 2000. Everything here is scoped to
+   docs/features/design-rules.md: it looks like a demo from around 1990-2000. Everything here is scoped to
    .credits, so nothing else in the app changes. tests/test_design.py reads app.css only. */
 .credits { --c-bg: #05070a; --c-fg: #39ff14; --c-dim: #1f9d0f; --c-hot: #ff3df2; --c-ice: #36e0ff;
-  background: var(--c-bg); color: var(--c-fg); border: 2px solid var(--c-fg); padding: 16px; max-width: 720px;
+  --stars: radial-gradient(1.5px 1.5px at 20px 30px, #fff 99%, transparent), radial-gradient(1.5px 1.5px at 90px 85px, #9ff 99%, transparent),
+    radial-gradient(2px 2px at 150px 20px, #fff 99%, transparent), radial-gradient(1.5px 1.5px at 60px 125px, #f9f 99%, transparent),
+    radial-gradient(1.5px 1.5px at 185px 140px, #ff9 99%, transparent), radial-gradient(1px 1px at 120px 60px, #fff 99%, transparent);
+  background: var(--stars) 0 0 / 200px 160px var(--c-bg); color: var(--c-fg); border: 2px solid var(--c-fg); padding: 16px; max-width: 720px;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.25;
-  box-shadow: 0 0 0 4px var(--c-bg), 0 0 24px rgba(57, 255, 20, 0.35); overflow: hidden; position: relative; }
-.credits::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.28) 2px 3px); }
+  box-shadow: 0 0 0 4px var(--c-bg), 0 0 24px rgba(57, 255, 20, 0.35); overflow: hidden; position: relative;
+  animation: credits-fly 5s linear infinite; }
 .credits pre { margin: 0; font: inherit; color: inherit; background: none; border: 0; padding: 0; white-space: pre; }
-.credits pre.credits-banner { color: var(--c-ice); text-shadow: 0 0 8px var(--c-ice); font-size: clamp(6px, 1.9vw, 13px); overflow: hidden; }
-.credits-line { margin: 10px 0 14px; color: var(--c-hot); text-shadow: 0 0 8px var(--c-hot); }
-.credits-body { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
-.credits-portrait { flex: none; border: 1px solid var(--c-dim); padding: 4px; background: #000; }
-.credits pre.credits-ascii { font-size: 5px; line-height: 1; letter-spacing: 0; width: max-content; text-shadow: 0 0 3px var(--c-fg); }
-.credits-text { flex: 1 1 240px; min-width: 0; }
-.credits-nfo { color: var(--c-fg); overflow-x: auto; }
-.credits-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+
+/* Colour bars moving up and down behind the name. */
+.credits-copper { position: absolute; left: 0; right: 0; top: 0; height: 130px; overflow: hidden; pointer-events: none; }
+.credits-copper i { position: absolute; left: 0; right: 0; height: 16px; --run: 96px; animation: credits-copper 1.9s ease-in-out infinite alternate;
+  background: linear-gradient(to bottom, transparent, #7a0030, #ff3d7a, #ffd0e0, #ff3d7a, #7a0030, transparent); }
+.credits-copper i:nth-child(2) { animation-delay: -0.5s; background: linear-gradient(to bottom, transparent, #00407a, #36a0ff, #d0f0ff, #36a0ff, #00407a, transparent); }
+.credits-copper i:nth-child(3) { animation-delay: -1s; background: linear-gradient(to bottom, transparent, #5a5a00, #e0e030, #ffffd0, #e0e030, #5a5a00, transparent); }
+.credits pre.credits-banner { position: relative; width: max-content; max-width: 100%; margin: 0 auto; color: #fff; text-shadow: 3px 3px 0 #000;
+  font-size: clamp(6px, 1.9vw, 13px); overflow: hidden; animation: credits-bob 1.9s ease-in-out infinite alternate; }
+/* Scan lines over the name and the portrait only: the text stays easy to read. */
+.credits pre.credits-banner::after, .credits-portrait::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.28) 2px 3px); }
+@media (max-width: 640px) { .credits-copper { height: 84px; } .credits-copper i { --run: 56px; } }
+.credits-line { position: relative; margin: 10px 0 18px; text-align: center; white-space: nowrap; overflow: hidden; font-size: clamp(8px, 2.7vw, 13px); color: var(--c-hot); text-shadow: 0 0 8px var(--c-hot); }
+
+/* Everything on the centre line: the portrait, an ellipse in a pulsing ring, then the text and the player. */
+.credits-body { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.credits-portrait { order: -1; position: relative; isolation: isolate; border-radius: 50%; }
+.credits pre.credits-ascii { font-size: 5px; line-height: 1; letter-spacing: 0; width: max-content; border-radius: 50%; overflow: hidden; background: #000;
+  text-shadow: 0 0 3px var(--c-fg); }
+.credits-portrait::after { border-radius: 50%; }
+.credits-portrait::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; z-index: -1; background: var(--c-bg); border: 2px solid var(--c-ice);
+  animation: credits-pulse 0.48s ease-in-out infinite alternate; }
+.credits-text { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 24px; max-width: 100%; min-width: 0; }
+.credits-nfo { color: var(--c-fg); background: rgba(0, 0, 0, 0.75); overflow-x: auto; max-width: 100%; }
+.credits-player { display: flex; flex-direction: column; align-items: center; }
 .credits-btn { font: inherit; color: var(--c-bg); background: var(--c-fg); border: 2px outset var(--c-fg); padding: 8px 14px;
   min-height: 44px; cursor: pointer; }
 .credits-btn:hover { background: var(--c-ice); border-color: var(--c-ice); }
 .credits-btn:active { border-style: inset; }
 .credits-btn:focus-visible { outline: 2px solid var(--c-hot); outline-offset: 2px; }
 .credits-btn[aria-pressed="true"] { background: var(--c-hot); border-color: var(--c-hot); }
-.credits-bars { display: block; width: 240px; max-width: 100%; height: 40px; image-rendering: pixelated; }
-.credits-scroll { margin-top: 16px; border-top: 1px dashed var(--c-dim); padding-top: 8px; overflow: hidden; white-space: nowrap; color: var(--c-ice); }
-.credits-scroll p { display: inline-block; margin: 0; padding-left: 100%; animation: credits-scroll 38s linear infinite; }
+.credits-bars { display: block; width: 240px; max-width: 100%; height: 40px; margin-bottom: 10px; image-rendering: pixelated; }
+
+/* The scrolling line: on screen from the start and round without a gap (the script puts a second copy after
+   the first), each letter on a wave and in its own colour. */
+.credits-scroll { margin-top: 16px; padding: 16px 0 10px; overflow: hidden; white-space: nowrap; color: var(--c-ice); font-size: 20px; }
+.credits-scroll p { display: inline-block; margin: 0; padding-right: 3em; animation: credits-scroll 45s linear infinite; }
+.credits-scroll span { display: inline-block; white-space: pre; color: hsl(calc(var(--i) * 9) 100% 62%); animation: credits-wave 0.9s ease-in-out infinite alternate; }
+
 @keyframes credits-scroll { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@keyframes credits-fly { to { background-position: -200px 0; } }
+@keyframes credits-bob { from { transform: translateY(-4px); } to { transform: translateY(4px); } }
+@keyframes credits-pulse { from { box-shadow: 0 0 6px var(--c-ice), 0 0 0 0 var(--c-hot); } to { box-shadow: 0 0 22px var(--c-ice), 0 0 0 5px var(--c-hot); } }
+@keyframes credits-wave { from { transform: translateY(-7px); } to { transform: translateY(7px); } }
+@keyframes credits-copper { from { transform: translateY(0); } to { transform: translateY(var(--run)); } }
 @media (prefers-reduced-motion: reduce) {
-  .credits-scroll { white-space: normal; }
-  .credits-scroll p { animation: none; padding-left: 0; }
+  .credits, .credits *, .credits *::before { animation: none !important; }
+  .credits-scroll { white-space: normal; font-size: inherit; }
 }

@@ -267,6 +267,17 @@ body[data-wall] .counts { margin-bottom: 6px; }
 .slot small { display: block; font: 400 var(--fs-xs) var(--sans); color: var(--muted); }
 .slots.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .slot.dragging { opacity: 0.4; }
+.slot.chosen { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.slot:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* A rack as its levels, the top one first. */
+.shelves { display: grid; gap: 6px; }
+.shelf { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 8px; align-items: center; }
+.shelf-name { font: 600 var(--fs-s) var(--sans); color: var(--muted); }
+.shelf-new .slots { border-style: dotted; min-height: 32px; }
+/* A place nobody stands on, on a level that is shorter than the longest one in the rack. */
+.tile-empty { min-width: 0; min-height: 44px; border: 1px dashed var(--line); border-radius: var(--r-ctrl); opacity: 0.6; }
+.fit-break { grid-column: 1 / -1; height: 0; margin-top: -0.35em; }
+.map-empty { display: block; min-width: 0; border: 1px dashed var(--line); border-radius: var(--r-ctrl); opacity: 0.6; }
 
 /* phone: the main pages in a tab bar at the bottom (design review finding 2), the rest behind "Menu" at the top */
 @media (max-width: 700px) {

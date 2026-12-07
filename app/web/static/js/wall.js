@@ -441,6 +441,29 @@
     return Math.max(1, Math.floor((width + 6) / (tileMin + 6)));
   }
 
+  // A rack with levels (operator 2026-12-07): one row per level, the top level first, as the rack stands in
+  // the room. The printers on a level stand close together; a shorter level is filled out with empty places,
+  // so the columns line up. Printers without a level come last. null = the rack has no levels and is laid
+  // out by its column count.
+  function shape(list) {
+    if (!list.some(function (p) { return p.level != null; })) return null;
+    var by = {}, levels = [];
+    list.forEach(function (p) {
+      var k = p.level == null ? 0 : p.level;
+      if (!by[k]) { by[k] = []; levels.push(k); }
+      by[k].push(p);
+    });
+    levels.sort(function (a, b) { return b - a; });
+    var rows = levels.map(function (k) { return by[k]; });
+    var cols = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+    var cells = [];
+    rows.forEach(function (r) {
+      for (var i = 0; i < cols; i++) cells.push(i < r.length ? r[i] : null);
+    });
+    return { rows: rows, cols: cols, cells: cells };
+  }
+  var EMPTY_TILE = '<div class="tile-empty" aria-hidden="true"></div>';
+
   function groups() {
     var byRack = {};
     Object.keys(tiles).forEach(function (id) {
@@ -508,10 +531,11 @@
     var height = Math.max(200, (window.innerHeight - 90) / Math.max(1, Math.ceil(gs.length / rackCols)));
     var parts = [];
     gs = gs.map(function (g) {
-      var list = g.list.filter(visible);
-      var cols = list.length ? columnsFor(g.rack, list.length, width, height) : 0;
-      parts.push(g.rack.id + ":" + cols + ":" + list.map(function (p) { return p.id; }).join(","));
-      return { rack: g.rack, list: list, cols: cols };
+      var list = g.list.filter(visible), sh = shape(list);
+      var cols = sh ? sh.cols : list.length ? columnsFor(g.rack, list.length, width, height) : 0;
+      var cells = sh ? sh.cells : list;
+      parts.push(g.rack.id + ":" + cols + ":" + cells.map(function (p) { return p ? p.id : "-"; }).join(","));
+      return { rack: g.rack, list: list, cols: cols, cells: cells, rows: sh ? sh.rows : null };
     });
     return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting].concat(parts).join("|") };
   }
@@ -523,8 +547,11 @@
   function fitGridHTML(L) {
     return '<div class="fitgrid">' + L.gs.map(function (g) {
       if (!g.list.length) return "";
+      // The grid is shared by all racks, so a level starts on a new row instead of being filled out.
       return '<div class="fit-label" role="heading" aria-level="3">' + esc(rackTitle(g.rack)) + "</div>" +
-        g.list.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("");
+        (g.rows || [g.list]).map(function (row) {
+          return row.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("");
+        }).join('<div class="fit-break" aria-hidden="true"></div>');
     }).join("") + "</div>";
   }
   // Feedback 9: short rack names ("1", "2B") are shown with the word for rack in the user's language ("Rack
@@ -549,10 +576,21 @@
       .catch(function () { floorLoading = false; floor = { racks: {}, labels: [], can_edit: false }; render(); });
   }
   function rackDims(g, rot) {
-    var n = g.list.length;
+    var n = g.list.length, sh = shape(g.list);
     var cols = Math.max(1, g.rack.cols ? Math.min(g.rack.cols, n) : Math.min(n, 8)), rows = Math.max(1, Math.ceil(n / cols));
+    if (sh) { cols = sh.cols; rows = sh.rows.length; }
     if (rot === 90) { var tmp = cols; cols = rows; rows = tmp; }
     return { cols: cols, rows: rows, w: PAD * 2 + cols * CELL_W + (cols - 1) * GAP, h: PAD * 2 + HEAD + rows * CELL_H + (rows - 1) * GAP };
+  }
+  // A rack with levels is drawn from the front, the top level at the top. Turned a quarter, each level is a
+  // column instead, the top level to the left, so a printer keeps its neighbours.
+  function mapCells(g, rot) {
+    var sh = shape(g.list);
+    if (!sh) return g.list;
+    if (rot !== 90) return sh.cells;
+    var out = [], n = sh.rows.length;
+    for (var c = 0; c < sh.cols; c++) for (var r = 0; r < n; r++) out.push(sh.cells[r * sh.cols + c]);
+    return out;
   }
   function placements(gs) {
     // Racks without a place on the map are put below the others, so the map is usable before anyone has drawn
@@ -593,7 +631,8 @@
       html += '<section class="map-rack" data-rack="' + esc(key) + '" data-x="' + p.x + '" data-y="' + p.y + '" data-wpx="' + d.w + '" data-hpx="' + d.h + '"' +
         (p.rot === 90 ? ' data-rot="90"' : "") + ' aria-label="' + esc(rackTitle(g.rack)) + '"><h3>' + esc(rackTitle(g.rack)) + "</h3>" +
         (floorEdit && g.rack.id ? '<button type="button" class="map-rot" data-map="rot" data-rack-id="' + esc(g.rack.id) + '" aria-label="' + esc(t("wall.map_rotate")) + '" title="' + esc(t("wall.map_rotate")) + '">↻</button>' : "") +
-        '<div class="map-cells" data-cols="' + d.cols + '" data-rows="' + d.rows + '">' + g.list.map(mapCell).join("") + "</div></section>";
+        '<div class="map-cells" data-cols="' + d.cols + '" data-rows="' + d.rows + '">' +
+        mapCells(g, p.rot).map(function (p) { return p ? mapCell(p) : '<span class="map-empty" aria-hidden="true"></span>'; }).join("") + "</div></section>";
     });
     lbls.forEach(function (l, i) {
       html += '<div class="map-lbl" data-label="' + i + '" data-x="' + l.x + '" data-y="' + l.y + '">' + esc(l.text) +
@@ -714,7 +753,7 @@
       var pick = selecting ? '<label class="rack-sel"><input type="checkbox" data-rack-sel="' + esc(g.rack.id) + '"><span class="visually-hidden">' +
         esc(t("wall.sel_rack", { name: rackTitle(g.rack) })) + "</span></label>" : "";
       return '<section class="rack" data-rack="' + esc(g.rack.id) + '" aria-label="' + esc(rackTitle(g.rack)) + '"><div class="rack-head">' + pick + "<h3>" + esc(rackTitle(g.rack)) + "</h3></div>" +
-        '<div class="tiles" data-cols="' + g.cols + '">' + g.list.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("") + "</div></section>";
+        '<div class="tiles" data-cols="' + g.cols + '">' + g.cells.map(function (p) { return p ? (tileCache[p.id] = tileHTML(p)) : EMPTY_TILE; }).join("") + "</div></section>";
     }).join("");
     keepFocus($racks, function () {
       $racks.innerHTML = html || '<p class="empty">' + esc(Object.keys(tiles).length ? t("wall.no_match") : t("wall.no_printers")) + "</p>";
@@ -1032,7 +1071,8 @@
     openId = id;
     var d = p.d, r = racksById()[p.rack];
     var row = function (k, v) { return "<dt>" + esc(k) + "</dt><dd>" + v + "</dd>"; };
-    var where = r ? esc(rackTitle(r)) + (p.pos != null ? " · " + esc(t("detail.pos", { n: p.pos })) : "") : esc(t("wall.unassigned"));
+    var where = r ? esc(rackTitle(r)) + (p.level != null ? " · " + esc(t("detail.level", { n: p.level })) : "") +
+      (p.pos != null ? " · " + esc(t("detail.pos", { n: p.pos })) : "") : esc(t("wall.unassigned"));
     var badges = (p.read_only ? '<span class="chip">' + esc(t("detail.read_only")) + "</span>" : "") +
       (p.simulated ? '<span class="chip">' + esc(t("detail.simulated")) + "</span>" : "");
 

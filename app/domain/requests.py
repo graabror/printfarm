@@ -243,9 +243,11 @@ class PrintRequests:
         order = {rid: i for i, rid in enumerate(self.rack_order())}
         cfgs = self.jobs.manager.configs
 
-        def key(p: str) -> Tuple[int, int, str]:
+        def key(p: str) -> Tuple[int, int, int, str]:
+            # As the rack is read on the wall: the top level first, and left to right on each level.
             c = cfgs[p]
-            return (order.get(c.rack_id, 10 ** 6), c.position if c.position is not None else 10 ** 6, c.name.lower())
+            return (order.get(c.rack_id, 10 ** 6), -(c.level or 0),
+                    c.position if c.position is not None else 10 ** 6, c.name.lower())
         return sorted(pids, key=key)
 
     # --- holds per printer (survive a restart) ----------------------------------------------

@@ -560,6 +560,12 @@ SCHEMA = [
     """
     ALTER TABLE jobs ADD COLUMN queued_name TEXT;
     """,
+    # 34: The level (shelf) a printer stands on in its rack, 1 = the bottom one (operator 2026-12-07). NULL =
+    # the rack has no levels set, and is laid out by its column count as before. ``position`` is then the
+    # order within the level.
+    """
+    ALTER TABLE printers ADD COLUMN level INTEGER;
+    """,
 ]
 
 

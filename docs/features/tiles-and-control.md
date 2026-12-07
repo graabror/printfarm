@@ -19,6 +19,15 @@ A tile (M and larger, not in TV view) shows at most one safe action, the one tha
 
 "…" means the action needs a confirmation. The XL tile also has "Cancel print …" at the bottom left, well away from Pause and Resume, always with a confirmation. The label is always "Cancel print", never "Stop" or "Cancel" alone.
 
+## Racks, levels and order
+
+A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1 = the bottom shelf, empty = the rack has no levels) and at a place (`printers.position`, the order on that level, from the left). `RackRepo.place` keeps every level close: a printer put in at a place moves the others along, and the level it left is closed up, so the places are always 1..n. The level is at most 20.
+
+- **Settings › Racks** shows each rack as its levels, the top one first, with an empty "New level" above. A printer is moved by dragging, by tapping it and then the destination, or with the keyboard: Enter chooses, Left and Right move along the level, Up and Down change level, Escape lets go. The same three values are fields on the printer's page.
+- **The wall** gives a rack with levels one row per level, the top level first. The number of columns is the longest level; shorter levels end in empty places. The one-screen view shares one grid between racks, so there a level starts a new row instead. A rack without levels uses its column count as before.
+- **The map** draws a rack with levels from the front, in the same rows. Turned a quarter, each level is a column, the top level to the left.
+- **Start order** ("Any free printer") follows the wall: rack, then the top level first, then the place.
+
 ## Confirmations and follow-up
 
 - Pause and Resume without an error need no confirmation. Resume after a pause with an error shows the cause first.

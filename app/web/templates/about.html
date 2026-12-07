@@ -4,21 +4,18 @@
 <script src="/static/js/credits.js" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('about.title') }}</h2>
-<p class="note">{{ t('about.version') }} <span class="mono">{{ app_version }}</span> · {{ t('about.licence') }}</p>
 {# A "created by" screen in the style of the small tools of around 2000. Deliberately outside the design rules
    (docs/features/design-rules.md): it has its own style sheet, and the music plays only when asked for. #}
 <section class="credits" id="credits" aria-label="{{ t('about.credits') }}">
+  <div class="credits-copper" aria-hidden="true"><i></i><i></i><i></i></div>
   <pre class="credits-banner" aria-hidden="true">
 ████   ████   ███  █   █  █████  █████   ███   ████   █   █
 █   █  █   █   █   ██  █    █    █      █   █  █   █  ██ ██
 ████   ████    █   █ █ █    █    ████   █████  ████   █ █ █
 █      █  █    █   █  ██    █    █      █   █  █  █   █   █
 █      █   █  ███  █   █    █    █      █   █  █   █  █   █</pre>
-  <p class="credits-line">·:·:· printfarm {{ app_version }} ·:·:·</p>
+  <p class="credits-line" aria-hidden="true">·:·:·:·:· a local print farm without the cloud ·:·:·:·:·</p>
   <div class="credits-body">
-    <div class="credits-portrait">
-      <pre class="credits-ascii" role="img" aria-label="{{ t('about.photo_alt') }}">{% include "_creator_ascii.txt" %}</pre>
-    </div>
     <div class="credits-text">
       <pre class="credits-nfo">┌──────────────────────────────────┐
 │  created by .......... graabror  │
@@ -28,12 +25,25 @@
 │  protection .............. none  │
 │  serial ............ not needed  │
 └──────────────────────────────────┘</pre>
-      <p class="credits-actions">
+      <div class="credits-player">
+        <canvas id="creditsBars" class="credits-bars" width="240" height="40" aria-hidden="true"></canvas>
         <button type="button" class="credits-btn" id="creditsPlay" data-play="{{ t('about.play') }}" data-stop="{{ t('about.stop') }}" aria-pressed="false">{{ t('about.play') }}</button>
-      </p>
-      <canvas id="creditsBars" class="credits-bars" width="240" height="40" aria-hidden="true"></canvas>
+      </div>
+    </div>
+    <div class="credits-portrait">
+      <pre class="credits-ascii" role="img" aria-label="{{ t('about.photo_alt') }}">{% include "_creator_ascii.txt" %}</pre>
     </div>
   </div>
-  <div class="credits-scroll" aria-hidden="true"><p>*** printfarm — a local print farm without the cloud *** greetings to everyone behind Bambuddy, Prusa Connect Local, OrcaSlicer and PrusaLink *** to the operators who sent feedback during the beta *** and to every printer that finished its job overnight *** no printers were harmed in the making of this program *** </p></div>
+  <div class="credits-scroll" aria-hidden="true"><p>*** printfarm — a local print farm without the cloud *** Slava Ukraini! *** Слава Україні! *** greetings to everyone who keeps a printer running *** to the operators who sent feedback during the beta *** and to every printer that finished its job overnight *** no printers were harmed in the making of this program *** </p></div>
+</section>
+{# The plain part: what the page is for. AGPL-3.0 section 13: everyone who uses the app over the network is
+   offered the source code. #}
+<section class="panel narrow spaced">
+  <dl class="kv">
+    <dt>{{ t('about.version') }}</dt><dd class="mono">{{ app_version }}</dd>
+    <dt>{{ t('about.licence_name') }}</dt><dd>{{ t('about.licence') }}</dd>
+    <dt>{{ t('about.source') }}</dt><dd><a href="{{ source_url }}" target="_blank" rel="noopener noreferrer">{{ source_url.split('//')[1] }}</a></dd>
+    <dt>{{ t('about.third_party') }}</dt><dd><a href="{{ source_url }}/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">THIRD_PARTY.md</a></dd>
+  </dl>
 </section>
 {% endblock %}

@@ -18,6 +18,7 @@ from app.db import Database
 from app.i18n import Msg
 
 SHORT_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,16}$")
+MAX_LEVEL = 20  # shelves in one rack
 
 
 class RackError(Exception):
@@ -112,29 +113,45 @@ class RackRepo:
     def delete(self, rid: str) -> None:
         if rid.startswith("sim:") or self.get(rid) is None:
             raise RackError(Msg("rack.err.not_found"))
-        self.db.execute("UPDATE printers SET rack_id = NULL, position = NULL WHERE rack_id = ?", (rid,))
+        self.db.execute("UPDATE printers SET rack_id = NULL, position = NULL, level = NULL WHERE rack_id = ?", (rid,))
         self.db.execute("DELETE FROM racks WHERE id = ?", (rid,))
 
-    def place(self, printer_id: str, rack_id: Optional[str], position: Optional[int], short_name: Optional[str]) -> None:
-        """Set the rack, place and short name for a registered printer. The place moves others when needed."""
+    def _row(self, rack_id: str, level: Optional[int], without: str) -> List[str]:
+        """The printers on one level of a rack (``level`` None: those without a level), in order."""
+        rows = self.db.all("SELECT id FROM printers WHERE rack_id = ? AND level IS ? AND id != ? "
+                           "ORDER BY COALESCE(position, 1000000), name COLLATE NOCASE", (rack_id, level, without))
+        return [r["id"] for r in rows]
+
+    def _number(self, ids: List[str]) -> None:
+        for n, pid in enumerate(ids, start=1):
+            self.db.execute("UPDATE printers SET position = ? WHERE id = ?", (n, pid))
+
+    def place(self, printer_id: str, rack_id: Optional[str], position: Optional[int], short_name: Optional[str],
+              level: Optional[int] = None) -> None:
+        """Set the rack, level, place and short name for a registered printer.
+
+        The printers on a level stand close together: ``position`` is the place in the row the printer is put
+        in (the others move along), and no place gives the end of the row. The row the printer leaves closes up.
+        ``level`` is the shelf, 1 = the bottom one; None is a rack without levels.
+        """
         if rack_id and (rack_id.startswith("sim:") or self.get(rack_id) is None):
             raise RackError(Msg("rack.err.not_found"))
         if position is not None and not 1 <= position <= 999:
             raise RackError(Msg("rack.err.position"))
+        if level is not None and not 1 <= level <= MAX_LEVEL:
+            raise RackError(Msg("rack.err.level"))
         short_name = (short_name or "").strip() or None
         if short_name and not SHORT_RE.match(short_name):
             raise RackError(Msg("rack.err.short"))
-        if rack_id and position is not None:
-            taken = self.db.one("SELECT id FROM printers WHERE rack_id = ? AND position = ? AND id != ?",
-                                (rack_id, position, printer_id))
-            if taken:
-                # Swap places with the printer that stands there (drag and drop).
-                old = self.db.one("SELECT rack_id, position FROM printers WHERE id = ?", (printer_id,))
-                same_rack = old and old["rack_id"] == rack_id
-                self.db.execute("UPDATE printers SET position = ? WHERE id = ?",
-                                (old["position"] if same_rack else None, taken["id"]))
-        if rack_id and position is None:
-            position = (self.db.one("SELECT COALESCE(MAX(position), 0) + 1 AS n FROM printers WHERE rack_id = ?",
-                                    (rack_id,))["n"])
-        self.db.execute("UPDATE printers SET rack_id = ?, position = ?, short_name = ?, updated_at = ? WHERE id = ?",
-                        (rack_id or None, position if rack_id else None, short_name, now_iso(), printer_id))
+        old = self.db.one("SELECT rack_id, level FROM printers WHERE id = ?", (printer_id,))
+        if not rack_id:
+            self.db.execute("UPDATE printers SET rack_id = NULL, position = NULL, level = NULL, short_name = ?, "
+                            "updated_at = ? WHERE id = ?", (short_name, now_iso(), printer_id))
+        else:
+            row = self._row(rack_id, level, printer_id)
+            row.insert(len(row) if position is None else min(position - 1, len(row)), printer_id)
+            self.db.execute("UPDATE printers SET rack_id = ?, level = ?, short_name = ?, updated_at = ? WHERE id = ?",
+                            (rack_id, level, short_name, now_iso(), printer_id))
+            self._number(row)
+        if old and old["rack_id"] and (old["rack_id"], old["level"]) != (rack_id, level):
+            self._number(self._row(old["rack_id"], old["level"], printer_id))

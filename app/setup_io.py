@@ -139,7 +139,7 @@ def _diff(new: Dict[str, Any], old: Optional[Dict[str, Any]], fields: List[str])
 
 
 PRINTER_FIELDS = ["name", "vendor", "model", "transport", "host", "serial", "stale_after_s", "feeder", "rack_id",
-                  "position", "short_name", "read_only", "cert_fingerprint"]
+                  "position", "level", "short_name", "read_only", "cert_fingerprint"]
 RACK_FIELDS = ["name", "sort", "cols", "require_plate_clear"]
 RELAY_FIELDS = ["name", "kind", "host", "channel", "printer_id", "rack_id", "input_id", "cut_on_alarm"]
 
