@@ -39,6 +39,7 @@ Everything else below is open but not prioritized. It is taken up again when ite
 | **P8** Notifications and shift change: signal tower or sound per rack, shift summary | Proposal P8 | M | Decision 9 (visual only) must be reconsidered |
 | Acknowledge or clear errors from the app (Bambu `clean_print_error`, Prusa "Set ready", R9) | Before beta 1 | M | Built only if the hands-on attempt works |
 | Multi-filament on Prusa (MMU, INDX) and the XL heads | Multi-filament | M | After the XL tests below |
+| Racks placed in rows: explore a row as a level above the rack (a row has racks in an order), and what it changes on the Status page, the map, the filters, "Any free printer" and the print dialog | Operator 2026-12-07 | M | To explore first, with a proposal to the operator. Related to the row below: decide whether a row is its own thing or the first step of groups in several levels |
 | Groups in several levels (site → room → rack → shelf) | "700 printers" 6 | M | When the farm is split into rooms |
 | User settings, part 2: what the tiles show, thresholds, labels and colours on racks | Before beta 7 | S–M | |
 | **I** Camera with local AI (spaghetti, loose part, empty plate) | Roadmap I | L | Hardware or GPU must be measured first |

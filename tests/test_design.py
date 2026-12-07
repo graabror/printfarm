@@ -498,3 +498,10 @@ def test_wall_reloads_on_new_version():
     app_py = (WEB / "app.py").read_text(encoding="utf-8")
     assert '"build": APP_VERSION' in app_py and app_py.count('"build": APP_VERSION') >= 2  # snapshot and heartbeat
     assert "location.reload()" in wall and 'dialog[open]' in wall and "beat(sn.health, sn.build)" in wall
+
+
+def test_the_texts_page_reloads_when_a_list_is_changed():
+    """Choosing a language on Settings › Texts did nothing until "Filter" was pressed (reported 2026-12-07)."""
+    root = Path(__file__).resolve().parents[1] / "app" / "web"
+    assert "data-auto-submit" in (root / "templates" / "admin_translations.html").read_text(encoding="utf-8")
+    assert 'hasAttribute("data-auto-submit")' in (root / "static" / "js" / "common.js").read_text(encoding="utf-8")

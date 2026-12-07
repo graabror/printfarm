@@ -2,6 +2,11 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.6 (2026-12-07)
+
+- Corrected: the Status page no longer jumps to the top when it is scrolled down and the printers send new status. It happened most with "Everything on one screen" zoomed in.
+- Corrected: Settings › Texts shows the chosen language or selection as soon as it is picked in the list. Before, nothing happened until "Filter" was pressed.
+
 ## 1.0.5 (2026-12-07)
 
 - The print dialog groups the printers by rack, and each rack has one box that ticks every printer in it that can take the job now.

@@ -741,7 +741,15 @@
   $racks.addEventListener("pointerup", dragEnd);
   $racks.addEventListener("pointercancel", dragEnd);
 
-  function render() {
+  // Drawing and measuring make the page shorter for a moment, and the browser then moves a page that is
+  // scrolled down to the top. The place is put back afterwards.
+  function keepScroll(fn) {
+    var x = window.scrollX, y = window.scrollY;
+    fn();
+    if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+  }
+  function render() { keepScroll(renderNow); }
+  function renderNow() {
     renderCounts();
     if (isPressed($racks)) { deferred = true; return; }
     if (size === "MAP") { renderMap(); return; }
@@ -951,7 +959,8 @@
   }
   // The column count in the shared grid is chosen so that the font becomes as large as possible without
   // anything going outside the screen.
-  function fitToScreen() {
+  function fitToScreen() { keepScroll(fitNow); }
+  function fitNow() {
     var grid = $racks.querySelector(".fitgrid");
     if (!grid) return;
     var best = { px: -1, c: 8 };

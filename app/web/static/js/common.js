@@ -37,6 +37,12 @@
   });
 
   // Confirmation first, then the block (the first barrier against double clicks; the server stops the rest).
+  // A filter form marked data-auto-submit is sent as soon as one of its lists is changed; the button stays
+  // for the search field.
+  document.addEventListener("change", function (ev) {
+    var sel = ev.target;
+    if (sel instanceof HTMLSelectElement && sel.form && sel.form.hasAttribute("data-auto-submit")) sel.form.submit();
+  });
   document.addEventListener("submit", function (ev) {
     var form = ev.target;
     if (!(form instanceof HTMLFormElement)) return;
