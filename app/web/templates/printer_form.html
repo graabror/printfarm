@@ -3,6 +3,12 @@
 {% block settings %}
 <section class="panel narrow">
   <h2>{{ t('printer.edit_title') if editing else t('printer.new_title') }} · {{ t('vendor.' ~ vendor) }}</h2>
+  {% if not editing %}
+  {# One "Add printer" button leads here; the make is chosen first, before anything is typed. #}
+  <div class="seg make-choice" role="group" aria-label="{{ t('printer.make') }}">
+    {% for v in ('bambu', 'prusa') %}<a href="/admin/printers/new?vendor={{ v }}" {% if v == vendor %}aria-current="true"{% endif %}>{{ t('vendor.' ~ v) }}</a>{% endfor %}
+  </div>
+  {% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="{{ '/admin/printers/' ~ printer.id if editing else '/admin/printers' }}" class="form" autocomplete="off">
     <input type="hidden" name="csrf" value="{{ csrf }}">

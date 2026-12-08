@@ -44,7 +44,7 @@ Everything else below is open but not prioritized. It is taken up again when ite
 | User settings, part 2: what the tiles show, thresholds, labels and colours on racks | Before beta 7 | S–M | |
 | **I** Camera with local AI (spaghetti, loose part, empty plate) | Roadmap I | L | Hardware or GPU must be measured first |
 | **P4** Fire and safety, new plan | Operator 2026-11-30 | M | **Set aside.** Only if the operator asks. Needs two levels, the printer's own safety codes and a day without false alarms |
-| **P10** Orders and traceability | Proposal P10 | L | Only for production for customers |
+| **P10** Orders and traceability | Proposal P10 | L | Only for production for customers. Proposal in three steps 2026-12-08, for discussion, nothing built: [projects.md](design/projects.md) |
 | Firmware update of printers without internet | Backlog 5 | M–L | Prusa `.bbf` via PrusaLink; Bambu must be investigated |
 | PostgreSQL | "700 printers" 5 | M | Only if measurements show a need |
 
@@ -106,6 +106,7 @@ Assumed and deferred items keep their status in the checklist and the matrix. Th
 - Automatic re-slicing: a `.gcode.3mf` for 0.4 mm queued for another nozzle or model.
 - Manual slicing: a slice job that fails, "Open in OrcaSlicer" on an ordinary PC (which Orca version), fix, slice, "Upload sliced file", and the queue prints it on a test printer ([manual-slicing.md](design/manual-slicing.md)); one Bambu and one Prusa.
 - The full OrcaSlicer in the browser ([orca-gui.md](design/orca-gui.md)): open it from the app on a PC and a tablet (accept the certificate), log out and see it close, then one failed slice job from the project in `to-slice` to "Use this file" and a print on a test printer.
+- Slicer link ([slicer-link.md](features/slicer-link.md)) from OrcaSlicer on a PC to the app on another machine: the connection test and "Upload" across the network and over HTTPS; "Upload and print" that sends to a free test printer, with a Bambu and a Prusa profile from the app; a new key and new profiles after a revoke; "Open in OrcaSlicer" from the app on another machine.
 - Multi-filament on P1S 3A-05: two AMS filaments, then AMS + external spool. Is `-1` accepted, and is `254` right?
 - Multi-filament on H2S 2B-05 (load two materials first): `ams_mapping` + `ams_mapping2` accepted, the chosen slots used, the external spool value (254 or 255).
 - P2S 3B-05: two AMS filaments. All three: the printer uses the slots the app chose. Adjust the ΔE limit; does Bambu allow one slot for two filaments?
@@ -129,6 +130,7 @@ Assumed and deferred items keep their status in the checklist and the matrix. Th
 - Docker upgrade, restore and rollback; an older version against a newer database stays `unhealthy` without a restart loop.
 - Cold start with WAN blocked for `.deb` and Docker, including a transfer to a test printer; note whether local DNS and NTP are needed.
 - The slicer image on a Pi (arm64), and printing a file it has sliced.
+- 1.0.8 on the VM: a trial installation against a copy of its database first (migrations 36 to 40, `scripts/trial_install.py`), then the update from the app and the smoke test. 1.0.8 was released 2026-12-07 before this trial; the upgrade is tried by the tests only.
 - Update from the app: a package that fails on purpose rolls back to the previous tag with data.
 - USB installer: a person without Linux knowledge follows the PDF guide on a Pi and an Ubuntu PC; an update while a test printer is starting waits; 32-bit Pi OS stops with the 64-bit message.
 - Access from outside over VPN: login required, logged, and the switch closes at once.

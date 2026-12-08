@@ -328,14 +328,6 @@ document.addEventListener("click", function (e) {
   });
 })();
 
-// Settings › Help opens at the part about the page the person was on. Remember the last page outside Settings.
-(function () {
-  "use strict";
-  var p = location.pathname;
-  if (/^\/(settings|admin|help|about|log|firmware|feedback|login)(\/|$)/.test(p)) return;
-  try { sessionStorage.setItem("pfLastPage", p); } catch (e) { /* private mode: Help opens at the top */ }
-})();
-
 // "Open in OrcaSlicer" (docs/features/slicer-link.md): the app makes an address that is good once, and the
 // browser hands it to OrcaSlicer on this PC. A form cannot do it: the page's policy lets a form lead only to
 // the app itself.
@@ -352,5 +344,20 @@ document.addEventListener("click", function (e) {
     }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(function (d) { b.disabled = false; window.location.href = d.url; })
       .catch(function () { b.disabled = false; b.textContent = b.getAttribute("data-fail") || b.textContent; });
+  });
+})();
+
+// Settings on a phone: the menu folds to one line with the name of the page, so the page itself is on the
+// first screen (operator 2026-12-08). The style sheet shows the line on narrow screens only.
+(function () {
+  "use strict";
+  var b = document.getElementById("settingsToggle"), nav = b && b.parentNode;
+  if (!b) return;
+  var cur = nav.querySelector('a[aria-current="page"]');
+  b.firstChild.textContent = (cur || nav.querySelector("h2")).firstChild.textContent.trim();
+  b.hidden = false;
+  nav.classList.add("fold");
+  b.addEventListener("click", function () {
+    b.setAttribute("aria-expanded", nav.classList.toggle("open") ? "true" : "false");
   });
 })();

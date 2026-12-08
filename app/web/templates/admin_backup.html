@@ -68,8 +68,9 @@
 </section>
 {% endif %}
 
-<section class="panel" aria-labelledby="new-title">
-  <h3 id="new-title">{{ t('backup.new') }}</h3>
+<section class="panel" aria-labelledby="bk-title">
+  <h3 id="bk-title">{{ t('backup.group') }}</h3>
+  <h4>{{ t('backup.new') }}</h4>
   <form method="post" action="/admin/backup/create" class="form" data-once>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <fieldset class="plain">
@@ -83,10 +84,8 @@
     <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
     <div class="actions"><button type="submit" class="btn primary">{{ t('backup.create') }}</button></div>
   </form>
-</section>
 
-<section class="panel" aria-labelledby="list-title">
-  <h3 id="list-title">{{ t('backup.list') }}</h3>
+  <h4>{{ t('backup.list') }}</h4>
   <p class="muted">{{ t('backup.auto_help') }}</p>
   {% if not items %}<p class="empty">{{ t('backup.none') }}</p>{% else %}
   <div class="table-wrap">
@@ -106,6 +105,18 @@
   </table>
   </div>
   {% endif %}
+  {% if upgrade_copies %}
+  <h4>{{ t('upgrade.copies_title') }}</h4>
+  <p class="muted">{{ t('upgrade.copies_help') }}</p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">{{ t('backup.created') }}</th><th scope="col">{{ t('upgrade.from_to') }}</th><th scope="col">{{ t('upgrade.folder') }}</th></tr></thead>
+    <tbody>{% for c in upgrade_copies %}
+      <tr><td class="tnum"><time datetime="{{ c.created_at }}" data-local="datetime">{{ (c.created_at or '')[:16].replace('T', ' ') }} UTC</time></td>
+        <td class="tnum">{{ c.from_version or t('backup.schema', n=c.from_schema) }} → {{ c.to_version }}</td>
+        <td><code>backups/{{ c.name }}</code></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endif %}
 </section>
 
 <section class="panel" aria-labelledby="rs-title">
@@ -115,7 +126,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('backup.file') }} <input type="file" name="file" accept=".zip" required></label>
     <label>{{ t('backup.passphrase_if') }} <input type="password" name="passphrase" autocomplete="off"></label>
-    <div class="actions"><button type="submit" class="btn">{{ t('backup.check') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('backup.check') }}</button></div>
   </form>
 </section>
 
@@ -128,30 +139,15 @@
     <p class="muted">{{ t('setup.phrase_help') }}</p>
     <label>{{ t('backup.passphrase') }} <input type="password" name="passphrase" minlength="10" autocomplete="new-password"></label>
     <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
-    <div class="actions"><button type="submit" class="btn">{{ t('setup.export') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('setup.export') }}</button></div>
   </form>
   <h4>{{ t('setup.import_head') }}</h4>
   <form method="post" action="/admin/setup/check" enctype="multipart/form-data" class="form" data-once>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('setup.file') }} <input type="file" name="file" accept=".json,application/json" required></label>
     <label>{{ t('setup.phrase_if') }} <input type="password" name="passphrase" autocomplete="off"></label>
-    <div class="actions"><button type="submit" class="btn">{{ t('setup.check') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('setup.check') }}</button></div>
   </form>
 </section>
-
-{% if upgrade_copies %}
-<section class="panel" aria-labelledby="up-title">
-  <h3 id="up-title">{{ t('upgrade.copies_title') }}</h3>
-  <p class="muted">{{ t('upgrade.copies_help') }}</p>
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th scope="col">{{ t('backup.created') }}</th><th scope="col">{{ t('upgrade.from_to') }}</th><th scope="col">{{ t('upgrade.folder') }}</th></tr></thead>
-    <tbody>{% for c in upgrade_copies %}
-      <tr><td class="tnum"><time datetime="{{ c.created_at }}" data-local="datetime">{{ (c.created_at or '')[:16].replace('T', ' ') }} UTC</time></td>
-        <td class="tnum">{{ c.from_version or t('backup.schema', n=c.from_schema) }} → {{ c.to_version }}</td>
-        <td><code>backups/{{ c.name }}</code></td></tr>
-    {% endfor %}</tbody>
-  </table></div>
-</section>
-{% endif %}
 
 {% endblock %}

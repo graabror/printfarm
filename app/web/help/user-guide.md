@@ -17,7 +17,7 @@ Words the app uses in a particular way, such as *send*, *transfer* and *hold*, a
 
 Open a browser on any device on the same network as the printfarm machine and go to its address. After a USB installation that is `http://printfarm.local`. Otherwise it is `http://<the machine's address>:8000`.
 
-The menu has seven entries:
+The menu has eight entries:
 
 | Entry | What it is for |
 |---|---|
@@ -27,6 +27,7 @@ The menu has seven entries:
 | **Jobs** | What is waiting, what is printing and what has finished |
 | **Stock** | Filament and spare parts |
 | **Statistics** | How much the farm has printed |
+| **Help** | This guide, inside the app. It needs no internet, and it opens at the part about the page you are on |
 | **Settings** | Everything you set up once |
 
 ### Who can do what
@@ -55,14 +56,14 @@ Both ask for the new password, which must have at least 10 characters. With Dock
 
 **Settings › General** has the language (English, Norwegian or Ukrainian) and a light or dark theme. Both are saved on the device you are using, so the TV on the wall and your phone can differ.
 
-Where people read different languages, an administrator can put a language switch at the top of every page: under **Language** on the same page, tick the languages under **Language switch on every page** and save. Everyone then changes language with one click, on their own device. It is off until two or more languages are ticked.
+Where people read different languages, an administrator can put a language switch at the top of every page: under **Language** on the same page, tick the languages under **Language switch on every page** and save. The page then says that the switch is on and which languages it offers. Everyone then changes language with one click, on their own device. It is off until two or more languages are ticked.
 
 ## 2. Add the printers
 
 You do this once per printer, as an administrator, under **Settings › Printers**.
 
-1. **Get the printer onto the network.** "Connect a new printer …" on the same page shows how for each make. For Prusa printers it also makes the settings file you put on the printer's USB drive.
-2. **Register it.** Choose "New Bambu Lab" or "New Prusa" and fill in the form:
+1. **Get the printer onto the network.** "See how to connect a new printer" on the same page shows how for each make. For Prusa printers it also makes the settings file you put on the printer's USB drive.
+2. **Register it.** Press **+ Add printer**, choose the make at the top of the form and fill it in:
    - a name, and a short name that fits on a small tile, for example `4-01`
    - the model
    - the printer's IP address or host name. Give the printer a fixed address in your router, so that it does not change
@@ -226,7 +227,7 @@ Select a printer and choose "Set to maintenance" to take it out of use. The queu
 
 ## 8. Keeping printfarm running
 
-These are for the administrator. Each is one page under Settings.
+These are for the administrator. Each is one page under Settings, where the pages stand in groups: **Farm** (printers, racks, start rules, error codes, power, firmware), **Slicing**, **Access** (users, remote access, notifications) and **System** (features, update, backup, texts, log, feedback, about). **General**, at the top, is for the device you are using.
 
 | Page | What you do there |
 |---|---|
@@ -244,7 +245,6 @@ These are for the administrator. Each is one page under Settings.
 | **Texts** | Change any text in the app, per language. Your changes survive updates |
 | **Log** | What the app and the users have done |
 | **Feedback** | Notes and error reports written with the Feedback button |
-| **Help** | This guide, inside the app. It needs no internet |
 | **About** | The version and the licence |
 
 ### Features you can switch off
@@ -283,7 +283,7 @@ printfarm is meant to work as installed. When you need more, these are the place
 - **Login, ports, a reverse proxy, a slicer on another machine:** [operations/configuration.md](../../../docs/operations/configuration.md) lists every setting.
 - **Installing on many machines, or without a keyboard:** the same page, "Installing without a person at the keyboard".
 - **Docker:** [operations/docker.md](../../../docs/operations/docker.md), and [operations/ghcr.md](../../../docs/operations/ghcr.md) for images from ghcr.io.
-- **The same set-up on several farms:** Settings › Backup has "Setup: export and import", which carries printers, racks, rules, users and texts in one file.
+- **The same set-up on several farms:** Settings › Backup has "Move the setup to another farm", which carries printers, racks, rules, users and texts in one file.
 - **Your own wording:** Settings › Texts.
 - **Access from outside:** [features/camera-and-remote.md](../../../docs/features/camera-and-remote.md).
 - **Which printers are supported:** [compat-matrix.md](../../../docs/compat-matrix.md).

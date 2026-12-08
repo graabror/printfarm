@@ -508,3 +508,18 @@ def test_the_texts_page_reloads_when_a_list_is_changed():
     root = Path(__file__).resolve().parents[1] / "app" / "web"
     assert "data-auto-submit" in (root / "templates" / "admin_translations.html").read_text(encoding="utf-8")
     assert 'hasAttribute("data-auto-submit")' in (root / "static" / "js" / "common.js").read_text(encoding="utf-8")
+
+
+def test_the_button_that_completes_a_settings_form_is_the_highlighted_one():
+    """Operator 2026-12-08: under Settings, a form's only button is highlighted (or red when it removes
+    something), so every page shows the same way which button finishes the job."""
+    import re
+    from pathlib import Path
+    lone = re.compile(r'<div class="actions"><button type="submit" class="btn">[^<]*</button></div>')
+    folder = Path(__file__).resolve().parent.parent / "app" / "web" / "templates"
+    bad = [f"{p.name}: {m.group(0)}" for p in sorted(folder.glob("*.html"))
+           if '{% extends "settings_base.html" %}' in p.read_text(encoding="utf-8")
+           for m in lone.finditer(p.read_text(encoding="utf-8"))]
+    assert not bad, bad
+    printers = (folder / "admin_printers.html").read_text(encoding="utf-8")
+    assert printers.count('class="btn primary"') == 1 and "t('printers.add')" in printers

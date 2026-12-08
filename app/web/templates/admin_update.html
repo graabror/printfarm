@@ -33,7 +33,7 @@
         {{ t('update.feed.ch.' ~ c) }} <small>{{ t('update.feed.ch.' ~ c ~ '_help') }}</small></label>
       {% endfor %}
     </fieldset>
-    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
   </form>
   {% if channel != 'off' %}
   {% if feed.error %}<p class="chip bad" role="status">{{ feed.error }}</p>
@@ -127,7 +127,7 @@ docker compose up -d</code></pre>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('update.file') }}<input type="file" name="bundle" accept=".tar" required>
       <small>{{ t('update.file_help') }}</small></label>
-    <div class="actions"><button type="submit" class="btn">{{ t('update.upload') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('update.upload') }}</button></div>
   </form>
   {% if usb %}
   <form method="post" action="/admin/update/usb" class="actions spaced">

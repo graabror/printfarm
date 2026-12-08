@@ -2,6 +2,19 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.9 (2026-12-08)
+
+- **Help is in the top bar of every page**, beside Settings, and opens the guide at the part about the page you are on. It is no longer a page inside Settings.
+- **The Settings menu is in groups**: General at the top, then Farm (printers, racks, start rules, error codes, power, firmware), Slicing (slicing and the slicer link), Access (users, remote access, notifications) and System (features, update, backup, texts, log, feedback, about). The pages and their addresses are the same.
+- On a phone the Settings menu folds to one line with the name of the page you are on, so the page itself is on the first screen. Press the line to see the menu.
+- Settings › Printers: the guide for getting a printer onto the network is a line under the heading, "See how to connect a new printer", and no longer looks like one of the buttons.
+- Settings › General: "Set up as TV" is now "Set up as a wall screen", and "Reset this device" is a button, standing apart from the two beside it.
+- **One way to show the button that finishes the job:** under Settings, the button that saves or completes a form is the highlighted one on every page (Update, Slicing, Error codes, Backup and Feedback were uneven).
+- Settings › Printers has one button, **+ Add printer**. The make is chosen at the top of the form.
+- Settings › General is three parts: your account, the language, and **This device** with theme, start page, notifications, the wall, the printer cards and the background messages together. Nothing has changed in what they do.
+- Settings › General has everything about language in one panel: the language **on this device**, and, for an administrator, **Language switch on every page**, marked "For everyone", with a line that says whether the switch is on and which languages it offers.
+- Settings › Backup is three parts: **Backups** (make one, the ones on this machine, the copies from before updates), **Restore**, and **Move the setup to another farm** (was "Setup: export and import").
+
 ## 1.0.8 (2026-12-07)
 
 - **"TV view" is now called "Full screen"**, and what does not fill the screen stands in the middle of it. "Everything on one screen" fits the screen again; it could end up as three narrow columns.

@@ -23,10 +23,14 @@ def test_the_switch_is_off_by_default_and_shows_the_ticked_languages_on_every_pa
         login(c)
         page = c.get("/settings").text
         assert 'class="seg nav-lang"' not in page and "Language switch on every page" in page
+        # everything about language is in one panel, which says what is for this device and what is for everyone
+        panel = page[page.index('id="language"'):page.index('id="device"')]
+        assert "On this device" in panel and "For everyone" in panel and "The switch is off." in panel
         # one language is no choice: still off
         c.post("/settings/lang-switch", data={"csrf": _csrf(page), "langs": ["uk"]})
         assert 'class="seg nav-lang"' not in c.get("/").text
         c.post("/settings/lang-switch", data={"csrf": _csrf(page), "langs": ["uk", "en", "xx"]})
+        assert "The switch is on. It offers: English, Українська." in c.get("/settings").text
         for path in ("/", "/stats", "/stock", "/settings", "/help"):
             head = c.get(path).text
             switch = head[head.index('class="seg nav-lang"'):head.index('class="nav-settings')]

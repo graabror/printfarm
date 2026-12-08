@@ -51,7 +51,8 @@
     }
     save();
   });
-  form.addEventListener("click", function (e) {
+  // The three buttons stand last in the panel, after the parts that are not in the form.
+  (form.closest("section") || form).addEventListener("click", function (e) {
     var b = e.target.closest("[data-dev]");
     if (!b) return;
     if (b.dataset.dev === "tv") {

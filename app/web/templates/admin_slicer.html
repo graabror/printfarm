@@ -45,7 +45,7 @@
   <form method="post" action="/admin/slicer/profile" enctype="multipart/form-data" class="form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('slicer.upload_file') }} <input type="file" name="file" accept=".json,application/json" required></label>
-    <div class="actions"><button type="submit" class="btn">{{ t('slicer.upload') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('slicer.upload') }}</button></div>
   </form>
 </section>
 {% endif %}
@@ -67,7 +67,7 @@
     <label>{{ t('slicer.gui.url') }}
       <input type="url" name="gui_url" value="{{ gui_url }}" placeholder="http://server:3000" maxlength="300" inputmode="url" autocomplete="off"></label>
     <p class="small muted">{{ t('slicer.gui.note') }}</p>
-    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button>
       {% if gui_url %}<a class="btn" href="{{ gui_url }}" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a>{% endif %}</div>
   </form>
   {% endif %}

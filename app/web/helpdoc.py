@@ -1,4 +1,4 @@
-"""Settings › Help: the user guide, shown by the app itself so it can be read without internet.
+"""Help: the user guide, shown by the app itself so it can be read without internet.
 
 The guide is one Markdown file in the app package (``app/web/help/user-guide.md``), the same file people read
 in the repository. This module turns the part of Markdown the guide uses into HTML: headings, paragraphs,
@@ -28,6 +28,9 @@ PAGE_SECTIONS: Dict[str, str] = {
     "/admin/printers": "add-the-printers",
     "/admin/racks": "racks",
     "/admin/users": "who-can-do-what",
+    "/settings/slicer-link": "print-a-file",
+    "/log": "keeping-printfarm-running",
+    "/firmware": "keeping-printfarm-running",
     "/admin/": "keeping-printfarm-running",
     "/feedback": "reporting-a-problem",
     "/settings": "language-and-theme",

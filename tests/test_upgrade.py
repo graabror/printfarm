@@ -269,7 +269,7 @@ def test_setup_export_check_and_import_in_the_app(tmp_path):
         login(c)
         c.get("/lang/nb")
         page = c.get("/admin/backup").text
-        assert "Oppsett: eksport og import" in page and page.count('id="setup-title"') == 1
+        assert "Flytt oppsettet til en annen farm" in page and page.count('id="setup-title"') == 1
         assert "<section" not in re.search(r"<title>(.*?)</title>", page, re.S).group(1)
         tok = csrf_of(page)
         r = c.post("/admin/setup/export", data={"csrf": tok, "passphrase": "", "passphrase2": ""})

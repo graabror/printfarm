@@ -4,28 +4,42 @@
 <div class="settings-layout">
   <nav class="settings-nav" aria-label="{{ t('nav.settings') }}">
     <h2>{{ t('nav.settings') }}</h2>
+    {# Phone: the menu folds to this one line (common.js); without scripts the whole menu shows, as before. #}
+    <button type="button" class="btn settings-toggle" id="settingsToggle" aria-expanded="false" aria-label="{{ t('settings.pages') }}" hidden><span></span><span aria-hidden="true">▾</span></button>
+    {# Grouped by what one comes to do (operator 2026-12-08). A heading shows only when a page under it does. #}
+    {% set admin = user.has_role('admin') %}
+    {% set oper = user.has_role('operator') %}
+    {% set fw = oper and feature('firmware') %}
+    {% set slicing = admin and HAS_JOBS and feature('slicing') %}
+    {% set slink = oper and HAS_JOBS and feature('slicer_link') %}
     <a href="/settings" {% if path == '/settings' %}aria-current="page"{% endif %}>{{ t('settings.general') }}</a>
-    <a href="/log" {% if path == '/log' %}aria-current="page"{% endif %}>{{ t('log.title') }}</a>
-    {% if user.has_role('operator') and feature('firmware') %}<a href="/firmware" {% if path.startswith('/firmware') %}aria-current="page"{% endif %}>{{ t('firmware.title') }}</a>{% endif %}
-    {% if user.has_role('operator') %}<a href="/feedback" {% if path == '/feedback' %}aria-current="page"{% endif %}>{{ t('feedback.list_title') }}{% if feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>{% endif %}
-    {% if user.has_role('operator') and HAS_JOBS and feature('slicer_link') %}<a href="/settings/slicer-link" {% if path.startswith('/settings/slicer-link') %}aria-current="page"{% endif %}>{{ t('slicer_link.title') }}</a>{% endif %}
-    {% if user.has_role('admin') %}
-    <p class="settings-group">{{ t('settings.admin') }}</p>
-    <a href="/admin/printers" {% if path.startswith('/admin/printers') %}aria-current="page"{% endif %}>{{ t('nav.printers') }}</a>
+    {% if admin or fw %}
+    <p class="settings-group">{{ t('settings.group.farm') }}</p>
+    {% if admin %}<a href="/admin/printers" {% if path.startswith('/admin/printers') %}aria-current="page"{% endif %}>{{ t('nav.printers') }}</a>
     <a href="/admin/racks" {% if path.startswith('/admin/racks') %}aria-current="page"{% endif %}>{{ t('nav.racks') }}</a>
-    <a href="/admin/features" {% if path.startswith('/admin/features') %}aria-current="page"{% endif %}>{{ t('features.title') }}</a>
-    {% if HAS_JOBS %}<a href="/admin/start-rules" {% if path.startswith('/admin/start-rules') %}aria-current="page"{% endif %}>{{ t('nav.start_rules') }}</a>
-    {% if feature('slicing') %}<a href="/admin/slicer" {% if path.startswith('/admin/slicer') %}aria-current="page"{% endif %}>{{ t('slicer.title') }}</a>{% endif %}{% endif %}
-    <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>{{ t('nav.users') }}</a>
-    <a href="/admin/translations" {% if path.startswith('/admin/translations') %}aria-current="page"{% endif %}>{{ t('nav.texts') }}</a>
+    {% if HAS_JOBS %}<a href="/admin/start-rules" {% if path.startswith('/admin/start-rules') %}aria-current="page"{% endif %}>{{ t('nav.start_rules') }}</a>{% endif %}
     <a href="/admin/hms" {% if path.startswith('/admin/hms') %}aria-current="page"{% endif %}>{{ t('nav.hms') }}</a>
-    {% if feature('power') %}<a href="/admin/power" {% if path.startswith('/admin/power') %}aria-current="page"{% endif %}>{{ t('power.title') }}</a>{% endif %}
-    <a href="/admin/notify" {% if path.startswith('/admin/notify') %}aria-current="page"{% endif %}>{{ t('notify.title') }}</a>
-    <a href="/admin/remote" {% if path.startswith('/admin/remote') %}aria-current="page"{% endif %}>{{ t('remote.title') }}</a>
-    <a href="/admin/backup" {% if path.startswith('/admin/backup') %}aria-current="page"{% endif %}>{{ t('nav.backup') }}</a>
-    <a href="/admin/update" {% if path.startswith('/admin/update') %}aria-current="page"{% endif %}>{{ t('update.title') }}</a>
+    {% if feature('power') %}<a href="/admin/power" {% if path.startswith('/admin/power') %}aria-current="page"{% endif %}>{{ t('power.title') }}</a>{% endif %}{% endif %}
+    {% if fw %}<a href="/firmware" {% if path.startswith('/firmware') %}aria-current="page"{% endif %}>{{ t('firmware.title') }}</a>{% endif %}
     {% endif %}
-    <a href="/help" {% if path == '/help' %}aria-current="page"{% endif %}>{{ t('help.title') }}</a>
+    {% if slicing or slink %}
+    <p class="settings-group">{{ t('settings.group.slicing') }}</p>
+    {% if slicing %}<a href="/admin/slicer" {% if path.startswith('/admin/slicer') %}aria-current="page"{% endif %}>{{ t('slicer.title') }}</a>{% endif %}
+    {% if slink %}<a href="/settings/slicer-link" {% if path.startswith('/settings/slicer-link') %}aria-current="page"{% endif %}>{{ t('slicer_link.title') }}</a>{% endif %}
+    {% endif %}
+    {% if admin %}
+    <p class="settings-group">{{ t('settings.group.access') }}</p>
+    <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>{{ t('nav.users') }}</a>
+    <a href="/admin/remote" {% if path.startswith('/admin/remote') %}aria-current="page"{% endif %}>{{ t('remote.title') }}</a>
+    <a href="/admin/notify" {% if path.startswith('/admin/notify') %}aria-current="page"{% endif %}>{{ t('notify.title') }}</a>
+    {% endif %}
+    <p class="settings-group">{{ t('settings.group.system') }}</p>
+    {% if admin %}<a href="/admin/features" {% if path.startswith('/admin/features') %}aria-current="page"{% endif %}>{{ t('features.title') }}</a>
+    <a href="/admin/update" {% if path.startswith('/admin/update') %}aria-current="page"{% endif %}>{{ t('update.title') }}</a>
+    <a href="/admin/backup" {% if path.startswith('/admin/backup') %}aria-current="page"{% endif %}>{{ t('nav.backup') }}</a>
+    <a href="/admin/translations" {% if path.startswith('/admin/translations') %}aria-current="page"{% endif %}>{{ t('nav.texts') }}</a>{% endif %}
+    <a href="/log" {% if path == '/log' %}aria-current="page"{% endif %}>{{ t('log.title') }}</a>
+    {% if oper %}<a href="/feedback" {% if path == '/feedback' %}aria-current="page"{% endif %}>{{ t('feedback.list_title') }}{% if feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>{% endif %}
     <a href="/about" {% if path == '/about' %}aria-current="page"{% endif %}>{{ t('about.title') }}</a>
   </nav>
   <div class="settings-main">

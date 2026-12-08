@@ -18,7 +18,7 @@
     <div class="topmenu" id="topmenu">
     {% if user %}
     {% set path = here.split('?')[0] %}
-    {% set in_settings = path.startswith('/settings') or path.startswith('/admin') or path in ('/log', '/feedback', '/firmware') %}
+    {% set in_settings = path.startswith('/settings') or path.startswith('/admin') or path in ('/log', '/feedback', '/firmware', '/about') %}
     <nav class="nav" aria-label="{{ t('nav.label') }}">
       <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ t('nav.status') }}</a>
       <a href="/attention" class="nav-attn" {% if path == '/attention' %}aria-current="page"{% endif %}>{{ t('nav.attention') }}<span class="badge" id="navAttn" {% if not attention_count %}hidden{% endif %} aria-label="{{ t('nav.attention_count', n=attention_count) }}">{{ attention_count }}</span></a>
@@ -35,7 +35,12 @@
     {% if lang_switch %}<div class="seg nav-lang" role="group" aria-label="{{ t('pref.language') }}">
       {% for code in lang_switch %}<a href="/lang/{{ code }}?next={{ here }}" title="{{ LANGS[code] }}" aria-label="{{ LANGS[code] }}" lang="{{ code }}" hreflang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ LANG_SHORT[code] }}</a>{% endfor %}
     </div>{% endif %}
-    <a class="nav-settings{% if lang_switch %} after-lang{% endif %}" href="/settings" {% if in_settings %}aria-current="page"{% endif %}>
+    {# Help stands in the top bar, in the same place on every page, and opens at the part about this page. #}
+    <a class="nav-help{% if lang_switch %} after-lang{% endif %}" href="/help" {% if path == '/help' %}aria-current="page"{% endif %}>
+      <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.4 9.2a2.7 2.7 0 0 1 5.3.7c0 1.8-2.7 2.3-2.7 4.1"/><path d="M12 17.4h.01"/></svg>
+      <span>{{ t('help.title') }}</span>
+    </a>
+    <a class="nav-settings" href="/settings" {% if in_settings %}aria-current="page"{% endif %}>
       <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7.4-2.1.1-1.4-.1-1.4 2-1.6-2-3.4-2.4 1a8 8 0 0 0-2.4-1.4L14.2 2h-4.4l-.4 2.7A8 8 0 0 0 7 6.1l-2.4-1-2 3.4 2 1.6-.1 1.4.1 1.4-2 1.6 2 3.4 2.4-1a8 8 0 0 0 2.4 1.4l.4 2.7h4.4l.4-2.7a8 8 0 0 0 2.4-1.4l2.4 1 2-3.4-2-1.6Z"/></svg>
       <span>{{ t('nav.settings') }}</span>
     </a>

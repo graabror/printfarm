@@ -28,7 +28,7 @@ What was done after the update (new jobs, changes to the setup) is not in the ba
 
 ## Export and import of the setup
 
-Under Settings › Backup › "Setup: export and import", or from the command line:
+Under Settings › Backup › "Move the setup to another farm", or from the command line:
 
 ```bash
 python -m app.cli export-config setup.json --with-secrets

@@ -1,4 +1,4 @@
-"""Settings › Help: the user guide shown by the app, without internet (app/web/helpdoc.py)."""
+"""Help: the user guide shown by the app, without internet (app/web/helpdoc.py)."""
 from __future__ import annotations
 
 import re
@@ -37,7 +37,7 @@ def test_the_guide_renders_and_every_page_points_at_a_section_that_exists():
     assert helpdoc.section_for("/admin/backup") == "keeping-printfarm-running"
 
 
-def test_the_help_page_is_in_settings_before_about_and_opens_where_you_came_from(tmp_path):
+def test_help_is_in_the_top_bar_of_every_page_and_opens_where_you_came_from(tmp_path):
     svc = Services(str(tmp_path / "db.sqlite3"))
     c = TestClient(create_app(StatusManager([], AdapterFactory(svc.repo)), svc.auth, svc.repo, start_manager=False))
     with c:
@@ -46,6 +46,23 @@ def test_the_help_page_is_in_settings_before_about_and_opens_where_you_came_from
         r = c.get("/help", headers={"referer": "http://testserver/files"})
         assert r.status_code == 200 and 'data-start="print-a-file"' in r.text
         assert "To send is to start." in r.text and 'id="when-something-needs-a-person"' in r.text
-        nav = r.text[r.text.index('href="/admin/update"'):]
-        assert nav.index('href="/help"') < nav.index('href="/about"')
+        # Help is in the top bar, before Settings, and not in the settings menu; About is last there
+        for path in ("/", "/settings", "/admin/printers", "/help"):
+            page = c.get(path).text
+            top = page[page.index('<header class="top">'):page.index("</header>")]
+            assert top.index('class="nav-help') < top.index('class="nav-settings'), path
+            assert page.count('href="/help"') == 1, path
+        assert 'class="settings-nav"' not in r.text
+        menu = c.get("/settings").text
+        menu = menu[menu.index('class="settings-nav"'):menu.index("</nav>", menu.index('class="settings-nav"'))]
+        assert [h for h in ("Farm", "Access", "System") if f'<p class="settings-group">{h}</p>' in menu] == ["Farm", "Access", "System"]
+        assert menu.index('href="/admin/printers"') < menu.index('href="/admin/users"') < menu.index('href="/admin/features"') < menu.index('href="/about"')
+        # on a phone the menu folds to one line: the button is there, hidden until the script has named it
+        assert 'id="settingsToggle" aria-expanded="false"' in menu and " hidden>" in menu
+        printers = c.get("/admin/printers").text
+        head = printers[printers.index('<div class="actions">'):printers.index("</div>", printers.index('<div class="actions">'))]
+        assert "/admin/printers/setup" not in head and 'btn link' not in head   # the guide is a line of help below
+        assert 'Printer not on the network yet? <a href="/admin/printers/setup">' in printers
+        assert menu.rstrip().endswith("</a>") and menu.rindex("<a ") == menu.index('<a href="/about"')
+        assert 'data-start="keeping-printfarm-running"' in c.get("/help", headers={"referer": "http://testserver/admin/backup"}).text
         assert 'data-start=""' in c.get("/help").text

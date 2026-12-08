@@ -57,7 +57,7 @@ PRINTFARM_SIM_FLEET= ./scripts/start-sim.sh
    - Turn on **Developer Mode**. It is needed for third-party access on newer firmware.
    - Read the **access code** (Access Code, 8 characters).
 3. Read the **serial number** under **Settings → Device**. The app uses it for the MQTT topics `device/<serial number>/report` and `.../request`.
-4. Go to **Printers → New Bambu Lab** in the app. Fill in the name, model P1S, IP address, serial number and access code.
+4. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Bambu Lab. Fill in the name, model P1S, IP address, serial number and access code.
 5. On the first connection the app stores the printer's TLS certificate, or more precisely its SHA-256 fingerprint. The fingerprint is shown under Printers.
    - If the certificate changes later, the app shows **Certificate changed** and does not connect.
    - Only if you know the cause, for example a firmware update or a reset, press **Accept new certificate**.
@@ -72,7 +72,7 @@ Ports the app needs from the server to the printer:
 
 1. Give the printer a fixed IP address, either via Ethernet (**Settings → Network → ETH**) or Wi-Fi.
 2. Go to **Settings → Network → PrusaLink** on the printer. Turn on PrusaLink and read the **user name and password**.
-3. Go to **Printers → New Prusa** in the app. Fill in the name, model CORE One, IP address, user name and password.
+3. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Prusa. Fill in the name, model CORE One, IP address, user name and password.
 4. Insert a USB stick. The app puts files there and starts them from there. Feeder: one extruder, so PETG is loaded on the printer.
 
 Port: TCP 80 (HTTP with Digest authentication).

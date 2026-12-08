@@ -86,6 +86,8 @@ h3 { margin: 0 0 8px; font-size: var(--fs-m); }
 .btn, button.btn, a.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; font-size: var(--fs-base); }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+/* A button that undoes things stands apart from the others in its row (operator 2026-12-08) */
+.actions > .push-end { margin-left: auto; }
 .btn.danger { color: var(--error); border-color: color-mix(in srgb, var(--error) 50%, var(--line)); }
 /* Override (Force start): not destructive, but goes past a safeguard. Orange border, calm text. */
 .btn.override { color: var(--pause); border-color: var(--pause); border-width: 1.5px; }
@@ -362,27 +364,41 @@ body[data-wall] .map-wrap { margin-inline: auto; }
 .scope-row input[type="radio"] { width: auto; }
 
 /* Navigation: four main destinations and Settings (UI assessment 2026-11-24, item 1) */
-.nav-settings { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 6px 10px; border-radius: var(--r-ctrl); color: var(--ink); text-decoration: none; }
+/* Help and Settings stand together at the right of the top bar (operator 2026-12-08) */
+.nav-settings, .nav-help { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--r-ctrl); color: var(--ink); text-decoration: none; }
+.nav-help { margin-left: auto; }
 .nav-lang { margin-left: auto; flex: none; }
-.nav-settings.after-lang { margin-left: 0; }
-.lang-switch-form { margin-top: 18px; }
+.nav-help.after-lang { margin-left: 0; }
+.lang-switch-form { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
 .lang-switch-form fieldset { border: 0; padding: 0; margin: 0 0 10px; }
+.lang-switch-form .tag { margin-left: 6px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-s); font-weight: 400; color: var(--muted); }
 .lang-switch-form legend { padding: 0; font-weight: 600; }
 .lang-switch-form label.check { display: flex; }
-.nav-settings:hover { background: var(--hover); }
-.nav-settings[aria-current="page"] { background: var(--ink); color: var(--bg); }
+.nav-settings:hover, .nav-help:hover { background: var(--hover); }
+.nav-settings[aria-current="page"], .nav-help[aria-current="page"] { background: var(--ink); color: var(--bg); }
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
 .settings-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
 .settings-nav h2 { margin: 0 0 8px; font-size: var(--fs-m); }
 .settings-nav a { padding: 7px 10px; border-radius: var(--r-ctrl); color: var(--ink); text-decoration: none; }
 .settings-nav a:hover { background: var(--hover); }
 .settings-nav a[aria-current="page"] { background: var(--hover); color: var(--accent); font-weight: 600; }
+.settings-nav .settings-toggle { display: none; }
+/* A page in parts: a part's heading, with air above it (operator 2026-12-08) */
+.panel h4 { margin: 18px 0 6px; }
+.panel > .actions:last-child { margin-top: 18px; }
+.make-choice { margin: 0 0 14px; }
+/* Settings › General: the parts of "This device" have headings of one kind, whether a heading or a legend */
+#device .form { margin-top: 18px; gap: 18px; }
+#device fieldset.plain legend { font-weight: 600; font-size: inherit; color: var(--ink); }
 .settings-group { margin: 12px 10px 4px; color: var(--muted); font-size: var(--fs-s); }
 @media (max-width: 760px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
-  .settings-nav h2, .settings-group { display: none; }
-  .nav-settings { margin-left: 0; }
+  .settings-nav h2 { display: none; }
+  .settings-nav .settings-toggle:not([hidden]) { display: flex; justify-content: space-between; width: 100%; font-weight: 600; }
+  .settings-nav.fold:not(.open) > :not(.settings-toggle) { display: none; }
+  .settings-group { flex-basis: 100%; margin: 8px 10px 0; }
+  .nav-help { margin-left: 0; }
 }
 .nav-logout .btn.link { color: var(--muted); font-size: var(--fs-s); }
 
@@ -417,7 +433,7 @@ body[data-wall] .map-wrap { margin-inline: auto; }
 /* Shared controls, form and numbers (UI assessment 2026-11-24, items 4, 7 and 10) */
 :root { --r-surface: 12px; --r-ctrl: 8px; --ctrl-h: 36px; }
 .panel, .rack, .file-card, .bulk-bar { border-radius: var(--r-surface); }
-.btn, button.btn, a.btn, .seg, .nav a, .nav-settings, .settings-nav a, .tile, .count, .error, .ok-box { border-radius: var(--r-ctrl); }
+.btn, button.btn, a.btn, .seg, .nav a, .nav-settings, .nav-help, .settings-nav a, .tile, .count, .error, .ok-box { border-radius: var(--r-ctrl); }
 .btn, button.btn, a.btn { min-height: var(--ctrl-h); padding: 0 14px; }
 .btn.link { min-height: 0; padding: 0; }
 input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea {
@@ -606,7 +622,7 @@ fieldset.plain legend { margin-bottom: 4px; }
 @media (pointer: coarse) {
   .pick-hit { min-width: 44px; min-height: 44px; }
   .file-card .file-pick { width: 22px; height: 22px; }
-  .seg a, .seg button, .seg-opt, .qcount, .next-free, .btn.card-act, .btn.link, .toast .btn.link, label.check, .nav a, .nav-settings,
+  .seg a, .seg button, .seg-opt, .qcount, .next-free, .btn.card-act, .btn.link, .toast .btn.link, label.check, .nav a, .nav-settings, .nav-help,
   .settings-nav a, .ab-filter { min-height: 44px; display: inline-flex; align-items: center; }
   .pd-close { width: 44px; height: 44px; }
   .tree-tog, .tree-tog-gap { width: 44px; min-height: 44px; }
@@ -1080,7 +1096,7 @@ body[data-wall] .act-stack { display: none; }
 .pw-field input { flex: 1 1 auto; min-width: 0; }
 .pw-field .pw-toggle { flex: 0 0 auto; font-weight: 400; }
 
-/* Settings › Help: the user guide as a page of the app */
+/* Help: the user guide as a page of the app */
 .help-search { display: grid; gap: 4px; font-weight: 600; max-width: 28rem; margin: 12px 0; }
 .help-toc ol { margin: 0 0 16px; padding-left: 1.4em; columns: 2 16rem; column-gap: 32px; }
 .help-toc li { break-inside: avoid; padding: 2px 0; }

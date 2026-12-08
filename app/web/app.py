@@ -517,7 +517,7 @@ def create_app(
                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
                    "updated_by = excluded.updated_by", (LANG_SWITCH_KEY, ",".join(codes), now_iso(), s.user.username))
         audit(request, s, "lang_switch", None, ",".join(codes) or "off")
-        return set_flash(RedirectResponse("/settings", status_code=303), Msg("flash.saved"))
+        return set_flash(RedirectResponse("/settings#language", status_code=303), Msg("flash.saved"))
 
     @app.get("/lang/{code}")
     async def set_lang(request: Request, code: str, next: str = "/") -> Response:
@@ -2124,9 +2124,8 @@ def create_app(
     # --- log: printer changes, job events and app errors -------------------------------------
     @app.get("/help", response_class=HTMLResponse)
     async def help_page(request: Request) -> HTMLResponse:
-        """Settings › Help: the user guide from the app package, readable without internet (operator 2026-12-07).
-        It opens at the section about the page the person came from: the page before, or, when that was just
-        another settings page, the last page outside Settings (remembered by common.js in this tab).
+        """Help: the user guide from the app package, readable without internet (operator 2026-12-07). The link
+        is in the top bar of every page, and the guide opens at the section about the page the person came from.
         """
         s = require(request)
         from urllib.parse import urlsplit
@@ -2134,7 +2133,7 @@ def create_app(
         body, toc = helpdoc.guide()
         came_from = urlsplit(request.headers.get("referer", "")).path
         start = "" if came_from.startswith(("/help", "/about")) or not came_from else helpdoc.section_for(came_from)
-        return render(request, "help.html", s, guide=body, toc=toc, start=start, sections=helpdoc.PAGE_SECTIONS)
+        return render(request, "help.html", s, guide=body, toc=toc, start=start)
 
     @app.get("/about", response_class=HTMLResponse)
     async def about_page(request: Request) -> HTMLResponse:

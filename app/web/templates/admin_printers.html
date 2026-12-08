@@ -5,11 +5,10 @@
   <div class="panel-head">
     <h2>{{ t('printers.title') }}</h2>
     <div class="actions">
-      <a class="btn" href="/admin/printers/new?vendor=bambu">{{ t('printers.new_bambu') }}</a>
-      <a class="btn" href="/admin/printers/new?vendor=prusa">{{ t('printers.new_prusa') }}</a>
-      <a class="btn link" href="/admin/printers/setup">{{ t('setupfile.link') }}</a>
+      <a class="btn primary" href="/admin/printers/new">{{ t('printers.add') }}</a>
     </div>
   </div>
+  <p class="note">{{ t('setupfile.hint') }} <a href="/admin/printers/setup">{{ t('setupfile.link') }}</a></p>
   {% if not printers %}<p class="empty">{{ t('printers.none') }}</p>{% else %}
   <div class="table-wrap">
   <table class="table">

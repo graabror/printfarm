@@ -17,27 +17,6 @@
   </form>
   {% endif %}
 </section>
-<section class="panel narrow">
-  <h3>{{ t('pref.theme') }}</h3>
-  <div class="seg" role="group" aria-label="{{ t('pref.theme') }}" id="themes">
-    <button type="button" data-theme-choice="system">{{ t('pref.system') }}</button><button type="button" data-theme-choice="light">{{ t('pref.light') }}</button><button type="button" data-theme-choice="dark">{{ t('pref.dark') }}</button>
-  </div>
-  <p class="note">{{ t('settings.theme_help') }}</p>
-</section>
-{% if HAS_JOBS %}
-<section class="panel narrow" aria-labelledby="act-title">
-  <h3 id="act-title">{{ t('activity.title') }}</h3>
-  <label class="check"><input type="checkbox" id="actToggle" checked> {{ t('activity.toggle') }}</label>
-  <p class="note">{{ t('activity.toggle_help') }}</p>
-</section>
-<section class="panel narrow" aria-labelledby="pf-title">
-  <h3 id="pf-title">{{ t('print.fields_title') }}</h3>
-  <div id="printFields">
-    {% for k, label in (('nozzle', t('print.field_nozzle')), ('material', t('print.field_material')), ('rack', t('print.field_rack')), ('ip', t('print.field_ip'))) %}<label class="check"><input type="checkbox" name="{{ k }}"> {{ label }}</label>{% endfor %}
-  </div>
-  <p class="note">{{ t('print.fields_help') }}</p>
-</section>
-{% endif %}
 {% if nf and user.has_role('operator') %}
 <section class="panel narrow" id="notify" aria-labelledby="nf-title">
   <h3 id="nf-title">{{ t('notify.mine') }}</h3>
@@ -45,9 +24,37 @@
   {{ notify_form('/settings/notify', nf, csrf, lang, nf.target.url) }}
 </section>
 {% endif %}
+{# Everything about language in one place (operator 2026-12-08): what this device shows, and, for an
+   administrator, the switch that everyone gets at the top of every page. #}
+<section class="panel narrow" id="language" aria-labelledby="lang-title">
+  <h3 id="lang-title">{{ t('pref.language') }}</h3>
+  <h4 id="lang-dev">{{ t('pref.lang_device') }}</h4>
+  <div class="seg" role="group" aria-labelledby="lang-dev">
+    {% for code, name in LANGS.items() %}<a href="/lang/{{ code }}?next=/settings" {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+  </div>
+  <p class="note">{{ t('pref.lang_device_help') }}</p>
+  {% if user and user.has_role('admin') %}
+  <form method="post" action="/settings/lang-switch" class="lang-switch-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>{{ t('pref.switch_title') }} <span class="tag">{{ t('pref.for_everyone') }}</span></legend>
+      <p class="note">{{ t('pref.switch_help') }}</p>
+      {% for code, name in LANGS.items() %}
+      <label class="check"><input type="checkbox" name="langs" value="{{ code }}" {% if code in lang_switch %}checked{% endif %}> {{ name }}</label>
+      {% endfor %}
+      <p class="note" role="status">{% if lang_switch %}{% set offered %}{% for c in lang_switch %}{{ LANGS[c] }}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}{{ t('pref.switch_on', langs=offered) }}{% else %}{{ t('pref.switch_off') }}{% endif %}</p>
+    </fieldset>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+  </form>
+  {% endif %}
+</section>
 <section class="panel narrow" id="device" aria-labelledby="dev-title">
   <h3 id="dev-title">{{ t('device.title') }}</h3>
   <p class="note">{{ t('device.help') }}</p>
+  <h4>{{ t('pref.theme') }}</h4>
+  <div class="seg" role="group" aria-label="{{ t('pref.theme') }}" id="themes">
+    <button type="button" data-theme-choice="system">{{ t('pref.system') }}</button><button type="button" data-theme-choice="light">{{ t('pref.light') }}</button><button type="button" data-theme-choice="dark">{{ t('pref.dark') }}</button>
+  </div>
   <form class="form" id="deviceForm" data-saved="{{ t('device.saved') }}" data-denied="{{ t('device.denied') }}" data-unsupported="{{ t('device.unsupported') }}" data-reset-confirm="{{ t('device.reset_confirm') }}">
     <label>{{ t('device.start_page') }}
       <select name="start">
@@ -72,30 +79,20 @@
       <label>{{ t('wall.size') }}
         <select name="size">{% for z in ('S', 'M', 'L', 'XL') %}<option value="{{ z }}">{{ z }}</option>{% endfor %}</select></label>
     </fieldset>
-    <div class="actions">
-      <button type="button" class="btn" data-dev="tv">{{ t('device.as_tv') }}</button>
-      <button type="button" class="btn" data-dev="zoom">{{ t('device.reset_zoom') }}</button>
-      <button type="button" class="btn link danger" data-dev="reset">{{ t('device.reset') }}</button>
-    </div>
   </form>
-</section>
-<section class="panel narrow">
-  <h3>{{ t('pref.language') }}</h3>
-  <div class="seg" role="group" aria-label="{{ t('pref.language') }}">
-    {% for code, name in LANGS.items() %}<a href="/lang/{{ code }}?next=/settings" {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+  {% if HAS_JOBS %}
+  <h4 id="pf-title">{{ t('print.fields_title') }}</h4>
+  <div id="printFields" role="group" aria-labelledby="pf-title">
+    {% for k, label in (('nozzle', t('print.field_nozzle')), ('material', t('print.field_material')), ('rack', t('print.field_rack')), ('ip', t('print.field_ip'))) %}<label class="check"><input type="checkbox" name="{{ k }}"> {{ label }}</label>{% endfor %}
   </div>
-  {% if user and user.has_role('admin') %}
-  <form method="post" action="/settings/lang-switch" class="lang-switch-form">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <fieldset>
-      <legend>{{ t('pref.switch_title') }}</legend>
-      <p class="small muted">{{ t('pref.switch_help') }}</p>
-      {% for code, name in LANGS.items() %}
-      <label class="check"><input type="checkbox" name="langs" value="{{ code }}" {% if code in lang_switch %}checked{% endif %}> {{ name }}</label>
-      {% endfor %}
-    </fieldset>
-    <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
-  </form>
+  <h4 id="act-title">{{ t('activity.title') }}</h4>
+  <label class="check"><input type="checkbox" id="actToggle" checked> {{ t('activity.toggle') }}</label>
+  <p class="note">{{ t('activity.toggle_help') }}</p>
   {% endif %}
+  <div class="actions">
+    <button type="button" class="btn" data-dev="tv">{{ t('device.as_tv') }}</button>
+    <button type="button" class="btn" data-dev="zoom">{{ t('device.reset_zoom') }}</button>
+    <button type="button" class="btn danger push-end" data-dev="reset">{{ t('device.reset') }}</button>
+  </div>
 </section>
 {% endblock %}
