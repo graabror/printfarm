@@ -12,6 +12,7 @@ The principle behind it ([direction.md](direction.md)): **a person with little t
 | Someone who uses the app | [user-guide.md](../app/web/help/user-guide.md) | Every page and button named there exists under that name |
 | Someone who adapts the installation | [operations/configuration.md](operations/configuration.md), [operations/docker.md](operations/docker.md), [operations/deb.md](operations/deb.md), [operations/update.md](operations/update.md) | Every setting the code reads is listed, with the default the code has |
 | Someone who wants to know exactly how a function behaves | [features/](features/) and [glossary.md](glossary.md) | Describes what the code does now. What was removed is said to be removed, with the date |
+| Someone who reads Ukrainian | `docs/uk/` and `app/web/help/user-guide.uk.md` (see [Translated documents](#translated-documents)) | Says what the English it was translated from says; one that is behind is marked by `scripts/translations.py check` |
 | Someone who decides whether to use it | `README.md`, `CHANGELOG.md`, [compat-matrix.md](compat-matrix.md), [release-1.0.md](release-1.0.md) | Version, what is new, and what is tested on real printers and what is only simulated |
 
 Plans, test logs and beta reports are records. They are not rewritten when the app changes.
@@ -32,6 +33,7 @@ Done in the same commit as the change, not afterwards.
 | A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
 | A new term | `glossary.md`, and the same word in the app, the guides and the code |
 | A new page under Settings | The table in `app/web/help/user-guide.md`, section 8 |
+| A document that has a translation (`docs/uk/…`, `user-guide.uk.md`) | Nothing at once: the translation is behind until the next translation round. A heading added, removed or moved in `user-guide.md` makes Help show the English guide on a Ukrainian device until the translation has the same headings |
 | The version number | `app/__init__.py`, `pyproject.toml`, the version line in `README.md`, a new section in `CHANGELOG.md` |
 
 ## What the tests check
@@ -64,7 +66,29 @@ One command runs the automatic part and prints the rest:
 .venv/bin/python scripts/release_check.py
 ```
 
-It checks that the working tree is clean, that `CHANGELOG.md` has a section for the version and changed when the code did, and that every test passes. It also points out when pages, the installer or the compose files changed and their documents did not.
+It checks that the working tree is clean, that `CHANGELOG.md` has a section for the version and changed when the code did, that no tracked file holds a private name or address (`scripts/check_private_names.py`; without a pattern file it passes with a note that nothing was checked), and that every test passes. It also points out when pages, the installer or the compose files changed and their documents did not, and which translated documents the English has moved past.
+
+## Translated documents
+
+The guides for users and operators can have a Ukrainian translation. It lies beside the English by a fixed
+rule, and its first line names the English file and the commit it was translated from:
+
+| English | Ukrainian |
+|---|---|
+| `README.md` | `docs/uk/README.md`, linked from the top of `README.md` |
+| `docs/<path>.md` | `docs/uk/<path>.md` |
+| `app/web/help/user-guide.md` | `app/web/help/user-guide.uk.md`: shown under Help on a device set to Ukrainian |
+
+`scripts/translations.py` does the rest. `place` puts a translated file in its place with that first line,
+and points its links at translations that exist (otherwise at the English); `relink` does the links again
+when more translations have come; `check` lists the translations the English has moved past, and `diff` shows
+what changed in the English since. A translation that is behind is not an error: it is brought up to date
+in the next translation round, which takes only what changed. The guide under Help is shown in Ukrainian
+only while its headings match the English one for one, because the links from each page go to a heading.
+
+`tests/test_translations.py` checks that every translation is in its place with a first line naming an
+English file that exists, that its links resolve (`test_docs_links.py`), and that a Ukrainian README is
+linked from the English one.
 
 ## By a person, before every merge to main
 

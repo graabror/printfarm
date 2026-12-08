@@ -509,6 +509,8 @@ class SliceService:
         if not job["keep_project"]:
             process = defaults.get("process") if defaults.get("process") in processes else \
                 pick_process(processes, job["model"], job["nozzle"])
+            if not process:
+                return self._fail(job["id"], "no_process_profile", printer)
         chosen = (defaults.get("filament") or {}).get(job["material"])
         filament = chosen if chosen in filaments else pick_filament(filaments, vendor, job["material"], job["model"])
         if not filament:

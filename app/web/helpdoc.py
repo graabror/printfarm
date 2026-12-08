@@ -7,6 +7,11 @@ first, so the file can never put markup of its own on the page.
 
 A link to another document in the repository cannot be followed from inside the app. It is shown as plain
 text, and the page says where those documents are.
+
+A translation of the guide lies beside it as ``user-guide.<lang>.md`` (``scripts/translations.py`` puts it
+there) and is shown to a device with that language. Its headings keep the English anchors, matched one for one
+in order, so the links from each page land on the same section. A translation whose headings do not match the
+English one for one is not shown: the English guide is, until the translation is brought up to date.
 """
 from __future__ import annotations
 
@@ -14,9 +19,10 @@ import html
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 GUIDE = Path(__file__).resolve().parent / "help" / "user-guide.md"
+HEADING = re.compile(r"^(#{2,6})\s+(.*)$")
 
 # The section of the guide that explains a page, by the start of the page's address. Longest match wins.
 PAGE_SECTIONS: Dict[str, str] = {
@@ -73,9 +79,25 @@ def _cells(line: str) -> List[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def render(markdown: str) -> Tuple[str, List[Tuple[str, str]]]:
-    """HTML for the guide, and its contents list as (anchor, title) for every second-level heading."""
-    lines = markdown.splitlines()
+def headings(markdown: str) -> List[Tuple[int, str]]:
+    """(level, title) of every heading from ## down, outside code blocks."""
+    out: List[Tuple[int, str]] = []
+    code = False
+    for line in markdown.splitlines():
+        if line.startswith("```"):
+            code = not code
+        elif not code:
+            m = HEADING.match(line)
+            if m:
+                out.append((len(m.group(1)), m.group(2).strip()))
+    return out
+
+
+def render(markdown: str, anchors: Optional[List[str]] = None) -> Tuple[str, List[Tuple[str, str]]]:
+    """HTML for the guide, and its contents list as (anchor, title) for every second-level heading.
+    ``anchors``: the anchor for each heading from ## down, in order (a translation keeps the English ones)."""
+    lines = [ln for ln in markdown.splitlines() if not (ln.startswith("<!--") and ln.rstrip().endswith("-->"))]
+    given = list(anchors or [])
     out: List[str] = []
     toc: List[Tuple[str, str]] = []
     open_section = False
@@ -113,7 +135,7 @@ def render(markdown: str) -> Tuple[str, List[Tuple[str, str]]]:
         elif line.startswith("#"):
             level = len(line) - len(line.lstrip("#"))
             title = line[level:].strip()
-            anchor = slug(title)
+            anchor = given.pop(0) if level >= 2 and given else slug(title)
             if level == 2:
                 if open_section:
                     out.append("</section>")
@@ -155,9 +177,23 @@ def render(markdown: str) -> Tuple[str, List[Tuple[str, str]]]:
     return "\n".join(out), toc
 
 
-@lru_cache(maxsize=1)
-def guide() -> Tuple[str, List[Tuple[str, str]]]:
-    return render(GUIDE.read_text(encoding="utf-8"))
+def translation(lang: str) -> Optional[Path]:
+    """The guide in ``lang`` when there is one whose headings match the English one for one, else None."""
+    path = GUIDE.with_name(f"user-guide.{lang}.md")
+    if lang == "en" or not re.fullmatch(r"[a-z]{2}", lang) or not path.exists():
+        return None
+    english = [lvl for lvl, _ in headings(GUIDE.read_text(encoding="utf-8"))]
+    return path if [lvl for lvl, _ in headings(path.read_text(encoding="utf-8"))] == english else None
+
+
+@lru_cache(maxsize=4)
+def guide(lang: str = "en") -> Tuple[str, List[Tuple[str, str]]]:
+    """The guide as HTML in ``lang`` when it is translated, otherwise in English."""
+    english = GUIDE.read_text(encoding="utf-8")
+    path = translation(lang)
+    if path is None:
+        return render(english)
+    return render(path.read_text(encoding="utf-8"), anchors=[slug(t) for _, t in headings(english)])
 
 
 def section_for(path: str) -> str:

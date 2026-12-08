@@ -73,6 +73,10 @@ You do this once per printer, as an administrator, under **Settings › Printers
 
 Access codes and passwords are stored encrypted and are never shown again.
 
+**A printer you no longer use:** press **Archive**. The app stops connecting to it and it leaves Status, but its jobs and statistics are kept. Archived printers are in their own part at the bottom of the page; **Restore** brings one back. **Delete** removes it for good, with its access code.
+
+**Moving printers to another farm:** tick them on the same page, give a passphrase and press **Export chosen**. The file has their addresses and access codes. On the other farm, import it under **Settings › Backup**. Until you archive them here, both farms connect to them and can send them jobs: archive them as soon as they have moved.
+
 Tick **Read-only** for a printer the app should watch but never send anything to. Some models are always read-only until they have been tested; the page lists them, and [compat-matrix.md](../../../docs/compat-matrix.md) has the details.
 
 ### Racks

@@ -26,11 +26,13 @@ You need Python 3.9 or newer. No printer is needed: the app runs against simulat
 
 The README has the rest: the first administrator, the demo with 96 simulated printers and the settings.
 
+Working with Claude or another coding agent? [CLAUDE.md](CLAUDE.md) gives it these rules in short form.
+
 ## What a change must have
 
 1. **Tests that fail without it.** Everything is tested against the simulator and the fake protocol servers in `tests/fakes/`. A change that can only be tried on a real printer says so, and is listed under "Hands-on tests at the end" in [docs/roadmap.md](docs/roadmap.md).
 2. **Its documents in the same commit.** The table "When this changes, update that" in [docs/release-checklist.md](docs/release-checklist.md) says which. The tests check much of it.
-3. **English**, in the app, the code, the comments, the commit messages and the documents, with the words in [docs/glossary.md](docs/glossary.md). Every text in the app is also in Norwegian (`nb.json`) and Ukrainian (`uk.json`); say so if you cannot translate, and we help.
+3. **English**, in the app, the code, the comments, the commit messages and the documents, with the words in [docs/glossary.md](docs/glossary.md). Every text in the app is also in Norwegian (`nb.json`) and Ukrainian (`uk.json`); say so if you cannot translate, and we help. Translated guides (`docs/uk/`) are kept up to date in rounds, not with each change: see "Translated documents" in [docs/release-checklist.md](docs/release-checklist.md#translated-documents).
 4. **Simulated and physically verified on separate lines** in what you report. "Works in the simulator" and "printed on a P1S with firmware x" are different claims.
 5. **The whole test run green**, with the one command above.
 

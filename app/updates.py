@@ -160,6 +160,10 @@ def _try_inspect(path: Path, key: Any = None) -> Any:
         return exc
 
 
+DISMISSABLE = ("failed", "rolled_back", "skipped")
+NOT_NEWER = 4  # update-verify --request: the package is not newer than what runs; the helper skips it calmly
+
+
 def fits(info: Dict[str, Any], here: Optional[Dict[str, str]] = None) -> Optional[Msg]:
     """Why the package cannot be installed here, or ``None``."""
     here = here or installed()
@@ -300,8 +304,35 @@ class UpdateStore:
     def cancel(self) -> None:
         (self.approved / "request.json").unlink(missing_ok=True)
 
+    def drop_stale(self, here: Optional[Dict[str, str]] = None) -> Optional[str]:
+        """Remove a waiting request whose version, or a newer one, already runs, and return its version.
+
+        It can only fail at the helper (feedback from the home demo 2026-12-08: a request left from before the
+        helper was installed, then the same version installed by hand, showed "Failed"). Kept while the helper
+        is installing it, and never in development."""
+        req = self.request()
+        here = here or installed()
+        if not req or here["kind"] == "dev":
+            return None
+        version = str(req.get("version") or "")
+        helper = self.status() or {}
+        if helper.get("state") == "running" and helper.get("version") == version:
+            return None
+        if not version or version_cmp(version, here["version"]) > 0:
+            return None
+        self.cancel()
+        return version
+
+    def dismiss_status(self) -> bool:
+        """Remove the helper's last message when it is a finished one (failed, rolled back or not needed). The
+        folder belongs to the app, so this works also when the helper wrote the file as root."""
+        if (self.status() or {}).get("state") not in DISMISSABLE:
+            return False
+        (self.root / "status.json").unlink(missing_ok=True)
+        return True
+
     def status(self) -> Optional[Dict[str, Any]]:
-        """The latest message from the helper: ``{"state": "running"|"ok"|"rolled_back"|"failed", "version",
+        """The latest message from the helper: ``{"state": "running"|"ok"|"rolled_back"|"failed"|"skipped", "version",
         "at", "detail"}``.
         """
         try:

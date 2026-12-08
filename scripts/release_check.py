@@ -70,6 +70,37 @@ def check_docs_follow_code() -> Tuple[bool, str]:
     return True, "; ".join(notes) if notes else "nothing stands out"
 
 
+def check_translations() -> Tuple[bool, str]:
+    """A reminder, never a failure: translations the English has moved past (scripts/translations.py)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import translations as tr
+    paths = tr.translations()
+    if not paths:
+        return True, "none yet"
+    notes = [f"{p}: {tr.problems(p)[0]}" for p in paths if tr.problems(p)]
+    late = [p for p in paths if not tr.problems(p) and tr.behind(p)[0]]
+    if late:
+        notes.append(f"behind the English ({len(late)}): " + ", ".join(late)
+                     + "; details with: python3 scripts/translations.py check")
+    return True, "; ".join(notes) if notes else f"{len(paths)}, all up to date"
+
+
+def check_private_names() -> Tuple[bool, str]:
+    """No private name or address in a tracked file (scripts/check_private_names.py, the guard the git hooks run).
+
+    Without a pattern file there is nothing to compare against: that passes, with a note saying so.
+    """
+    cmd = [sys.executable, str(ROOT / "scripts" / "check_private_names.py")]
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    lines = r.stdout.strip().splitlines() or [r.stderr.strip()[-300:]]
+    if r.returncode != 0:
+        return False, lines[0].removeprefix("check_private_names: ") + "".join(
+            "\n      " + line.strip() for line in lines[1:11])
+    if "no pattern file" in lines[0]:
+        return True, "note: no pattern file (local/private-patterns.txt or PRIVATE_PATTERNS_FILE), nothing checked"
+    return True, lines[-1].removeprefix("check_private_names: ")
+
+
 def pytest(paths: List[str]) -> Tuple[bool, str]:
     cmd = [sys.executable, "-m", "pytest", *paths]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
@@ -96,8 +127,10 @@ def main() -> int:
     print(f"printfarm {v}: check before a merge to main\n")
     checks = [("Working tree", check_tree()),
               ("Changelog", check_changelog(v)),
+              ("Private names", check_private_names()),
               ("Documents and design" if args.fast else "All tests", pytest(DOC_TESTS if args.fast else [])),
-              ("Documents follow the code", check_docs_follow_code())]
+              ("Documents follow the code", check_docs_follow_code()),
+              ("Translations", check_translations())]
     ok = True
     for name, (passed, detail) in checks:
         ok = ok and passed

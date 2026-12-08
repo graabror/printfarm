@@ -392,6 +392,7 @@ def test_fit_wall_shows_everything_at_once():
     assert ".fitgrid { display: grid; grid-template-columns: repeat(var(--cols, 8), 13em)" in css
     assert ".fitgrid .tile-wrap { height: 8.3em; }" in css  # all cards equally tall
     assert "function warnMark" in wall and ".tile .warnmark" in css  # errors as "!" with the text in the tooltip
+    assert "(warnMark(p) || '<i class=\"dot\"></i>')" in wall  # the "!" replaces the dot: no wider than the name line
 
 
 def _png_alpha_bounds(path):
@@ -522,4 +523,5 @@ def test_the_button_that_completes_a_settings_form_is_the_highlighted_one():
            for m in lone.finditer(p.read_text(encoding="utf-8"))]
     assert not bad, bad
     printers = (folder / "admin_printers.html").read_text(encoding="utf-8")
-    assert printers.count('class="btn primary"') == 1 and "t('printers.add')" in printers
+    head = printers.split('class="panel-head"', 1)[1].split("</div>", 2)[0]  # the page's own buttons: Add alone
+    assert head.count('class="btn primary"') == 1 and "t('printers.add')" in head

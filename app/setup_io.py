@@ -5,6 +5,10 @@ passwords, own texts, error codes, approved firmware and power relays. Addresses
 plain text. Access codes, API keys and relay passwords are encrypted with a passphrase (scrypt + Fernet), and
 left out when no phrase is given. Notification recipients are included without address and key.
 
+An export of chosen printers (``printer_ids``) carries only those printers and their connection data, without
+their place in a rack or whether they are archived, so they can be moved to another farm: every other part is
+empty, and the same import reads it.
+
 Import merges: what exists already is updated, what is new is added, and nothing is deleted. ``preview`` shows
 what will happen without changing anything. Existing users are never changed. New users get a random password
 that nobody knows, and must get a new password from the administrator.
@@ -58,10 +62,19 @@ def _strip_notify(value: str) -> str:
 
 
 # --- eksport --------------------------------------------------------------------------------------
-def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: str = "") -> Dict[str, Any]:
+PRINTER_ONLY_DROP = ("rack_id", "position", "level", "enabled")  # belongs to this farm, not to the printer
+
+
+def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: str = "",
+           printer_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     if passphrase is not None and len(passphrase) < MIN_PHRASE:
         raise SetupError("setup.err.phrase_short")
     printers = _rows(db, "SELECT * FROM printers ORDER BY name")
+    if printer_ids is not None:
+        chosen = set(printer_ids)
+        printers = [{k: v for k, v in p.items() if k not in PRINTER_ONLY_DROP} for p in printers if p["id"] in chosen]
+        if not printers:
+            raise SetupError("printers.export_none")
     relays = _rows(db, "SELECT * FROM power_relays ORDER BY id")
     hidden: Dict[str, Dict[str, Any]] = {"printers": {}, "power": {}}
     for p in printers:
@@ -92,6 +105,10 @@ def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: 
         "power_relays": relays,
         "secrets": None,
     }
+    if printer_ids is not None:  # the printers alone: every other part is empty
+        out.update({k: [] for k in ("racks", "rack_rows", "settings", "users", "translations", "hms_texts",
+                                    "firmware_approved", "power_relays")})
+        hidden["power"] = {}
     if passphrase:
         salt = os.urandom(16)
         token = Fernet(_kdf(passphrase, salt)).encrypt(json.dumps(hidden).encode("utf-8"))

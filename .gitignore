@@ -17,8 +17,7 @@ dist/
 # Our own working records and tools for our own installation: never part of what is published
 local/
 
-# The working rules for our own development sessions live in local/ and are linked from here
-CLAUDE.md
+# A maintainer's own notes for Claude (CLAUDE.md, tracked, has the rules for everyone)
 CLAUDE.local.md
 
 # Tools downloaded locally (crane for uploading to ghcr.io, docs/operations/ghcr.md)
@@ -26,3 +25,6 @@ tools/bin/
 
 # macOS
 .DS_Store
+
+# The /release command: private (signing key, our machines)
+.claude/skills/release/

@@ -135,6 +135,10 @@ class OrcaRunner:
                 files[kind].write_text(json.dumps(data), encoding="utf-8")
         model = job.workdir / r["model_name"]
         keep = bool(r.get("keep_project")) and model.suffix.lower() == ".3mf"
+        if not keep and "process" not in files:
+            # Slicing from scratch needs a process profile; only a kept 3MF project brings its own.
+            job.error = "no_process_profile"
+            return
         outdir = job.workdir / "out"
         outdir.mkdir(exist_ok=True)
         out = outdir / (Path(r["model_name"]).stem.replace(".gcode", "") + ".gcode.3mf")

@@ -47,6 +47,14 @@ python -m app.cli import-config setup.json
 - approved firmware
 - power relays
 
+**Chosen printers only:** tick them under Settings › Printers and press "Export chosen", or give their ids on the command line:
+
+```bash
+python -m app.cli export-config printers.json --with-secrets --printers bambu-1234,prusa-5678
+```
+
+That file has the printers with address, serial number and, with a passphrase, access code. It leaves out their place in a rack, whether they are archived, and every other part of the setup. The import is the same; the printers arrive unplaced and connected when they have their code. They are still connected on this farm too until you archive them here. An id on the command line that is not a printer here stops the export, and nothing is written.
+
 Access codes, API keys and relay passwords are only included when you give a passphrase, and then encrypted with it. Notification receivers are included without address and key. The file contains the printers' addresses: keep it as connection data, and never in Git.
 
 **The import:**
@@ -56,7 +64,7 @@ Access codes, API keys and relay passwords are only included when you give a pas
   - What exists is updated. A rack is recognised by the same name, and a printer by the same vendor and address.
   - Nothing is deleted.
 - Existing users are not changed. New users get no password: set it under Users.
-- New printers without an access code are disabled until the code has been entered.
+- New printers without an access code are archived until the code has been entered (Settings › Printers, Edit, then Restore).
 
 ## Update from the app (from 0.4.0-beta.1)
 
@@ -67,7 +75,8 @@ New versions are delivered as one signed file, `printfarm-update-<version>-<dock
 2. The app checks the signature and checksum and shows "What's new".
 3. "Install" is blocked while the app is transferring a file to a printer or starting a print, and the page says which printers. Prints that are already running carry on during the restart; the app asks you to confirm when printers are printing, and the queue starts nothing new until the new version runs.
 4. The app takes a backup (`backups/preupdate-<time>.zip`) and asks the helper on the server to install. The wall is gone for up to 2 minutes. The five newest of these backups are kept.
-5. If the new version does not answer within 2 minutes, the helper puts back the previous version and the backup. The result is shown under "Last update".
+5. If the new version does not answer within 2 minutes, the helper puts back the previous version and the backup. The result is shown under "Last update". A message that says Failed, Rolled back or Not needed can be removed with **Close**; it is still in the log.
+6. A waiting installation whose version already runs, for example because the same version was installed by hand meanwhile, is removed by the app, which says so. A helper that meets such a request writes "Not needed", not "Failed". A server with a helper from before 1.0.10 gets this by copying the new `printfarm-update` (Docker) over the old one, or with the new .deb.
 
 **Looking for new versions (off by default):** under Settings › Update, "Look for new versions" can be set to Stable or Beta. The app then asks GitHub for the list of releases once a day and shows "Version X is available". "Download" fetches the update file to the server, where it is checked like an uploaded file and waits for "Install". The server needs https access to `api.github.com`, `github.com` and `objects.githubusercontent.com`. Without it, leave the channel Off and use a file or a USB stick. Details: [features/updates.md](../features/updates.md).
 

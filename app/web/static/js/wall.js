@@ -112,6 +112,8 @@
       return t("tile.state_at", { state: stateText(p), time: when(p.since_ts) });
     return stateText(p);
   }
+  // The "!" takes the dot's place, so a long name with an error still fits inside the card (the home demo
+  // 2026-12-08: name, dot and "!" together were wider than the card, and the "!" stood out over its edge).
   function warnMark(p) {
     if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
     var full = p.errors.map(function (e) { return (e.text || e.code) + (e.text && e.code ? " (" + e.code + ")" : ""); }).join("\n");
@@ -204,7 +206,7 @@
       (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
       ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
       '<div class="name">' + formIcon(p) + '<span class="nm"><span class="nm1"><span class="n short">' + esc(label(p)) + '</span><span class="n full">' + esc(p.name) +
-      '</span><i class="dot"></i>' + warnMark(p) + '</span><span class="model">' + esc(p.model) + "</span></span></div>" +
+      '</span>' + (warnMark(p) || '<i class="dot"></i>') + '</span><span class="model">' + esc(p.model) + "</span></span></div>" +
       '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(stateLine(p)) + stageSpan(p) +
       (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</div>" +
       (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +

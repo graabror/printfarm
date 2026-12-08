@@ -41,7 +41,7 @@ def test_invalid_input_is_refused(setup, key):
 
 
 def test_page_and_download_for_admin_only(clock, services):
-    services.auth.create_user("olga", "operator-passord-1", "operator")
+    services.auth.create_user("operator2", "operator-passord-1", "operator")
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
@@ -59,5 +59,5 @@ def test_page_and_download_for_admin_only(clock, services):
         log = services.auth.db.all("SELECT detail FROM audit_log WHERE action = 'setup_file_prusa'")
         assert log and "hemmelig" not in str([dict(r) for r in log])
     with TestClient(app) as c:
-        login(c, "olga", "operator-passord-1")
+        login(c, "operator2", "operator-passord-1")
         assert c.get("/admin/printers/setup", follow_redirects=False).status_code in (303, 403)

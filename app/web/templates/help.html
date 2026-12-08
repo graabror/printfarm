@@ -5,7 +5,7 @@
 <section class="panel help" id="help" data-start="{{ start }}" data-l-none="{{ t('help.none') }}">
   <h2>{{ t('help.title') }}</h2>
   <p class="note">{{ t('help.intro') }}</p>
-  {% if lang != 'en' %}<p class="note">{{ t('help.english_only') }}</p>{% endif %}
+  {% if lang != 'en' and not translated %}<p class="note">{{ t('help.english_only') }}</p>{% endif %}
   <label class="help-search">{{ t('help.search') }} <input type="search" id="helpSearch" class="field" autocomplete="off"></label>
   <nav class="help-toc" aria-label="{{ t('help.contents') }}">
     <ol>{% for anchor, title in toc %}<li><a href="#{{ anchor }}">{{ title }}</a></li>{% endfor %}</ol>

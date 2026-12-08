@@ -316,3 +316,33 @@ def test_cli_export_and_import(tmp_path, monkeypatch, capsys):
     c = sqlite3.connect(dst / "printfarm.sqlite3")
     assert c.execute("SELECT count(*) FROM printers").fetchone()[0] == 2
     c.close()
+    # An id that is not here stops the export of chosen printers, instead of leaving that printer out quietly.
+    monkeypatch.setenv("PRINTFARM_DATA_DIR", str(src))
+    some = tmp_path / "noen.json"
+    assert cli.main(["export-config", str(some), "--printers", "bambu-test0001,bambu-skrivefeil"]) == 1
+    assert "bambu-skrivefeil" in capsys.readouterr().err and not some.exists()
+    assert cli.main(["export-config", str(some), "--printers", ","]) == 1 and not some.exists()
+    assert cli.main(["export-config", str(some), "--printers", "bambu-test0001"]) == 0
+    assert [p["id"] for p in json.loads(some.read_text())["printers"]] == ["bambu-test0001"]
+
+
+def test_export_of_chosen_printers_carries_them_alone_to_another_farm():
+    old = _farm()
+    old.repo.set_enabled("bambu-test0001", False)  # archived here: the new farm decides for itself
+    with pytest.raises(setup_io.SetupError):
+        setup_io.export(old.db, old.box, printer_ids=["finnes-ikke"])
+    data = setup_io.export(old.db, old.box, passphrase="lang-frase-123", printer_ids=["bambu-test0001"])
+    assert [p["id"] for p in data["printers"]] == ["bambu-test0001"]
+    assert not {"rack_id", "position", "level", "enabled"} & set(data["printers"][0])
+    for part in ("racks", "rack_rows", "settings", "users", "translations", "hms_texts", "firmware_approved",
+                 "power_relays"):
+        assert data[part] == []
+    assert "12345678" not in json.dumps(data) and data["secrets"]["count"] == 1
+    new = Services()
+    parsed = setup_io.parse(json.dumps(data).encode())
+    pv = setup_io.preview(new.db, parsed, "lang-frase-123")
+    assert pv["sections"]["printers"]["new"] == ["P1S test 1"] and pv["sections"]["users"]["new"] == []
+    setup_io.apply(new.db, new.box, parsed, passphrase="lang-frase-123", user="admin")
+    (row,) = new.repo.list()
+    assert row["enabled"] == 1 and row["rack_id"] is None and row["host"] == "192.0.2.11"
+    assert new.repo.secret("bambu-test0001") == {"access_code": "12345678"}

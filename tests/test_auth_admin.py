@@ -1,6 +1,8 @@
 """Login, roles, CSRF and manual registration of printers."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -370,3 +372,50 @@ def test_bambu_serial_of_another_length_is_saved_with_a_warning(setup):
         c.post("/admin/printers", data={**PRUSA, "csrf": csrf_of(form.text)})
         prusa = next(x for x in svc.repo.list() if x["vendor"] == "prusa")
         assert "A Bambu Lab serial number has" not in c.get(f"/admin/printers/{prusa['id']}/edit").text
+
+
+def test_archive_moves_the_printer_to_its_own_part_and_export_needs_a_tick(setup):
+    svc, manager, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        page = c.get("/admin/printers").text
+        assert "Archive" in page and "Archived printers" not in page
+        c.post(f"/admin/printers/{row['id']}/toggle", data={"csrf": csrf_of(page)})
+        page = c.get("/admin/printers").text
+        assert row["id"] not in manager.configs
+        assert "Archived printers (1)" in page and "All printers are archived." in page and "Restore" in page
+        r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)})
+        assert r.status_code == 400 and "Tick at least one printer" in r.text
+        # A refused export keeps the ticks, and opens the archived part when one of them is there.
+        r = c.post("/admin/printers/export", data={"csrf": csrf_of(page), "pid": row["id"],
+                                                   "passphrase": "lang-frase-123", "passphrase2": "annen-frase-123"})
+        assert r.status_code == 400 and f'value="{row["id"]}" form="export-printers"' in r.text
+        assert re.search(r'value="%s"[^>]* checked>' % re.escape(row["id"]), r.text)
+        assert '<details class="archived-printers" open>' in r.text and "Chosen: 1" in r.text
+        r = c.post("/admin/printers/export", data={"csrf": csrf_of(page), "pid": row["id"],
+                                                   "passphrase": "lang-frase-123", "passphrase2": "lang-frase-123"})
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    data = r.json()
+    assert [p["name"] for p in data["printers"]] == ["P1S verksted"] and data["secrets"]["count"] == 1
+    assert "ABCD1234" not in r.text and data["users"] == []
+
+
+def test_language_switch_on_a_page_answering_a_form_goes_back_to_the_form(setup):
+    """An error after a POST is shown at the POST address, which cannot be opened again: the switch returns to
+    the page the form was on (the referrer, from this site only), or to the start page."""
+    svc, _, c = setup
+    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,nb', '2026-12-08')")
+    with c:
+        login(c)
+        page = c.get("/admin/printers?x=1").text
+        assert 'href="/lang/nb?next=/admin/printers?x=1"' in page
+        r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)},
+                   headers={"referer": "http://testserver/admin/printers"})
+        assert r.status_code == 400 and 'href="/lang/nb?next=/admin/printers"' in r.text
+        r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)},
+                   headers={"referer": "https://elsewhere.example/admin/printers"})
+        assert 'href="/lang/nb?next=/"' in r.text and "elsewhere" not in r.text
+        r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)})
+        assert 'href="/lang/nb?next=/"' in r.text

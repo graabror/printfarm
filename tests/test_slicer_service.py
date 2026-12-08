@@ -125,6 +125,15 @@ def test_slicer_error_is_explained(slicer):
                   data={"printer": "a", "filament": "b"}).status_code == 400
 
 
+def test_slicing_from_scratch_without_process_profile_is_explained(slicer):
+    """A model sliced from scratch needs a process profile: a clear code, not an internal error."""
+    c = slicer
+    r = c.post("/slice", headers=H, files={"model": ("kube.stl", b"x", "application/octet-stream")},
+               data={"printer": "Bambu Lab P1S 0.4 nozzle", "filament": "Bambu PETG Basic @BBL X1C"})
+    s = _wait(c, r.json()["id"])
+    assert s["state"] == "failed" and s["error"] == "no_process_profile"
+
+
 def test_failed_slicing_keeps_a_project_without_slicing_or_arranging(slicer):
     """manual-slicing.md, A1: the same profiles, no --slice and no --arrange (tried with Orca 2.5.2)."""
     import io

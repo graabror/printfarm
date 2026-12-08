@@ -2,6 +2,19 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.10 (2026-12-08)
+
+- **Archive a printer you no longer use** (Settings › Printers): it is no longer connected and leaves Status, its history is kept, and archived printers wait in their own part at the bottom of the page until you restore one. This replaces "Disable".
+- **Export chosen printers** to a file with their addresses and, with a passphrase, their access codes, and import it on another farm under Settings › Backup. Their place in a rack stays behind. From the command line: `export-config --printers`; an id it does not know stops the export. The page says how many printers are ticked, keeps the ticks when the export is refused, and warns that the printers stay connected here until you archive them.
+- **Help in your language:** when the guide has been translated into the language a device is set to, Help shows it in that language; until then it shows the English guide and says so, as before. Translated guides for users and operators are kept in `docs/uk/` (`scripts/translations.py`).
+- **Settings › Update:** a waiting installation of a version that already runs, for example after the same version was installed by hand, is removed by the app, which says so, instead of ending as "Failed". The helper says "Not needed" if it meets one first (Docker: copy the new `printfarm-update` over the old one). A Failed or Rolled back message can be closed with **Close**.
+- **A clear reason when the slicer has no process profile** for the printer: the slice job stops with "The slicer has no process profile for this printer." instead of "Internal error in the slicer."
+- **Skip to content:** on every page, the first press of Tab shows a link that jumps past the top bar to the page itself, so someone using the keyboard does not have to go through the whole menu each time.
+- On the Status page, the red **!** of a printer with an error now takes the place of the coloured dot by the name. With a long name it could stand outside the card.
+- The language switch on a page that answers a form, such as a refused export, goes back to the page the form was on. It used to lead to an error page.
+- Simulated: archive, restore and export of chosen printers tried in the simulator (2026-12-08), also the count of ticked printers, the ticks kept after a refused export, and the warning that exported printers stay connected; the update request in the tests with the Docker helper and the Update page (2026-12-08).
+- Physically verified: not yet.
+
 ## 1.0.9 (2026-12-08)
 
 - **Help is in the top bar of every page**, beside Settings, and opens the guide at the part about the page you are on. It is no longer a page inside Settings.

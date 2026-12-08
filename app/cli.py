@@ -68,6 +68,7 @@ def main(argv=None) -> int:
     ex = sub.add_parser("export-config", help="Export the setup to JSON (secrets only with a passphrase)")
     ex.add_argument("path")
     ex.add_argument("--with-secrets", action="store_true", help="Include access codes, encrypted with a passphrase (asked for)")
+    ex.add_argument("--printers", help="Only these printers (ids, comma-separated), without rack places or anything else")
     im = sub.add_parser("import-config", help="Show and merge a setup from JSON. The app should be stopped")
     im.add_argument("path")
     im.add_argument("--yes", action="store_true", help="Do not ask before the setup is merged")
@@ -163,7 +164,7 @@ def update_request() -> int:
     why = updates.fits(info)
     if why is not None:
         print(f"Error: {tr.text(why, 'en')}", file=sys.stderr)
-        return 3
+        return updates.NOT_NEWER if why.key == "update.why.older" else 3
     payload = info.get("image") if info["kind"] == "docker" else info.get("deb")
     backup = str(req.get("backup") or "")
     out = {"FILE": f"updates/staged/{name}", "BACKUP": backup, "VERSION": info["version"],
@@ -253,13 +254,21 @@ def config_cli(args) -> int:
     box = SecretBox(load_or_create_key(settings.key_file))
     try:
         if args.cmd == "export-config":
+            only = [x.strip() for x in args.printers.split(",") if x.strip()] if args.printers is not None else None
+            if only is not None:
+                known = {r["id"] for r in db.all("SELECT id FROM printers")}
+                unknown = [x for x in only if x not in known]
+                if not only or unknown:
+                    print("Error: no printer with the id " + (", ".join(unknown) or repr(args.printers))
+                          + ". Nothing was exported.", file=sys.stderr)
+                    return 1
             phrase = None
             if args.with_secrets:
                 phrase = getpass.getpass("Passphrase for the secrets (at least 10 characters): ")
                 if phrase != getpass.getpass("Repeat the passphrase: "):
                     print("Error: the passphrases do not match.", file=sys.stderr)
                     return 1
-            data = setup_io.export(db, box, passphrase=phrase, app_version=build_id())
+            data =setup_io.export(db, box, passphrase=phrase, app_version=build_id(), printer_ids=only)
             Path(args.path).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             Path(args.path).chmod(0o600)
             print(f"Setup exported: {len(data['printers'])} printers, {len(data['racks'])} racks, "

@@ -49,6 +49,7 @@ The backups taken before an update (`preupdate-…zip`) are kept five back. With
 - The app runs without root and cannot replace itself. A helper does it, and checks the package again with `printfarm update-verify`:
   - **.deb:** `printfarm-updater.service` (root), started by a `.path` unit, runs `apt install ./package.deb`.
   - **Docker:** `printfarm-update` on the host runs `docker load`, sets the new tag in `compose.yaml` and runs `docker compose up -d`. The app has no access to the Docker socket.
+- A request whose version, or a newer one, already runs is old: for example one made before the helper was installed, after which the same version was installed by hand. The app removes it by itself when it starts and when the Update page opens, and says so; it is kept while the helper is installing it. If the helper meets one first, `update-verify --request` answers with code 4, and the helper writes "Not needed" instead of "Failed" (feedback from the home demo 2026-12-08).
 - After the restart the helper checks `/healthz`. If the app does not answer within 2 minutes, the previous version and the backup are put back, and the app shows what happened.
 
 ## Verified
@@ -57,4 +58,5 @@ The backups taken before an update (`preupdate-…zip`) are kept five back. With
 - Verified on the Ubuntu VM (2026-11-26): beta.1 → beta.2 by the helper, and beta.2 → beta.3 with "Install" in the app while 44 printers were printing (`ok` in about 40 s).
 - Verified on the Ubuntu VM (2026-12-07): `1.0.0-rc.1` → `1.0.0` with the signed update file from the public release and "Install" in the app (`ok` in about 40 s).
 - Found on the Ubuntu VM (2026-12-07): the helper from 1.0.0 and 1.0.1 could not check a package where the app's service has a fixed network address. Corrected in 1.0.2: the check runs in a container of its own without a network.
+- Simulated (2026-12-08): an old request is removed by the app, the Docker helper writes "Not needed" for a package that is not newer, and "Close" removes a finished message. Not yet tried on a server.
 - Open: rollback with a package that fails on purpose ([roadmap.md](../roadmap.md)).

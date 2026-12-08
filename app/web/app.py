@@ -19,7 +19,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
@@ -466,6 +466,18 @@ def create_app(
             attn_cache["at"] = time.monotonic()
         return attn_cache["n"]
 
+    def here_of(request: Request) -> str:
+        """Where the language switch comes back to. A page shown as the answer to a form (an error after a POST)
+        has an address that cannot be opened again, so it goes back to the page the form was on (the referrer,
+        from this site only), or to the start page."""
+        url = request.url
+        if request.method not in ("GET", "HEAD"):
+            ref = urlsplit(request.headers.get("referer") or "")
+            if ref.netloc != url.netloc or not ref.path.startswith("/"):
+                return "/"
+            url = ref
+        return quote(str(url.path) + (("?" + url.query) if url.query else ""), safe="/?=&")
+
     def render(request: Request, name: str, s: Optional[Session], status_code: int = 200, **ctx: Any) -> HTMLResponse:
         lang = lang_of(request)
         ident = getattr(request.state, "ident", None)
@@ -483,7 +495,7 @@ def create_app(
             "feature": features.on,
             "lang_switch": lang_switch(),
             "flash": flash_ctx(request, lang),
-            "here": quote(str(request.url.path) + (("?" + request.url.query) if request.url.query else ""), safe="/?=&"),
+            "here": here_of(request),
         }
         resp = templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status_code)
         if base["flash"] is not None or request.cookies.get(FLASH_COOKIE):
@@ -1636,11 +1648,45 @@ def create_app(
                 "serial_warn": ({"n": len(s), "want": BAMBU_SERIAL_LEN}
                                 if serial_odd(str(printer.get("vendor") or ""), s) else None)}
 
+    def printers_page(request: Request, s: Session, *, error: Optional[str] = None, status_code: int = 200,
+                      chosen: Optional[List[str]] = None) -> HTMLResponse:
+        rows = printer_rows(lang_of(request))
+        return render(request, "admin_printers.html", s, printers=[r for r in rows if r["enabled"]],
+                      archived=[r for r in rows if not r["enabled"]], error=error, status_code=status_code,
+                      chosen=set(chosen or ()))
+
     @app.get("/admin/printers", response_class=HTMLResponse)
     async def admin_printers(request: Request) -> HTMLResponse:
         s = require(request, "admin")
         require_repo()
-        return render(request, "admin_printers.html", s, printers=printer_rows(lang_of(request)))
+        return printers_page(request, s)
+
+    @app.post("/admin/printers/export")
+    async def export_printers(request: Request) -> Response:
+        """The chosen printers with their connection data, for another farm (Import on Settings › Backup)."""
+        s = require(request, "admin")
+        r = require_repo()
+        form = await form_with_csrf(request, s)
+        chosen = [str(v) for v in (await request.form()).getlist("pid")]  # several boxes: not in the dict
+        p1, p2 = form.get("passphrase", ""), form.get("passphrase2", "")
+        err = None
+        if not chosen:
+            err = "printers.export_none"
+        elif p1 != p2:
+            err = "backup.err.mismatch"
+        if err is None:
+            try:
+                data = setup_io.export(db, r.box, passphrase=p1 or None, app_version=APP_VERSION, printer_ids=chosen)
+            except setup_io.SetupError as exc:
+                err = exc.key
+        if err is not None:
+            # The ticks stay, so a mistyped passphrase does not mean finding every printer again.
+            return printers_page(request, s, error=tr.t(err, lang_of(request)), status_code=400, chosen=chosen)
+        audit(request, s, "printers_exported", None,
+              f"{len(data['printers'])} printers" + (", secrets" if p1 else ""))
+        name = "printfarm-printers-" + datetime.now().strftime("%Y%m%d-%H%M") + ".json"
+        return Response(json.dumps(data, ensure_ascii=False, indent=1), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
     # --- selvoppdatering (app/updates.py, steg 10) -----------------------------------------------------
     data_root = Path(db.path).parent if db.path != ":memory:" else Path(tempfile.mkdtemp())
@@ -1679,6 +1725,11 @@ def create_app(
     def update_page(request: Request, s: Session, *, error: Optional[str] = None, notice: Optional[str] = None,
                     found: Optional[List[Dict[str, Any]]] = None, status_code: int = 200) -> HTMLResponse:
         lang = lang_of(request)
+        if not pull_mode:
+            stale = update_store.drop_stale()
+            if stale:
+                audit(request, s, "update_request_dropped", stale)
+                notice = notice or tr.t("update.stale_dropped", lang, version=stale)
         cands = [] if pull_mode else update_store.candidates()
         for c in cands:
             for k in ("why_not", "error"):
@@ -1889,6 +1940,16 @@ def create_app(
             audit(request, s, "update_cancelled", req.get("version"))
         return RedirectResponse("/admin/update", status_code=303)
 
+    @app.post("/admin/update/dismiss", response_class=HTMLResponse)
+    async def admin_update_dismiss(request: Request) -> Response:
+        """Close the helper's last message (failed, rolled back or not needed): it stays in the log."""
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        helper = update_store.status() or {}
+        if update_store.dismiss_status():
+            audit(request, s, "update_status_closed", helper.get("version"), helper.get("state"))
+        return RedirectResponse("/admin/update", status_code=303)
+
     @app.post("/admin/update/remove", response_class=HTMLResponse)
     async def admin_update_remove(request: Request) -> Response:
         s = require(request, "admin")
@@ -1910,6 +1971,9 @@ def create_app(
         grow by one file per update. Not in development, where the files are somebody's test material."""
         try:
             if updates.installed()["kind"] != "dev" and not pull_mode:
+                stale = update_store.drop_stale()  # first, so its file is old too and goes with the rest
+                if stale:
+                    eventlog.add("info", "app", Msg("log.ev.update_stale", version=stale))
                 n = await asyncio.to_thread(update_store.remove_old)
                 if n:
                     eventlog.add("info", "app", Msg("log.ev.update_tidy", n=n))
@@ -2046,7 +2110,7 @@ def create_app(
         if row is None:
             return HTMLResponse("Not found", status_code=404)
         r.set_enabled(pid, not row["enabled"])
-        audit(request, s, "printer_disabled" if row["enabled"] else "printer_enabled", pid)
+        audit(request, s, "printer_archived" if row["enabled"] else "printer_restored", pid)
         await apply_to_manager(pid)
         return RedirectResponse("/admin/printers", status_code=303)
 
@@ -2130,10 +2194,12 @@ def create_app(
         s = require(request)
         from urllib.parse import urlsplit
         from app.web import helpdoc
-        body, toc = helpdoc.guide()
+        lang = lang_of(request)
+        body, toc = helpdoc.guide(lang)  # in the device's language when the guide is translated (scripts/translations.py)
         came_from = urlsplit(request.headers.get("referer", "")).path
         start = "" if came_from.startswith(("/help", "/about")) or not came_from else helpdoc.section_for(came_from)
-        return render(request, "help.html", s, guide=body, toc=toc, start=start)
+        return render(request, "help.html", s, guide=body, toc=toc, start=start,
+                      translated=helpdoc.translation(lang) is not None)
 
     @app.get("/about", response_class=HTMLResponse)
     async def about_page(request: Request) -> HTMLResponse:

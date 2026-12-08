@@ -614,6 +614,12 @@ fieldset.plain legend { margin-bottom: 4px; }
 /* Bare for skjermlesere */
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
+/* Skip link: hidden until it gets keyboard focus (WCAG 2.4.1) */
+.skip-link { position: absolute; left: 8px; top: -100px; z-index: 1000; padding: 10px 16px; border-radius: var(--r-ctrl);
+  background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; }
+.skip-link:focus { top: 8px; }
+main:focus { outline: none; }
+
 .warn-note { color: var(--pause); font-weight: 600; }
 
 /* Tap targets (UI assessment item 11): at least 44 × 44 pt on touch screens (Apple). The look is the same;
@@ -1108,3 +1114,8 @@ body[data-wall] .act-stack { display: none; }
 .help-body pre { overflow-x: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); }
 .help-body .doc-ref { font-style: italic; }
 .key-shown { overflow-wrap: anywhere; user-select: all; }
+
+/* Settings › Printers: the archived printers, folded, and the export below them */
+.archived-printers { margin-top: 12px; }
+.archived-printers > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.export-head { margin-top: 24px; }

@@ -158,7 +158,7 @@ def test_cli_request_prints_safe_shell_values(tmp_path, monkeypatch, capsys):
 FAKE_DOCKER = r"""#!/bin/sh
 echo "$*" >> "$LOG"
 case "$1 $2" in
-  "compose exec") cat "$VERIFY" ;;
+  "compose exec") cat "$VERIFY"; exit "${VERIFY_RC:-0}" ;;
   "compose ps") echo cid1 ;;
   "inspect -f") cat "$HEALTH" ;;
   "load ") cat > /dev/null ;;
@@ -453,10 +453,109 @@ def test_old_update_files_are_removed_together_and_at_startup(tmp_path, monkeypa
         page = c.get("/admin/update")
         assert "Remove old versions" not in page.text
         # the version that now runs is newer: one more file is old, but never the one that waits to be installed
-        monkeypatch.setattr(updates, "installed", lambda: {**HERE, "version": "0.5.0"})
+        monkeypatch.setattr(updates, "installed", lambda: {**HERE, "version": "0.4.0~beta.2.9"})
         page = c.get("/admin/update")
         assert "Remove old versions (1)" in page.text
         tok = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
         r = c.post("/admin/update/remove-old", data={"csrf": tok})
         assert r.status_code == 200 and "Removed 1 old update files." in r.text
         assert [x["version"] for x in store.candidates()] == ["0.4.0~beta.3.1+gccc"]
+
+
+# --- an old request (home demo 2026-12-08): installed by hand meanwhile, so it must not end as "Failed" ----------
+def _waiting(tmp_path, version):
+    store = updates.UpdateStore(tmp_path / "data")
+    store._mk()
+    (store.approved / "request.json").write_text(json.dumps({"file": "staged/x.tar", "version": version}))
+    return store
+
+
+def _helper_said(store, state, version):
+    (store.root / "status.json").write_text(json.dumps({"state": state, "version": version}))
+
+
+def test_a_request_for_a_version_that_already_runs_is_dropped(tmp_path):
+    store = _waiting(tmp_path, HERE["version"])
+    assert store.drop_stale(dict(HERE)) == HERE["version"] and store.request() is None
+    store = _waiting(tmp_path, "0.3.0")  # older than what runs
+    assert store.drop_stale(dict(HERE)) == "0.3.0"
+    store = _waiting(tmp_path, "0.4.0~beta.2.3+gbbb")  # newer: it waits
+    assert store.drop_stale(dict(HERE)) is None and store.request()
+    store.cancel()
+    store = _waiting(tmp_path, HERE["version"])
+    _helper_said(store, "running", HERE["version"])  # the helper is installing it right now
+    assert store.drop_stale(dict(HERE)) is None
+    assert store.drop_stale({**HERE, "kind": "dev"}) is None  # never in development
+    assert store.request()
+
+
+def test_only_a_finished_helper_message_can_be_closed(tmp_path):
+    store = _waiting(tmp_path, "0.4.0~beta.2.3+gbbb")
+    _helper_said(store, "running", "x")
+    assert not store.dismiss_status() and store.status()
+    for state in ("failed", "rolled_back", "skipped"):
+        _helper_said(store, state, "x")
+        assert store.dismiss_status() and store.status() is None
+
+
+def test_cli_request_says_not_newer_with_its_own_code(tmp_path, monkeypatch):
+    from app import cli
+    monkeypatch.setenv("PRINTFARM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(updates, "public_key", lambda: PUB)
+    monkeypatch.setattr(updates, "installed", lambda: {**HERE, "version": "0.5.0"})
+    store = updates.UpdateStore(tmp_path / "data")
+    info = store.add(_bundle(tmp_path), PUB)
+    store.approve(info["file"], "admin", None, info)
+    assert cli.main(["update-verify", "--request"]) == updates.NOT_NEWER
+    monkeypatch.setattr(updates, "installed", lambda: {**HERE, "arch": "arm64"})
+    assert cli.main(["update-verify", "--request"]) == 3  # another reason: still a failure
+
+
+@pytest.mark.parametrize("helper", ["packaging/docker/files/printfarm-update", "packaging/deb/files/printfarm-updater"])
+def test_helpers_skip_a_package_that_is_not_newer_calmly(helper):
+    text = (ROOT / helper).read_text()
+    assert "&& RC=0 || RC=$?" in text  # set -e must not stop the helper before it reads the code
+    assert 'if [ "$RC" -eq 4 ]; then\n  # Not newer' in text and "status skipped" in text
+
+
+def test_docker_helper_writes_not_needed_for_an_old_request(tmp_path):
+    d = tmp_path / "farm"
+    (d / "data" / "updates" / "approved").mkdir(parents=True)
+    (d / "data" / "updates" / "approved" / "request.json").write_text("{}")
+    (d / "compose.yaml").write_text("services:\n  printfarm:\n    image: printfarm:0.4.0-beta.1\n")
+    helper = d / "printfarm-update"
+    helper.write_text((ROOT / "packaging" / "docker" / "files" / "printfarm-update").read_text())
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name, body in (("docker", FAKE_DOCKER), ("flock", "#!/bin/sh\nexit 0\n")):
+        (bin_ / name).write_text(body)
+        (bin_ / name).chmod(0o755)
+    (tmp_path / "verify").write_text("Error: 0.4.0~beta.1 is not newer than the running version\n")
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
+           "VERIFY": str(tmp_path / "verify"), "VERIFY_RC": "4", "PRINTFARM_DIR": str(d)}
+    p = subprocess.run(["sh", str(helper)], env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
+    st = json.loads((d / "data" / "updates" / "status.json").read_text())
+    assert st["state"] == "skipped" and "already runs" in st["detail"]
+    assert not (d / "data" / "updates" / "approved" / "request.json").exists()
+    assert "load" not in (tmp_path / "log").read_text()  # nothing installed
+
+
+def test_update_page_drops_the_old_request_and_closes_the_message(tmp_path, monkeypatch):
+    from app.web.app import create_app
+    from tests.conftest import FakeClock, Services, make_manager
+    monkeypatch.setattr(updates, "installed", lambda: dict(HERE))
+    services = Services(str(tmp_path / "data" / "printfarm.sqlite3"))
+    m, _ = make_manager(FakeClock())
+    with TestClient(create_app(m, services.auth, services.repo, start_manager=False)) as c:
+        store = c.app.state.updates
+        store._mk()
+        (store.approved / "request.json").write_text(json.dumps({"file": "staged/x.tar", "version": HERE["version"]}))
+        _helper_said(store, "failed", HERE["version"])
+        login(c)
+        page = c.get("/admin/update").text
+        assert "already runs, so the waiting installation was removed" in page and store.request() is None
+        assert 'action="/admin/update/dismiss"' in page
+        tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+        c.post("/admin/update/dismiss", data={"csrf": tok})
+        assert store.status() is None and 'action="/admin/update/dismiss"' not in c.get("/admin/update").text

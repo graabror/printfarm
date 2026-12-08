@@ -1,4 +1,5 @@
 {% extends "settings_base.html" %}
+{% block head %}<script src="/static/js/printers.js" defer></script>{% endblock %}
 {% block title %}{{ t('printers.title') }} · {{ t('app.title') }}{% endblock %}
 {% block settings %}
 <section class="panel">
@@ -9,18 +10,20 @@
     </div>
   </div>
   <p class="note">{{ t('setupfile.hint') }} <a href="/admin/printers/setup">{{ t('setupfile.link') }}</a></p>
-  {% if not printers %}<p class="empty">{{ t('printers.none') }}</p>{% else %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% macro printer_table(rows) %}
   <div class="table-wrap">
   <table class="table">
     <thead><tr>
+      <th scope="col"><span class="visually-hidden">{{ t('printers.col_pick') }}</span></th>
       <th>{{ t('printers.col_name') }}</th><th>{{ t('printers.col_model') }}</th><th>{{ t('printers.col_place') }}</th>
       <th>{{ t('printers.col_status') }}</th><th>{{ t('printers.col_feeder') }}</th><th>{{ t('printers.col_details') }}</th><th scope="col"><span class="visually-hidden">{{ t('ui.actions') }}</span></th>
     </tr></thead>
     <tbody>
-    {% for p in printers %}
+    {% for p in rows %}
     <tr>
+      <td class="pick"><input type="checkbox" name="pid" value="{{ p.id }}" form="export-printers" aria-label="{{ t('printers.pick', name=p.name) }}"{% if p.id in chosen %} checked{% endif %}></td>
       <td><b>{{ p.name }}</b>{% if p.short_name %} <span class="muted">({{ p.short_name }})</span>{% endif %}
-        {% if not p.enabled %}<br><span class="chip">{{ t('printers.disabled') }}</span>{% endif %}
         {% if p.read_only or read_only_model(p.model) %}<br><span class="chip busy">{{ t('printer.read_only') }}</span>{% endif %}</td>
       <td>{{ t('vendor.' ~ p.vendor) }} {{ p.model }}<br><span class="muted">{{ p.host }}{% if p.serial %} · SN {{ p.serial_masked }}{% endif %}</span></td>
       <td>{% if p.rack_name %}{{ p.rack_name }}{% if p.level %} · {{ t('detail.level', n=p.level) }}{% endif %}{% if p.position %} · {{ t('detail.pos', n=p.position) }}{% endif %}{% else %}<span class="muted">{{ t('wall.unassigned') }}</span>{% endif %}</td>
@@ -36,7 +39,7 @@
           <a class="btn" href="/admin/printers/{{ p.id }}/edit">{{ t('act.edit') }}</a>
           <form method="post" action="/admin/printers/{{ p.id }}/toggle" class="inline">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn">{{ t('act.disable') if p.enabled else t('act.enable') }}</button>
+            <button type="submit" class="btn">{{ t('printers.archive') if p.enabled else t('printers.restore') }}</button>
           </form>
           {% if p.vendor == 'bambu' and p.live and p.live.conn == 'CERT_MISMATCH' %}
           <form method="post" action="/admin/printers/{{ p.id }}/accept-cert" class="inline" data-confirm="{{ t('printers.accept_cert_confirm') }}">
@@ -55,6 +58,27 @@
     </tbody>
   </table>
   </div>
+  {% endmacro %}
+  {% if not printers and not archived %}<p class="empty">{{ t('printers.none') }}</p>{% else %}
+  {% if printers %}{{ printer_table(printers) }}{% else %}<p class="empty">{{ t('printers.all_archived') }}</p>{% endif %}
+  {% if archived %}
+  {# Open when an archived printer is ticked, so nothing that goes into the export is out of sight. #}
+  <details class="archived-printers"{% if archived | selectattr('id', 'in', chosen) | list %} open{% endif %}>
+    <summary>{{ t('printers.archived', n=archived | length) }}</summary>
+    <p class="muted">{{ t('printers.archived_help') }}</p>
+    {{ printer_table(archived) }}
+  </details>
+  {% endif %}
+  <h3 class="export-head">{{ t('printers.export_head') }}</h3>
+  <form method="post" action="/admin/printers/export" id="export-printers" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="muted">{{ t('printers.export_help') }}</p>
+    <p class="warn-note">{{ t('printers.export_stays') }}</p>
+    <label>{{ t('backup.passphrase') }} <input type="password" name="passphrase" minlength="10" autocomplete="new-password"></label>
+    <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('printers.export') }}</button>
+      <span class="muted" id="exportCount" aria-live="polite" data-l="{{ t('printers.export_count') }}">{{ t('printers.export_count', n=chosen | length) }}</span></div>
+  </form>
   {% endif %}
 </section>
 {% endblock %}

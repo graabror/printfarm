@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-__version__ = "1.0.9"
+__version__ = "1.0.10"
 
 
 def build_id() -> str:

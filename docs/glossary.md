@@ -18,6 +18,7 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | tile, tile size | flis, flisstørrelse | S/M/L/XL |
 | test printer | testskriver | A printer the operator has approved for tests |
 | production printer | produksjonsskriver | |
+| archive (a printer), archived | arkivere (en skriver), arkivert | Not connected and not on Status; history and access code kept, and **Restore** brings it back. Was "disable". Not the file archive |
 | read-only | bare lesing | A printer or model the app never sends files or commands to |
 | tested / assumed / read-only | testet / antatt / bare lesing | Support levels per model (`support` in `app/models.py`) |
 | nozzle | dyse | |

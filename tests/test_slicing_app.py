@@ -101,6 +101,25 @@ async def test_unreachable_slicer_waits_and_explains(tmp_path):
     assert svc.get(jid)["state"] == "queued" and svc.last_error.key == "slice.err.unreachable"
 
 
+async def test_printer_without_process_profile_fails_with_a_clear_reason(tmp_path):
+    """No process profile for the printer: the job stops before anything is sent to the slicer."""
+    db = Database(str(tmp_path / "db.sqlite3"))
+    archive = Archive(db, tmp_path / "files", max_file_bytes=10 ** 9)
+    names = {"machine": ["Bambu Lab P1S 0.4 nozzle"], "process": [], "filament": ["Bambu PLA Basic @BBL X1C"]}
+
+    def handler(request):
+        assert request.url.path == "/profiles", request.url.path  # nothing is submitted
+        return httpx.Response(200, json={"names": names[request.url.params["kind"]], "user": []})
+    client = SlicerClient(SlicerConfig("http://slicer", "k"), transport=httpx.MockTransport(handler))
+    svc = SliceService(db, archive, client, vendor_of=lambda m: "bambu")
+    src = archive.add(_stl(tmp_path / "kube.stl"), "kube.stl", "ola")
+    jid = svc.create(src, model="P1S", nozzle=0.4, material="PLA", user="ola")
+    await svc.tick()
+    job = svc.get(jid)
+    assert job["state"] == "failed" and job["error"] == "no_process_profile"
+    assert job["detail"] == "Bambu Lab P1S 0.4 nozzle"
+
+
 def test_sliced_files_cannot_be_sliced_and_source_does_not_fit(tmp_path):
     from app.domain.slicing import SlicingError
     from app.files.profile import FileProfile, check

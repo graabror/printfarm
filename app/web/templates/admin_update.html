@@ -12,9 +12,14 @@
     <dt>{{ t('update.setup') }}</dt><dd>{{ t('update.kind.' ~ here_info.kind) }} · {{ here_info.arch }}</dd>
     {% if helper %}
     <dt>{{ t('update.last') }}</dt>
-    <dd><span class="chip {{ 'ok' if helper.state == 'ok' else 'busy' if helper.state == 'running' else 'bad' }}">{{ t('update.state.' ~ helper.state) }}</span>
+    <dd><span class="chip {{ 'ok' if helper.state == 'ok' else 'busy' if helper.state == 'running' else '' if helper.state == 'skipped' else 'bad' }}">{{ t('update.state.' ~ helper.state) }}</span>
       <code>{{ helper.version }}</code> <span class="muted tnum">{{ (helper.at or '')[:16].replace('T', ' ') }} UTC</span>
-      {% if helper.detail %}<br><span class="muted small">{{ helper.detail }}</span>{% endif %}</dd>
+      {% if helper.detail %}<br><span class="muted small">{{ helper.detail }}</span>{% endif %}
+      {% if helper.state in ('failed', 'rolled_back', 'skipped') %}
+      <form method="post" action="/admin/update/dismiss" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="btn small">{{ t('act.close') }}</button>
+      </form>{% endif %}</dd>
     {% endif %}
   </dl>
   {% if here_info.kind == 'dev' %}<p class="muted small">{{ t('update.why.dev') }}</p>{% endif %}

@@ -12,6 +12,7 @@
   {% block head %}{% endblock %}
 </head>
 <body data-l-pw-show="{{ t('pw.show') }}" data-l-pw-hide="{{ t('pw.hide') }}" {% block body_attrs %}{% endblock %}>
+  <a class="skip-link" href="#main">{{ t('nav.skip') }}</a>
   <header class="top">
     <h1 class="brand"><a href="/">{{ t('app.title') }}</a></h1>
     <button type="button" class="btn menu-btn" id="menuBtn" aria-expanded="false" aria-controls="topmenu">{{ t('nav.menu') }}</button>
@@ -85,7 +86,7 @@
   {% if user and HAS_JOBS %}{# What the app does in the background (operator 2026-11-28). Not in TV view. #}
   <div class="act-stack" id="actStack" data-l-show="{{ t('activity.show') }}" data-l-close="{{ t('act.close') }}"></div>{% endif %}
   <span id="pfL" hidden data-ok="{{ t('dialog.ok') }}" data-cancel="{{ t('dialog.cancel') }}" data-close="{{ t('act.close') }}"></span>
-  <main class="wrap">
+  <main class="wrap" id="main" tabindex="-1">
     {% block main %}{% endblock %}
   </main>
   {% block after %}{% endblock %}

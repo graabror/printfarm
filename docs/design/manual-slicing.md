@@ -5,7 +5,7 @@ The operator chose A + C on 2026-11-26: explain the error better (C, built), and
 ## Starting point
 
 - The slicer service (`slicer/printfarm_slicer/orca.py`) turns an Orca error into a short code with `ERROR_HINTS`. The error text is stored in `slice_jobs.detail`.
-- The app can fail before the slicer runs: `no_printer_profile`, `no_filament_profile`, `source_missing`, and afterwards `archive_refused`.
+- The app can fail before the slicer runs: `no_printer_profile`, `no_process_profile`, `no_filament_profile`, `source_missing`, and afterwards `archive_refused`. The slicer service also answers `no_process_profile` when it is asked to slice from scratch without a process profile.
 - The queue (`app/domain/requests.py`) does not retry by itself. The send waits with "Slicing for {model} failed", and the operator slices again from the file page.
 - The queue finds a finished variant through `slice_jobs.result_id` (`variant_for`). A file uploaded by hand is not linked to the source file or the slice job, so the queue does not find it.
 
@@ -43,7 +43,7 @@ Run in the slicer image on the VM (`printfarm-slicer:0.4.0-beta.1.102-g1a412a7`)
 
 What the project file holds: the model, `Metadata/project_settings.config` with all 760 settings flattened (printer, process and filament), and the profile names in `printer_settings_id`, `print_settings_id` and `filament_settings_id`. The plate type the app sets comes along. The model is exported even when it does not fit, so the user can fix it. `inherits_group` is empty: the settings are not linked to the system profiles in the file. Orca on a PC will likely show them as the project's own settings, not as the system profiles; that is the same as when a project is shared between users.
 
-**Choice:** the project file is the main way. The fallback (the source file and the profile names) is kept for errors before the slicer runs (`no_printer_profile`, `no_filament_profile`, `source_missing`).
+**Choice:** the project file is the main way. The fallback (the source file and the profile names) is kept for errors before the slicer runs (`no_printer_profile`, `no_process_profile`, `no_filament_profile`, `source_missing`).
 
 Still open: opening the file in OrcaSlicer on an ordinary PC (other versions than 2.5.2), and a Prusa profile (the same mechanism, not tried). Both at the hands-on test.
 
