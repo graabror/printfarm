@@ -633,6 +633,175 @@ SCHEMA = [
     """
     ALTER TABLE host_keys ADD COLUMN key_sealed BLOB;
     """,
+    # 41: projects (docs/features/projects.md, design in docs/design/projects.md). A project is one order: parts
+    # with a target count, one approved file per printer type, printers given to it or shared in the pool. A
+    # ready printer pulls one ordinary send at a time; a plate is the job that send makes, and the operator's
+    # verdict on it (Accepted / Rejected) is what counts. No foreign key from a plate to its job or file: jobs
+    # can be deleted from the Jobs page and files purged from the trash, and the plate log must stay. The files
+    # live in the archive under projects/<reference or name>/<part>; the folders follow a rename.
+    """
+    CREATE TABLE projects (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        reference TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('high', 'medium', 'low')),
+        state TEXT NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'active', 'paused', 'done', 'cancelled')),
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        activated_at TEXT,
+        started_at TEXT,
+        finished_at TEXT,
+        cancelled_by TEXT,
+        cancelled_at TEXT,
+        copied_from INTEGER,
+        folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL
+    );
+    CREATE INDEX projects_state ON projects(state);
+    CREATE TABLE project_waits (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        waits_for INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        PRIMARY KEY (project_id, waits_for)
+    );
+    CREATE TABLE project_parts (
+        id INTEGER PRIMARY KEY,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        target INTEGER NOT NULL CHECK (target BETWEEN 1 AND 1000000),
+        paused INTEGER NOT NULL DEFAULT 0,
+        sort INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL
+    );
+    CREATE INDEX project_parts_project ON project_parts(project_id, sort);
+    CREATE TABLE project_files (
+        id INTEGER PRIMARY KEY,
+        part_id INTEGER NOT NULL REFERENCES project_parts(id) ON DELETE CASCADE,
+        file_id INTEGER NOT NULL,
+        printer_key TEXT,
+        nozzle REAL,
+        state TEXT NOT NULL CHECK (state IN ('awaiting', 'approved', 'retired')),
+        parts_per_plate INTEGER CHECK (parts_per_plate IS NULL OR parts_per_plate BETWEEN 1 AND 10000),
+        version INTEGER NOT NULL DEFAULT 1,
+        added_by TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        approved_by TEXT,
+        approved_at TEXT,
+        locked_at TEXT,
+        retired_at TEXT
+    );
+    CREATE INDEX project_files_part ON project_files(part_id, state);
+    CREATE INDEX project_files_file ON project_files(file_id);
+    CREATE TABLE project_printers (
+        id INTEGER PRIMARY KEY,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL CHECK (scope IN ('row', 'rack', 'printer')),
+        ref TEXT NOT NULL,
+        added_by TEXT NOT NULL,
+        added_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX project_printers_one ON project_printers(COALESCE(project_id, 0), scope, ref);
+    CREATE TABLE printer_ready (
+        printer_id TEXT PRIMARY KEY,
+        since TEXT NOT NULL,
+        by TEXT NOT NULL,
+        undo_until TEXT NOT NULL,
+        after_job INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE project_plates (
+        job_id INTEGER PRIMARY KEY,
+        part_id INTEGER NOT NULL REFERENCES project_parts(id),
+        project_file_id INTEGER NOT NULL REFERENCES project_files(id),
+        printer_id TEXT NOT NULL,
+        printer_name TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        parts_per_plate INTEGER NOT NULL,
+        sent_at TEXT NOT NULL,
+        started_at TEXT,
+        ended_at TEXT,
+        verdict TEXT CHECK (verdict IN ('accepted', 'rejected')),
+        verdict_auto INTEGER NOT NULL DEFAULT 0,
+        verdict_by TEXT,
+        verdict_at TEXT,
+        cleared_by TEXT,
+        cleared_at TEXT,
+        corrected_by TEXT,
+        corrected_at TEXT
+    );
+    CREATE INDEX project_plates_part ON project_plates(part_id, verdict);
+    CREATE INDEX project_plates_uncleared ON project_plates(printer_id) WHERE cleared_at IS NULL;
+    CREATE TABLE project_adjustments (
+        id INTEGER PRIMARY KEY,
+        part_id INTEGER NOT NULL REFERENCES project_parts(id) ON DELETE CASCADE,
+        delta INTEGER NOT NULL CHECK (delta <> 0),
+        reason TEXT NOT NULL,
+        by TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    CREATE INDEX project_adjustments_part ON project_adjustments(part_id);
+    CREATE TABLE project_block_resets (
+        part_id INTEGER NOT NULL REFERENCES project_parts(id) ON DELETE CASCADE,
+        printer_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        by TEXT NOT NULL,
+        PRIMARY KEY (part_id, printer_id)
+    );
+    ALTER TABLE print_requests ADD COLUMN project_file_id INTEGER;
+    CREATE INDEX print_requests_project ON print_requests(project_file_id)
+        WHERE project_file_id IS NOT NULL AND cancelled_at IS NULL AND closed_at IS NULL;
+    """,
+    # 42: projects phase 2 (docs/design/projects.md): a part's source file and material for automatic slicing,
+    # the slice jobs made for a part, and on a project file where it came from and the parts per plate the file
+    # itself suggests (its object count).
+    """
+    ALTER TABLE project_parts ADD COLUMN material TEXT;
+    ALTER TABLE project_parts ADD COLUMN source_file_id INTEGER;
+    ALTER TABLE project_files ADD COLUMN slice_job_id INTEGER;
+    ALTER TABLE project_files ADD COLUMN suggested_per_plate INTEGER;
+    CREATE TABLE project_slices (
+        slice_job_id INTEGER PRIMARY KEY,
+        part_id INTEGER NOT NULL REFERENCES project_parts(id) ON DELETE CASCADE,
+        printer_key TEXT NOT NULL,
+        nozzle REAL NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX project_slices_part ON project_slices(part_id, printer_key, nozzle);
+    """,
+    # 43: the last contact with each printer, kept across restarts so a tile can say when the printer was last
+    # seen instead of "Never connected" (2026-12-08). Only for display. No foreign key: simulated printers from
+    # the fleet file are not in the printers table.
+    """
+    CREATE TABLE printer_seen (
+        printer_id TEXT PRIMARY KEY,
+        at TEXT NOT NULL
+    );
+    """,
+    # 44: a part's own process profile (docs/features/projects.md, "Slicer settings"). On the part the name the
+    # operator chose; on a slice job the profile whose settings were carried over to the printer type's own
+    # process profile. Both empty = the defaults from Settings > Slicing, as before.
+    """
+    ALTER TABLE project_parts ADD COLUMN process_profile TEXT;
+    ALTER TABLE slice_jobs ADD COLUMN process_from TEXT;
+    """,
+    # 45: a part's own process profile per printer type, over the part's profile (docs/features/projects.md,
+    # "Slicer settings", the tick "Own profile per printer type"). No row = the part's profile, carried over.
+    """
+    CREATE TABLE project_part_processes (
+        part_id INTEGER NOT NULL REFERENCES project_parts(id) ON DELETE CASCADE,
+        printer_key TEXT NOT NULL,
+        nozzle REAL NOT NULL,
+        profile TEXT NOT NULL,
+        PRIMARY KEY (part_id, printer_key, nozzle)
+    );
+    """,
+    # 46: what the printer showed when it was cleared for projects (code review 2026-12-08): the name of the ended
+    # job on it ("" = no ended job; NULL = the printer does not say). A different ended job seen later means it
+    # printed while the app did not see it, so the ready flag goes and nothing is pulled onto a full plate.
+    """
+    ALTER TABLE printer_ready ADD COLUMN ended_job TEXT;
+    """,
 ]
 
 

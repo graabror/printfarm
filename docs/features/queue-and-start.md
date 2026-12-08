@@ -71,6 +71,7 @@ Approved by the operator 2026-11-24 and changed 2026-11-28. Since 2026-11-28 **t
 - **Fresh status before the start:** the printer is idle, has no error and no other start in progress, and the chosen slots hold the right material.
 - **A hold** when the previous job from the app failed, was cancelled, stopped right after the start or has an unknown outcome; when a start was rejected or never confirmed; when the transfer failed too many times; and when the printer started something else first. The printer is shown under Attention with the reason. The operator releases the printer or forces a start; a new send to the printer also releases it.
 - **The printer's own plate check** stays on where it exists (Bambu build plate detection).
+- **The door** (optional, H2S and P2S, off by default): a door opened and closed on a finished printer counts as a cleared plate. The "Has the part been removed?" warning is then not shown, and a hold after a failed, cancelled or early-stopped job is released 30 s later: [door-ready.md](door-ready.md).
 - **Staggered start** by the start rules above.
 - **A log** of who sent, who pressed "Send anyway" and who forced a start, and when.
 

@@ -12,16 +12,60 @@
 {% endmacro %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('attention.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/attention.js" defer></script>{% endblock %}
+{% block head %}<script src="/static/js/attention.js" defer></script>{% if plates or project_lines %}<script src="/static/js/projects.js" defer></script>{% endif %}{% endblock %}
 {% block body_attrs %}data-attn-sig="{{ sig }}" data-attn-changed="{{ t('attention.changed') }}"{% endblock %}
 {% block main %}
-<h2 id="attn-title">{{ t('attention.title') }}{% if total %} <span class="muted tnum">({{ total }})</span>{% endif %}</h2>
-{% if not total %}
+<h2 id="attn-title">{{ t('attention.title') }}{% if total %} <span class="muted tnum">({{ t('attention.total_printers', n=total) }})</span>{% endif %}</h2>
+{% if not total and not plates and not project_lines %}
 <section class="panel attn-clear" role="status">
   <p><i class="dot ok"></i>{{ t('wall.all_clear') }}</p>
 </section>
 {% else %}
 <p class="note">{{ t('attention.help') }}</p>
+{% if plates %}
+<section class="panel attn-group" aria-labelledby="attn-plates" data-plates data-csrf="{{ csrf }}"
+         data-l-undo="{{ t('act.undo') }}" data-l-network="{{ t('control.err.network') }}">
+  <h3 id="attn-plates">{{ t('project.attn.waiting') }} <span class="muted tnum">{{ plates | length }}</span></h3>
+  <p class="note">{{ t('project.attn.waiting_help') }}</p>
+  {% if can_operate %}
+  <div class="proj-actions">
+    <label class="check"><input type="checkbox" data-plate-all> {{ t('project.attn.select_all') }}</label>
+    <button type="button" class="btn" data-plate-bulk="accept" disabled>{{ t('project.tile.accepted') }} <span>(<span data-n>0</span>)</span></button>
+    <button type="button" class="btn" data-plate-bulk="reject" disabled>{{ t('project.tile.rejected') }} <span>(<span data-n>0</span>)</span></button>
+  </div>
+  {% endif %}
+  <ul class="attn-list">
+    {% for pl in plates %}
+    <li class="attn-item c-done" data-printer-id="{{ pl.printer_id }}">
+      <div class="attn-head">
+        {% if can_operate %}<input type="checkbox" data-plate-pick value="{{ pl.printer_id }}" aria-label="{{ pl.printer }}">{% endif %}
+        <span class="attn-name">{{ pl.printer }}</span>
+        <span class="muted">{% if pl.rack and rack_names.get(pl.rack) %}{{ rack_names[pl.rack] }} · {% endif %}{{ pl.project }} · {{ pl.part }}</span>
+        <span class="attn-state">{{ t('project.tile.failed', part=pl.part) if pl.auto_rejected else t('project.tile.to_clear', part=pl.part, n=pl.parts_per_plate) }}</span>
+      </div>
+      {% if can_operate %}
+      <div class="actions">
+        {% if pl.auto_rejected %}
+        <button type="button" class="btn" data-plate-one="cleared" data-for="{{ pl.printer_id }}">{{ t('project.tile.cleared') }}</button>
+        {% else %}
+        <button type="button" class="btn" data-plate-one="accept" data-for="{{ pl.printer_id }}">{{ t('project.tile.accepted') }}</button>
+        <button type="button" class="btn" data-plate-one="reject" data-for="{{ pl.printer_id }}">{{ t('project.tile.rejected') }}</button>
+        {% endif %}
+        <a class="btn link" href="/jobs/{{ pl.job_id }}">{{ t('attention.open_job') }}</a>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if project_lines %}
+<section class="panel attn-group" aria-labelledby="attn-proj">
+  <h3 id="attn-proj">{{ t('project.attn.title') }} <span class="muted tnum">{{ project_lines | length }}</span></h3>
+  <ul class="attn-why">{% for line in project_lines %}<li>{% if line.href %}<a href="{{ line.href }}">{{ line.text }}</a>{% else %}{{ line.text }}{% endif %}</li>{% endfor %}</ul>
+  <p><a href="/projects">{{ t('project.attn.open') }}</a></p>
+</section>
+{% endif %}
 {% for why, items in groups %}
 <section class="panel attn-group" aria-labelledby="attn-g{{ loop.index }}">
   <h3 id="attn-g{{ loop.index }}">{{ why }} <span class="muted tnum">{{ items | length }}</span></h3>

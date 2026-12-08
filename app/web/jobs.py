@@ -220,9 +220,11 @@ def register(
             return HTMLResponse("Not found", status_code=404)
         lang = lang_of(request)
         events = [{**e, "detail_text": tr.text(e["detail"], lang)} for e in jobs.events(job_id)]
+        # A plate of a project: its verdict, and Accepted / Rejected to correct it (docs/features/projects.md).
+        plate = jobs.projects.plate_of_job(job_id) if jobs.projects.enabled() else None
         return render(request, "job.html", s, status_code=status_code, job=job_view(job, lang),
                       events=events, blockers=[tr.text(b, lang) for b in jobs.start_blockers(job)],
-                      transient=job["state"] in TRANSIENT, sig=readiness_sig(job, lang), error=error)
+                      transient=job["state"] in TRANSIENT, sig=readiness_sig(job, lang), error=error, plate=plate)
 
     PAGE = 50
 

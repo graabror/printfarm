@@ -32,6 +32,7 @@ from app.auth import ROLES, AuthError, AuthService, Session, csrf_ok, now_iso
 from app.domain.hours import HoursCounter
 from app.domain.printer_files import FetchError, PrinterFileFetches
 from app.domain.jobs import JobService
+from app.domain.projects import ProjectError
 from app.domain.manager import StatusManager
 from app.domain.status import Connection
 from app.hms import HmsCatalog, HmsImportError, device_of
@@ -56,12 +57,12 @@ from app.thumbs import JobThumbs
 from app.web.access import DEVICE_COOKIE, AccessPolicy, remote_access_on, set_remote_access
 from app.web.flash import COOKIE as FLASH_COOKIE, read_flash, set_flash
 from app.web import notify_web
-from app.web.tiles import feeder_text, signature
+from app.web.tiles import feeder_text, fmt_duration, signature
 from app import build_id
 from app.backup import BackupError, Backups
 from app.domain.control import ControlError, PrinterControl
 from app.domain.notify import Notifier
-from app import setup_io, upgrade
+from app import printer_import, setup_io, upgrade
 from app import release_feed, setup_files, updates
 from app.domain.feedback import ISSUES_URL, FeedbackStore, clean_client
 from app.domain.maintenance import Maintenance
@@ -82,7 +83,7 @@ UPDATE_FEED_KEY = "update.feed"
 # Texts the browser needs (the status wall is drawn in JavaScript).
 JS_I18N_PREFIXES = ("wall.", "tile.", "detail.", "act.", "cls.", "attn.", "count.", "ui.", "nav.attention", "control.",
                     "attention.open_queue", "flash.maintenance_", "camera.", "time.",
-                    "requests.submit", "tuning.", "printer_files.")
+                    "requests.submit", "tuning.", "printer_files.", "project.tile.")
 
 # Everything is loaded from our own host. CSP enforces it in the browser too.
 CSP = (
@@ -368,7 +369,7 @@ def create_app(
     # upload is rejected, so the server never buffers an unlimited body before the limit is checked.
     file_limit = (jobs.archive.max_file_bytes if jobs is not None else 1 << 30) + (1 << 20)
     UPLOAD_LIMITS = {"/files": file_limit, "/jobs": file_limit, "/firmware/upload": 3 << 30,
-                     "/admin/backup/check": 50 << 30, "/admin/setup/check": 64 << 20, "/api/feedback": 25 << 20,
+                     "/admin/backup/check": 50 << 30, "/admin/setup/check": 64 << 20, "/admin/printers/import/check": 2 << 20, "/api/feedback": 25 << 20,
                      "/admin/update/upload": updates.MAX_BUNDLE + (1 << 20)}
 
     @app.middleware("http")
@@ -488,6 +489,10 @@ def create_app(
             "m": lambda msg: tr.text(msg, lang),
             "role_label": lambda role: tr.t(f"role.{role}", lang),
             "feeder_text": lambda src: feeder_text(src, lambda k, **p: tr.t(k, lang, **p)),
+            # A duration in the page's language: "1 h 5 min", "40 min" (never "0 h 40 min"; design review M6).
+            "dur": lambda sec: fmt_duration(sec, lambda k, **p: tr.t(k, lang, **p)),
+            # A decimal number with the language's sign: "1.5" in English, "1,5" in Norwegian and Ukrainian.
+            "dec": lambda v: str(v) if lang == "en" else str(v).replace(".", ","),
             "attention_count": attention_count() if s else 0,
             "app_version": APP_VERSION,
             "feedback_new": feedback.counts()["new"] if s and s.user.has_role("operator") else 0,
@@ -645,8 +650,33 @@ def create_app(
                 t["attention"] = True
                 t["attention_text"] = t["attention_text"] + [tr.t(short, lang)]
                 t["hold_text"] = tr.text(hold, lang)
+            t["project"] = project_tile(pid, lang)
+        t["door_text"] = None
+        t["door_undo"] = False
+        if jobs is not None:
+            dc = jobs.door.cleared(pid)  # docs/features/door-ready.md
+            if dc is not None and t["state_code"] in ("FINISHED", "FAILED", "STOPPED"):
+                t["door_text"] = tr.t("tile.door_cleared", lang, time=dc.get("closed", ""))
+                t["door_undo"] = jobs.door.undo_open(pid)
         add_actions(t, pid, lang)
         return t
+
+    def project_tile(pid: str, lang: str) -> Optional[Dict[str, Any]]:
+        """Projects on the tile (docs/features/projects.md): the badge, the clear buttons, Ready for projects,
+        Try again, and why a ready printer did not pull a plate."""
+        if not jobs.projects.enabled():
+            return None
+        pt = jobs.projects.tiles.get(pid)
+        if not pt:
+            return None
+        out = {k: v for k, v in pt.items() if k != "why"}
+        b = pt.get("badge")
+        if b:
+            out["badge_text"] = (tr.t("project.badge", lang, project=b["project"], good=b["good"], target=b["target"])
+                                 if b.get("project") else tr.t("project.badge_pool", lang))
+        if pt.get("why") is not None:
+            out["why"] = tr.text(pt["why"], lang)
+        return out
 
     def waiting_job(pid: str) -> Optional[int]:
         if jobs is None:
@@ -674,6 +704,8 @@ def create_app(
         card = None
         if pend:
             card = None
+        elif t.get("door_undo") and not t["read_only"]:
+            card = "door_undo"  # 30 s after the door cleared the plate (docs/features/door-ready.md)
         elif "pause" in avail:
             card = "pause"
         elif "resume" in avail and not paused_error:
@@ -685,6 +717,15 @@ def create_app(
         elif jobs is not None and t["cls"] == "idle" and not t["read_only"] and not t["maintenance"] \
                 and not t.get("next_text"):
             card = "print"  # K13: an idle printer with nothing waiting. "Print" opens the archive for this printer
+        pj = t.get("project") or {}
+        if not pend and not t["read_only"] and pj:
+            # Projects: clearing the plate comes before everything but Pause and Resume on a running print.
+            if pj.get("clear") and card not in ("pause", "resume"):
+                card = "plate"
+            elif pj.get("can_ready") and card in (None, "print"):
+                card = "projects_ready"
+            elif pj.get("blocked") and card in (None, "print"):
+                card = "try_again"
         t["card_action"] = card
 
     def queue_text(q: Dict[str, Any], lang: str) -> str:
@@ -1219,8 +1260,13 @@ def create_app(
             groups.setdefault(t["attention_text"][0] if t["attention_text"] else tr.t("count.attention", lang), []).append(t)
         rk = {r.id: r.name for r in racks.list()}
         sig = attention_sig(tiles)
-        return render(request, "attention.html", s, groups=list(groups.items()), total=len(tiles), rack_names=rk, sig=sig,
-                      can_operate=s.user.has_role("operator"), cleared=request.query_params.get("cleared"))
+        plates, project_lines = [], []
+        if jobs is not None and jobs.projects.enabled():
+            plates = jobs.projects.waiting_to_be_cleared()  # Waiting to be cleared (docs/features/projects.md)
+            project_lines = [{"text": tr.text(m, lang), "href": href} for m, href in jobs.projects.attention_items()]
+        return render(request, "attention.html", s, groups=list(groups.items()), total=len(tiles),  # the same number as the badge in the menu (design review L8)
+                      rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
+                      cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines)
 
     # --- power relays (P4b, administrator only) ---------------------------------------------
     async def relay_rows() -> List[Dict[str, Any]]:
@@ -1474,7 +1520,7 @@ def create_app(
                             headers={"Cache-Control": "no-store"})
 
     # --- actions on selected printers (step 5b) -------------------------------------------
-    BULK_ACTIONS = ("pause", "resume", "maintenance_on", "maintenance_off", "release")
+    BULK_ACTIONS = ("pause", "resume", "maintenance_on", "maintenance_off", "release", "accept", "reject")
     BULK_MAX = 2000
 
     def bulk_applies(pid: str, action: str) -> bool:
@@ -1489,6 +1535,8 @@ def create_app(
             return maintenance.is_on(pid)
         if action == "release":
             return jobs is not None and jobs.requests.hold_for(pid) is not None
+        if action in ("accept", "reject"):  # a plate waits to be cleared (docs/features/projects.md)
+            return jobs is not None and jobs.projects.enabled() and jobs.projects.waiting_plate(pid) is not None
         return False
 
     @app.post("/api/printers/bulk")
@@ -1512,6 +1560,7 @@ def create_app(
         user = s.user.username
         todo = [pid for pid in ids if bulk_applies(pid, action)]
         failed: List[Dict[str, str]] = []
+        cleared: List[str] = []  # plates cleared: Undo takes them all back
         done = 0
         gate = asyncio.Semaphore(8)  # pause and resume go to the printers: at most eight at a time
 
@@ -1526,9 +1575,14 @@ def create_app(
                     maintenance.set(pid, action == "maintenance_on", user)
                 elif action == "release":
                     jobs.requests.release(pid, user)
+                elif action in ("accept", "reject"):
+                    jobs.projects.clear(pid, "accepted" if action == "accept" else "rejected", user)
+                    cleared.append(pid)
                 done += 1
             except ControlError as exc:
                 failed.append({"id": pid, "name": name, "reason": tr.text(exc.message, lang)})
+            except ProjectError as exc:
+                failed.append({"id": pid, "name": name, "reason": tr.text(exc.msg, lang)})
             except Exception:  # noqa: BLE001 – one printer must not stop the rest
                 logging.getLogger(__name__).warning("Action %s failed for %s", action, pid, exc_info=True)
                 failed.append({"id": pid, "name": name, "reason": tr.t("bulk.err.internal", lang)})
@@ -1546,7 +1600,7 @@ def create_app(
             parts.append(tr.t("bulk.failed", lang, list="; ".join(f["name"] + ": " + f["reason"] for f in failed[:5]))
                          + (" …" if len(failed) > 5 else ""))
         return JSONResponse({"ok": not failed, "done": done, "skipped": skipped, "failed": failed,
-                             "message": " ".join(parts)})
+                             "message": " ".join(parts), "undo": cleared})
 
     @app.post("/attention/control")
     async def attention_control(request: Request) -> Response:
@@ -1644,7 +1698,13 @@ def create_app(
 
     def form_ctx(printer: Dict[str, Any]) -> Dict[str, Any]:
         s = str(printer.get("serial") or "").strip()
-        return {"printer": printer, "racks": [r for r in racks.list() if not r.simulated],
+        door = None
+        if jobs is not None and printer.get("id") and printer.get("model"):
+            from app.domain.door import offered
+            if offered(str(printer["model"])):  # docs/features/door-ready.md
+                door = {"choice": jobs.door.choice(str(printer["id"])),
+                        "model_on": str(printer["model"]) in jobs.door.settings.models}
+        return {"door": door, "printer": printer, "racks": [r for r in racks.list() if not r.simulated],
                 "serial_warn": ({"n": len(s), "want": BAMBU_SERIAL_LEN}
                                 if serial_odd(str(printer.get("vendor") or ""), s) else None)}
 
@@ -1687,6 +1747,148 @@ def create_app(
         name = "printfarm-printers-" + datetime.now().strftime("%Y%m%d-%H%M") + ".json"
         return Response(json.dumps(data, ensure_ascii=False, indent=1), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    # --- bulk import of printers from a template (app/printer_import.py) ------------------------------
+    # The checked file waits here between the check and the save: in memory only, with the access codes and
+    # passwords sealed, for one user and 15 minutes. Nothing of the file is written to disk.
+    pending_imports: Dict[str, Dict[str, Any]] = {}
+    IMPORT_TTL_S = 15 * 60
+
+    def import_rows_view(rows: List[printer_import.Row], lang: str) -> List[Dict[str, Any]]:
+        t = lambda k, **p: tr.t(k, lang, **p)  # noqa: E731
+        out = []
+        for r in rows:
+            what = [tr.text(m, lang) for m in r.errors]
+            if r.status in ("new", "update"):
+                if r.status == "update":
+                    what = [t("pimport.changes", cols=", ".join(
+                        t("pimport.secret") if c == "secret" else t(f"pimport.col.{c}") for c in r.changes))]
+                else:
+                    what = [f"{t('vendor.' + r.vendor)} {r.model}"]
+                if r.new_rack:
+                    what.append(t("pimport.rack_new", name=r.new_rack))
+            out.append({"line": r.line, "name": r.name or "–", "status": r.status, "what": what})
+        return out
+
+    def import_shown(rows: List[printer_import.Row]) -> List[Any]:
+        """What the check page showed, to see at the save whether the plan is still the same."""
+        return [(r.line, r.status, tuple(r.changes), tuple(m.key for m in r.errors)) for r in rows]
+
+    def import_page(request: Request, s: Session, *, error: Optional[str] = None, status_code: int = 200,
+                    rows: Optional[List[printer_import.Row]] = None, token: str = "",
+                    skipped: Optional[List[int]] = None) -> HTMLResponse:
+        lang = lang_of(request)
+        # Errors first, then New and Update; Unchanged is folded away (with 500 printers it is most of the list).
+        order = {"error": 0, "new": 1, "update": 2, "same": 3}
+        view = import_rows_view(sorted(rows, key=lambda r: (order[r.status], r.line)), lang) if rows is not None else None
+        return render(request, "admin_printers_import.html", s, error=error, status_code=status_code,
+                      rows=[r for r in view if r["status"] != "same"] if view is not None else None,
+                      same_rows=[r for r in view if r["status"] == "same"] if view is not None else [],
+                      skipped=skipped or [],
+                      n=printer_import.counts(rows or []), token=token, max_rows=printer_import.MAX_ROWS,
+                      backups_on=backups is not None)
+
+    @app.get("/admin/printers/import", response_class=HTMLResponse)
+    async def printers_import(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        require_repo()
+        return import_page(request, s)
+
+    @app.get("/admin/printers/import/template")
+    async def printers_import_template(request: Request, format: str = "xlsx", mine: str = "") -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        lang = lang_of(request)
+        t = lambda k, **p: tr.t(k, lang, **p)  # noqa: E731
+        with_mine = mine == "1"
+        if with_mine:  # addresses and serial numbers, never access codes or passwords
+            audit(request, s, "printers_template", None, f"{len(r.list())} printers")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        name = f"printfarm-printers-{'list-' + stamp if with_mine else 'template'}"
+        if format == "csv":
+            body = printer_import.template_csv(t, lang, r if with_mine else None, racks if with_mine else None)
+            return Response(body, media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}.csv"',
+                                     "Cache-Control": "no-store"})
+        body = printer_import.template_xlsx(t, r if with_mine else None, racks if with_mine else None)
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"',
+                                 "Cache-Control": "no-store"})
+
+    @app.post("/admin/printers/import/check", response_class=HTMLResponse)
+    async def printers_import_check(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        r = require_repo()
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise Forbidden()
+        up = form.get("file")
+        lang = lang_of(request)
+        if not isinstance(up, UploadFile):
+            return import_page(request, s, error=tr.t("pimport.err.format", lang), status_code=400)
+        raw = await up.read(printer_import.MAX_BYTES + 1)
+        try:
+            table = printer_import.read_table(raw)
+        except printer_import.FileError as exc:
+            return import_page(request, s, error=tr.text(exc.msg, lang), status_code=400)
+        finally:
+            del raw
+        rows = printer_import.plan(r, racks, table)
+        skipped = list(table.skipped)
+        now = time.monotonic()
+        for k in [k for k, v in pending_imports.items() if v["until"] < now or v["user"] == s.user.username]:
+            pending_imports.pop(k, None)  # expired, or this user's earlier check: one at a time
+        token = secrets.token_hex(16)
+        pending_imports[token] = {"user": s.user.username, "until": now + IMPORT_TTL_S, "skipped": skipped,
+                                  "table": printer_import.seal_table(table, r.box), "shown": import_shown(rows)}
+        del table
+        n = printer_import.counts(rows)
+        audit(request, s, "printers_import_checked", None, json.dumps(n))
+        return import_page(request, s, rows=rows, token=token, skipped=skipped)
+
+    @app.post("/admin/printers/import/save", response_class=HTMLResponse)
+    async def printers_import_save(request: Request) -> Response:
+        s = require(request, "admin")
+        r = require_repo()
+        form = await form_with_csrf(request, s)
+        lang = lang_of(request)
+        item = pending_imports.get(form.get("token", ""))
+        if item is None or item["user"] != s.user.username or item["until"] < time.monotonic():
+            pending_imports.pop(form.get("token", ""), None)
+            return import_page(request, s, error=tr.t("backup.err.expired", lang), status_code=400)
+        pending_imports.pop(form.get("token", ""), None)
+        # Planned again: the printers may have changed since the check.
+        rows = printer_import.plan(r, racks, printer_import.open_table(item["table"], r.box))
+        if import_shown(rows) != item["shown"]:
+            # The printers changed after the check: show the new result and save only after another look.
+            token = secrets.token_hex(16)
+            pending_imports[token] = {**item, "until": time.monotonic() + IMPORT_TTL_S, "shown": import_shown(rows)}
+            return import_page(request, s, error=tr.t("pimport.err.changed", lang), status_code=409, rows=rows,
+                               token=token, skipped=item["skipped"])
+        n = printer_import.counts(rows)
+        if not n["new"] and not n["update"]:
+            return set_flash(RedirectResponse("/admin/printers", status_code=303), Msg("flash.printers_import_none"))
+        safety = None
+        if backups is not None:  # a copy first, so the import can be undone with a restore
+            try:
+                safety = await asyncio.to_thread(backups.create, ["settings", "history"], kind="preimport", live_db=db)
+            except BackupError as exc:
+                return import_page(request, s, error=str(exc), status_code=500)
+        try:
+            result = printer_import.apply(db, r, racks, rows)
+        except (ValidationError, RackError) as exc:
+            return import_page(request, s, error=err_text(exc, lang), status_code=400)
+        for pid in result["created"]:
+            audit(request, s, "printer_created", pid, "import")
+        for pid in result["updated"]:
+            audit(request, s, "printer_updated", pid, "import")
+        audit(request, s, "printers_imported", safety.name if safety else None, json.dumps(n))
+        for pid in result["created"] + result["updated"]:
+            await apply_to_manager(pid)
+        sync_placements()
+        msg = Msg("flash.printers_imported", new=len(result["created"]), updated=len(result["updated"]),
+                  skipped=n["error"])
+        return set_flash(RedirectResponse("/admin/printers", status_code=303), msg)
 
     # --- selvoppdatering (app/updates.py, steg 10) -----------------------------------------------------
     data_root = Path(db.path).parent if db.path != ":memory:" else Path(tempfile.mkdtemp())
@@ -2079,6 +2281,10 @@ def create_app(
             return render(request, "printer_form.html", s, status_code=400, vendor=row["vendor"],
                           models=MODELS[row["vendor"]], editing=True, error=err_text(exc, lang_of(request)),
                           hours_info=hours.get(pid), **form_ctx(safe))
+        if jobs is not None and data.get("door") in ("model", "on", "off") and data["door"] != jobs.door.choice(pid):
+            from app.domain.door import offered
+            if offered(str(row["model"])):
+                jobs.door.set_printer(pid, data["door"], s.user.username)
         if "base_hours" in data and base_hours != hours.get(pid)["base_h"]:
             hours.set_base(pid, base_hours)
             audit(request, s, "printer_hours_base", pid, "-" if base_hours is None else f"{base_hours:g}")
@@ -2175,6 +2381,12 @@ def create_app(
         nf = None if (ident is not None and ident.anonymous) else \
             notify_web.form_ctx(notifier, str(s.user.id), tr, lang_of(request))
         return render(request, "settings.html", s, racks=[r.to_dict() for r in racks.list()], nf=nf)
+
+    # --- projects (docs/features/projects.md) ------------------------------------------------------------------
+    if jobs is not None:
+        from app.web import projects_web
+        projects_web.register(app, jobs=jobs, manager=manager, racks=racks, require=require, render=render,
+                              forbidden=Forbidden, tr=tr, lang_of=lang_of, refresh=manager.refresh)
 
     # --- stock (docs/features/stock.md, L1) -------------------------------------------------------------------
     from app.web import stock_web
@@ -2335,8 +2547,10 @@ def create_app(
                          status_code: int = 200) -> HTMLResponse:
         rules = jobs.scheduler.rules
         rack_rows = [{"id": r.id, "name": r.name, "rule": rules.groups.get(r.id)} for r in racks.list() if not r.simulated]
+        from app.adapters.bambu.codec import DOOR_MODELS
+        door_models = [{"model": m, "on": m in jobs.door.settings.models} for m in sorted(DOOR_MODELS)]
         return render(request, "admin_start_rules.html", s, status_code=status_code, rules=rules, racks=rack_rows,
-                      heating=jobs.scheduler.heating(), error=error, saved=saved)
+                      heating=jobs.scheduler.heating(), error=error, saved=saved, door_models=door_models)
 
     @app.get("/admin/start-rules", response_class=HTMLResponse)
     async def admin_start_rules(request: Request) -> HTMLResponse:
@@ -2366,7 +2580,9 @@ def create_app(
                 max_uploads=num("max_uploads", 1, 32),
                 transfer_tries=num("transfer_tries", 1, 20) if data.get("transfer_tries") else jobs.scheduler.rules.transfer_tries,
                 send_expire_min=(num("send_expire_min", 0, 10080, float) if data.get("send_expire_min")
-                                 else jobs.scheduler.rules.send_expire_min))
+                                 else jobs.scheduler.rules.send_expire_min),
+                door_open_min_s=(num("door_open_min_s", 1, 600, float) if data.get("door_open_min_s")
+                                 else jobs.scheduler.rules.door_open_min_s))
             for r in racks.list():
                 if r.simulated:
                     continue
@@ -2377,6 +2593,11 @@ def create_app(
             return start_rules_page(request, s, error=tr.t("rules.err.number", lang), status_code=400)
         jobs.scheduler.set_rules(rules, s.user.username)
         audit(request, s, "start_rules_changed", None, json.dumps(rules.to_dict())[:500])
+        from app.adapters.bambu.codec import DOOR_MODELS
+        for m in sorted(DOOR_MODELS):  # the door as the ready signal, per printer type (operator 2026-12-08)
+            on = data.get(f"door_{m}") == "1"
+            if on != (m in jobs.door.settings.models):
+                jobs.door.set_model(m, on, s.user.username)
         return start_rules_page(request, s, saved=True)
 
     @app.get("/admin/racks", response_class=HTMLResponse)

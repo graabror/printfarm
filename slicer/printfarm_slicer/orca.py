@@ -18,6 +18,13 @@ from printfarm_slicer.profiles import ProfileError, ProfileIndex
 
 log = logging.getLogger(__name__)
 TIMEOUT_S = 15 * 60
+# The settings of a process profile chosen for a project part that move to another printer type's own process
+# profile (the app's docs/features/projects.md, "Slicer settings"). Speeds, accelerations, line widths and
+# anything else tied to the printer or nozzle stay the type's own.
+TRANSFER = ("layer_height", "wall_loops", "top_shell_layers", "bottom_shell_layers", "top_shell_thickness",
+            "bottom_shell_thickness", "sparse_infill_density", "sparse_infill_pattern", "enable_support",
+            "support_type", "support_style", "support_threshold_angle", "support_on_build_plate_only",
+            "brim_type", "seam_position", "ironing_type")
 PROJECT_TIMEOUT_S = 120  # writing a project without slicing takes seconds
 
 # Known errors from the slicer → a short code the app translates, so that the operator gets an explanation and
@@ -51,6 +58,32 @@ ERROR_HINTS = (
 )
 # General messages where the actual reason is only in the log (stderr), for example from Print::validate.
 GENERIC = ("incorrect slicing parameters", "failed slicing the model")
+
+
+def _num(v: Any) -> Optional[float]:
+    v = v[0] if isinstance(v, list) and v else v
+    try:
+        return float(str(v).strip().rstrip("%"))
+    except (TypeError, ValueError):
+        return None
+
+
+def transfer(chosen: Dict[str, Any], process: Dict[str, Any], machine: Dict[str, Any]) -> Dict[str, Any]:
+    """Carry the ``TRANSFER`` settings of ``chosen`` over to ``process`` (changed in place). The layer height is
+    kept within what the printer's nozzle allows (``min_layer_height`` / ``max_layer_height``). Returns what
+    was changed, for the file's slicing info."""
+    moved: Dict[str, Any] = {}
+    for key in TRANSFER:
+        if key in chosen and chosen[key] != process.get(key):
+            process[key] = chosen[key]
+            moved[key] = chosen[key]
+    lh = _num(process.get("layer_height"))
+    lo, hi = _num(machine.get("min_layer_height")), _num(machine.get("max_layer_height"))
+    if lh is not None and "layer_height" in moved:
+        fit = min(max(lh, lo if lo else lh), hi if hi else lh)
+        if fit != lh:
+            process["layer_height"] = moved["layer_height"] = f"{fit:g}"
+    return moved
 
 
 class OrcaRunner:
@@ -126,6 +159,17 @@ class OrcaRunner:
         except ProfileError as exc:
             job.error = str(exc)
             return
+        moved: Dict[str, Any] = {}
+        if r.get("process_from"):
+            try:
+                chosen = self.index.resolve(r["process_from"], "process")
+            except ProfileError:
+                job.error = "process_from_missing"
+                return
+            if process is None:
+                job.error = "no_process_profile"
+                return
+            moved = transfer(chosen, process, machine)
         if process is not None and r.get("bed_type"):
             process["curr_bed_type"] = r["bed_type"]
         files = {}
@@ -157,6 +201,7 @@ class OrcaRunner:
         result = _read_result(outdir / "result.json")
         job.info = {"slicer": self.version(), "printer": r["printer"], "process": r.get("process"), "filament": r["filament"],
                     "keep_project": keep, "return_code": proc.returncode,
+                    **({"process_from": r["process_from"], "transferred": moved} if r.get("process_from") else {}),
                     "checksums": {k: self.index.checksum(v) for k, v in (("printer", r["printer"]),
                                   ("filament", r["filament"])) + ((("process", r["process"]),) if r.get("process") else ())}}
         if proc.returncode == 0 and r.get("output") == "gcode":

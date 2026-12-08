@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import zipfile
 import logging
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -130,10 +132,17 @@ def orca_missing(exc: Exception) -> bool:
 
 
 class SlicerClient:
-    def __init__(self, cfg: SlicerConfig, transport: Optional[httpx.AsyncBaseTransport] = None) -> None:
+    # The profile lists are kept for 5 minutes, and an empty answer not at all: a slicer service that had not
+    # mounted its profiles yet when first asked must not leave the app without profiles until a restart
+    # (hand trial of Projects, 2026-12-08).
+    PROFILES_TTL_S = 300.0
+
+    def __init__(self, cfg: SlicerConfig, transport: Optional[httpx.AsyncBaseTransport] = None,
+                 clock=time.monotonic) -> None:
         self.cfg = cfg
         self.transport = transport
-        self._profiles: Dict[Tuple[str, str], List[str]] = {}
+        self.clock = clock
+        self._profiles: Dict[Tuple[str, str], Tuple[float, List[str]]] = {}
 
     def _client(self, timeout: float = 30.0) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=self.cfg.url, headers={"x-slicer-key": self.cfg.key}, timeout=timeout,
@@ -147,12 +156,18 @@ class SlicerClient:
 
     async def profiles(self, kind: str, printer: str = "") -> List[str]:
         k = (kind, printer)
-        if k not in self._profiles:
-            async with self._client() as c:
-                r = await c.get("/profiles", params={"kind": kind, **({"printer": printer} if printer else {})})
-                r.raise_for_status()
-                self._profiles[k] = list(r.json().get("names") or [])
-        return self._profiles[k]
+        hit = self._profiles.get(k)
+        if hit is not None and self.clock() - hit[0] < self.PROFILES_TTL_S:
+            return hit[1]
+        async with self._client() as c:
+            r = await c.get("/profiles", params={"kind": kind, **({"printer": printer} if printer else {})})
+            r.raise_for_status()
+            names = list(r.json().get("names") or [])
+        if names:
+            self._profiles[k] = (self.clock(), names)
+        else:
+            self._profiles.pop(k, None)
+        return names
 
     async def upload_profile(self, filename: str, data: bytes) -> Dict[str, Any]:
         async with self._client() as c:
@@ -268,6 +283,7 @@ class SliceService:
         self.audit = audit or (lambda *a, **k: None)
         self.on_done: Callable[[Dict[str, Any]], None] = lambda job: None  # the background queue (part 4c)
         self._has_model: Dict[str, bool] = {}  # sha256 → whether a sliced 3MF includes the model
+        self._vendor: Dict[str, Optional[str]] = {}  # sha256 → the vendor a source 3MF project was made for
         self.last_error: Optional[Msg] = None
         self.exchange: Any = None  # app/domain/orca_exchange.Exchange, when the folder is set up
         self.mirror: Any = None  # app/domain/orca_mirror.Mirror: the archive shown in the full OrcaSlicer
@@ -307,15 +323,48 @@ class SliceService:
         not fit a Prusa.
         """
         p = src.get("profile") or {}
+        if p.get("format") == "source":
+            # A 3MF project from OrcaSlicer or Bambu Studio carries its own process settings (layer height,
+            # walls, infill, supports): they are kept when the project was made for the same vendor (operator
+            # 2026-12-08: "the slicer settings follow the source file if possible").
+            return self.project_vendor(src) == self.vendor_of(model)
         if p.get("format") != "bambu_3mf":
             return False
         from app.models import model_for_key
         mp = model_for_key(p.get("printer_key"))
         return mp is not None and mp.vendor == self.vendor_of(model)
 
+    def project_vendor(self, src: Dict[str, Any]) -> Optional[str]:
+        """The vendor a source 3MF project was made for ("bambu" | "prusa"), from its process settings, or None
+        when the file has no such settings (an STL, or a 3MF without a slicer project)."""
+        if not str(src.get("original_name", "")).lower().endswith(".3mf"):
+            return None
+        key = str(src.get("sha256") or src.get("id"))
+        if key not in self._vendor:
+            vendor = None
+            try:
+                with zipfile.ZipFile(src["stored_path"]) as z:
+                    name = "Metadata/project_settings.config"
+                    if name in z.namelist() and z.getinfo(name).file_size <= 8 * 1024 * 1024:
+                        cfg = json.loads(z.read(name).decode("utf-8", "replace"))
+                        text = " ".join(str(cfg.get(k) or "") for k in ("printer_model", "printer_settings_id",
+                                                                        "inherits_group", "printer_vendor"))
+                        if cfg.get("layer_height") is not None:
+                            low = text.lower()
+                            vendor = "bambu" if "bambu" in low else "prusa" if "prusa" in low else None
+            except (zipfile.BadZipFile, OSError, ValueError, KeyError):
+                vendor = None
+            self._vendor[key] = vendor
+        return self._vendor[key]
+
     # --- opprette ----------------------------------------------------------------------------
     def create(self, source_id: int, *, model: str, nozzle: float, material: str, user: str,
-               keep_project: Optional[bool] = None, request_id: Optional[int] = None) -> int:
+               keep_project: Optional[bool] = None, request_id: Optional[int] = None,
+               process_from: Optional[str] = None, reuse: bool = True) -> int:
+        """A slice job. ``process_from``: a process profile chosen for a project part. It is used as it is for a
+        printer it fits; for another printer type its settings that can move are carried over to that type's own
+        process profile (layer height, walls, shells, infill, supports; see ``TRANSFER`` in the slicing
+        service). It wins over the settings in a source 3MF."""
         if not self.enabled:
             raise SlicingError(Msg("slice.err.not_configured"))
         src = self.archive.get(source_id)
@@ -323,22 +372,29 @@ class SliceService:
             raise SlicingError(Msg("file.err.not_found"))
         if (src.get("profile") or {}).get("format") != "source" and not self.has_model(src):
             raise SlicingError(Msg("slice.err.not_source"))
-        if keep_project is None:
+        process_from = (process_from or "").strip() or None
+        if process_from:
+            keep_project = False  # a chosen profile wins over the project's own settings (operator 2026-12-08)
+        elif keep_project is None:
             keep_project = self._keep_project(src, model)
         if material.upper() not in MATERIALS:
             raise SlicingError(Msg("slice.err.material"))
         if self.vendor_of(model) is None:
             raise SlicingError(Msg("slice.err.model"))
-        same = self.db.one("SELECT id FROM slice_jobs WHERE source_id = ? AND model = ? AND nozzle = ? AND material = ? "
-                           "AND state IN ('queued','sent','slicing')", (source_id, model, nozzle, material.upper()))
+        same = None if not reuse else self.db.one("SELECT id FROM slice_jobs WHERE source_id = ? AND model = ? AND nozzle = ? AND material = ? "
+                           "AND IFNULL(process_from, '') = ? AND state IN ('queued','sent','slicing')",
+                           (source_id, model, nozzle, material.upper(), process_from or ""))
         if same:
-            return int(same["id"])  # already running: do not slice the same thing twice
+            # Already running: do not slice the same thing twice. A project part asks with reuse=False, since
+            # each part follows its own slice jobs (code review 2026-12-08).
+            return int(same["id"])
         ts = now_iso()
         cur = self.db.execute(
             "INSERT INTO slice_jobs (source_id, model, nozzle, material, printer_profile, process_profile, "
-            "filament_profile, keep_project, state, request_id, created_by, created_at, updated_at) "
-            "VALUES (?,?,?,?,'',NULL,'',?,'queued',?,?,?,?)",
-            (source_id, model, float(nozzle), material.upper(), 1 if keep_project else 0, request_id, user, ts, ts))
+            "filament_profile, keep_project, state, request_id, created_by, created_at, updated_at, process_from) "
+            "VALUES (?,?,?,?,'',NULL,'',?,'queued',?,?,?,?,?)",
+            (source_id, model, float(nozzle), material.upper(), 1 if keep_project else 0, request_id, user, ts, ts,
+             process_from))
         jid = int(cur.lastrowid)
         self.audit(user, "slice_requested", str(jid), f"{model} {nozzle:g} {material}")
         return jid
@@ -506,7 +562,10 @@ class SliceService:
         processes = await self.client.profiles("process", printer)
         filaments = await self.client.profiles("filament", printer)
         process = None
-        if not job["keep_project"]:
+        chosen_process = job.get("process_from") or None
+        if chosen_process and chosen_process in processes:
+            process, chosen_process = chosen_process, None  # it fits this printer: used as it is
+        elif not job["keep_project"]:
             process = defaults.get("process") if defaults.get("process") in processes else \
                 pick_process(processes, job["model"], job["nozzle"])
             if not process:
@@ -521,6 +580,8 @@ class SliceService:
         fields = {"printer": printer, "filament": filament, "process": process or "",
                   "keep_project": "1" if job["keep_project"] else "0", "bed_type": BED_TYPE.get(vendor, ""),
                   "output": "3mf" if vendor == "bambu" else "gcode"}
+        if chosen_process:
+            fields["process_from"] = chosen_process  # its settings are carried over to ``process``
         rid = await self.client.submit(Path(src["stored_path"]), src["original_name"], fields)
         self._set(job["id"], state="sent", remote_id=rid, printer_profile=printer, process_profile=process,
                   filament_profile=filament)
@@ -538,6 +599,12 @@ class SliceService:
             return self._fail(job["id"], st.get("error") or "slicer_failed", st.get("detail"))
         if state != "done":
             return
+        info_in = st.get("info") or {}
+        if job.get("process_from") and job["process_from"] != job["process_profile"] \
+                and info_in.get("process_from") != job["process_from"]:
+            # A slicing service from before 1.0.11 ignores process_from: the file would have the defaults
+            # without saying so.
+            return self._fail(job["id"], "slicer_too_old", job["process_from"])
         name = st.get("result_name") or "resultat.gcode.3mf"
         src = self.archive.get(job["source_id"]) or {}
         out_name = variant_name(src.get("original_name") or "modell", job["model"], job["nozzle"], job["material"], name)
@@ -554,8 +621,11 @@ class SliceService:
             shutil.rmtree(tmpdir, ignore_errors=True)
         info = {"slicer": (st.get("info") or {}).get("slicer") or "OrcaSlicer", "printer": job["printer_profile"], "process": job["process_profile"],
                 "filament": job["filament_profile"], "keep_project": bool(job["keep_project"]),
-                "seconds": st.get("seconds"), "checksums": (st.get("info") or {}).get("checksums", {}),
+                "seconds": st.get("seconds"), "checksums": info_in.get("checksums", {}),
                 "slice_job": job["id"]}
+        if info_in.get("process_from"):
+            info["process_from"] = info_in["process_from"]
+            info["transferred"] = info_in.get("transferred") or {}
         self.db.execute("UPDATE files SET source_id = ?, slice_info = ? WHERE id = ?",
                         (job["source_id"], json.dumps(info), fid))
         self._set(job["id"], state="done", result_id=fid)

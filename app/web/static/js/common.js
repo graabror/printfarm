@@ -1,3 +1,10 @@
+// A decimal number with the page's decimal sign: "0.4" in English, "0,4" in Norwegian and Ukrainian, as dec()
+// in the templates (final design check of 1.0.11).
+window.pfDec = function (v) {
+  var s = String(v);
+  return (document.documentElement.lang || "en").slice(0, 2) === "en" ? s : s.replace(".", ",");
+};
+
 // Shared by all pages: theme choice, confirmation before actions and a block against double submission.
 (function () {
   "use strict";
@@ -87,7 +94,7 @@
     if (el.getAttribute("data-local") === "time" || d.toDateString() === today) { el.textContent = hm; return; }
     el.textContent = d.toLocaleDateString(document.documentElement.lang || undefined, { day: "numeric", month: "short" }) + " " + hm;
   });
-  root.querySelectorAll(".job-progress i[data-w], .stat-bar i[data-w]").forEach(function (i) {
+  root.querySelectorAll(".job-progress i[data-w], .stat-bar i[data-w], .proj-bar i[data-w]").forEach(function (i) {
     i.style.width = Math.max(0, Math.min(100, parseFloat(i.getAttribute("data-w")) || 0)) + "%";
   });
   };
@@ -159,7 +166,13 @@ try { if (location.pathname !== "/") sessionStorage.setItem("pf-in-app", "1"); }
         if (el.matches(":hover") || el.contains(document.activeElement)) arm(2000); else el.hidden = true;
       }, ms);
     };
-    if (opts.label && opts.run) return;  // a message with something to press stays until it is closed
+    if (opts.label && opts.run) {
+      // A message with something to press stays until it is closed. When the action has a time limit (Undo
+      // for 10 s), the button goes when the time is up and the message stays (hand trial 2026-12-08).
+      // Only this message's button: a newer message may have taken the place meanwhile.
+      if (opts.ms) { var mine = b; setTimeout(function () { if (mine.parentNode) mine.remove(); }, opts.ms); }
+      return;
+    }
     arm(opts.ms || 6000);
   };
 })();
@@ -359,5 +372,64 @@ document.addEventListener("click", function (e) {
   nav.classList.add("fold");
   b.addEventListener("click", function () {
     b.setAttribute("aria-expanded", nav.classList.toggle("open") ? "true" : "false");
+  });
+})();
+
+// Drag and drop on every file upload (operator 2026-12-08): a form with a file field takes files dropped on it.
+// A form marked data-drop-submit sends at once, on a drop or when files are chosen; any other form gets the
+// files in its field and the focus on its button, so nothing is sent without a press.
+(function () {
+  "use strict";
+  function fieldOf(form) { return form.querySelector('input[type="file"]'); }
+  function forms() { return document.querySelectorAll("form"); }
+  function setup(form) {
+    var input = fieldOf(form);
+    if (!input || form.dataset.dropReady) return;
+    form.dataset.dropReady = "1";
+    var depth = 0;
+    form.addEventListener("dragenter", function (e) {
+      if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") < 0) return;
+      e.preventDefault(); depth++; form.classList.add("pf-drop-over");
+    });
+    form.addEventListener("dragover", function (e) {
+      if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
+    });
+    form.addEventListener("dragleave", function () { if (--depth <= 0) { depth = 0; form.classList.remove("pf-drop-over"); } });
+    form.addEventListener("drop", function (e) {
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault(); depth = 0; form.classList.remove("pf-drop-over");
+      var dt = new DataTransfer();
+      Array.prototype.slice.call(e.dataTransfer.files, 0, input.multiple ? 20 : 1).forEach(function (f) { dt.items.add(f); });
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!form.hasAttribute("data-drop-submit")) {
+        var b = form.querySelector('button[type="submit"], button:not([type])');
+        if (b) b.focus();
+      }
+    });
+    if (form.hasAttribute("data-drop-submit")) {
+      input.addEventListener("change", function () { if (input.files && input.files.length) form.requestSubmit ? form.requestSubmit() : form.submit(); });
+    }
+  }
+  function all() { forms().forEach(setup); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", all); else all();
+  // A file dropped beside a form must not open the file in the browser and leave the app.
+  function files(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0; }
+  window.addEventListener("dragover", function (e) { if (files(e) && !e.defaultPrevented) e.preventDefault(); });
+  // A page whose upload is in a dialog (data-page-drop, the file archive) takes a file dropped anywhere on it:
+  // the dialog opens with the file in its field, and nothing is sent without a press (design review M10).
+  window.addEventListener("drop", function (e) {
+    if (!files(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    var dlg = document.querySelector("dialog[data-page-drop]"), form = dlg && dlg.querySelector("form");
+    var input = form && fieldOf(form);
+    if (!input || !e.dataTransfer.files.length) return;
+    var dt = new DataTransfer();
+    Array.prototype.slice.call(e.dataTransfer.files, 0, input.multiple ? 20 : 1).forEach(function (f) { dt.items.add(f); });
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (!dlg.open && dlg.showModal) dlg.showModal();
+    var b = form.querySelector('button[type="submit"]');
+    if (b) b.focus();
   });
 })();

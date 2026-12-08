@@ -17,7 +17,7 @@ Words the app uses in a particular way, such as *send*, *transfer* and *hold*, a
 
 Open a browser on any device on the same network as the printfarm machine and go to its address. After a USB installation that is `http://printfarm.local`. Otherwise it is `http://<the machine's address>:8000`.
 
-The menu has eight entries:
+The menu has eight entries, and a ninth, **Projects**, when it is switched on:
 
 | Entry | What it is for |
 |---|---|
@@ -25,6 +25,7 @@ The menu has eight entries:
 | **Attention** | The printers that wait for a person, with the reason |
 | **Files** | The file archive: upload, sort and print |
 | **Jobs** | What is waiting, what is printing and what has finished |
+| **Projects** | Orders with parts and counts, made by printers that pull one plate at a time. Off until it is switched on under Features |
 | **Stock** | Filament and spare parts |
 | **Statistics** | How much the farm has printed |
 | **Help** | This guide, inside the app. It needs no internet, and it opens at the part about the page you are on |
@@ -37,7 +38,7 @@ Whoever installed printfarm chose who must log in: nobody, only people outside t
 | Role | Can |
 |---|---|
 | **Viewer** | See status |
-| **Operator** | Also send files to printers, control prints, keep the stock and change a printer's settings |
+| **Operator** | Also send files to printers, control prints, manage projects and clear plates, keep the stock and change a printer's settings |
 | **Administrator** | Also add and delete printers and users and change the app's settings |
 
 An administrator adds people under **Settings › Users**, and sets a new password there for someone who has forgotten theirs. The first administrator is made during installation. If that was skipped, or the only administrator's password is lost, run one of these on the printfarm machine:
@@ -72,6 +73,8 @@ You do this once per printer, as an administrator, under **Settings › Printers
 3. **Look at Status.** The printer's tile should show its state within a few seconds. "No connection" or "Access rejected" means the address or the code is wrong.
 
 Access codes and passwords are stored encrypted and are never shown again.
+
+**Many printers at once:** press **Import from file** on the same page. Download the template (Excel or CSV), fill in one printer per row and upload it. Every row is shown as New, Update, Unchanged or Error before anything is saved; **Save** saves the rows without errors. A printer that is already here is updated, and an empty cell keeps what it has. The link **Printers already in printfarm (.xlsx)** (or CSV) gives the template filled with your printers, for changing many at once. Delete the file when you are done: it holds the access codes.
 
 **A printer you no longer use:** press **Archive**. The app stops connecting to it and it leaves Status, but its jobs and statistics are kept. Archived printers are in their own part at the bottom of the page; **Restore** brings one back. **Delete** removes it for good, with its access code.
 
@@ -174,9 +177,17 @@ The app asks before it sends when something suggests the printer is not ready. T
 
 Go and look at the printer. Then choose **Send anyway**, or **Back**.
 
+### The door says the plate is cleared
+
+On an H2S or P2S the app can see the door. With "The door means the plate is cleared" on, opening the door after a finished print, taking the part off and closing it tells the app the plate is empty: the tile says "Cleared by the door 14:02", and the app no longer asks whether the part has been removed. The door must be open for at least 5 seconds. For 30 seconds the tile has **Undo**, in case you only looked.
+
+It is off until you turn it on: for a whole printer type under **Settings › Start rules**, or for one printer in its settings, which can also turn it off for that printer alone. The printer itself does not check that the plate is empty, so a door opened and closed with the part still inside starts the next print onto it. If the printer shows another finished print than the one the door cleared (it printed while the app was away), the app asks about the part again.
+
 ### Files that do not fit
 
 When automatic slicing is set up, the app can slice a model (STL or a 3MF project) for the printer it is going to, and "Slice for …" makes a version for another model or nozzle. Without it, slice the file yourself and upload the result. See [features/slicing.md](../../../docs/features/slicing.md).
+
+Every place in the app that takes a file also takes files dragged onto it.
 
 ## 5. Follow the jobs
 
@@ -201,7 +212,7 @@ The app *holds* a printer when it cannot be sure the next print is safe to start
 
 1. Go to the printer. Read the reason on the tile or under Attention.
 2. Clear the plate and fix what was wrong.
-3. Choose **Release**. The queue goes on when the printer is ready. **Force start** starts the next waiting job now, past the start rules. Use it only when you stand by the printer.
+3. Choose **Release**. With the door signal on, opening the door for the plate and closing it again releases a printer held after a failed, cancelled or stopped job, 30 seconds after the door closes. The queue goes on when the printer is ready. **Force start** starts the next waiting job now, past the start rules. Use it only when you stand by the printer.
 
 ### A file is on the printer but did not start
 
@@ -225,11 +236,32 @@ The tile shows the printer's error code, and the text for it when the app has on
 
 Select a printer and choose "Set to maintenance" to take it out of use. The queue leaves it alone until you choose "Maintenance done".
 
-## 7. Stock
+## 7. Projects
+
+A project is one order: one or more parts, each with a **Target count** ("400 brackets"). Switch it on under **Settings › Features**; then **Projects** is in the menu. The design, with every rule, is in [features/projects.md](../../../docs/features/projects.md).
+
+1. **New project:** a name, a reference (an order number) and a priority: High, Medium or Low. It starts as a draft.
+2. **Parts:** add each part with its target count. Then drag files onto the part, one or several at once: a source file (STL or 3MF) is sliced for every printer type the project uses, with the material you choose, and a 3MF project keeps its own settings for the same printer brand; a finished sliced file is used for its own printer type. Check **Parts per plate** and the settings in the table, and press **Approve** (or **Approve all alike**). Automatic slicing needs the source file: finished G-code only fits the printer type it was sliced for. To slice a part with another process profile than the defaults, open **Slicer settings** on the part and choose one; it is used on the printer types it fits, and its layer height, walls, infill and supports are carried over to the others. The files are kept in the file archive under `projects/<reference>/<part>`.
+3. **Printers:** reserve a row, a rack or printers for the project, or put printers in the **Pool** on the Projects page; pool printers work for every active project, the highest priority first.
+4. **Activate.** If a project with a lower priority has started, you choose: **Jump ahead**, or let it finish first.
+
+A project opens on **Overview**: how much is done, when it is finished (earliest, and at today's pace), the pace, the share Rejected, what needs a person, and filament and printer hours so far. In the wall view the Status page shows a band with each active project's progress and finish time. The other tabs hold the parts and files, the printers and the plates.
+
+The app does not push plates to the printers. A printer pulls the next plate when its plate has been cleared:
+
+- When a project plate is finished, the tile says "Clear the plate". Empty it, and tap **Accepted** if the parts are good or **Rejected** if not. That one tap counts the parts, releases the printer and lets it pull the next plate after 10 seconds. **Undo** in the message takes it back within those 10 seconds.
+- A print that failed or was cancelled is Rejected by itself: the tile shows one button, **Cleared**.
+- A printer that has no plate to judge (a new one, or after other work) gets **Ready for projects**.
+- Several at once: **Select** on the Status page, tick the printers, and press **Accepted** or **Rejected** in the bar; or tick them on the Attention page, under **Waiting to be cleared**.
+- Three Rejected in a row for a part on one printer stops that printer from pulling the part; **Try again** on the tile or the project page lets it try again.
+- Started again on the printer's own screen without a tap: a finished plate is counted as Accepted (assumed), and the new print is followed as a plate when the printer tells which file it is (Bambu Lab).
+- A wrong verdict is changed on the job's page; a wrong count is adjusted on the part, with a reason. The project is **Done** by itself when every part has its count.
+
+## 8. Stock
 
 **Stock** has two tabs, **Filament** and **Spare parts**. Add what you have with "+ Add", with a location and a number. Set "Warn below" and the list marks an item **Low** when it runs down. How the stock follows what the printers use is described in [features/stock.md](../../../docs/features/stock.md). A long list shows 200 lines at a time; search or filter to find an item, or press "Show 200 more" under the list.
 
-## 8. Keeping printfarm running
+## 9. Keeping printfarm running
 
 These are for the administrator. Each is one page under Settings, where the pages stand in groups: **Farm** (printers, racks, start rules, error codes, power, firmware), **Slicing**, **Access** (users, remote access, notifications) and **System** (features, update, backup, texts, log, feedback, about). **General**, at the top, is for the device you are using.
 
@@ -238,7 +270,7 @@ These are for the administrator. Each is one page under Settings, where the page
 | **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails |
 | **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. See [operations/update.md](../../../docs/operations/update.md) |
 | **Features** | Parts of the app you can switch on or off, listed below |
-| **Start rules** | How many printers may start or heat up at the same time, for the whole farm and per rack. Use it when many printers share a power circuit. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never) |
+| **Start rules** | How many printers may start or heat up at the same time, for the whole farm and per rack. Use it when many printers share a power circuit. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
 | **Notifications** | Messages inside the local network when a print finishes or a printer needs attention |
 | **Users** | People and their roles, and a new password for someone who has forgotten theirs |
 | **Remote access** | Whether the app can be used from outside the local network, and who has logged in from there |
@@ -258,6 +290,7 @@ These are for the administrator. Each is one page under Settings, where the page
 | Feature | When it is off | To begin with |
 |---|---|---|
 | **Rows of racks** | Racks are shown one by one, and nothing mentions rows | Off |
+| **Projects** | The Projects page is out of the menu, and printers pull no plates. Projects that were active are kept as they are | Off |
 | **Stock** | The Stock page is out of the menu | On |
 | **Statistics** | The Statistics page is out of the menu. The log is kept, so the numbers are complete when you switch it on | On |
 | **Slicing** | The Slicing page, the slicing part of a file's page and the link to OrcaSlicer are gone. Files that are already sliced print as before; a file that must be sliced for a printer cannot be sent to it | On |
@@ -280,7 +313,7 @@ printfarm sends nothing by itself. Reports stay on the printfarm machine until a
 
 An administrator can turn the button off on the same page.
 
-## 9. Making it your own
+## 10. Making it your own
 
 printfarm is meant to work as installed. When you need more, these are the places:
 

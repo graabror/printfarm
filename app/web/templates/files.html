@@ -24,8 +24,8 @@
 <div class="panel files-statbar" role="group" aria-label="{{ t('files.stats_label') }}">
   <span>{{ icon('file') }} {{ t('files.stat_files') }} <b>{{ stats.files }}</b></span>
   <span>{{ icon('folder') }} {{ t('files.stat_folders') }} <b>{{ stats.folders }}</b></span>
-  <span>{{ icon('archive') }} {{ t('files.stat_size') }} <b>{{ stats.size_text }}</b></span>
-  <span class="files-free">{{ t('files.stat_free') }} <b>{{ stats.free_text }}</b></span>
+  <span>{{ icon('archive') }} {{ t('files.stat_size') }} <b>{{ dec(stats.size_text) }}</b></span>
+  <span class="files-free">{{ t('files.stat_free') }} <b>{{ dec(stats.free_text) }}</b></span>
 </div>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if notice %}<p class="note" role="status">{{ notice }}</p>{% endif %}
@@ -79,7 +79,7 @@
       </select>
       <select name="nozzle" aria-label="{{ t('files.filter_nozzle') }}">
         <option value="">{{ t('files.all_nozzles') }}</option>
-        {% for n in nozzle_choices %}<option value="{{ n }}" {% if n == flt.nozzle %}selected{% endif %}>{{ n }} mm</option>{% endfor %}
+        {% for n in nozzle_choices %}<option value="{{ n }}" {% if n == flt.nozzle %}selected{% endif %}>{{ dec(n) }} mm</option>{% endfor %}
       </select>
       <select name="time" aria-label="{{ t('files.filter_time') }}">
         <option value="">{{ t('files.all_times') }}</option>
@@ -94,7 +94,7 @@
       </select>
       <button type="submit" class="btn" data-autofilter-btn>{{ t('files.apply') }}</button>
       {% if searching %}<a class="btn link" href="{{ keep({'q': '', 'model': '', 'material': '', 'nozzle': '', 'time': ''}) }}">{{ t('files.clear') }}</a>{% endif %}
-      {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button>{% endif %}
+      {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button> <span class="note drop-hint">{{ t('files.drop_anywhere') }}</span>{% endif %}
       <span class="files-views"{% if not flt.view %} data-view-auto{% endif %}>
         <a class="btn {% if view == 'grid' %}primary{% endif %}" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
         <a class="btn {% if view == 'list' %}primary{% endif %}" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
@@ -103,7 +103,7 @@
 
     {% if user.has_role('operator') %}
     {# Feedback 10: upload as a button in the toolbar that opens a dialog, instead of a field above the list #}
-    <dialog id="uploadDlg" class="pf-dialog" aria-labelledby="uploadTitle">
+    <dialog id="uploadDlg" class="pf-dialog" aria-labelledby="uploadTitle" data-page-drop>
       <form method="post" action="/files" enctype="multipart/form-data" class="form" data-once>
         <h3 id="uploadTitle">{{ t('files.upload_title') }}</h3>
         <p class="note">{{ t('files.upload_help') }}</p>
@@ -172,8 +172,8 @@
           <div class="file-info">
             <a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}" class="file-name" title="{{ f.original_name }}">{{ f.original_name }}</a>
             {% if f.profile_error_text %}<span class="chip bad">{{ t('files.unreadable') }}</span>
-            {% else %}<div class="file-meta muted"><span>{{ f.size_text }}</span>{% if f.time_text %}<span>{{ icon('clock', 13) }} {{ f.time_text }}</span>{% endif %}</div>
-            <div class="file-meta muted"><span>{{ icon('printer', 13) }} {{ f.model_name }}</span><span>{{ f.nozzle or '?' }} mm</span><span>{{ f.materials }}</span></div>{% endif %}
+            {% else %}<div class="file-meta muted"><span>{{ dec(f.size_text) }}</span>{% if f.time_text %}<span>{{ icon('clock', 13) }} {{ f.time_text }}</span>{% endif %}</div>
+            <div class="file-meta muted"><span>{{ icon('printer', 13) }} {{ f.model_name }}</span><span>{{ dec(f.nozzle) if f.nozzle else '?' }} mm</span><span>{{ f.materials }}</span></div>{% endif %}
             {% if f.created_by == 'OrcaSlicer (browser)' %}<span class="chip">{{ t('files.from_orca') }}</span>{% endif %}
             {% if f.prints %}<span class="file-printed">{{ t('files.printed', n=f.prints) }}</span>{% endif %}
             {% if f.ready_n is not none %}<span class="chip file-ready {{ 'ok' if f.ready_n else 'off' }}" data-ready-for="{{ f.id }}">{{ t('files.ready_n', n=f.ready_n) if f.ready_n else t('files.ready_none') }}</span>{% endif %}
@@ -193,9 +193,9 @@
             {# Beta report #11: thumbnail on the left, large image when the mouse hovers (or on focus) #}
             <td class="file-mini"><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}" tabindex="-1" aria-hidden="true">{% if f.thumb %}<img src="{{ f.thumb }}" alt="" loading="lazy"><span class="file-zoom"><img src="{{ f.thumb }}" alt="" loading="lazy"></span>{% else %}{{ icon('cube', 24) }}{% endif %}</a></td>
             <td><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}">{{ f.original_name }}</a></td>
-            <td>{% if f.profile_error_text %}<span class="chip bad">{{ t('files.unreadable') }}</span>{% else %}{{ f.model_name }} · {{ f.nozzle or '?' }} mm · {{ f.materials }}{% endif %}</td>
+            <td>{% if f.profile_error_text %}<span class="chip bad">{{ t('files.unreadable') }}</span>{% else %}{{ f.model_name }} · {{ dec(f.nozzle) if f.nozzle else '?' }} mm · {{ f.materials }}{% endif %}</td>
             <td>{% if f.ready_n is not none %}<span class="chip file-ready {{ 'ok' if f.ready_n else 'off' }}" data-ready-for="{{ f.id }}">{{ t('files.ready_n', n=f.ready_n) if f.ready_n else t('files.ready_none') }}</span>{% endif %}</td>
-            <td>{{ f.size_text }}</td><td>{{ f.time_text }}</td><td>{{ f.prints or '' }}</td>
+            <td>{{ dec(f.size_text) }}</td><td>{{ f.time_text }}</td><td>{{ f.prints or '' }}</td>
             <td class="muted"><time datetime="{{ f.created_at }}" data-local="date">{{ f.created_at[:10] }}</time></td>
           </tr>
           {% endfor %}

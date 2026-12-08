@@ -14,14 +14,14 @@
     <ul class="notfit-groups">
       {% for g in notfit %}
       <li>
-        <span class="notfit-what">{{ model_mark(g.model, none, 20) }} <b>{{ g.model }}</b>{% if g.nozzle %} · {{ '%g' % g.nozzle }} mm{% endif %}
+        <span class="notfit-what">{{ model_mark(g.model, none, 20) }} <b>{{ g.model }}</b>{% if g.nozzle %} · {{ dec('%g' % g.nozzle) }} mm{% endif %}
           <span class="muted tnum">· {{ t('files.notfit.count_one' if g.n == 1 else 'files.notfit.count', n=g.n) }}</span>
           {% if not g.reslice %}<br><span class="muted">{{ g.reason }}</span>{% endif %}</span>
         {% if g.reslice and slice_enabled and reslice_source %}
         <form method="post" action="/files/{{ reslice_source }}/slice" class="inline" data-once>
           <input type="hidden" name="csrf" value="{{ csrf }}">{% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}<input type="hidden" name="targets" value="{{ g.target }}">
           <input type="hidden" name="material" value="{{ (f.profile.get('materials') or ['PLA'])[0] }}">
-          <button type="submit" class="btn">{{ t('files.notfit.slice_for', target=g.model ~ ' ' ~ ('%g' % g.nozzle) ~ ' mm') }}</button>
+          <button type="submit" class="btn">{{ t('files.notfit.slice_for', target=g.model ~ ' ' ~ dec('%g' % g.nozzle) ~ ' mm') }}</button>
         </form>
         {% endif %}
       </li>

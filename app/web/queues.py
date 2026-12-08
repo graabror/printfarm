@@ -334,6 +334,16 @@ def register(
         requests.tick()
         return JSONResponse({"ok": True, "message": tr.t("flash.request_cancelled", lang_of(request))})
 
+    @app.post("/api/printers/{pid}/door-undo")
+    async def api_door_undo(request: Request, pid: str) -> JSONResponse:
+        """Undo "Cleared by the door" within its window (docs/features/door-ready.md)."""
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise forbidden()
+        if not jobs.door.undo(pid, s.user.username):
+            return JSONResponse({"ok": False, "message": tr.t("door.undo_late", lang_of(request))}, status_code=409)
+        return JSONResponse({"ok": True, "message": tr.t("door.undone", lang_of(request))})
+
     @app.post("/requests/{rid}/move")
     async def request_move(request: Request, rid: int) -> Response:
         return await act(request, lambda f, u: requests.move(rid, 1 if f.get("dir") == "down" else -1), None, WAITING)

@@ -5,6 +5,7 @@ import ipaddress
 import re
 import secrets
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from app.i18n import Msg
@@ -168,6 +169,7 @@ class PrinterRepo:
 
     def delete(self, pid: str) -> None:
         self.db.execute("DELETE FROM printers WHERE id = ?", (pid,))
+        self.db.execute("DELETE FROM printer_seen WHERE printer_id = ?", (pid,))
 
     def set_enabled(self, pid: str, enabled: bool) -> None:
         self.db.execute("UPDATE printers SET enabled=?, updated_at=? WHERE id=?", (1 if enabled else 0, now_iso(), pid))
@@ -202,6 +204,20 @@ class PrinterRepo:
             "ON CONFLICT(printer_id, firmware) DO UPDATE SET last_seen = excluded.last_seen",
             (pid, firmware, ts, ts),
         )
+
+    def record_seen(self, pid: str, at: datetime) -> None:
+        """The last contact with the printer, kept across restarts (only for display)."""
+        self.db.execute("INSERT INTO printer_seen (printer_id, at) VALUES (?, ?) "
+                        "ON CONFLICT(printer_id) DO UPDATE SET at = excluded.at", (pid, at.isoformat()))
+
+    def seen_all(self) -> Dict[str, datetime]:
+        out: Dict[str, datetime] = {}
+        for r in self.db.all("SELECT printer_id, at FROM printer_seen"):
+            try:
+                out[r["printer_id"]] = datetime.fromisoformat(r["at"])
+            except ValueError:
+                continue
+        return out
 
     def firmware_history(self, pid: str) -> List[Dict]:
         return [dict(r) for r in self.db.all(

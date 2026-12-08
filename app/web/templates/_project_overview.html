@@ -1,0 +1,105 @@
+{# The project overview (sketch approved by the operator 2026-12-08). Every number is read from the plates and jobs. #}
+<section class="proj-kpis" aria-label="{{ t('project.ov.key_figures') }}">
+  <div class="panel proj-kpi">
+    <span class="proj-kpi-h">{{ t('project.ov.done') }}</span>
+    <span class="proj-kpi-n tnum">{{ ov.good }} <small>{{ t('project.ov.of', n=ov.target) }}</small></span>
+    <div class="proj-bar" role="img" aria-label="{{ t('project.col.progress_label', good=ov.good, target=ov.target) }}"><i data-w="{{ ov.pct_good }}"></i><i class="prog" data-w="{{ ov.pct_progress }}"></i></div>
+    <span class="muted">{{ t('project.ov.in_progress_left', progress=ov.progress, left=ov.left) }}</span>
+  </div>
+  <div class="panel proj-kpi">
+    <span class="proj-kpi-h">{{ t('project.ov.finished') }}</span>
+    {% set fc = ov.forecast %}
+    {% if p.state == 'done' %}<span class="proj-kpi-n tnum">{{ local(p.finished_at) }}</span>
+    {% else %}
+    <span class="proj-kpi-s">{{ t('project.ov.earliest') }} <strong class="tnum">{{ local(fc.earliest) if fc.earliest else t('project.ov.cannot_say') }}</strong>{% if not fc.earliest and fc.why %} <span class="note">{{ t('project.ov.why_no_file', part=fc.why_part) if fc.why == 'no_file' else t('project.ov.why_no_printers') }}</span>{% endif %}</span>
+    <span class="proj-kpi-s">{{ t('project.ov.at_pace') }} <strong class="tnum">{{ local(fc.pace) if fc.pace else t('project.ov.no_pace') }}</strong></span>
+    <span class="muted">{{ t('project.ov.forecast_info') }}</span>
+    {% endif %}
+  </div>
+  <div class="panel proj-kpi">
+    <span class="proj-kpi-h">{{ t('project.ov.pace') }}</span>
+    <span class="proj-kpi-n tnum">{{ ov.last24 }} <small>{{ t('project.ov.per_day') }}</small></span>
+    <span class="muted">{{ t('project.ov.pace_help', prev=ov.prev24) }}</span>
+  </div>
+  <div class="panel proj-kpi">
+    <span class="proj-kpi-h">{{ t('project.verdict.rejected') }}</span>
+    <span class="proj-kpi-n tnum">{{ '%d %%' % ov.rejected_pct if ov.rejected_pct is not none else '–' }}</span>
+    <span class="muted">{{ t('project.ov.rejected_help', n=ov.plates_rejected, total=ov.plates_judged, auto=ov.plates_auto) }}</span>
+  </div>
+</section>
+
+{% set nd = ov.needs %}
+{% if nd.to_clear or nd.no_verdict or nd.missing or ov.cannot %}
+<section class="panel proj-needs" aria-labelledby="needs-h">
+  <h3 id="needs-h">{{ t('project.ov.needs') }}</h3>
+  <ul>
+    {% if nd.to_clear %}<li>{{ t('project.ov.needs_clear', n=nd.to_clear) }} · <a href="/attention#attn-plates">{{ t('project.ov.needs_clear_link') }}</a></li>{% endif %}
+    {% for c in ov.cannot %}<li>{{ t('project.ov.needs_cannot', printer=c.name, reason=m(c.why)) }}</li>{% endfor %}
+    {% for x in nd.missing %}<li>{{ t('project.parts.missing', types=x.types) }} ({{ x.part }}) · <a href="/projects/{{ p.id }}?tab=parts#part-{{ x.part_id }}">{{ t('project.files.upload_submit') }}</a></li>{% endfor %}
+    {% if nd.no_verdict %}<li>{{ t('project.ov.needs_verdict', n=nd.no_verdict) }} · <a href="/projects/{{ p.id }}?tab=plates">{{ t('project.ov.needs_verdict_link') }}</a></li>{% endif %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="perday-h">
+  <h3 id="perday-h">{{ t('project.ov.per_day_title') }}</h3>
+  {% set scale = [ov.per_day | map(attribute='accepted') | max + ov.per_day | map(attribute='rejected') | max, 1] | max %}
+  {% if ov.per_day | selectattr('accepted') | list or ov.per_day | selectattr('rejected') | list %}
+  <table class="table proj-days">
+    <thead><tr><th>{{ t('project.plates.when') }}</th><th>{{ t('project.ov.legend_ok') }} / {{ t('project.ov.legend_bad') }}</th><th class="tnum">{{ t('project.verdict.accepted') }}</th><th class="tnum">{{ t('project.verdict.rejected') }}</th></tr></thead>
+    <tbody>{% for d in ov.per_day %}
+      <tr><td class="tnum">{{ t('project.ov.today') if d.today else d.date[8:] ~ '.' ~ d.date[5:7] ~ '.' }}</td>
+        <td><div class="proj-bar proj-daybar" aria-hidden="true"><i data-w="{{ (100 * d.accepted / scale) | round(1) }}"></i><i class="bad" data-w="{{ (100 * d.rejected / scale) | round(1) }}"></i></div></td>
+        <td class="tnum">{{ d.accepted }}</td><td class="tnum">{{ d.rejected }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">{{ t('project.plates.empty') }}</p>{% endif %}
+</section>
+
+<div class="proj-grid">
+  <section class="panel" aria-labelledby="ovparts-h">
+    <h3 id="ovparts-h">{{ t('project.parts.title') }}</h3>
+    <table class="table">
+      <thead><tr><th>{{ t('project.parts.name') }}</th><th>{{ t('project.col.progress') }}</th><th class="tnum">{{ t('project.verdict.rejected') }}</th></tr></thead>
+      <tbody>{% for q in ov.parts %}
+        <tr><td>{{ q.name }}{% if q.paused %} <span class="muted">({{ t('project.parts.paused') }})</span>{% endif %}</td>
+          <td><div class="proj-bar"><i data-w="{{ q.pct_good }}"></i><i class="prog" data-w="{{ q.pct_progress }}"></i></div><span class="muted tnum">{{ q.good }} / {{ q.target }}</span></td>
+          <td class="tnum{% if q.worst %} proj-worst{% endif %}">{{ '%d %%' % q.rejected_pct if q.rejected_pct is not none else '–' }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </section>
+  <section class="panel" aria-labelledby="ovnow-h">
+    <h3 id="ovnow-h">{{ t('project.ov.now') }}</h3>
+    <div class="proj-now">
+      <div class="c-print"><b class="tnum">{{ ov.now.printing }}</b> {{ t('project.ov.now_printing') }}</div>
+      <div class="c-done"><b class="tnum">{{ ov.now.to_clear }}</b> {{ t('project.ov.now_clear') }}</div>
+      <div class="c-attn"><b class="tnum">{{ ov.now.cannot_start }}</b> {{ t('project.ov.now_cannot') }}</div>
+      <div class="c-off"><b class="tnum">{{ ov.now.off }}</b> {{ t('project.ov.now_off') }}</div>
+    </div>
+    <p class="muted">{{ t('project.ov.now_help', reserved=ov.reserved, pool=ov.from_pool, idle=ov.now.idle) }}</p>
+  </section>
+  <section class="panel" aria-labelledby="ovprn-h">
+    <h3 id="ovprn-h">{{ t('project.ov.worst') }}</h3>
+    {% if ov.worst_printers %}
+    <table class="table">
+      <thead><tr><th>{{ t('project.csv.printer') }}</th><th class="tnum">{{ t('project.plates.title') }}</th><th class="tnum">{{ t('project.verdict.rejected') }}</th></tr></thead>
+      <tbody>{% for e in ov.worst_printers %}
+        <tr><td>{{ e.name }}{% for b in e.blocked %} <span class="proj-worst">· {{ t('project.ov.blocked_for', part=b) }}</span>{% endfor %}</td><td class="tnum">{{ e.plates }}</td><td class="tnum">{{ e.rejected }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    {% endif %}
+    <p class="muted">{{ t('project.ov.clean', n=ov.clean_printers) }}</p>
+  </section>
+  <section class="panel" aria-labelledby="ovmat-h">
+    <h3 id="ovmat-h">{{ t('project.ov.material') }}</h3>
+    {% if ov.has_estimates %}
+    <table class="table"><tbody>
+      <tr><td>{{ t('project.ov.filament') }}</td><td class="tnum"><b>{{ '%.1f' % (ov.grams / 1000) }} kg</b> {{ ov.materials | join(', ') }}</td></tr>
+      <tr><td>{{ t('project.ov.on_rejected') }}</td><td class="tnum">{{ '%.1f' % (ov.grams_rejected / 1000) }} kg</td></tr>
+      <tr><td>{{ t('project.ov.hours') }}</td><td class="tnum"><b>{{ ov.hours }} h</b></td></tr>
+      {% if ov.per_good_g or ov.per_good_s %}<tr><td>{{ t('project.ov.per_good') }}</td><td class="tnum">{% if ov.per_good_g %}{{ ov.per_good_g }} g{% endif %}{% if ov.per_good_s %} · {{ dur(ov.per_good_s) }}{% endif %}</td></tr>{% endif %}
+    </tbody></table>
+    <p class="muted">{{ t('project.ov.estimates') }}</p>
+    {% else %}<p class="muted">{{ t('project.plates.empty') }}</p>{% endif %}
+  </section>
+</div>

@@ -37,6 +37,7 @@
   <span class="live" id="live" data-state="connecting" role="status">{{ t('wall.connecting') }}</span>
 </div>
 <h2 class="visually-hidden">{{ t('nav.status') }}</h2>
+{% if HAS_JOBS and feature('projects') %}<section id="projBand" class="proj-band" hidden aria-label="{{ t('project.band.title') }}"></section>{% endif %}
 <div id="racks" aria-live="off"><p class="empty">{{ t('wall.loading') }}</p></div>
 <p class="note">{{ t('wall.note_unknown') }}</p>
 {% endblock %}

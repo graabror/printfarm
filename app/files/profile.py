@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from app.files.settings import inflate
 from app.i18n import Msg
 from app.models import PROFILES, VENDOR_NAMES, display_model
 
@@ -279,10 +280,13 @@ def _read_bgcode(path: Path) -> FileProfile:
                 crc = f.read(crc_len)
                 if crc_len and struct.unpack("<I", crc)[0] != zlib.crc32(hdr + (extra if comp else b"") + params + data) & 0xFFFFFFFF:
                     raise FileFormatError(Msg("file.err.bgcode_checksum"))
-                if comp == 1:
-                    data = zlib.decompress(data)
-                elif comp != 0:
+                if comp not in (0, 1):
                     raise FileFormatError(Msg("file.err.bgcode_compression"))
+                if csize > MAX_METADATA:
+                    raise FileFormatError(Msg("file.err.bgcode_meta_too_big"))
+                data = inflate(data, comp, MAX_METADATA)
+                if data is None:
+                    raise FileFormatError(Msg("file.err.bgcode_meta_too_big"))
                 printer_meta = _ini(data.decode("utf-8", errors="replace"))
             f.seek(end)
             pos = end

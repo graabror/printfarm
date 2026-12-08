@@ -1,0 +1,67 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('pimport.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<section class="panel" aria-labelledby="pi-title">
+  <div class="panel-head">
+    <h2 id="pi-title">{{ t('pimport.title') }}</h2>
+    <div class="actions"><a class="btn link" href="/admin/printers">{{ t('pimport.back') }}</a></div>
+  </div>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+  <h3>{{ t('pimport.step1') }}</h3>
+  <p class="muted">{{ t('pimport.step1_help') }}</p>
+  <div class="actions">
+    <a class="btn primary" href="/admin/printers/import/template?format=xlsx" download>{{ t('pimport.tpl_xlsx') }}</a>
+    <a class="btn" href="/admin/printers/import/template?format=csv" download>{{ t('pimport.tpl_csv') }}</a>
+  </div>
+  <p class="muted">{{ t('pimport.mine_help') }}
+    <a href="/admin/printers/import/template?format=xlsx&amp;mine=1" download>{{ t('pimport.mine_xlsx') }}</a> ·
+    <a href="/admin/printers/import/template?format=csv&amp;mine=1" download>{{ t('pimport.mine_csv') }}</a></p>
+
+  <h3>{{ t('pimport.step2') }}</h3>
+  <p class="muted">{{ t('pimport.fill_help') }}</p>
+  <p class="warn-note">{{ t('pimport.secret_note') }}</p>
+  <form method="post" action="/admin/printers/import/check" enctype="multipart/form-data" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('pimport.file') }} <input type="file" name="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+    <div class="actions"><button type="submit" class="btn{% if rows is none %} primary{% endif %}">{{ t('pimport.check') }}</button></div>
+  </form>
+  <p class="muted">{{ t('pimport.limits', n=max_rows) }}</p>
+</section>
+
+{% if rows is not none %}
+<section class="panel" aria-labelledby="pi-result">
+  <h3 id="pi-result" tabindex="-1" autofocus>{{ t('pimport.step3') }}</h3>
+  <p role="status">{{ t('pimport.summary', new=n['new'], update=n['update'], same=n['same'], error=n['error']) }}</p>
+  {# Row numbers, said as rows, and the plural right for one (on-screen check 2026-12-08) #}
+  {% if skipped %}<p class="muted">{{ t('pimport.skipped_one' if skipped | length == 1 else 'pimport.skipped', rows=skipped[:20] | join(', ') ~ (' …' if skipped | length > 20 else '')) }}</p>{% endif %}
+  {% macro import_table(list) %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">{{ t('pimport.col_line') }}</th><th scope="col">{{ t('pimport.col_printer') }}</th>
+      <th scope="col">{{ t('pimport.col_status') }}</th><th scope="col">{{ t('pimport.col_what') }}</th></tr></thead>
+    <tbody>
+    {% for r in list %}
+    <tr><td class="tnum">{{ r.line }}</td><th scope="row">{{ r.name }}</th>
+      <td><span class="chip {{ {'new': 'ok', 'update': 'warn', 'same': 'off', 'error': 'bad'}[r.status] }}">{{ t('pimport.st.' ~ r.status) }}</span></td>
+      <td>{% for w in r.what %}{{ w }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endmacro %}
+  {% if rows %}{{ import_table(rows) }}{% endif %}
+  {% if same_rows %}
+  <details><summary>{{ t('pimport.same_folded', n=same_rows | length) }}</summary>{{ import_table(same_rows) }}</details>
+  {% endif %}
+  {% if n['new'] or n['update'] %}
+  <p class="muted">{{ t('pimport.connect_note') }}{% if backups_on %} {{ t('pimport.backup_note') }}{% endif %}</p>
+  <form method="post" action="/admin/printers/import/save" class="form" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}">
+    <div class="actions"><button type="submit" class="btn primary">{% set k = n['new'] + n['update'] %}{% if n['error'] %}{{ t('pimport.save_skip_one' if k == 1 else 'pimport.save_skip', n=k, e=n['error']) }}{% else %}{{ t('pimport.save_one' if k == 1 else 'pimport.save', n=k) }}{% endif %}</button>
+      <a class="btn link" href="/admin/printers/import">{{ t('dialog.cancel') }}</a></div>
+  </form>
+  {% else %}
+  <p>{{ t('pimport.nothing') }}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

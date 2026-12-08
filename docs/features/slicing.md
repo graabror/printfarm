@@ -20,7 +20,10 @@ browser → printfarm (the app) ──HTTP──▶ printfarm-slicer (separate s
 ## Profiles
 
 1. **System profiles** from OrcaSlicer's `resources/profiles` for the same version, flattened to complete JSON. The names are locked to the slicer version.
-2. **From the 3MF project:** process and object settings (supports, placement, modifiers) are kept. Only the printer and nozzle change.
+2. **From the 3MF project:** process and object settings (supports, placement, modifiers) are kept. Only the printer and nozzle change. This holds for a sliced Bambu `.gcode.3mf` with the model and, since 2026-12-08, for a 3MF project file (from OrcaSlicer or Bambu Studio) whose settings were made for the same printer brand; for another brand the printer's own process profile is used. A process profile chosen for a project part wins over the project's settings (docs/features/projects.md,
+   "Slicer settings"): the app then sends `process_from`, and the slicing service carries that profile's
+   `TRANSFER` settings (`slicer/printfarm_slicer/orca.py`) over to the printer's own process profile, or uses it
+   as it is when it fits the printer.
 3. **Custom profiles** uploaded by the administrator. They are locked by checksum; a new version needs a new name.
 
 The slice form on a source file lists every model and nozzle in the farm; "Select all" ticks them all, and each one gets its own slice job.

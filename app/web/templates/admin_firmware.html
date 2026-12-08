@@ -1,6 +1,6 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('firmware.title') }} · {{ t('app.title') }}{% endblock %}
-{% macro size(n) -%}{% if n >= 1073741824 %}{{ '%.2f' % (n / 1073741824) }} GB{% elif n >= 1048576 %}{{ '%.1f' % (n / 1048576) }} MB{% else %}{{ (n / 1024) | round | int }} KB{% endif %}{%- endmacro %}
+{% macro size(n) -%}{% if n >= 1073741824 %}{{ dec('%.2f' % (n / 1073741824)) }} GB{% elif n >= 1048576 %}{{ dec('%.1f' % (n / 1048576)) }} MB{% else %}{{ (n / 1024) | round | int }} KB{% endif %}{%- endmacro %}
 {% block settings %}
 <h2>{{ t('firmware.title') }}</h2>
 <p class="note">{{ t('firmware.help') }}</p>

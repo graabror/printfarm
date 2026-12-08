@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ t('project.list.title') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+<h2>{{ t('project.list.title') }}</h2>
+{% if missing %}<p class="note" role="alert">{{ t('project.err.not_found') }}</p>{% endif %}
+<p class="note">{{ t('project.list.help') }}</p>
+
+{% if waiting %}
+<section class="panel" role="status">
+  <p>{{ t('project.list.waiting', n=waiting | length) }} <a href="/attention#attn-plates">{{ t('project.attn.waiting') }}</a></p>
+</section>
+{% endif %}
+
+{% for state in ('active', 'paused', 'draft', 'done', 'cancelled') %}{% if groups.get(state) %}
+<section class="panel" aria-labelledby="pg-{{ state }}">
+  <h3 id="pg-{{ state }}">{{ t('project.state.' ~ state) }} <span class="muted tnum">{{ groups[state] | length }}</span></h3>
+  <div class="table-wrap">
+  <table class="table proj-table">
+    <thead><tr><th>{{ t('project.f.name') }}</th><th>{{ t('project.f.reference') }}</th><th>{{ t('project.f.priority') }}</th><th>{{ t('project.col.progress') }}</th><th>{{ t('project.ov.finished') }}</th><th class="tnum">{{ t('project.col.parts') }}</th></tr></thead>
+    <tbody>
+    {% for p in groups[state] %}
+      <tr>
+        <td><a href="/projects/{{ p.id }}">{{ p.name }}</a></td>
+        <td>{{ p.reference }}</td>
+        <td><span class="proj-prio {{ p.priority }}">{{ t('project.prio.' ~ p.priority) }}</span></td>
+        <td><div class="proj-bar" role="img" aria-label="{{ t('project.col.progress_label', good=p.good, target=p.target) }}"><i data-w="{{ p.pct }}"></i></div>
+            <span class="muted tnum">{{ t('project.col.progress_label', good=p.good, target=p.target) }}{% if p.progress %} · {{ t('project.col.in_progress', n=p.progress) }}{% endif %}</span></td>
+        <td class="tnum">{% if p.forecast %}{% if p.forecast.earliest %}{{ local(p.forecast.earliest) }}{% endif %}{% if p.forecast.pace %} – {{ local(p.forecast.pace) }}{% endif %}{% if not p.forecast.earliest and not p.forecast.pace %}<span class="note">{{ (t('project.ov.why_no_file', part=p.forecast.why_part) if p.forecast.why == 'no_file' else t('project.ov.why_no_printers')) if p.forecast.why else t('project.ov.cannot_say') }}</span>{% endif %}{% elif p.finished_at %}{{ local(p.finished_at) }}{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="tnum">{{ p.parts }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}{% endfor %}
+{% if not missing and not (groups.values() | sum(start=[])) %}<p class="muted">{{ t('project.list.empty') }}</p>{% endif %}
+
+{% if can_edit %}
+<section class="panel" aria-labelledby="pnew">
+  <h3 id="pnew">{{ t('project.new.title') }}</h3>
+  <form method="post" action="/projects/new" class="proj-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('project.f.name') }} <input name="name" required maxlength="80"></label>
+    <label>{{ t('project.f.reference') }} <input name="reference" maxlength="80"> <span class="muted proj-hint">{{ t('project.f.reference_help') }}</span></label>
+    <label>{{ t('project.f.priority') }}
+      <select name="priority">{% for pr in priorities %}<option value="{{ pr }}" {% if pr == 'medium' %}selected{% endif %}>{{ t('project.prio.' ~ pr) }}</option>{% endfor %}</select></label>
+    <label class="wide">{{ t('project.f.note') }} <textarea name="note" maxlength="1000" rows="2"></textarea></label>
+    <div class="wide"><button type="submit" class="btn primary">{{ t('project.new.submit') }}</button></div>
+  </form>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="ppool">
+  <h3 id="ppool">{{ t('project.pool.title') }}</h3>
+  <p class="note">{{ t('project.pool.help') }}</p>
+  {% if pool %}
+  <ul>
+    {% for a in pool %}<li>{{ t('project.scope.' ~ a.scope) }}: {{ a.name }} <span class="muted">({{ t('project.alloc.printers', n=a.printers) }})</span>
+      {% if can_edit %}<form method="post" action="/projects/pool" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ a.id }}"><button type="submit" class="btn link">{{ t('project.alloc.remove') }}</button></form>{% endif %}</li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted">{{ t('project.pool.empty') }}</p>{% endif %}
+  {% if can_edit %}{% with action='/projects/pool' %}{% include "_project_alloc.html" %}{% endwith %}{% endif %}
+</section>
+{% endblock %}

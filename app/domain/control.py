@@ -221,7 +221,8 @@ class PrinterControl:
         elif isinstance(value, bool) or value not in SPEED_LEVELS:
             raise ControlError(Msg("control.err.unknown"))
         if self.tuning_state(pid)[kind] == value:
-            return Msg(f"flash.tuning_{kind}", name=cfg.name, value=self._value_msg(kind, value).to_json())
+            # Nothing is sent, so the message must not say it was (translation review 2026-12-08).
+            return Msg(f"flash.tuning_{kind}_already", name=cfg.name, value=self._value_msg(kind, value).to_json())
         self.pending[pid] = Pending(kind, user, self.manager.clock(), target=value)
         try:
             await self.manager.adapters[pid].send_tuning(kind, value)

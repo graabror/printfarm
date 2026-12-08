@@ -76,7 +76,11 @@ def build_app(settings: Settings = None):
         if repo.get(pid) is not None:
             repo.record_firmware(pid, fw)
 
-    manager = StatusManager(printers, factory, on_firmware=on_firmware)
+    def on_seen(pid: str, at) -> None:
+        repo.record_seen(pid, at)
+
+    manager = StatusManager(printers, factory, on_firmware=on_firmware, on_seen=on_seen)
+    manager.seed_seen(repo.seen_all())
 
     background = []
     for cfg in sims:

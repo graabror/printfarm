@@ -175,6 +175,10 @@ def test_light_and_speed_are_sent_and_confirmed_by_status(web):
         r = c.post("/api/printers/p1s/tuning", json={"kind": "speed", "value": 4}, headers=h)
         assert r.status_code == 200
         _wait(lambda: _tile(c, "p1s")["speed_level"] == 4)
+        # The same value again: nothing is sent, and the message does not say it was (review 2026-12-08)
+        _wait(lambda: _tile(c, "p1s")["tuning"] == ["light", "speed"])  # the speed change is confirmed
+        r = c.post("/api/printers/p1s/tuning", json={"kind": "light", "value": False}, headers=h)
+        assert r.status_code == 200 and r.json()["message"] == "Lyset på P1S var allerede av"
         assert factory.controls["p1s"].tuning_requests == [("light", False), ("speed", 4)]
         for bad in ({"kind": "speed", "value": 7}, {"kind": "speed", "value": True}, {"kind": "light", "value": "on"},
                     {"kind": "fan", "value": 1}):

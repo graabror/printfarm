@@ -31,6 +31,7 @@ PAGE_SECTIONS: Dict[str, str] = {
     "/operations": "print-a-file",
     "/jobs": "follow-the-jobs",
     "/stock": "stock",
+    "/projects": "projects",
     "/admin/printers": "add-the-printers",
     "/admin/racks": "racks",
     "/admin/users": "who-can-do-what",

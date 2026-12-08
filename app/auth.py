@@ -209,4 +209,6 @@ class AuthService:
 
 
 def csrf_ok(expected: str, given: Optional[str]) -> bool:
-    return bool(given) and hmac.compare_digest(expected, given or "")
+    # Compared as bytes: compare_digest refuses a str with characters outside ASCII, and a forged token must
+    # give 403, not 500.
+    return bool(given) and hmac.compare_digest(expected.encode("utf-8"), (given or "").encode("utf-8"))

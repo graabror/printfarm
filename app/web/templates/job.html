@@ -142,6 +142,24 @@
 </form>
 {% endif %}
 
+{% if plate %}
+<section class="panel" aria-labelledby="plate-h">
+  <h3 id="plate-h">{{ t('project.plate.title') }}</h3>
+  <p><a href="/projects/{{ plate.project_id }}">{{ plate.project }}</a> · {{ plate.part }} · {{ t('project.plate.per_plate', n=plate.parts_per_plate) }}</p>
+  <p>{% if plate.verdict %}{{ t('project.verdict.' ~ plate.verdict) }}{% if plate.verdict_auto %} ({{ t('project.plate.auto') if plate.verdict == 'rejected' else t('project.plate.assumed') }}){% endif %}{% if plate.verdict_by %} · {{ plate.verdict_by | who }}{% endif %}{% if plate.corrected_by %} · {{ t('project.plate.corrected', user=plate.corrected_by) }}{% endif %}{% else %}{{ t('project.plate.no_verdict') }}{% endif %}</p>
+  {% if user.has_role('operator') %}
+  <div class="plate-row">
+    {% for v in ('accepted', 'rejected') %}{% if plate.verdict != v %}
+    <form method="post" action="/projects/plates/{{ job.id }}/correct" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="verdict" value="{{ v }}">
+      <button type="submit" class="btn">{{ t('project.plate.set_accepted') if v == 'accepted' else t('project.plate.set_rejected') }}</button>
+    </form>
+    {% endif %}{% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="panel">
   <h3>{{ t('job.history') }}</h3>
   <div class="table-wrap">

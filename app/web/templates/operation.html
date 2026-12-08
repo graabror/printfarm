@@ -5,7 +5,7 @@
 <p class="note"><a href="/files">← {{ t('files.title') }}</a>{% if f %} · <a href="/files/{{ f.id }}">{{ f.original_name }}</a>{% endif %}</p>
 <section class="panel" id="op" {% if busy %}data-busy{% endif %}>
   <h2>{{ heading }}{% if op.cancelled_at %} · <span class="chip bad">{{ t('op.cancelled') }}</span>{% endif %}</h2>
-  {% if f %}<div class="op-file">{% if f.thumb %}<img class="op-thumb" src="{{ f.thumb }}" alt="" width="96" height="96">{% endif %}<p>{{ f.model_name }} · {{ f.nozzle or '?' }} mm · {{ f.materials }}</p></div>{% endif %}
+  {% if f %}<div class="op-file">{% if f.thumb %}<img class="op-thumb" src="{{ f.thumb }}" alt="" width="96" height="96">{% endif %}<p>{{ f.model_name }} · {{ dec(f.nozzle) if f.nozzle else '?' }} mm · {{ f.materials }}</p></div>{% endif %}
   {% if confirmable or waiting %}<p class="note">{{ t('op.help') }}</p>{% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <div class="table-wrap">

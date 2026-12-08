@@ -117,6 +117,12 @@ The slicer service is a program of its own, in its own container or on its own m
 | `PRINTFARM_SLICER_ORCA_SPEC`, `PRINTFARM_SLICER_ORCA_DIR` | set in the ghcr.io image | Which OrcaSlicer the image fetches at its first start, and where it is unpacked |
 | `PRINTFARM_SLICER_VERSION` | read from the program | Overrides the OrcaSlicer version the service reports |
 
+On a Mac, OrcaSlicer (2.5.3) keeps its own profiles packed (`.opc`) in the app and in
+`~/Library/Application Support/OrcaSlicer/system`, so the slicer service cannot read them there. When you run the
+service directly on a Mac, point `PRINTFARM_SLICER_PROFILES` to the JSON profiles from OrcaSlicer's source for the
+same version (the `resources/profiles` folder at its release tag). The Docker image has not been checked for this.
+The app asks the service for its profile lists again after 5 minutes, and at once while a list is empty.
+
 ## Installing without a person at the keyboard
 
 The USB installer asks its questions on the screen. Each question can be answered beforehand with a variable, so that the installation runs by itself:

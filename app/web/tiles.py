@@ -398,11 +398,12 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         "state_code": (st if f["state"]["known"] and st else "UNKNOWN"),
         "conn": view["connection"], "fresh": view["freshness"], "stale": cl["stale"],
         "start_uncertain": bool(start_uncertain),
-        # The printer reports an empty job name (Prusa after finishing): the card shows nothing instead of "no
-        # job" (2026-11-28)
-        "no_job": bool(f["job_name"]["known"] and not f["job_name"]["value"]),
+        # The printer reports an empty job name (Prusa after finishing), or no job name at all: the card shows no
+        # job line instead of "no job" (2026-11-28) or "unknown" (2026-12-08)
+        "no_job": not (f["job_name"]["known"] and f["job_name"]["value"]),
         "progress_value": progress_value, "eta_ts": eta_ts, "remaining_known": bool(f["remaining_s"]["known"] and rem is not None),
         "age_s": view["last_contact_age_s"],
+        "seen_ts": view.get("last_seen_ts"),
         "color": color,
         "d": {
             "state": state_text, "stage": stage, "progress": progress, "remaining": remaining, "job": job_text, "job_full": job_full,

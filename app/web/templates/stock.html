@@ -5,7 +5,7 @@
 {% macro swatch(hex, big=false) -%}
 <svg class="sw{{ ' big' if big }}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">{% if hex %}<circle cx="10" cy="10" r="8.6" fill="{{ hex }}" stroke-opacity="0.3"/>{% else %}<circle cx="10" cy="10" r="8.6" stroke-opacity="0.45" stroke-dasharray="3 2.4"/>{% endif %}</svg>
 {%- endmacro %}
-{% macro spool(g) -%}{{ ('%g' % (g / 1000)) ~ ' kg' if g >= 1000 else g ~ ' g' }}{%- endmacro %}
+{% macro spool(g) -%}{{ dec('%g' % (g / 1000)) ~ ' kg' if g >= 1000 else g ~ ' g' }}{%- endmacro %}
 {% macro qty_cell(r) %}
 {% set sfx = '_part' if tab == 'parts' else '' %}
         <td class="num">
@@ -76,7 +76,7 @@
       {% if flt.low %}<input type="hidden" name="low" value="1">{% endif %}
       <input type="search" name="q" value="{{ flt.q }}" placeholder="{{ t('stock.search' ~ sfx) }}" aria-label="{{ t('stock.search' ~ sfx) }}">
       <button type="button" class="btn stock-filter-btn" aria-expanded="false" aria-controls="stockFacets">{{ t('files.filter') }}{% if data.active %} ({{ data.active }}){% endif %}</button>
-      <span class="muted tnum">{% if parts %}{{ t('stock.sum_part', n=data.count) }}{% else %}{{ t('stock.sum', n=data.spools, kg=('%.1f' % (data.grams / 1000)).replace('.0', '')) }}{% endif %}</span>
+      <span class="muted tnum">{% if parts %}{{ t('stock.sum_part', n=data.count) }}{% else %}{{ t('stock.sum', n=data.spools, kg=dec(('%.1f' % (data.grams / 1000)).replace('.0', ''))) }}{% endif %}</span>
     </form>
 
     {% if data.rows and parts %}

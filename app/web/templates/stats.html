@@ -72,7 +72,7 @@
     <thead><tr><th>{{ t('stats.col.file') }}</th><th class="num">{{ t('stats.col.prints') }}</th><th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.avg_time') }}</th></tr></thead>
     <tbody>{% for f in st.files %}<tr><td class="stats-file" title="{{ f.name }}">{{ f.name }}</td><td class="num">{{ f.prints }}</td>
       <td class="num{% if f.success is not none and f.success < 70 %} bad{% endif %}">{{ pct(f.success) }}</td>
-      <td class="num">{% if f.avg_s %}{{ (f.avg_s // 3600) | int }} t {{ ((f.avg_s % 3600) // 60) | int }} min{% else %}<span class="muted">–</span>{% endif %}</td></tr>{% endfor %}</tbody>
+      <td class="num">{% if f.avg_s %}{{ dur(f.avg_s) }}{% else %}<span class="muted">–</span>{% endif %}</td></tr>{% endfor %}</tbody>
   </table>
   {% else %}<p class="empty">{{ t('stats.no_files') }}</p>{% endif %}
 </section>

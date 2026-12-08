@@ -1,0 +1,15 @@
+{# What is already given here is not offered again; a row is called "Row A" as elsewhere (design review L5). #}
+{% set taken = [] %}{% for a in (allocs if allocs is defined else (pool if pool is defined else [])) %}{% set _ = taken.append(a.scope ~ '|' ~ a.ref) %}{% endfor %}
+<form method="post" action="{{ action }}" class="proj-actions">
+  <input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+  <label>{{ t('project.alloc.add') }}
+    <select name="sel" required data-alloc>
+      {% for scope in ('row', 'rack', 'printer') %}{% if scopes.get(scope) %}
+      <optgroup label="{{ t('project.scope.' ~ scope ~ 's') }}">
+        {% for x in scopes[scope] %}{% if (scope ~ '|' ~ x.ref) not in taken %}<option value="{{ scope }}|{{ x.ref }}">{{ t('project.scope.row') ~ ' ' ~ x.name if scope == 'row' else x.name }}</option>{% endif %}{% endfor %}
+      </optgroup>
+      {% endif %}{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn">{{ t('project.alloc.submit') }}</button>
+</form>

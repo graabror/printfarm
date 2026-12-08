@@ -298,6 +298,11 @@ class JobService:
         self._follow: Dict[int, _Follow] = {}  # started jobs that are followed until the outcome is known
         from app.domain.requests import PrintRequests
         self.requests = PrintRequests(self)  # the background queue (docs/features/queue-and-start.md)
+        from app.domain.door import DoorWatch
+        self.door = DoorWatch(self)  # the door as the ready signal (docs/features/door-ready.md)
+        from app.domain.projects import ProjectService  # noqa: PLC0415  (projects imports jobs' types)
+        self.projects = ProjectService(self)  # orders with parts, pulled by ready printers (docs/features/projects.md)
+        self.requests.projects = self.projects
         # While an approved update is waiting (app/updates.py), nothing new is started from the queue. Set by
         # the app.
         self.hold_for_update: Callable[[], bool] = lambda: False

@@ -125,7 +125,7 @@ def create_app(*, binary: Optional[Path] = None, profile_roots: Optional[list] =
     @app.post("/slice")
     async def slice_(model: UploadFile = File(...), printer: str = Form(...), filament: str = Form(...),
                      process: str = Form(""), keep_project: str = Form("0"), bed_type: str = Form(""),
-                     output: str = Form("3mf"),
+                     output: str = Form("3mf"), process_from: str = Form(""),
                      x_slicer_key: Optional[str] = Header(None)) -> JSONResponse:
         guard(x_slicer_key)
         if installer is not None and installer.state != "ready":
@@ -138,6 +138,7 @@ def create_app(*, binary: Optional[Path] = None, profile_roots: Optional[list] =
         if output not in ("3mf", "gcode"):
             raise HTTPException(status_code=400, detail="output")
         job = queue.prepare({"printer": printer, "process": process or None, "filament": filament, "output": output,
+                             "process_from": process_from or None,
                              "keep_project": keep_project == "1", "bed_type": bed_type or None,
                              "model_name": re.sub(r"[^\w.\- ]", "_", name)})
         size = 0

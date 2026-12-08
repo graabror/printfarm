@@ -59,6 +59,15 @@
     <label>{{ t('rules.send_expire_min') }} <input name="send_expire_min" inputmode="numeric" required value="{{ '%g' % rules.send_expire_min }}"></label>
     <p class="note">{{ t('rules.expire_help') }}</p>
   </section>
+
+  <section class="panel narrow">
+    <h3>{{ t('rules.door_title') }}</h3>
+    {% for d in door_models %}
+    <label class="check"><input type="checkbox" name="door_{{ d.model }}" value="1" {% if d.on %}checked{% endif %}> {{ t('rules.door_model', model=d.model) }}</label>
+    {% endfor %}
+    <label>{{ t('rules.door_open_min_s') }} <input name="door_open_min_s" inputmode="numeric" required value="{{ '%g' % rules.door_open_min_s }}"></label>
+    <p class="note">{{ t('rules.door_help') }}</p>
+  </section>
   <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
 </form>
 {% endblock %}

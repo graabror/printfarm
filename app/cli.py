@@ -3,6 +3,7 @@
     python -m app.cli create-admin [--username NAME]
     python -m app.cli reset-password --username NAME
     python -m app.cli import-printers secrets/printers.local.json [--password-alt]
+    python -m app.cli import-printers printers.xlsx|printers.csv [--dry-run]   (the template from Settings › Printers)
     python -m app.cli feedback-export [--all] [--out FILE|-]
     python -m app.cli update-verify PACKAGE      (used by the update helper)
 
@@ -53,9 +54,11 @@ def main(argv=None) -> int:
     c.add_argument("--username", default="admin")
     r = sub.add_parser("reset-password", help="Set a new password and log out all sessions of the user")
     r.add_argument("--username", required=True)
-    i = sub.add_parser("import-printers", help="Register or update printers from a local JSON file (never in Git)")
+    i = sub.add_parser("import-printers", help="Register or update printers from a local JSON file (never in Git), "
+                                               "or from the template (.xlsx or .csv)")
     i.add_argument("path")
     i.add_argument("--password-alt", action="store_true", help="Use _password_alt for Prusa (troubleshooting)")
+    i.add_argument("--dry-run", action="store_true", help="Template only: show what would happen, save nothing")
     b = sub.add_parser("backup", help="Take a backup (everything by default) to data/backups")
     b.add_argument("--no-history", action="store_true", help="Without jobs, log and feedback")
     b.add_argument("--no-files", action="store_true", help="Without the file archive")
@@ -101,6 +104,8 @@ def main(argv=None) -> int:
         return backup_cli(args)
 
     if args.cmd == "import-printers":
+        if Path(args.path).suffix.lower() in (".xlsx", ".csv"):
+            return import_printer_template(Path(args.path), args.dry_run)
         return import_printers(Path(args.path), args.password_alt)
 
     settings = load_settings()
@@ -381,6 +386,50 @@ def import_printers(path: Path, use_alt: bool = False) -> int:
             print(f"Error for {raw.get('name')}: {exc}", file=sys.stderr)
     print("Restart the app to connect with the new settings.")
     return 1 if failed else 0
+
+
+def import_printer_template(path: Path, dry_run: bool = False) -> int:
+    """The template from Settings › Printers › Import from file (app/printer_import.py): every row as New, Update,
+    Unchanged or Error, then the rows without errors are saved. Never prints access codes or passwords.
+    """
+    from app import printer_import
+    from app.i18n import Translator
+    from app.racks import RackRepo
+
+    settings = load_settings()
+    db = _open_db(settings)
+    repo = PrinterRepo(db, SecretBox(load_or_create_key(settings.key_file)))
+    racks = RackRepo(db)
+    tr = Translator()
+    try:
+        raw = path.read_bytes()
+        table = printer_import.read_table(raw)
+    except OSError as exc:
+        print(f"Cannot read {path}: {exc.strerror}", file=sys.stderr)
+        return 1
+    except printer_import.FileError as exc:
+        print(tr.text(exc.msg, "en"), file=sys.stderr)
+        return 1
+    rows = printer_import.plan(repo, racks, table)
+    for r in rows:
+        detail = "; ".join(tr.text(m, "en") for m in r.errors) or ", ".join(r.changes) or f"{r.vendor} {r.model}"
+        if r.new_rack:
+            detail += f"; new rack {r.new_rack}"
+        print(f"Row {r.line}\t{tr.t('pimport.st.' + r.status, 'en')}\t{r.name}\t{detail}")
+    n = printer_import.counts(rows)
+    print(f"{n['new']} new, {n['update']} to update, {n['same']} unchanged, {n['error']} with errors.")
+    if dry_run or not (n["new"] or n["update"]):
+        print("Nothing saved.")
+        return 1 if n["error"] else 0
+    result = printer_import.apply(db, repo, racks, rows)
+    auth = AuthService(db)
+    for pid in result["created"]:
+        auth.audit("cli", "printer_created", pid, "import-printers template")
+    for pid in result["updated"]:
+        auth.audit("cli", "printer_updated", pid, "import-printers template")
+    print(f"Saved: {len(result['created'])} added, {len(result['updated'])} updated. "
+          "Restart the app to connect with the new settings.")
+    return 1 if n["error"] else 0
 
 
 if __name__ == "__main__":

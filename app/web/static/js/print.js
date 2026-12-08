@@ -50,7 +50,7 @@
   }
   function sub(p) {
     var f = fields(), parts = [p.model];
-    if (f.nozzle && p.nozzle) parts.push(p.nozzle + " mm");
+    if (f.nozzle && p.nozzle) parts.push(window.pfDec(p.nozzle) + " mm");
     if (f.material && p.material) parts.push(p.material);
     if (f.rack && p.rack) parts.push(L("rack") + " " + p.rack);  // "Rack 1", not only "1" (measured 2026-12-06)
     if (f.ip && p.ip) parts.push(p.ip);
@@ -154,7 +154,7 @@
     var f = data.files, html = '<p class="muted print-lbl">' + esc(L("job")) + "</p>";
     html += '<ul class="print-files">' + f.map(function (x) {
       return "<li>" + (x.thumb ? '<img src="' + esc(x.thumb) + '" alt="">' : "") + "<span><b>" + esc(x.name) + "</b>" +
-        '<span class="muted">' + esc([x.model, x.nozzle ? x.nozzle + " mm" : "", x.materials.join(", "), x.time].filter(Boolean).join(" · ")) +
+        '<span class="muted">' + esc([x.model, x.nozzle ? window.pfDec(x.nozzle) + " mm" : "", x.materials.join(", "), x.time].filter(Boolean).join(" · ")) +
         "</span></span></li>";
     }).join("") + "</ul>";
     if (f.length > 1) html += '<p class="note">' + esc(L("alternatives", { n: f.length })) + "</p>";

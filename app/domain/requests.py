@@ -22,7 +22,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 from app.auth import now_iso
 from app.domain.status import Connection, Freshness, PrintState
@@ -111,6 +111,8 @@ class PrintRequests:
         self.request_status: Dict[int, Msg] = {}  # request → what is happening now
         self._tick_errors: Dict[str, float] = {}  # what failed in tick() → when it was last logged
         self._said: Dict[str, str] = {}  # printer → the latest reason said in a message (app/domain/activity.py)
+        self.projects: Any = None  # ProjectService (app/domain/projects.py): pulls plates for ready printers
+        self._dedicated: Set[str] = set()  # printers dedicated to an active project, read once a round
         self._migrate_queues()
         self._migrate_safety_net()
 
@@ -241,8 +243,10 @@ class PrintRequests:
         cfgs = self.jobs.manager.configs
         if r["kind"] == "printer":
             return [p for p in r["printers"] if p in cfgs]
+        # A printer dedicated to an active project takes only that project's plates, or a send to it by name.
         return [p for p, c in cfgs.items()
-                if (not r.get("model") or c.model == r["model"]) and (not r["racks"] or c.rack_id in r["racks"])]
+                if (not r.get("model") or c.model == r["model"]) and (not r["racks"] or c.rack_id in r["racks"])
+                and p not in self._dedicated]
 
     def _db_rack_order(self) -> List[str]:
         return [r["id"] for r in self.db.all("SELECT id FROM racks ORDER BY sort, name")]
@@ -533,8 +537,18 @@ class PrintRequests:
 
     def tick(self) -> int:
         """Give ready printers the next job. Returns the number of jobs made."""
+        try:
+            self.jobs.door.tick()  # a plate cleared by the door releases its hold after the undo window
+        except Exception:  # noqa: BLE001
+            self._tick_failed("door")
         self._returns()
         self._expire_unsent()
+        if getattr(self, "projects", None) is not None:
+            try:
+                self._dedicated = self.projects.dedicated_active()
+                self.projects.tick()  # a ready printer pulls one ordinary send, which this round dispatches
+            except Exception:  # noqa: BLE001  projects must not stop the queue
+                self._tick_failed("projects")
         reqs = self.open()
         owed = {r["id"]: r["owed"] for r in reqs}
         cands: Dict[int, set] = {}
@@ -654,6 +668,8 @@ class PrintRequests:
             # Material override from the print dialog (a source file uses the material for slicing instead).
             self.db.execute("UPDATE jobs SET material_override = ? WHERE id = ?", (r["material"], jid))
         self.jobs._event(jid, Msg("job.ev.from_request", request=r["id"]))
+        if r.get("project_file_id") and self.projects is not None:
+            self.projects.on_dispatch(r, pid, jid)  # the job is a plate of the project
         try:
             self.jobs.begin_transfer(jid, by)
         except Exception as exc:  # noqa: BLE001  JobError: shown on the job; the next round assesses again
@@ -742,7 +758,9 @@ class PrintRequests:
             from app.domain.status import errors_list
             codes = ", ".join(e.code for e in errors_list(snap.get("errors")) if e.severity == "error")[:120]
             out.append(Msg("send.warn.errors", codes=codes or "?"))
-        if sv == PrintState.FINISHED.value:
+        if sv == PrintState.FINISHED.value and self.jobs.door.cleared(pid):
+            pass  # the door says the plate was cleared (docs/features/door-ready.md)
+        elif sv == PrintState.FINISHED.value:
             name = snap.get("job_name")
             if name.known and name.value:
                 out.append(Msg("send.warn.finished", name=short_name(str(name.value), 60)))
@@ -769,7 +787,24 @@ class PrintRequests:
                     out.append(Msg("send.warn.material", reason=plan.blocker.to_json()))
         for r in self.waiting_on([pid]).get(pid, []):
             out.append(Msg("send.warn.waiting", file=r["file_name"][:80]))
+        if self.projects is not None and self.projects.enabled():
+            d = self.projects.dedicated_to(pid)
+            if d is not None:
+                out.append(Msg("send.warn.dedicated", project=d["name"]))
         return out
+
+    def file_fits(self, pid: str, f: Dict[str, Any]) -> Optional[Msg]:
+        """Would the queue send this sliced file to the printer now? None = yes, else the first reason. The same
+        file and material checks as a send (_fits), for the projects' pull (app/domain/projects.py)."""
+        verdict = self.jobs.fit(pid, f)
+        if verdict.status != "OK":
+            return verdict.reasons[0] if verdict.reasons else Msg("queue.st.nothing_fits")
+        plan = self.jobs.feeder_plan({"printer_id": pid, "profile": f["profile"], "slots": None})
+        if plan.blocker is not None:
+            return plan.blocker
+        if plan.slots and not slots_mod.all_exact(list(plan.slots)):
+            return Msg("queue.st.nothing_fits")
+        return None
 
     def pick_free(self, f: Any, *, model: Optional[str] = None, racks: Optional[List[str]] = None,
                   material: Optional[str] = None) -> Optional[str]:

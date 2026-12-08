@@ -2,6 +2,27 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.11 (2026-12-08)
+
+- **Projects** (off until switched on under Settings › Features): an order with parts and a target count for each, made by printers that take one plate at a time.
+  - **Files:** drop one or more files on a part. A sliced file is shown per printer type; a source file (STL or 3MF) plus a material is sliced by the app for each printer type the project uses. A table lists layer height, walls, infill, supports, time and parts per plate for each type and flags what differs, and each file is approved before it is used (**Approve all alike** approves those that match). Parts per plate is read from the file where it says.
+  - **Slicer settings** (folded away on a part): choose the part's own process profile, or one per printer type. Until then the defaults from Settings › Slicing are used, and a 3MF project keeps its own settings for the same printer brand. Changing a profile slices again, and the new files wait for approval while the approved ones keep working.
+  - **Printers:** reserve rows, racks or printers for a project, or share them in a pool. A printer that has been cleared takes the next plate by itself, following priority and which projects were started first.
+  - **Clearing a plate:** one tap on the tile, **Accepted** or **Rejected**, counts the plate, releases the printer and lets it take the next one, with Undo for 10 seconds. Several printers can be cleared at once from Select or Attention. A failed print counts as Rejected by itself. A plate nobody cleared counts as Accepted (assumed) when the printer is started again from its own screen.
+  - **Overview:** done of target, pace, share Rejected, what needs a person, parts per day, printers now, the printers with the most Rejected, filament and printer hours, and when the project will be finished. The TV wall shows a band with every active project. The plate log can be filtered and downloaded as CSV. **Copy project** for a repeat order.
+  - See `docs/features/projects.md`, also for a known limit after the app has been down.
+- **The door as the ready signal** (Bambu Lab H2S and P2S, off by default; turn it on per printer type under Start rules or per printer): when the door of a finished printer has been open for at least 5 seconds and is closed again, the tile says "Cleared by the door" with **Undo** for 30 seconds, and "Has the part been removed?" is not asked. After the 30 seconds a hold after a failed, cancelled or early-stopped print is released. Nothing starts because of the door. See `docs/features/door-ready.md`.
+- **Import printers from a file:** under Settings › Printers, **Import from file** gives a template (Excel or CSV) with one printer per row. After the upload every row is shown as New, Update, Unchanged or Error with the reason before anything is saved. A printer already here is updated, and an empty cell keeps what it has, also the access code. **Printers already in printfarm (.xlsx)** gives the template filled in, without access codes, for changing many at once. The file is not kept, and access codes are never shown back. `import-printers` on the command line reads the same template.
+- **Last contact:** a tile without a connection says when the app last reached the printer ("Last contact: 11:40", "yesterday 11:40", "3 days ago"), also after a restart or an update.
+- **Drag and drop** on every file upload; on the file archive a file can be dropped anywhere on the page.
+- **Slicing a 3MF project** keeps its own settings (layer height, walls, infill, supports) when it was made for the same printer brand.
+- **Texts:** Norwegian says «skriver» everywhere, and «Godtatt» for an accepted plate. The Ukrainian texts were reviewed against the English, about 400 of them are clearer, and the same word is used for the same thing. Numbers with decimals use the language's decimal sign. A printer that gives no job name shows no "unknown" line. Setting the light or speed to what it already is says so instead of "sent". The Attention heading says it counts printers. Buttons that repeat on many tiles carry the printer's or file's name for screen readers.
+- **Security:**
+  - A Prusa `.bgcode` file whose metadata unpacks to more than 4 MiB is refused at upload, and a G-code file with very long lines is no longer read in a way that could hold the app for minutes.
+  - A form token or Origin with characters outside ASCII is refused like any wrong one (403) instead of giving an internal error.
+- Simulated (2026-12-08): Projects with simulated printers (clearing, taking the next plate, Rejected by itself, the overview, forecast and wall band); uploading and slicing in a project on a copy of a real database with OrcaSlicer 2.5.3; the door field read from a real H2S and P2S, and the door cycle in the simulator; the new pages on screen on a desktop and phone width, in Norwegian and English; the database changes tried on a copy of a real database. Slicing with a part's own profile, drag and drop and the import template in Excel, LibreOffice or Numbers are covered by tests only.
+- Physically verified: not yet.
+
 ## 1.0.10 (2026-12-08)
 
 - **Archive a printer you no longer use** (Settings › Printers): it is no longer connected and leaves Status, its history is kept, and archived printers wait in their own part at the bottom of the page until you restore one. This replaces "Disable".

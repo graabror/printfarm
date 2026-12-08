@@ -206,6 +206,31 @@ async def start_failures(ctl: SimControl, vendor: str = "bambu") -> None:
     await _stay(ctl)
 
 
+async def door_ready(ctl: SimControl) -> None:
+    """The door as the ready signal (docs/features/door-ready.md): an idle H2S or P2S that reports its door. A
+    started job finishes after about a minute. 20 s after the finish the door is opened for 2 s (too short to
+    count), then for 8 s (counts as a cleared plate).
+    """
+    _idle_bambu(ctl, door_open=False)
+    while True:
+        await _wait_session(ctl)
+        await asyncio.sleep(5)
+        state = ctl.current.get("state")
+        if state == PrintState.PRINTING:
+            pct = min(100.0, float(ctl.current.get("progress_pct") or 0.0) + 10.0)
+            if pct < 100:
+                ctl.push(progress_pct=pct)
+                continue
+            ctl.push(progress_pct=100.0, state=PrintState.FINISHED, raw_state="FINISH")
+            for open_s, closed_s in ((2, 4), (8, 4)):
+                await asyncio.sleep(20 if open_s == 2 else closed_s)
+                ctl.push(door_open=True)
+                await asyncio.sleep(open_s)
+                ctl.push(door_open=False)
+        else:
+            ctl.push(nozzle_temp=round(25.0 + random.uniform(0, 0.4), 1))
+
+
 SCENARIOS: Dict[str, Callable[[SimControl], Awaitable[None]]] = {
     "printing": printing,
     "idle_with_dropouts": idle_with_dropouts,
@@ -215,4 +240,5 @@ SCENARIOS: Dict[str, Callable[[SimControl], Awaitable[None]]] = {
     "idle_no_ams": idle_no_ams,
     "start_failures": start_failures,
     "start_failures_prusa": partial(start_failures, vendor="prusa"),
+    "door_ready": door_ready,
 }

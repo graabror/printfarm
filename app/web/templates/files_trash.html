@@ -13,7 +13,7 @@
       {% for f in files %}
       <tr>
         <td>{{ f.original_name }}</td>
-        <td>{{ f.model_name }} · {{ f.nozzle or '?' }} mm · {{ f.materials }}</td>
+        <td>{{ f.model_name }} · {{ dec(f.nozzle) if f.nozzle else '?' }} mm · {{ f.materials }}</td>
         <td class="muted"><time datetime="{{ f.deleted_at }}" data-local="datetime">{{ f.deleted_at[:16].replace('T', ' ') }} UTC</time></td>
         <td>{% if user.has_role('operator') %}<form method="post" action="/files/{{ f.id }}/restore" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn">{{ t('files.restore') }}</button></form>{% endif %}</td>
       </tr>

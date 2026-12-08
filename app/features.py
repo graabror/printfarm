@@ -20,6 +20,7 @@ FEATURES: Dict[str, bool] = {
     "firmware": False,
     "power": False,
     "feedback": True,
+    "projects": False,
 }
 # The Feedback button had its own setting before this page: the same key and values are kept.
 KEYS: Dict[str, Tuple[str, str, str]] = {"feedback": ("feedback.enabled", "on", "off")}
@@ -34,6 +35,8 @@ PATHS: List[Tuple[str, str]] = [
     ("/settings/slicer-link", "slicer_link"),
     ("/firmware", "firmware"),
     ("/admin/power", "power"),
+    ("/projects", "projects"),
+    ("/api/projects", "projects"),
 ]
 
 

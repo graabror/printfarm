@@ -92,6 +92,9 @@ STATUS_FIELDS = (
     "speed_level",  # int 1–4: silent, standard, sport, ludicrous (Bambu "spd_lvl")
     "speed_pct",  # int: speed in per cent (Bambu "spd_mag", PrusaLink "speed")
     "tray_k",  # dict source → K value (pressure advance) for feeders that report it (Bambu "k")
+    # The door (docs/features/door-ready.md): True = open. Only models where it was measured (Bambu "stat" bit
+    # 0x00800000 on H2S and P2S, 2026-12-08); unknown elsewhere.
+    "door_open",
 )
 
 
@@ -136,6 +139,9 @@ class PrinterSnapshot:
     session: int = 0
     last_contact_mono: Optional[float] = None
     last_contact_wall: Optional[datetime] = None
+    # The last contact before this run of the app (stored in the database). Only for display: freshness and
+    # every rule look at the contact in this run alone.
+    seen_before: Optional[datetime] = None
     fields: Dict[str, FieldValue] = field(default_factory=dict)
     # Increases for each received status message with fields (not for pure signs of life). Used to decide
     # whether status was received *after* an event, regardless of the clock resolution.

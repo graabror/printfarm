@@ -62,7 +62,23 @@
     if (diff < 7) return t(["time.day_0", "time.day_1", "time.day_2", "time.day_3", "time.day_4", "time.day_5", "time.day_6"][d.getDay()]) + " " + hhmm(ts);
     return d.getDate() + "." + (d.getMonth() + 1) + ". " + hhmm(ts);
   }
+  // The last contact of a printer without a connection, kept across restarts (operator 2026-12-08): "11:40"
+  // today, "yesterday 11:40", then days, then months and years. Always the 24-hour clock.
+  function seenText(ts) {
+    var today = new Date(), day = new Date(ts * 1000);
+    today.setHours(0, 0, 0, 0); day.setHours(0, 0, 0, 0);
+    var days = Math.round((today - day) / 86400000);
+    if (days <= 0) return hhmm(ts);
+    if (days === 1) return t("time.yesterday", { time: hhmm(ts) });
+    if (days < 45) return t("tile.seen_days", { n: days });
+    if (days < 365) { var m = Math.max(1, Math.round(days / 30.44)); return t(m === 1 ? "tile.seen_month_one" : "tile.seen_months", { n: m }); }
+    var y = Math.max(1, Math.floor(days / 365));
+    return t(y === 1 ? "tile.seen_year_one" : "tile.seen_years", { n: y });
+  }
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function fullDate(ts) { var d = new Date(ts * 1000); return pad2(d.getDate()) + "." + pad2(d.getMonth() + 1) + "." + d.getFullYear() + " " + hhmm(ts); }
   function age(tile) {
+    if (tile.seen_ts && (tile.cls === "off" || tile.cls === "access" || tile.age_s == null)) return seenText(tile.seen_ts);
     if (tile.age_s == null) return t("tile.never");
     var a = Math.max(0, Math.round(tile.age_s + (Date.now() - received) / 1000));
     if (a < 60) return t("tile.age_s", { n: a });
@@ -84,6 +100,7 @@
   function tileLabel(p, showJob) {
     var d = p.d, parts = [p.name + " (" + p.model + ")", (stateLine(p) || stateText(p)) + (p.d.stage ? ", " + p.d.stage : "")];
     if (p.stale) parts.push(t("tile.stale"));
+    if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) parts.push(t("tile.contact") + ": " + age(p));
     if (showJob && d.job) parts.push(d.job_full || d.job);
     if (printing(p) && p.progress_value != null) parts.push(d.progress);
     if ((p.cls === "print" || p.cls === "pause") && p.eta_ts) parts.push(t("tile.ends", { time: when(p.eta_ts) }));
@@ -91,6 +108,7 @@
     if (p.attention && p.attention_text && p.attention_text.length) parts.push(p.attention_text.join(", "));
     if (p.queue_text) parts.push(p.queue_text);
     if (p.next_text) parts.push(p.next_text);
+    if (p.door_text) parts.push(p.door_text);
     return parts.filter(function (x, i) { return x && parts.indexOf(x) === i; }).join(". ");  // without repetitions
   }
   // One short line for everything other than ordinary printing: the state, and for errors what the error is.
@@ -104,7 +122,7 @@
     return p.cls === "print" || p.cls === "pause" ||
       (p.cls === "error" && ["PRINTING", "PREPARING", "PAUSED"].indexOf(p.state_code) >= 0);
   }
-  function neverSeen(p) { return (p.cls === "off" || p.cls === "access") && p.age_s == null; }
+  function neverSeen(p) { return (p.cls === "off" || p.cls === "access") && p.age_s == null && !p.seen_ts; }
   function stateLine(p) {
     if (p.cls === "error") return printing(p) ? "" : t("cls.error");
     if (neverSeen(p)) return t("tile.never_connected");
@@ -196,7 +214,7 @@
       if (d.layers) parts.push('<span class="layers" title="' + esc(t("detail.layer", { layers: d.layers })) + '">' + LAYERS_SVG + esc(d.layers) + "</span>");
       if (parts.length) time = '<div class="time">' + parts.join("") + "</div>";
     } else if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) {
-      time = '<div class="time"><span>' + esc(t("tile.contact")) + ": " + '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span></div>";
+      time = '<div class="time"><span' + (p.seen_ts ? ' title="' + esc(fullDate(p.seen_ts)) + '"' : "") + ">" + esc(t("tile.contact")) + ": " + '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span></div>";
     }
     var err = p.errors && p.errors.length ? '<div class="err">' + esc(p.errors.map(function (e) { return e.text || e.code; }).join("; ")) + "</div>" : "";
     var swatch = p.color ? '<i class="swatch" data-color="' + esc(p.color) + '"></i>' : "";
@@ -210,9 +228,11 @@
       '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(stateLine(p)) + stageSpan(p) +
       (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</div>" +
       (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
+      (p.door_text ? '<div class="queue door">' + esc(p.door_text) + "</div>" : "") +
       (p.queue_text ? '<div class="queue"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg> ' + esc(p.queue_text) + "</div>" : "") +
       (p.next_text ? '<div class="queue next" title="' + esc(p.next_text) + '"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg> ' + esc(p.next_text) + "</div>" +
         (p.next_why_short ? '<div class="queue why">' + esc(p.next_why_short) + "</div>" : "") : "") +
+      projectLine(p) +
       jobBlock(p, showJob ? '<div class="job" title="' + esc(d.job_full || d.job) + '">' + esc(d.job) + "</div>" : "", progress, time) + err +
       tempCells(p) +
       "<dl>" +
@@ -402,6 +422,20 @@
     return lineIcon(p, 14, "form-ico form-line") + modelVisual(p, 20, "form-ico form-badge");
   }
 
+  // Projects (docs/features/projects.md): the badge with the project and its progress, what waits to be
+  // cleared, and why a ready printer did not pull a plate.
+  function projectLine(p) {
+    var pj = p.project;
+    if (!pj) return "";
+    var out = "";
+    if (pj.badge_text) out += '<div class="queue proj-badge"><span class="pbadge">' + esc(pj.badge_text) + "</span></div>";
+    if (pj.clear) out += '<div class="queue proj-clear">' + esc(pj.clear.auto_rejected ? t("project.tile.failed", { part: pj.clear.part })
+      : t("project.tile.to_clear", { part: pj.clear.part, n: pj.clear.parts })) + "</div>";
+    else if (pj.ready) out += '<div class="queue proj-ready">' + esc(pj.why || t("project.tile.ready")) + "</div>";
+    if (pj.blocked) out += '<div class="queue why">' + esc(t("project.tile.blocked", { part: pj.blocked.part })) + "</div>";
+    return out;
+  }
+
   // Control (docs/features/tiles-and-control.md): at most one safe action on the card. Not on S, not in wall view, and
   // only for operators. Cancel is never on the card.
   function cardAction(p) {
@@ -410,8 +444,19 @@
     if (p.control_pending) return '<span class="card-act pending" role="status">' + esc(p.control_pending) + "</span>";
     var a = p.card_action;
     if (!a) return "";
+    var pj = p.project || {};
+    // The printer's name in the accessible name: several cards show the same button (design review M3).
+    var cbtn = function (act, cls, text) {
+      return '<button type="button" class="btn card-act' + cls + '" data-card-act="' + act + '" data-for="' + esc(p.id) + '" aria-label="' + esc(text + ": " + p.name) + '">' + esc(text) + "</button>";
+    };
+    if (a === "plate") {  // one tap: the verdict, the release and the next plate (no confirmation; Undo for 10 s)
+      if (pj.clear && pj.clear.auto_rejected) return cbtn("cleared", "", t("project.tile.cleared"));
+      return cbtn("accept", " card-accept", t("project.tile.accepted")) + cbtn("reject", " card-reject", t("project.tile.rejected"));
+    }
+    if (a === "projects_ready") return cbtn("projects_ready", "", t("project.tile.ready_btn"));
+    if (a === "try_again") return cbtn("try_again", "", t("project.tile.try_again"));
     var label = { pause: t("control.action.pause"), resume: t("control.action.resume"), show_cause: t("control.show_cause"),
-      start: t("control.start"), print: t("requests.submit") }[a];
+      start: t("control.start"), print: t("requests.submit"), door_undo: t("act.undo") }[a];
     var html = '<button type="button" class="btn card-act" data-card-act="' + a + '" data-for="' + esc(p.id) + '">' + esc(label) + "</button>";
     // K10 (operator 2026-11-26): on XL Stop is next to Pause and Resume, always with a confirmation.
     if (size === "XL" && (a === "pause" || a === "resume") && (p.control || []).indexOf("stop") >= 0)
@@ -1108,7 +1153,7 @@
   }
   function fileSize(n) {
     if (n == null) return "";
-    return n >= 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(n / 1024)) + " kB";
+    return n >= 1048576 ? window.pfDec((n / 1048576).toFixed(1)) + " MB" : Math.max(1, Math.round(n / 1024)) + " kB";
   }
   function filesHtml(p) {
     if (files.id !== p.id) return "";
@@ -1271,7 +1316,8 @@
       row(t("detail.connection"), esc(d.connection + " · " + d.freshness) + (d.connection_detail && !p.attention ? "<br>" + esc(d.connection_detail) : "")) +
       row(t("tile.firmware"), esc(d.firmware)) +
       row(t("detail.wifi"), esc(d.wifi)) +
-      row(t("tile.contact"), '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span>") +
+      row(t("tile.contact"), '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span>" +
+        (p.seen_ts && (p.cls === "off" || p.cls === "access") ? ' <span class="muted">(' + esc(fullDate(p.seen_ts)) + ")</span>" : "")) +
       row(t("detail.rack"), where) +
       "</dl></details>";
 
@@ -1527,7 +1573,15 @@
     received = Date.now();
     fillSelects();
     render();
+    // "/?printer=<id>" opens that printer's panel once, for links from other pages such as Attention
+    // (on-screen check 2026-12-08).
+    if (!deepOpened) {
+      deepOpened = true;
+      var want = new URLSearchParams(location.search).get("printer");
+      if (want && tiles[want]) openDrawer(want);
+    }
   }
+  var deepOpened = false;
   function connect() {
     var es = new EventSource("/events");
     es.addEventListener("snapshot", function (ev) { var sn = JSON.parse(ev.data); applySnapshot(sn); setLive("up", t("wall.live")); beat(sn.health, sn.build); });
@@ -1599,12 +1653,34 @@
       if (a === "show_cause") openDrawer(id);
       else if (a === "start") location.href = "/jobs/" + encodeURIComponent(p.start_job);
       else if (a === "print") location.href = "/files?printer=" + encodeURIComponent(id);  // K13: the printer follows along (A2)
+      else if (a === "accept" || a === "reject" || a === "cleared" || a === "projects_ready") clearPlate(id, a, ca);
+      else if (a === "try_again") post("/api/projects/try-again", { printer: id, part: (p.project.blocked || {}).part_id }, ca);
+      else if (a === "door_undo") post("/api/printers/" + encodeURIComponent(id) + "/door-undo", {}, ca);
       else runControl(id, a, ca);
       return;
     }
     var tile = e.target.closest(".tile");
     if (tile) openDrawer(tile.dataset.id);
   });
+
+  // Clear the plate (docs/features/projects.md): one tap, no question; Undo for 10 seconds.
+  function clearPlate(id, a, btn) {
+    var verdict = a === "accept" ? "accepted" : a === "reject" ? "rejected" : null;
+    if (btn) btn.disabled = true;
+    fetch("/api/projects/clear", { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+      body: JSON.stringify({ printer: id, verdict: verdict }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
+      .then(function (res) {
+        if (!res[0] || !res[1].ok) { say((res[1] && res[1].message) || t("control.err.network"), true); return; }
+        undoToast(res[1].message, [id]);
+      })
+      .catch(function () { say(t("control.err.network"), true); })
+      .then(function () { if (btn) btn.disabled = false; });
+  }
+  function undoToast(text, ids) {
+    if (!window.pfToast) return;
+    window.pfToast(text, { ms: 10000, label: t("act.undo"), run: function () { post("/api/projects/undo", { ids: ids }); } });
+  }
 
   // --- actions on selected printers (step 5b) --------------------------------------
   // Each action applies only to printers where it makes sense; the others are skipped (the server checks the
@@ -1615,6 +1691,9 @@
     ["maintenance_on", "act.maintenance_on", function (p) { return !p.maintenance; }],
     ["maintenance_off", "act.maintenance_off", function (p) { return !!p.maintenance; }],
     ["release", "wall.sel_release", function (p) { return !!p.hold_queue; }],
+    // Projects: clear several plates at once (Accepted or Rejected), no question, one Undo for all.
+    ["accept", "project.tile.accepted", function (p) { return !!(p.project && p.project.clear); }],
+    ["reject", "project.tile.rejected", function (p) { return !!(p.project && p.project.clear); }],
   ];
   var $selbar = document.getElementById("selbar"), $selectBtn = document.getElementById("selectBtn");
   function selIds() { return Object.keys(selected).filter(function (id) { return tiles[id]; }); }
@@ -1665,6 +1744,20 @@
     var label = t(b[1]);
     var text = ids.length === all.length ? t("wall.sel_confirm_all", { action: label, n: ids.length })
       : t("wall.sel_confirm", { action: label, n: ids.length, total: all.length });
+    if (action === "accept" || action === "reject") {
+      btn.disabled = true;
+      fetch("/api/printers/bulk", { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: action, ids: ids }) })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
+        .then(function (res) {
+          var d = res[1] || {};
+          if (res[0] && d.undo && d.undo.length) undoToast(d.message, d.undo);
+          else say(d.message || t("control.err.network"), !res[0] || !d.ok);
+        })
+        .catch(function () { say(t("control.err.network"), true); })
+        .then(function () { btn.disabled = false; });
+      return;
+    }
     if (action === "release") text += " " + t("wall.sel_release_note");
     window.pfConfirm({ text: text, ok: label + " (" + ids.length + ")", cancel: t("control.not_now") }).then(function (yes) {
       if (!yes) return;
@@ -1702,6 +1795,32 @@
   // B2: wall view is for TVs and large screens. Below 768 px it does not apply (the choice in the browser is
   // kept).
   var narrowMq = window.matchMedia ? window.matchMedia("(max-width: 767px)") : { matches: false };
+  // Projects on the TV wall (docs/features/projects.md, phase 3): each active project's progress and finish,
+  // read every 30 seconds while the wall view is on.
+  var $band = document.getElementById("projBand"), bandTimer = null;
+  function loadBand() {
+    if (!$band) return;
+    fetch("/api/projects/band", { headers: { Accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : { projects: [] }; })
+      .then(function (d) {
+        var rows = (d.projects || []).map(function (b) {
+          return '<div class="pb-row' + (b.state === "done" ? " pb-done" : "") + '"><span class="pb-name">' + esc(b.name) +
+            (b.reference ? ' <span class="muted">' + esc(b.reference) + "</span>" : "") + "</span>" +
+            '<span class="proj-bar" aria-hidden="true"><i data-w="' + Math.max(0, Math.min(100, b.pct)) + '"></i></span>' +
+            '<span class="pb-count tnum">' + esc(b.count) + '</span><span class="pb-when tnum">' + esc(b.when) + "</span></div>";
+        }).join("");
+        $band.innerHTML = rows;
+        $band.querySelectorAll("[data-w]").forEach(function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
+        $band.hidden = !rows;
+      })
+      .catch(function () {});
+  }
+  function bandOn(on) {
+    if (!$band) return;
+    clearInterval(bandTimer);
+    if (on) { loadBand(); bandTimer = setInterval(loadBand, 30000); } else { $band.hidden = true; }
+  }
+
   function setWall(mode, keep) {
     if (narrowMq.matches) mode = "off";
     if (mode !== "off" && selecting) setSelecting(false);
@@ -1709,6 +1828,7 @@
     clearInterval(rotateTimer);
     fitReset();
     $racks.style.fontSize = "";
+    bandOn(mode !== "off" && mode !== "map");
     if (mode === "off") {
       body.removeAttribute("data-wall");
       size = store.get("pf-size", defaultSize);

@@ -349,6 +349,19 @@ def test_empty_job_name_is_flagged_so_the_card_shows_nothing():
     assert t["no_job"] is True and t["d"]["job"] == "no job"  # the panel's details can still say it
 
 
+
+def test_unknown_job_name_is_flagged_so_the_card_shows_no_line():
+    """2026-12-08: a paused printer that reports no job name at all. The card and panel must not say "unknown"."""
+    from app.web.tiles import tile as build_tile
+    from app.i18n import Translator
+    v = view("PAUSED")
+    v["fields"]["job_name"] = {"known": False, "value": None, "age_s": None}
+    for lang in ("en", "nb", "uk"):
+        t = build_tile(v, Translator(None), lang)
+        assert t["no_job"] is True
+    v["fields"]["job_name"] = {"known": True, "value": "benchy.gcode", "age_s": 0}
+    assert build_tile(v, Translator(None), "en")["no_job"] is False
+
 def test_job_name_on_card_without_marker_and_shortened_in_the_middle():
     """The cards 2026-11-29: the app's marker and the file extension are not shown. Long names are shortened in
     the middle (in the browser).

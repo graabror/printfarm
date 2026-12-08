@@ -440,15 +440,19 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea 
   min-height: var(--ctrl-h); padding: 0 10px; border: 1px solid var(--field-line); border-radius: var(--r-ctrl);
   background: var(--panel); color: var(--ink); min-width: 0; }
 textarea { padding: 8px 10px; }
-input:focus-visible, select:focus-visible, textarea:focus-visible, .btn:focus-visible, a:focus-visible {
-  outline: 2px solid var(--focus); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, .btn:focus-visible, a:focus-visible,
+label.btn:has(input:focus-visible) {
+  outline: 2px solid var(--focus); outline-offset: 2px; }  /* a label button with a hidden file field (M2) */
 .form input:not([type=checkbox]):not([type=radio]), .form select, .form textarea { width: 100%; }
 .ico { display: inline-block; vertical-align: -0.15em; flex: none; }
 .file-thumb .ico { color: var(--thumb-ink); }
 .tile, .count, .table td, .kv dd, .file-meta, .job-progress + p { font-variant-numeric: tabular-nums; }
+/* Touch targets (design review L12): at least 24 px everywhere (WCAG 2.5.8), more with a finger */
+summary { padding-block: 4px; cursor: pointer; }
 @media (pointer: coarse) {
   :root { --ctrl-h: 44px; }
-  input[type=checkbox], input[type=radio] { width: 22px; height: 22px; }
+  input[type=checkbox], input[type=radio] { width: 24px; height: 24px; }
+  summary:not(.btn) { padding-block: 12px; }
 }
 
 /* Logg */
@@ -1119,3 +1123,88 @@ body[data-wall] .act-stack { display: none; }
 .archived-printers { margin-top: 12px; }
 .archived-printers > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .export-head { margin-top: 24px; }
+
+/* Projects (docs/features/projects.md): the badge, the clear buttons, the Projects pages. */
+.queue.proj-badge { margin-top: 2px; }
+.pbadge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 6px; border-radius: 999px; font-size: var(--fs-xs); background: var(--hover); color: var(--ink); }
+.queue.proj-clear { color: var(--done); font-weight: 600; }
+.card-act.card-accept { right: 8px; min-width: 0; border-color: var(--done); color: var(--done); }
+.card-act.card-reject { right: auto; left: 8px; min-width: 0; border-color: var(--error); color: var(--error); }
+.proj-bar { display: flex; height: 8px; border-radius: 3px; background: var(--hover); overflow: hidden; min-width: 120px; }
+.proj-bar i { display: block; height: 100%; width: 0; background: var(--done); }
+.proj-bar i.prog { background: var(--print); opacity: .55; }
+.proj-table td, .proj-table th { vertical-align: top; }
+.proj-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.proj-prio { text-transform: none; }
+.proj-prio.high { color: var(--error); font-weight: 600; }
+.proj-missing { color: var(--attn); }
+.plate-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg a[aria-current="page"] { background: var(--ink); color: var(--bg); }
+.proj-tabs { margin: 4px 0 12px; }
+.proj-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.proj-kpi { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.proj-kpi-h { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.proj-kpi-n { font-size: var(--fs-xl); font-weight: 700; }
+.proj-kpi-n small { font-size: var(--fs-s); font-weight: 500; color: var(--muted); }
+.proj-kpi-s { font-size: var(--fs-s); }
+.proj-needs { border: 1px solid var(--attn); background: var(--attn-bg); }
+.proj-needs ul { margin: 0; padding-left: 18px; }
+.proj-bar i.bad { background: var(--error); }
+.proj-daybar { min-width: 160px; }
+.proj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.proj-grid > .panel { margin: 0; }
+.proj-worst { color: var(--error); font-weight: 600; }
+.proj-now { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.proj-now > div { padding: 10px; border-radius: var(--r-ctrl); }
+.proj-now b { display: block; font-size: var(--fs-l); }
+.proj-now .c-print { background: var(--print-bg); }
+.proj-now .c-done { background: var(--done-bg); }
+.proj-now .c-attn { background: var(--attn-bg); }
+.proj-now .c-off { background: var(--off-bg); }
+.proj-sub { margin: 12px 0 4px; font-size: var(--fs-s); }
+.proj-diff { color: var(--attn); font-weight: 700; }
+.cov-approved { color: var(--done); }
+.cov-failed { color: var(--error); }
+.proj-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 12px; align-items: end; margin: 8px 0; }
+.proj-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-s); font-weight: 600; }
+.proj-form label input, .proj-form label select, .proj-form label textarea { font-weight: 400; width: 100%; }
+.proj-form .wide { grid-column: 1 / -1; }
+.proj-form label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+.proj-form label > input[type="checkbox"] { width: auto; }
+.proj-pertype { grid-column: 1 / -1; display: grid; gap: 8px; }
+.proj-pertype-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 12px; }
+.proj-pertype:not(:has(input[name="per_type"]:checked)) .proj-pertype-list { display: none; }
+.proj-copy { display: inline-block; }
+.proj-copy > summary { list-style: none; }
+.proj-copy > summary::-webkit-details-marker { display: none; }
+.proj-copy[open] > .proj-form { min-width: min(320px, 90vw); }
+.proj-form > .btn { justify-self: start; }
+.proj-hint { font-weight: 400; font-size: var(--fs-xs); }
+.proj-drop { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 14px; border: 2px dashed var(--field-line); border-radius: var(--r-surface); }
+.proj-drop-text { display: flex; flex-direction: column; gap: 2px; }
+.proj-drop-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.proj-drop-row label:not(.btn) { display: flex; gap: 6px; align-items: center; font-size: var(--fs-s); }
+.pf-drop-over { border-color: var(--accent) !important; background: var(--hover); }
+.proj-band { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; padding: 8px 12px; background: var(--panel); border-radius: var(--r-surface); }
+.pb-row { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(120px, 3fr) auto auto; gap: 12px; align-items: center; font-size: var(--fs-s); }
+.pb-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-done .pb-when { color: var(--done); font-weight: 700; }
+/* No "drag files here" where nothing can be dragged (a phone or a tablet; design review M10) */
+@media (hover: none) and (pointer: coarse) { .drop-hint { display: none; } }
+/* The band is read from a distance on the wall and on a TV (design review M7) */
+body[data-wall] .pb-row { font-size: var(--fs-m); }
+html:fullscreen .pb-row { font-size: var(--fs-l); }
+.proj-filter { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+
+/* Files and approval on a narrow screen: one card per file, with its labels and buttons visible (design review
+   H3, 2026-12-08). The table is 759 px wide and its buttons were off the screen on a phone. */
+@media (max-width: 700px) {
+  .proj-appr thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .proj-appr, .proj-appr tbody, .proj-appr tr, .proj-appr td { display: block; width: 100%; }
+  .proj-appr tr { border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 8px 10px; margin-bottom: 10px; }
+  .proj-appr td { border: 0; padding: 3px 0; text-align: left; }
+  .proj-appr td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-s); }
+  .proj-appr td.proj-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+  .proj-appr td.empty { display: none; }  /* "–" rows only make the card long (on-screen check 2026-12-08) */
+}

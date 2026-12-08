@@ -157,6 +157,6 @@ def test_not_fitting_is_grouped_with_the_action_first(web):
         fid = int(r.headers["location"].split("?")[0].rsplit("/", 1)[1])
         detail = c.get(f"/files/{fid}").text
         section = detail[detail.index('class="notfit'):]
-        assert "Passer ikke (1)" in section and "<b>CORE One</b> · 0.4 mm" in section and "1 skriver" in section
+        assert "Passer ikke (1)" in section and "<b>CORE One</b> · 0,4 mm" in section and "1 skriver" in section
         assert "Sliceren er ikke satt opp" in section and "/slice" not in section  # no button without a slicer
         assert section.index('class="notfit-groups"') < section.index("Vis skrivere (1)")

@@ -19,6 +19,7 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | test printer | testskriver | A printer the operator has approved for tests |
 | production printer | produksjonsskriver | |
 | archive (a printer), archived | arkivere (en skriver), arkivert | Not connected and not on Status; history and access code kept, and **Restore** brings it back. Was "disable". Not the file archive |
+| template (printer import) | mal | The file under Settings › Printers › Import from file, filled in with one printer per row |
 | read-only | bare lesing | A printer or model the app never sends files or commands to |
 | tested / assumed / read-only | testet / antatt / bare lesing | Support levels per model (`support` in `app/models.py`) |
 | nozzle | dyse | |
@@ -49,6 +50,24 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | batch | pulje | |
 | go-ahead | klarsignal | The operator's permission to start on a test printer |
 
+## Projects (P10)
+
+Phase 1 is built ([features/projects.md](features/projects.md)); the design is in [design/projects.md](design/projects.md). The Norwegian words for clearing, the verdicts and the pool were chosen by the operator on 2026-12-08. The door uses the same words: "Ryddet via døra" (cleared by the door). In Ukrainian a plate is «стіл», as in the app's other texts.
+
+| English | Norwegian | Notes |
+|---|---|---|
+| project | prosjekt | One order: parts, target counts, printers and a priority (High, Medium, Low) |
+| part | del | What a project makes, with a target count and one file per printer type |
+| target count, target | målantall, mål | The number of good parts wanted for a part |
+| printer type | skrivertype | A model plus a nozzle (P1S 0.4). A part has one file per type |
+| parts per plate | deler per plate | How many parts one successful plate gives. Only whole plates count |
+| plate | plate | One print of a project file, from start until it is cleared |
+| clear the plate, cleared | rydd platen, ryddet | The operator's tap on a finished printer: the plate is empty, the verdict recorded, the printer released and the next plate pulled. **Waiting to be cleared** ("Venter på rydding") under Attention |
+| verdict: Accepted / Rejected | vurdering: Godtatt / Forkastet | Only Accepted counts toward the target. A failed or cancelled print is Rejected by itself. Not "Approved", which is the file approval. In Norwegian "Godtatt", so it is never confused with "Godkjent" (operator 2026-12-08) |
+| approve a file, Approved | godkjenn en fil, Godkjent | A project file checked by a person before printers may pull it. Not the verdict on a plate |
+| pool | fellesgruppe | Printers shared by all active projects; they may take normal sends when idle (decided) |
+| dedicated | reservert | Printers given to one project only |
+
 ## Operation
 
 | English | Norwegian | Notes |
@@ -64,7 +83,7 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | installer | installasjonsfil | `printfarm-installer.sh` on the USB stick |
 | USB stick | minnepinne | Not "USB drive" |
 | log in | logge inn | Not "sign in" |
-| no connection | uten kontakt | The app cannot reach the printer. Not "no contact" |
+| no connection | ingen kontakt | The app cannot reach the printer; the tile says «Ingen kontakt» (operator, 2026-12-08). Not "no contact" in English |
 | out of date | utdatert | A status the printer has not renewed in time. Not "stale" |
 | remote access | tilgang utenfra | |
 | stock, spare parts | lager, reservedeler | **Stock** in the menu |

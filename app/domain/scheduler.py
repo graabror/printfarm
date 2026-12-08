@@ -55,6 +55,9 @@ class StartRules:
     # A send that still waits for its printer after this long is cancelled (0 = never). Waiting for the start
     # rules does not count: that wait is planned (operator 2026-12-07).
     send_expire_min: float = 60.0
+    # The door as the ready signal (docs/features/door-ready.md): the door must be open at least this long for a
+    # closed → open → closed cycle to count as a cleared plate (operator 2026-12-08).
+    door_open_min_s: float = 5.0
     groups: Dict[str, GroupRule] = field(default_factory=dict)  # reol-id → regel
 
     @staticmethod
@@ -72,6 +75,8 @@ class StartRules:
             r.wait_after_min = max(0.0, float(d["wait_after_min"]))
         if "send_expire_min" in d:
             r.send_expire_min = max(0.0, float(d["send_expire_min"]))
+        if "door_open_min_s" in d:
+            r.door_open_min_s = min(600.0, max(1.0, float(d["door_open_min_s"])))
         r.groups = {str(k): GroupRule(bool(v.get("on")), max(1, int(v.get("n", 2))), max(0.0, float(v.get("gap_min", 2))))
                     for k, v in (d.get("groups") or {}).items()}
         return r

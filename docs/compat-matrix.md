@@ -18,6 +18,14 @@ Run the relevant tests again after firmware changes.
 | Bambu Lab H2S | 01.03.00.00 | LAN Only Mode | verified on printer (filament) | verified on printer (426 after STOR accepted with SIZE) | verified on printer (`ftp:///`, start observed) | 2026-11-23 | Test printer H2S, 0.6 mm. Model key `O1S`. ASA |
 | Bambu Lab H2C | – | – | open | open | open | – | Read-only (production, and the model is read-only until it has been tested). Model key `O1C2` from Bambu Studio, not confirmed with a file. Two nozzles |
 
+## The door (2026-12-08)
+
+Read-only measurement with the door opened by hand ([design/door-ready.md](design/door-ready.md)): the H2S (idle) and
+the P2S (printing), firmware 01.03.00.00, report the door in `stat` bit `0x00800000` within about a second.
+`home_flag` does not change. A CORE One (firmware 8.0.2, PrusaLink 2.1.2) reports no door. H2C, P1S, MK4S and XL
+are not measured or have no door. The door signal is offered only for H2S and P2S
+([features/door-ready.md](features/door-ready.md)).
+
 ## Overview: all models and what is verified (2026-12-06)
 
 Each model has three things that can be confirmed: the **key** the file check uses, the **interface** (status, transfer, start) and the **start** on a real printer. The levels for the key:

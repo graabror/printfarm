@@ -92,6 +92,7 @@ class _Sink:
             return
         self.got_session = True
         self._snap.start_session(self._m.clock(), self._m.wall())
+        self._m._save_seen(self._id, self._snap, force=True)
         self._m._publish(self._id)
 
     def update(self, delta: StatusDelta) -> None:
@@ -109,12 +110,14 @@ class _Sink:
                 self._m.on_firmware(self._id, str(fw))
             except Exception:
                 log.warning("Could not store the firmware for %s", self._id)
+        self._m._save_seen(self._id, self._snap)
         self._m._publish(self._id)
 
     def alive(self) -> None:
         if not self._current():
             return
         self._snap.touch(self._m.clock(), self._m.wall())
+        self._m._save_seen(self._id, self._snap)
         if self._m._changed(self._id):
             self._m._publish(self._id)
 
@@ -130,6 +133,8 @@ class StatusManager:
         backoff: Backoff = Backoff(),
         watchdog_interval_s: float = 1.0,
         on_firmware: Optional[Callable[[str, str], None]] = None,
+        on_seen: Optional[Callable[[str, datetime], None]] = None,
+        seen_every_s: float = 300.0,
     ) -> None:
         ids = [p.id for p in printers]
         if len(set(ids)) != len(ids):
@@ -140,6 +145,11 @@ class StatusManager:
         self.backoff = backoff
         self.watchdog_interval_s = watchdog_interval_s
         self.on_firmware = on_firmware
+        # The last contact is stored when a connection starts or ends, and at most every ``seen_every_s`` while
+        # it lasts (after a power cut the stored time can be that much too old).
+        self.on_seen = on_seen
+        self.seen_every_s = seen_every_s
+        self._seen_saved: Dict[str, float] = {}
         self.configs: Dict[str, PrinterConfig] = {}
         self.adapters: Dict[str, PrinterAdapter] = {}
         self._snapshots: Dict[str, PrinterSnapshot] = {}
@@ -161,6 +171,26 @@ class StatusManager:
         self.adapters[cfg.id] = self.factory(cfg)
         self._snapshots[cfg.id] = PrinterSnapshot(cfg.id)
 
+    def seed_seen(self, seen: Dict[str, datetime]) -> None:
+        """The stored last contact per printer, read at startup (only for display)."""
+        for pid, at in seen.items():
+            snap = self._snapshots.get(pid)
+            if snap is not None:
+                snap.seen_before = at
+
+    def _save_seen(self, pid: str, snap: PrinterSnapshot, force: bool = False) -> None:
+        if self.on_seen is None or snap.last_contact_wall is None or snap.last_contact_mono is None:
+            return
+        saved = self._seen_saved.get(pid)
+        if saved is not None and (saved >= snap.last_contact_mono
+                                  or (not force and snap.last_contact_mono - saved < self.seen_every_s)):
+            return
+        self._seen_saved[pid] = snap.last_contact_mono
+        try:
+            self.on_seen(pid, snap.last_contact_wall)
+        except Exception:
+            log.warning("Could not store the last contact for %s", pid)
+
     # --- livssyklus ---------------------------------------------------------
     async def start(self) -> None:
         self._running = True
@@ -170,6 +200,8 @@ class StatusManager:
 
     async def stop(self) -> None:
         self._running = False
+        for pid, snap in self._snapshots.items():
+            self._save_seen(pid, snap, force=True)
         await asyncio.gather(*(self._stop_task(t, self.adapters.get(pid)) for pid, t in self._tasks.items()),
                              *([self._stop_task(self._watchdog_task)] if self._watchdog_task else []))
         self._tasks = {}
@@ -281,6 +313,7 @@ class StatusManager:
                 log.error("Printer %s: unexpected adapter error %s", pid, type(exc).__name__)
             if self._snapshots.get(pid) is not snap:
                 return
+            self._save_seen(pid, snap, force=True)
             snap.set_connection(conn, detail)
             self._publish(pid)
             attempt = 1 if sink.got_session else attempt + 1
@@ -355,6 +388,9 @@ class StatusManager:
             "stale_after_s": cfg.stale_after_s,
             "last_contact_age_s": age,
             "last_contact_wall": snap.last_contact_wall.isoformat() if snap.last_contact_wall else None,
+            # The last contact, in this run or stored from before (Unix seconds), for "Last contact" on the tile.
+            "last_seen_ts": (snap.last_contact_wall or snap.seen_before).timestamp()
+            if (snap.last_contact_wall or snap.seen_before) else None,
             "session": snap.session,
             "fields": {k: snap.get(k).to_dict() for k in STATUS_FIELDS},
         }

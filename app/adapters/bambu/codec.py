@@ -70,6 +70,24 @@ def _hms_entry(e: Any) -> Optional[PrinterError]:
     return PrinterError(label, None, HMS_SEVERITY.get(code >> 16, "warning"))
 
 
+# The door (docs/features/door-ready.md): measured read-only on 2026-12-08. H2S (idle) and P2S (printing), both
+# firmware 01.03.00.00, set this bit in "stat" (a hex string) while the door is open; "home_flag" did not change.
+# Other models are not read: a model joins this set only after the same measurement.
+DOOR_MODELS = frozenset({"H2S", "P2S"})
+DOOR_BIT = 0x00800000
+
+
+def door_open(stat: Any) -> Optional[bool]:
+    """The door from Bambu's "stat" field, or None when the value cannot be read."""
+    if isinstance(stat, bool) or stat is None:
+        return None
+    try:
+        n = int(stat, 16) if isinstance(stat, str) else int(stat)
+    except (TypeError, ValueError):
+        return None
+    return bool(n & DOOR_BIT) if n >= 0 else None
+
+
 # P1S reports chamber_temper = 5 without a chamber sensor (verified 2026-11-23). Only these have a real value.
 MODELS_WITH_CHAMBER_SENSOR = {p.model for p in PROFILES if p.vendor == "bambu" and p.chamber_sensor}
 MODELS_WITH_TWO_NOZZLES = {p.model for p in PROFILES if p.vendor == "bambu" and p.nozzles > 1}
@@ -103,6 +121,7 @@ class BambuStatusParser:
         self._errors_known = False
         self._has_chamber = model in MODELS_WITH_CHAMBER_SENSOR
         self._multi_ext = model in MODELS_WITH_TWO_NOZZLES
+        self._door = model in DOOR_MODELS
         self._trays: Dict[str, Dict[str, Any]] = {}  # kilde → {type, color}
         self._tray_now: Optional[str] = None
         self._ams_units: Optional[int] = None  # multi-filament: number of AMS units, None = not reported
@@ -173,6 +192,8 @@ class BambuStatusParser:
         if "wifi_signal" in p:  # for example "-62dBm"
             m = re.match(r"\s*(-?\d+)", str(p["wifi_signal"] or ""))
             fields["wifi_dbm"] = int(m.group(1)) if m else None
+        if self._door and "stat" in p:
+            fields["door_open"] = door_open(p["stat"])
         if "stg_cur" in p:  # K3: utskriftsfase. Tallet tolkes i visningen (app/web/tiles.py STAGES)
             fields["stage"] = _int(p["stg_cur"])
         for src, dst in (("layer_num", "layer"), ("total_layer_num", "layer_total")):

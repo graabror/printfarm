@@ -18,8 +18,9 @@ printfarm runs real 3D printers that get hot and move by themselves. Safe first,
 ```
 
 Shared permissions are in `.claude/settings.json`: tests, checks and local commits run without asking; push,
-merge, tag and releases always ask; a remote shell asks unless a maintainer has allowed that machine in their
-own `.claude/settings.local.json`; force-push, skipping the git hooks and reading `secrets/` are refused.
+tag, releases and a `--no-ff` merge (how `main` changes) always ask; a remote shell asks unless a maintainer has
+allowed that machine in their own `.claude/settings.local.json`; force-push, skipping the git hooks and reading
+`secrets/` are refused.
 
 ## How to work here
 

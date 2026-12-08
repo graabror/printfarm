@@ -23,6 +23,13 @@ The head of the panel has a gear that opens the printer's settings page (`/admin
 
 ## Connected, but silent
 
+A printer without a connection shows when the app last had contact with it: "Last contact: 11:40" today,
+"yesterday 11:40", then days ("3 days ago"), months and years; the full date shows when the pointer hovers. The
+time is stored in the database (`printer_seen`) when a connection starts or ends, and at most every 5 minutes
+while it lasts, so it survives a restart or an update (after a power cut it can be up to 5 minutes too old). It
+is only for display: freshness, warnings and start rules count only contact since the app started. "Never
+connected" is shown only for a printer the app has never reached.
+
 A connection is not status. Until the first status message of a connection the panel says "No status yet", and a keep-alive answer does not change that. A printer that has been connected for 30 seconds (`NO_STATUS_AFTER_S`) without one status message is an attention case: the tile shows "No connection", the cause is "Sends no status", and the panel says what to check. For a Bambu printer that is the serial number: it is part of the address the printer sends to, so with a wrong one the printer accepts the login and the app hears nothing. Some firmware rejects the subscription instead, and that is shown as a rejected login.
 
 The printer's settings page warns when a Bambu serial number does not have 15 characters. It is saved all the same.
@@ -41,7 +48,7 @@ A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1
 `app/features.py` names them and says which are on when nothing is saved: rows off, stock, statistics, slicing and the Feedback button on, firmware, power and the slicer link ([slicer-link.md](slicer-link.md)) off. The choice is a setting (`feature.<name>`, "1" or "0"; the Feedback button keeps its older key `feedback.enabled`), changed by an administrator on Settings › Features and written to the log. Off means hidden, never deleted.
 
 - **Addresses:** `Features.PATHS` maps the start of an address to a feature (`/stock`, `/stats`, `/admin/slicer`, `/slice-jobs`, `/orca`, `/print-host`, `/settings/slicer-link`, `/firmware`, `/admin/power`). A middleware answers 404 on them while the feature is off, for every method.
-- **Menus and pages:** templates ask `feature('name')`. The top menu leaves out Stock and Statistics, the Settings menu leaves out Slicing, Firmware and Power, and the file page leaves out the slicing part.
+- **Menus and pages:** templates ask `feature('name')`. The top menu leaves out Projects, Stock and Statistics, the Settings menu leaves out Slicing, Firmware and Power, and the file page leaves out the slicing part.
 - **Slicing:** `SliceService.enabled` is false while the feature is off, whatever `PRINTFARM_SLICER_URL` says, so everything that asks it (the queue, the print dialog, "slice for this printer") behaves as on an installation without a slicer. The loop keeps running and does nothing.
 - **Statistics:** only the page is closed. Events and prints are stored as before.
 - **Power:** only the page is closed. Relays that are set up are not changed.

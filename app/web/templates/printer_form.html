@@ -76,6 +76,16 @@
       {% if model_ro and printer.read_only %}<input type="hidden" name="read_only" value="1">{% endif %}
       <span>{{ t('printer.read_only') }}<br><small>{{ t('printer.read_only_help') }}</small></span></label>
     {% if vendor == 'bambu' %}<small class="note">{{ t('printer.read_only_models', models=', '.join(READ_ONLY_MODELS)) }}</small>{% endif %}
+    {% if door %}
+    <label>{{ t('printer.door') }}
+      <select name="door">
+        <option value="model" {% if door.choice == 'model' %}selected{% endif %}>{{ t('printer.door_model_on' if door.model_on else 'printer.door_model_off', model=printer.model) }}</option>
+        <option value="on" {% if door.choice == 'on' %}selected{% endif %}>{{ t('printer.door_on') }}</option>
+        <option value="off" {% if door.choice == 'off' %}selected{% endif %}>{{ t('printer.door_off') }}</option>
+      </select>
+      <small>{{ t('printer.door_help') }}</small>
+    </label>
+    {% endif %}
     <label>{{ t('printer.stale') }}
       <input name="stale_after_s" inputmode="decimal" value="{{ printer.stale_after_s or '' }}" placeholder="{{ '45' if vendor == 'bambu' else '10' }}">
     </label>

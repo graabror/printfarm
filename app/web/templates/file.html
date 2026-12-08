@@ -11,8 +11,8 @@
   {% if f.thumb %}<img src="{{ f.thumb }}" alt="" width="128" height="128">{% endif %}
   <dl class="kv">
     <dt>{{ t('files.col_profile') }}</dt>
-    <dd>{% if f.profile_error_text %}<span class="chip bad">{{ f.profile_error_text }}</span>{% else %}{{ t('files.profile_line', model=f.model_name, nozzle=f.nozzle or '?', materials=f.materials) }}{% endif %}{% include "_filaments.html" %}</dd>
-    <dt>{{ t('files.sort_size') }}</dt><dd>{{ f.size_text }}</dd>
+    <dd>{% if f.profile_error_text %}<span class="chip bad">{{ f.profile_error_text }}</span>{% else %}{{ t('files.profile_line', model=f.model_name, nozzle=dec(f.nozzle) if f.nozzle else '?', materials=f.materials) }}{% endif %}{% include "_filaments.html" %}</dd>
+    <dt>{{ t('files.sort_size') }}</dt><dd>{{ dec(f.size_text) }}</dd>
     <dt>{{ t('files.col_added') }}</dt><dd><time datetime="{{ f.created_at }}" data-local="datetime">{{ f.created_at[:16].replace('T', ' ') }} UTC</time></dd>
   </dl>
   {# Finding 48: technical details collapsed, as on the job page #}
@@ -45,7 +45,7 @@
   </div>
   {% if versions %}
   <p class="muted spaced">{{ t('files.versions_title') }}</p>
-  <ul class="reasons">{% for v in versions %}<li><a href="/files/{{ v.id }}">{{ v.original_name }}</a> <span class="muted">{{ v.model_name }} · {{ v.nozzle or '?' }} mm · {{ v.materials }}</span></li>{% endfor %}</ul>
+  <ul class="reasons">{% for v in versions %}<li><a href="/files/{{ v.id }}">{{ v.original_name }}</a> <span class="muted">{{ v.model_name }} · {{ dec(v.nozzle) if v.nozzle else '?' }} mm · {{ v.materials }}</span></li>{% endfor %}</ul>
   {% endif %}
   {% else %}
   <p class="empty">{{ t('files.no_fitting') }}</p>

@@ -19,7 +19,7 @@
     <h4>{{ t('slicer_link.profiles.title') }}</h4>
     <p class="note">{{ t('slicer_link.profiles.help') }}</p>
     <div class="actions">
-      {% for p in profiles %}<button type="submit" name="profile" value="{{ p.id }}" class="btn">{{ p.model }} · {{ '%g' % p.nozzle }} mm</button>
+      {% for p in profiles %}<button type="submit" name="profile" value="{{ p.id }}" class="btn">{{ p.model }} · {{ dec('%g' % p.nozzle) }} mm</button>
       {% endfor %}<button type="submit" class="btn primary">{{ t('slicer_link.profiles.all') }}</button>
     </div>
     <p class="note">{{ t('slicer_link.profiles.secret') }}</p>
