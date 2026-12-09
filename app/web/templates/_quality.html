@@ -1,0 +1,42 @@
+{# Print quality (docs/features/slicing.md, "Print quality"): four choices by intent, Adjust with the user's own
+   numbers, and the types' resolution. Used in Projects, the slice form on a file and Settings › Slicing. #}
+{% set QUALITIES = ['standard', 'fine', 'strong', 'fast'] %}
+
+{# The four buttons. current: the chosen one, or none = each type's default from Settings › Slicing (with_default). #}
+{% macro quality_seg(current, name='quality', with_default=true, label=none) %}
+<fieldset class="quality-pick" data-quality-pick>
+  <legend>{{ label or t('quality.title') }}</legend>
+  <div class="seg quality-seg" role="radiogroup">
+    {% for q in QUALITIES %}<label class="seg-opt"><input type="radio" name="{{ name }}" value="{{ q }}" {% if current == q %}checked{% endif %}><span>{{ t('quality.' ~ q) }}<small>{{ t('quality.' ~ q ~ '.help') }}</small></span></label>{% endfor %}
+  </div>
+  {% if with_default %}<label class="check quality-default"><input type="radio" name="{{ name }}" value="" {% if not current %}checked{% endif %}> {{ t('quality.default') }}</label>{% endif %}
+</fieldset>
+{% endmacro %}
+
+{# Adjust: empty = from the profile. Same names as app/domain/quality.py ADJUST, with "adj_" in front. #}
+{% macro adjust_fields(adj) %}
+<details class="quality-adjust" {% if adj %}open{% endif %}>
+  <summary>{{ t('quality.adjust') }}{% if adj %} · {{ t('quality.adjust.n', n=adj|length) }}{% endif %}</summary>
+  <p class="muted small">{{ t('quality.adjust.help') }}</p>
+  <div class="quality-adjust-grid">
+    <label>{{ t('quality.adj.layer_height') }}<input name="adj_layer_height" inputmode="decimal" value="{{ adj.layer_height if adj.layer_height is defined else '' }}" placeholder="{{ t('quality.from_profile') }}" pattern="[0-9]+([.,][0-9]+)?" class="num"></label>
+    <label>{{ t('quality.adj.wall_loops') }}<input type="number" name="adj_wall_loops" min="1" max="20" value="{{ adj.wall_loops if adj.wall_loops is defined else '' }}" placeholder="{{ t('quality.from_profile') }}" class="num"></label>
+    <label>{{ t('quality.adj.sparse_infill_density') }}<input type="number" name="adj_sparse_infill_density" min="0" max="100" value="{{ adj.sparse_infill_density if adj.sparse_infill_density is defined else '' }}" placeholder="{{ t('quality.from_profile') }}" class="num"></label>
+    {% for k in ('enable_support', 'brim') %}
+    <label>{{ t('quality.adj.' ~ k) }}<select name="adj_{{ k }}">
+      <option value="">{{ t('quality.from_profile') }}</option>
+      <option value="1" {% if adj[k] is defined and adj[k] == 1 %}selected{% endif %}>{{ t('project.appr.on') }}</option>
+      <option value="0" {% if adj[k] is defined and adj[k] == 0 %}selected{% endif %}>{{ t('project.appr.off') }}</option>
+    </select></label>
+    {% endfor %}
+  </div>
+</details>
+{% endmacro %}
+
+{# What the choice resolves to, per type. JavaScript (quality.js) shows the line for the chosen button. #}
+{% macro resolution_list(types, current) %}
+<ul class="quality-res" data-quality-res>
+  {% for x in types %}<li data-default="{{ x.default_text }}"{% for q in QUALITIES %} data-q-{{ q }}="{{ x.res[q] }}"{% endfor %}{% if x.exact is defined and x.exact %} data-exact="{{ x.now }}"{% endif %}>
+    <b>{{ dec(x.label) }}</b> <span class="muted" data-res-text>{% if x.exact is defined and x.exact %}{{ x.now }}{% elif current %}{{ x.res[current] }}{% else %}{{ x.default_text }}{% endif %}</span></li>{% endfor %}
+</ul>
+{% endmacro %}

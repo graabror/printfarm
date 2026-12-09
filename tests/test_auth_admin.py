@@ -146,7 +146,7 @@ def test_cannot_disable_self_or_last_admin(setup):
         login(c)
         admin = next(u for u in svc.auth.users() if u.username == "admin")
         r = c.post(f"/admin/users/{admin.id}/toggle", data={"csrf": csrf_of(c.get("/").text)})
-        assert r.status_code == 400 and "cannot disable yourself" in r.text
+        assert r.history[0].status_code == 303 and r.url.path == "/admin/users" and "cannot disable yourself" in r.text
 
 
 def test_create_user_and_audit_log(setup):

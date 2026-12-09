@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ f.original_name }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block head %}<script src="/static/js/files.js" defer></script><script src="/static/js/quality.js" defer></script>{% endblock %}
 {% block main %}
 <p class="note">
   <a href="/files">{{ t('files.root') }}</a>{% for c in crumbs %} / <a href="/files?folder={{ c.id }}">{{ c.name }}</a>{% endfor %}

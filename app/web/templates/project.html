@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ p.name }} · {{ t('project.list.title') }} · {{ t('app.title') }}{% endblock %}
+{% from "_quality.html" import quality_seg, adjust_fields, resolution_list with context %}
+{% block head %}{% if tab == 'overview' %}<script src="/static/js/projects.js" defer></script>{% endif %}{% if tab == 'parts' %}<script src="/static/js/quality.js" defer></script>{% endif %}{% endblock %}
 {% block main %}
 <p><a href="/projects">← {{ t('project.list.title') }}</a></p>
 <h2>{{ p.name }}{% if p.reference %} <span class="muted">· {{ p.reference }}</span>{% endif %}</h2>
@@ -62,11 +64,11 @@
   <h3 id="parts-h">{{ t('project.parts.title') }}</h3>
   {% if not parts %}<p class="muted">{{ t('project.parts.empty') }}</p>{% endif %}
   {% for pt in parts %}
-  <article id="part-{{ pt.id }}" class="panel-sub">
+  <article id="part-{{ pt.id }}" class="panel-sub" tabindex="-1">
     <h4>{{ pt.name }}{% if pt.paused %} <span class="tag">{{ t('project.parts.paused') }}</span>{% endif %}</h4>
     <div class="proj-bar" role="img" aria-label="{{ t('project.parts.counts', good=pt.good, progress=pt.progress, left=pt.left, target=pt.target) }}"><i data-w="{{ pt.pct_good }}"></i><i class="prog" data-w="{{ pt.pct_progress }}"></i></div>
     <p class="tnum">{{ t('project.parts.counts', good=pt.good, progress=pt.progress, left=pt.left, target=pt.target) }}{% if pt.adjusted %} · <span class="muted">{{ t('project.parts.adjusted', n=pt.adjusted) }}</span>{% endif %}</p>
-    {% if pt.missing %}<p class="proj-missing">{{ t('project.parts.missing', types=pt.missing | join(', ')) }}</p>{% endif %}
+    {% if pt.missing %}<p class="proj-missing">{{ t('project.parts.missing', types=dec(pt.missing | join(', '))) }}</p>{% endif %}
     {% if pt.no_types %}<p class="proj-missing">{{ t('project.cov.no_types') }}</p>{% endif %}
     {% for b in pt.blocked %}
     <p class="proj-missing">{{ t('project.parts.blocked', printer=b.name) }}
@@ -79,7 +81,7 @@
     <table class="table proj-table">
       <thead><tr><th>{{ t('project.files.type') }}</th><th>{{ t('project.cov.printers') }}</th><th>{{ t('project.files.state') }}</th>{% if can_edit %}<th></th>{% endif %}</tr></thead>
       <tbody>{% for c in pt.coverage %}
-        <tr><td>{{ c.type }}</td><td class="muted">{% if c.printers | length > 3 %}<details><summary>{{ t('project.cov.n_printers', n=c.printers | length) }}</summary>{{ c.printers | join(', ') }}</details>{% else %}{{ c.printers | join(', ') }}{% endif %}</td>
+        <tr><td>{{ dec(c.type) }}</td><td class="muted">{% if c.printers | length > 3 %}<details><summary>{{ t('project.cov.n_printers', n=c.printers | length) }}</summary>{{ c.printers | join(', ') }}</details>{% else %}{{ c.printers | join(', ') }}{% endif %}</td>
           <td class="cov-{{ 'approved' if c.state == 'awaiting' and c.approved else c.state }}">{# an approved version still prints while the new one waits (hand trial 2026-12-08) #}{{ t('project.cov.st.approved_new') if c.state == 'awaiting' and c.approved else t('project.cov.st.' ~ c.state) }}{% if c.state == 'failed' %}: {{ m(c.error) }}{% endif %}{% if c.uploaded %} <span class="muted">({{ t('project.cov.uploaded') }})</span>{% endif %}</td>
           {% if can_edit %}<td class="proj-actions">
             {% if c.state == 'failed' and pt.source_file_id %}<a class="btn" href="/files/{{ pt.source_file_id }}">{{ t('project.cov.upload_sliced') }}</a>{% endif %}
@@ -97,21 +99,22 @@
     {% endif %}
 
     <h5 class="proj-sub">{{ t('project.appr.title') }}</h5>
-    <div class="table-wrap">
+    {% if pt.rows | selectattr('mark') | list %}<p class="note">{{ t('project.appr.diff_help') }}</p>{% endif %}
+    <div class="table-wrap proj-appr-wrap">
     <table class="table proj-table proj-appr">
       <thead><tr><th>{{ t('project.files.type') }}</th><th>{{ t('project.files.file') }}</th><th>{{ t('project.appr.process') }}</th><th class="tnum">{{ t('project.appr.layer') }}</th><th class="tnum">{{ t('project.appr.walls') }}</th><th>{{ t('project.appr.supports') }}</th><th class="tnum">{{ t('project.appr.time') }}</th><th class="tnum">{{ t('project.files.per_plate') }}</th><th>{{ t('project.files.state') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('project.appr.actions') }}</span></th>{% endif %}</tr></thead>
       <tbody>
       {# On a narrow screen each row is a card with its labels and buttons visible (design review H3). #}
       {% for f in pt.rows %}{% set st = f.settings %}
-        <tr>
-          <td data-label="{{ t('project.files.type') }}">{{ f.type }}<br><span class="muted">{{ t('project.appr.origin.' ~ f.origin) }} · v{{ f.version }}</span></td>
+        <tr id="file-{{ f.id }}" tabindex="-1">
+          <td data-label="{{ t('project.files.type') }}">{{ dec(f.type) }}<br><span class="muted">{{ t('project.appr.origin.' ~ f.origin) }} · v{{ f.version }}</span></td>
           <td data-label="{{ t('project.files.file') }}"><a href="/files/{{ f.file_id }}">{{ f.name }}</a>{% if f.grams %} <span class="muted">· {{ f.grams }} g</span>{% endif %}{% if f.materials %} <span class="muted">· {{ f.materials | join(', ') }}</span>{% endif %}</td>
-          <td data-label="{{ t('project.appr.process') }}"{% if not st.process and not f.process_from %} class="empty"{% endif %}>{{ st.process or '–' }}{% if f.process_from %}<br><span class="muted">{{ t('project.proc.from', name=f.process_from) }}</span>{% endif %}</td>
-          <td data-label="{{ t('project.appr.layer') }}" class="tnum{% if 'layer_height' in f.diff %} proj-diff{% endif %}{% if not st.layer_height %} empty{% endif %}">{{ '%g mm' % st.layer_height if st.layer_height else '–' }}</td>
-          <td data-label="{{ t('project.appr.walls') }}" class="tnum{% if 'walls' in f.diff %} proj-diff{% endif %}{% if st.walls is none and st.infill is none %} empty{% endif %}">{{ st.walls if st.walls is not none else '–' }} · {{ '%d %%' % st.infill if st.infill is not none else '–' }}</td>
-          <td data-label="{{ t('project.appr.supports') }}" class="{% if 'supports' in f.diff %}proj-diff{% endif %}{% if st.supports is none %} empty{% endif %}">{{ (t('project.appr.on') if st.supports else t('project.appr.off')) if st.supports is not none else '–' }}</td>
+          <td data-label="{{ t('project.appr.process') }}"{% if not st.process and not f.process_from %} class="empty"{% endif %}>{% if f.quality %}{{ t('quality.' ~ f.quality) }} → {% endif %}{{ st.process or '–' }}{% if f.added %}<br><span class="muted">+ {% for k, v in f.added %}{{ t('quality.add.' ~ k, v=dec('%g' % v) if v is float else v) }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}{% if f.process_from %}<br><span class="muted">{{ t('project.proc.from', name=f.process_from) }}</span>{% endif %}</td>
+          <td data-label="{{ t('project.appr.layer') }}" class="tnum{% if 'layer_height' in f.mark %} proj-diff{% endif %}{% if not st.layer_height %} empty{% endif %}">{{ dec('%g' % st.layer_height) ~ ' mm' if st.layer_height else '–' }}{% if 'layer_height' in f.mark %}<span class="proj-others">{{ t('project.appr.others', value=dec('%g' % f.common.layer_height) ~ ' mm') }}</span>{% endif %}</td>
+          <td data-label="{{ t('project.appr.walls') }}" class="tnum{% if 'walls' in f.mark %} proj-diff{% endif %}{% if st.walls is none and st.infill is none %} empty{% endif %}">{{ st.walls if st.walls is not none else '–' }} · {{ '%d %%' % st.infill if st.infill is not none else '–' }}{% if 'walls' in f.mark %}<span class="proj-others">{{ t('project.appr.others', value=(f.common.walls if f.common.walls is not none else '–') ~ ' · ' ~ ('%d %%' % f.common.infill if f.common.infill is not none else '–')) }}</span>{% endif %}</td>
+          <td data-label="{{ t('project.appr.supports') }}" class="{% if 'supports' in f.mark %}proj-diff{% endif %}{% if st.supports is none %} empty{% endif %}">{{ (t('project.appr.on') if st.supports else t('project.appr.off')) if st.supports is not none else '–' }}{% if 'supports' in f.mark %}<span class="proj-others">{{ t('project.appr.others', value=t('project.appr.on') if f.common.supports else t('project.appr.off')) }}</span>{% endif %}</td>
           <td data-label="{{ t('project.appr.time') }}" class="tnum">{% if f.estimated_s %}{{ dur(f.estimated_s) }}{% else %}–{% endif %}</td>
-          <td data-label="{{ t('project.files.per_plate') }}" class="tnum{% if 'parts_per_plate' in f.diff %} proj-diff{% endif %}">
+          <td data-label="{{ t('project.files.per_plate') }}" class="tnum{% if 'parts_per_plate' in f.mark %} proj-diff{% endif %}">
             {% if can_edit and not f.locked_at %}
             <form method="post" action="/projects/{{ p.id }}/files" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}<input type="hidden" name="action" value="per_plate"><input type="hidden" name="file" value="{{ f.id }}">
@@ -119,9 +122,10 @@
               <button type="submit" class="btn link" aria-label="{{ t('project.save') }}: {{ f.name }}">{{ t('project.save') }}</button>
             </form>
             {% else %}{{ f.parts_per_plate or '' }}{% endif %}
+            {% if 'parts_per_plate' in f.mark %}<span class="proj-others">{{ t('project.appr.others', value=f.common.parts_per_plate) }}</span>{% endif %}
             {% if f.suggested_per_plate %}<br><span class="muted">{{ t('project.appr.suggested', n=f.suggested_per_plate) }}</span>{% endif %}
           </td>
-          <td data-label="{{ t('project.files.state') }}">{{ t('project.files.st.' ~ f.state) }}{% if f.locked_at %} · {{ t('project.files.locked') }}{% endif %}{% if f.diff %}<br><span class="proj-diff">{{ t('project.appr.differs') }}</span>{% endif %}</td>
+          <td data-label="{{ t('project.files.state') }}">{{ t('project.files.st.' ~ f.state) }}{% if f.locked_at %} · {{ t('project.files.locked') }}{% endif %}</td>
           {% if can_edit %}<td class="proj-actions">
             {% if f.state == 'awaiting' %}
             <form method="post" action="/projects/{{ p.id }}/files" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}<input type="hidden" name="action" value="approve"><input type="hidden" name="file" value="{{ f.id }}"><button type="submit" class="btn primary" aria-label="{{ t('project.files.approve') }}: {{ f.name }}" {% if not f.parts_per_plate %}disabled aria-describedby="why-{{ f.id }}"{% endif %}>{{ t('project.files.approve') }}</button></form>
@@ -158,47 +162,37 @@
     </form>
     {% endif %}
     {% if slicing_on and procs is not none %}
-    <details class="proj-slicer">
-      <summary>{{ t('project.proc.title') }}: {{ pt.process_profile or t('project.proc.default') }}</summary>
-      <p class="muted">{{ t('project.proc.help') }}</p>
-      <p class="muted">{{ t('project.proc.detail') }}</p>
-      {% if pt.process_types and (pt.process_profile or pt.per_type) %}
-      <ul class="proj-proc-types">{% for x in pt.process_types %}
-        <li>{{ x.type }}: {% if x.own %}{{ t('project.proc.own', name=x.own) }}{% elif x.as_is %}{{ t('project.proc.as_is') }}{% elif x.used %}{{ t('project.proc.moved') }}{% else %}{{ t('project.proc.default') }}{% endif %}</li>
-      {% endfor %}</ul>
-      {% endif %}
+    <details class="proj-slicer" {% if pt.quality or pt.adjust_v or pt.per_type %}open{% endif %}>
+      <summary>{{ t('quality.title') }}: {{ t('quality.' ~ pt.quality) if pt.quality else t('quality.default.short') }}{% if pt.adjust_v %} · {{ t('quality.adjust.n', n=pt.adjust_v|length) }}{% endif %}{% if pt.per_type %} · {{ t('quality.advanced.some') }}{% endif %}</summary>
       {% if procs.unreachable %}<p class="proj-missing">{{ t('project.proc.unreachable') }}</p>{% endif %}
       {% if can_edit and p.state not in ('done', 'cancelled') %}
-      <form method="post" action="/projects/{{ p.id }}/slice" class="proj-form">
+      <form method="post" action="/projects/{{ p.id }}/slice" class="proj-form quality-form" data-quality-form>
         <input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}<input type="hidden" name="action" value="process"><input type="hidden" name="part" value="{{ pt.id }}">
-        {# The whole row: the profile names are long ("Default profiles (Settings › Slicing)"). #}
-        <label class="wide">{{ t('project.proc.profile') }}
-          <select name="process">
-            <option value="">{{ t('project.proc.default') }}</option>
-            {% set listed = [] %}
-            {% for o in procs.types %}<optgroup label="{{ o.type }}">{% for n in o.own %}{% if n not in listed %}{% set _ = listed.append(n) %}<option value="{{ n }}" {% if n == pt.process_profile %}selected{% endif %}>{{ n }}</option>{% endif %}{% endfor %}</optgroup>{% endfor %}
-            {% set others = [] %}{% for o in procs.types %}{% for n in o.other %}{% if n not in listed and n not in others %}{% set _ = others.append(n) %}{% endif %}{% endfor %}{% endfor %}
-            {% if others %}<optgroup label="{{ t('project.proc.other_makers') }}">{% for n in others %}{% set _ = listed.append(n) %}<option value="{{ n }}" {% if n == pt.process_profile %}selected{% endif %}>{{ n }}</option>{% endfor %}</optgroup>{% endif %}
-            {% if pt.process_profile and pt.process_profile not in listed %}<option value="{{ pt.process_profile }}" selected>{{ pt.process_profile }}</option>{% endif %}
-          </select></label>
+        <div class="wide">{{ quality_seg(pt.quality) }}
+        {{ resolution_list(pt.process_types, pt.quality) }}</div>
+        <div class="wide">{{ adjust_fields(pt.adjust_v) }}</div>
         {% if pt.process_types %}
-        <div class="proj-pertype wide">
-          <label><input type="checkbox" name="per_type" value="1" {% if pt.per_type %}checked{% endif %}> {{ t('project.proc.per_type') }}</label>
+        <details class="quality-advanced wide" {% if pt.per_type %}open{% endif %}>
+          <summary>{{ t('quality.advanced') }}</summary>
+          <p class="muted small">{{ t('quality.advanced.help') }}</p>
           <div class="proj-pertype-list">{% for x in pt.process_types %}
             <input type="hidden" name="tkey_{{ loop.index0 }}" value="{{ x.key }}"><input type="hidden" name="tnoz_{{ loop.index0 }}" value="{{ x.nozzle }}">
-            <label>{{ x.type }}
-              <select name="tproc_{{ loop.index0 }}">
-                <option value="">{{ t('project.proc.from_part') }}</option>
-                {% for n in x.own_names %}<option value="{{ n }}" {% if n == x.own %}selected{% endif %}>{{ n }}</option>{% endfor %}
-                {% if x.other_names %}<optgroup label="{{ t('project.proc.other_makers') }}">{% for n in x.other_names %}<option value="{{ n }}" {% if n == x.own %}selected{% endif %}>{{ n }}</option>{% endfor %}</optgroup>{% endif %}
-                {% if x.own and x.own not in x.names %}<option value="{{ x.own }}" selected>{{ x.own }}</option>{% endif %}
+            <label>{{ dec(x.type) }}
+              <select name="tproc_{{ loop.index0 }}" data-advanced>
+                <option value="">{{ t('quality.advanced.follow') }}</option>
+                {% for n in x.own_names %}<option value="{{ n }}" {% if n == x.exact %}selected{% endif %}>{{ n }}</option>{% endfor %}
+                {% if x.other_names %}<optgroup label="{{ t('quality.advanced.all') }}" data-other {% if x.exact not in x.other_names %}hidden{% endif %}>{% for n in x.other_names %}<option value="{{ n }}" {% if n == x.exact %}selected{% endif %}>{{ n }}</option>{% endfor %}</optgroup>{% endif %}
+                {% if x.exact and x.exact not in x.names %}<option value="{{ x.exact }}" selected>{{ t('project.proc.moved_from', name=x.exact) }}</option>{% endif %}
               </select></label>
           {% endfor %}</div>
-        </div>
+          <label class="check small"><input type="checkbox" data-show-all> {{ t('quality.advanced.show_all') }}</label>
+        </details>
         {% endif %}
         <button type="submit" class="btn">{{ t('project.save') }}</button>
       </form>
       <p class="muted">{{ t('project.proc.reslice_note') }}</p>
+      {% else %}
+      {{ resolution_list(pt.process_types, pt.quality) }}
       {% endif %}
     </details>
     {% endif %}
@@ -242,12 +236,20 @@
   <h3 id="printers-h">{{ t('project.alloc.title') }}</h3>
   <p class="note">{{ t('project.alloc.help') }}</p>
   {% if allocs %}
-  <ul>{% for a in allocs %}<li>{{ t('project.scope.' ~ a.scope) }}: {{ a.name }} <span class="muted">({{ t('project.alloc.printers', n=a.printers) }})</span>
-    {% if can_edit %}<form method="post" action="/projects/{{ p.id }}/printers" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}<input type="hidden" name="remove" value="{{ a.id }}"><button type="submit" class="btn link">{{ t('project.alloc.remove') }}</button></form>{% endif %}</li>{% endfor %}</ul>
+  {# Rows and racks one per line; printers chosen one by one on a single line (Choose printers changes them). #}
+  {% set singles = allocs | selectattr('scope', 'equalto', 'printer') | list %}
+  <ul>{% for a in allocs if a.scope != 'printer' %}<li>{{ t('project.scope.' ~ a.scope) }}: {{ a.name }} <span class="muted">({{ t('project.alloc.printers', n=a.printers) }})</span>
+    {% if can_edit %}<form method="post" action="/projects/{{ p.id }}/printers" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}<input type="hidden" name="remove" value="{{ a.id }}"><button type="submit" class="btn link" aria-label="{{ t('project.alloc.remove') }}: {{ a.name }}">{{ t('project.alloc.remove') }}</button></form>{% endif %}</li>{% endfor %}
+    {% if singles %}<li>{{ t('project.alloc.singles_one' if singles | length == 1 else 'project.alloc.singles', n=singles | length) }}: {{ singles | map(attribute='name') | join(', ') }}</li>{% endif %}</ul>
   {% elif pool_n %}<p class="muted">{{ t('project.alloc.empty') }}</p>
   {% else %}<p class="warn-note">{{ t('project.alloc.empty_no_pool') }} <a href="/projects#ppool">{{ t('project.alloc.pool_link') }}</a></p>{% endif %}
-  {% if can_edit and p.state not in ('done', 'cancelled') %}{% with action='/projects/' ~ p.id ~ '/printers' %}{% include "_project_alloc.html" %}{% endwith %}{% endif %}
+  {% if allocs %}<p class="muted">{{ t('project.pick.from_pool', n=pool_n) }}</p>{% endif %}
+  {% if can_edit and p.state not in ('done', 'cancelled') %}
+  <p><button type="button" class="btn primary" data-pick-open="res" hidden>{{ t('project.pick.open') }}</button></p>
+  <noscript>{% with action='/projects/' ~ p.id ~ '/printers' %}{% include "_project_alloc.html" %}{% endwith %}</noscript>
+  {% endif %}
 </section>
+{% if can_edit and p.state not in ('done', 'cancelled') %}{% with pick_project=p, pick_back='' %}{% include "_project_picker.html" %}{% endwith %}{% endif %}
 {% endif %}
 
 {% if tab == 'parts' and can_edit and p.state not in ('done', 'cancelled') %}

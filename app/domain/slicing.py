@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import httpx
 
 from app.auth import now_iso
+from app.domain import quality
 from app.i18n import Msg
 
 log = logging.getLogger("printfarm.slicing")
@@ -40,7 +41,12 @@ BED_TYPE = {"bambu": "Textured PEI Plate"}
 # the Prusa XL with one head and with five, not with two: the XL 2T is a tool changer, so it uses the XL 5T
 # profile (its start G-code picks up and parks the head), and a job from the app uses head 1 (operator
 # 2026-12-06, not tried on a printer).
-SLICER_MODEL = {"XL 2T": "XL 5T"}
+# OrcaSlicer also names the X1C by its full name, "Bambu Lab X1 Carbon" (found by the profile check in
+# tests/test_slicer_release.py, 2026-12-08).
+SLICER_MODEL = {"XL 2T": "XL 5T", "X1C": "X1 Carbon"}
+# Models whose filament profiles the slicer lacks, and the model whose profiles they use. OrcaSlicer 2.5.2 has only
+# PLA for the CORE One L; it has the same hotend as the CORE One (operator 2026-12-08, tried against the slicer).
+FILAMENT_MODEL = {"CORE One L": "CORE One"}
 
 
 def slicer_model(model: str) -> str:
@@ -53,11 +59,40 @@ def _model_tags(model: str) -> List[str]:
     return [f"@{m}", f"@prusa {m}"]
 
 
+# The slicing service this app needs: its version, the one place the changelog and docs quote, and the features
+# the service must report in GET /health (slicer/printfarm_slicer/__init__.py, FEATURES). An older service slices
+# with named profiles only; a job that needs more fails with "slicer_too_old" instead of making another file.
+SLICER_MIN = "1.0.12"
+SLICER_FEATURES = ("process_from", "adjust")
+
+
+def missing_features(health: Dict[str, Any]) -> List[str]:
+    """What the app needs that the service does not report (a service from before 1.0.12 reports nothing)."""
+    have = set(health.get("features") or [])
+    return [f for f in SLICER_FEATURES if f not in have]
+
+
 DEFAULTS_KEY = "slicer_defaults"
 
 
+def type_key(model: str, nozzle: float) -> str:
+    """The key of a printer type in the defaults: "P1S 0.6"."""
+    return f"{model} {float(nozzle):g}"
+
+
+def defaults_for(defaults: Dict[str, Any], model: str, nozzle: float) -> Dict[str, Any]:
+    """The defaults for one printer type. Since 1.0.12 they are kept per model and nozzle ("P1S 0.6"); a choice
+    saved per model before that still counts for every nozzle of the model until the type has its own."""
+    old = defaults.get(model) or {}
+    new = defaults.get(type_key(model, nozzle)) or {}
+    out = {**old, **new}
+    out["filament"] = {**(old.get("filament") or {}), **(new.get("filament") or {})}
+    return out
+
+
 def load_defaults(db: Any) -> Dict[str, Any]:
-    """Standardvalg per modell (del 4d): {"P1S": {"process": navn, "filament": {"PETG": navn}}}."""
+    """Default choices per printer type: {"P1S 0.4": {"quality": "standard", "process": name or None,
+    "filament": {"PETG": name}}}, and per model ({"P1S": …}) as saved before 1.0.12."""
     row = db.one("SELECT value FROM settings WHERE key = ?", (DEFAULTS_KEY,))
     try:
         return json.loads(row["value"]) if row else {}
@@ -229,18 +264,13 @@ def pick_printer(names: List[str], vendor: str, model: str, nozzle: float) -> Op
 
 
 def pick_process(names: List[str], model: str = "", nozzle: Optional[float] = None) -> Optional[str]:
-    """The default process. The Prusa profiles do not say which printers they fit, so there the choice is made by
-    name: "0.20mm SPEED @CORE One 0.4" before STRUCTURAL and other layer heights (OrcaSlicer 2.5.2). The XL
-    family is written "0.20mm Speed @Prusa XL 5T 0.4".
-    """
+    """The default process: the printer type's own profile for Standard print quality (app/domain/quality.py).
+    Without a model, the first "0.20mm Standard" profile."""
     if model and nozzle:
-        tags = tuple(f"{t} {nozzle:g}" for t in _model_tags(model))
-        own = [n for n in names if n.lower().endswith(tags)]
-        for test in (lambda n: n.lower().startswith("0.20mm speed"), lambda n: n.lower().startswith("0.20mm structural"),
-                     lambda n: n.startswith("0.20mm"), lambda n: True):
-            hits = sorted(n for n in own if test(n))
-            if hits:
-                return hits[0]
+        res = quality.resolve(names, model, nozzle, "standard")
+        if res.profile:
+            return res.profile
+        return None
     for test in (lambda n: n.startswith("0.20mm Standard"), lambda n: "0.20mm" in n and "standard" in n.lower(),
                  lambda n: "0.20mm" in n, lambda n: True):
         hits = sorted(n for n in names if test(n))
@@ -249,25 +279,56 @@ def pick_process(names: List[str], model: str = "", nozzle: Optional[float] = No
     return None
 
 
-def pick_filament(names: List[str], vendor: str, material: str, model: str = "") -> Optional[str]:
+def _nozzle_rank(name: str, nozzle: Optional[float]) -> int:
+    """Bambu writes the nozzle in some filament names ("@BBL X1C 0.8 nozzle"), Prusa at the end ("@CORE One 0.6");
+    a name without one is for 0.4. The
+    profile for the printer's own nozzle comes first, then one without a nozzle, then the others."""
+    m = re.search(r"(\d+(?:\.\d+)?) nozzle", name.lower()) or re.search(r" ([01]\.\d+)$", name)
+    if nozzle is None:
+        return 0
+    if m:
+        return 0 if abs(float(m.group(1)) - float(nozzle)) < 1e-6 else 2
+    return 0 if abs(float(nozzle) - 0.4) < 1e-6 else 1
+
+
+def pick_filament(names: List[str], vendor: str, material: str, model: str = "",
+                  nozzle: Optional[float] = None) -> Optional[str]:
     m = material.upper()
     if model and vendor == "prusa":
         # Prusa: "Prusament PLA @CORE One", not "… @CORE One L" or MK4S. The name must end with the model.
-        # The XL family shares its filament profiles: "Prusament PLA @XL" and "Generic PLA @Prusa XL".
+        # The XL family shares its filament profiles: "Prusament PLA @XL" and "Generic PLA @Prusa XL". A model
+        # in FILAMENT_MODEL then tries the profiles of the model it borrows from.
         tags = _model_tags(model) + (["@xl", "@prusa xl"] if slicer_model(model).startswith("XL") else [])
+        if model in FILAMENT_MODEL:
+            tags += _model_tags(FILAMENT_MODEL[model])
         for tag in tags:
-            mine = [n for n in names if n.lower().endswith(tag) or re.search(re.escape(tag) + r" \d", n.lower())]
-            picked = pick_filament(mine, vendor, material) if mine else None
+            mine = [n for n in names if quality.norm(n).lower().endswith(tag)
+                    or re.search(re.escape(tag) + r" \d", quality.norm(n).lower())]
+            picked = pick_filament(mine, vendor, material, nozzle=nozzle) if mine else None
             if picked:
                 return picked
     for pref in FILAMENT_PREFS.get(vendor, ("Generic {m}",)):
         start = pref.format(m=m).lower()
         hits = sorted((n for n in names if n.lower().startswith(start) and not n.lower().startswith(start + "-")),
-                      key=len)
+                      key=lambda n: (_nozzle_rank(n, nozzle), len(n), n))
         if hits:
             return hits[0]
-    hits = sorted((n for n in names if re.search(rf"\b{re.escape(m)}\b", n.upper())), key=len)
+    hits = sorted((n for n in names if re.search(rf"\b{re.escape(m)}\b", n.upper())),
+                  key=lambda n: (_nozzle_rank(n, nozzle), len(n), n))
     return hits[0] if hits else None
+
+
+async def filament_names(client: "SlicerClient", machines: List[str], vendor: str, model: str, nozzle: float,
+                         printer: str) -> List[str]:
+    """The filament profiles for a printer, and for a model in FILAMENT_MODEL also those of the model it borrows
+    from (same nozzle)."""
+    names = list(await client.profiles("filament", printer))
+    other = FILAMENT_MODEL.get(model)
+    if other:
+        alt = pick_printer(machines, vendor, other, nozzle)
+        if alt:
+            names += [n for n in await client.profiles("filament", alt) if n not in names]
+    return names
 
 
 # --- tjenesten i appen ----------------------------------------------------------------------------
@@ -360,11 +421,14 @@ class SliceService:
     # --- opprette ----------------------------------------------------------------------------
     def create(self, source_id: int, *, model: str, nozzle: float, material: str, user: str,
                keep_project: Optional[bool] = None, request_id: Optional[int] = None,
-               process_from: Optional[str] = None, reuse: bool = True) -> int:
-        """A slice job. ``process_from``: a process profile chosen for a project part. It is used as it is for a
-        printer it fits; for another printer type its settings that can move are carried over to that type's own
-        process profile (layer height, walls, shells, infill, supports; see ``TRANSFER`` in the slicing
-        service). It wins over the settings in a source 3MF."""
+               process_from: Optional[str] = None, reuse: bool = True, intent: Optional[str] = None,
+               adjust: Optional[Dict[str, Any]] = None) -> int:
+        """A slice job. ``process_from``: a process profile chosen for a project part ("Advanced"). It is used as
+        it is for a printer it fits; for another printer type its settings that can move are carried over to that
+        type's own process profile (layer height, walls, shells, infill, supports; see ``TRANSFER`` in the slicing
+        service). ``intent``: the print quality (standard, fine, strong, fast; None = the type's default from
+        Settings > Slicing). ``adjust``: the user's own numbers on top (app/domain/quality.py). Each of them wins
+        over the settings in a source 3MF."""
         if not self.enabled:
             raise SlicingError(Msg("slice.err.not_configured"))
         src = self.archive.get(source_id)
@@ -373,7 +437,9 @@ class SliceService:
         if (src.get("profile") or {}).get("format") != "source" and not self.has_model(src):
             raise SlicingError(Msg("slice.err.not_source"))
         process_from = (process_from or "").strip() or None
-        if process_from:
+        intent = quality.clean_intent(intent)
+        adjust = quality.clean_adjust(adjust)
+        if process_from or intent or adjust:
             keep_project = False  # a chosen profile wins over the project's own settings (operator 2026-12-08)
         elif keep_project is None:
             keep_project = self._keep_project(src, model)
@@ -382,8 +448,10 @@ class SliceService:
         if self.vendor_of(model) is None:
             raise SlicingError(Msg("slice.err.model"))
         same = None if not reuse else self.db.one("SELECT id FROM slice_jobs WHERE source_id = ? AND model = ? AND nozzle = ? AND material = ? "
-                           "AND IFNULL(process_from, '') = ? AND state IN ('queued','sent','slicing')",
-                           (source_id, model, nozzle, material.upper(), process_from or ""))
+                           "AND IFNULL(process_from, '') = ? AND IFNULL(quality, '') = ? AND IFNULL(adjust, '') = ? "
+                           "AND state IN ('queued','sent','slicing')",
+                           (source_id, model, nozzle, material.upper(), process_from or "", intent or "",
+                            quality.adjust_json(adjust) or ""))
         if same:
             # Already running: do not slice the same thing twice. A project part asks with reuse=False, since
             # each part follows its own slice jobs (code review 2026-12-08).
@@ -391,10 +459,10 @@ class SliceService:
         ts = now_iso()
         cur = self.db.execute(
             "INSERT INTO slice_jobs (source_id, model, nozzle, material, printer_profile, process_profile, "
-            "filament_profile, keep_project, state, request_id, created_by, created_at, updated_at, process_from) "
-            "VALUES (?,?,?,?,'',NULL,'',?,'queued',?,?,?,?,?)",
+            "filament_profile, keep_project, state, request_id, created_by, created_at, updated_at, process_from, "
+            "quality, adjust) VALUES (?,?,?,?,'',NULL,'',?,'queued',?,?,?,?,?,?,?)",
             (source_id, model, float(nozzle), material.upper(), 1 if keep_project else 0, request_id, user, ts, ts,
-             process_from))
+             process_from, intent, quality.adjust_json(adjust)))
         jid = int(cur.lastrowid)
         self.audit(user, "slice_requested", str(jid), f"{model} {nozzle:g} {material}")
         return jid
@@ -558,20 +626,33 @@ class SliceService:
         printer = pick_printer(await self.client.profiles("machine"), vendor, job["model"], job["nozzle"])
         if not printer:
             return self._fail(job["id"], "no_printer_profile", f"{job['model']} {job['nozzle']:g}")
-        defaults = load_defaults(self.db).get(job["model"]) or {}
+        machines = await self.client.profiles("machine")
+        defaults = defaults_for(load_defaults(self.db), job["model"], job["nozzle"])
         processes = await self.client.profiles("process", printer)
-        filaments = await self.client.profiles("filament", printer)
+        filaments = await filament_names(self.client, machines, vendor, job["model"], job["nozzle"], printer)
         process = None
         chosen_process = job.get("process_from") or None
+        intent = quality.clean_intent(job.get("quality"))
+        res = None
         if chosen_process and chosen_process in processes:
             process, chosen_process = chosen_process, None  # it fits this printer: used as it is
+        elif chosen_process:
+            # The chosen profile does not fit this printer: its settings are carried over to the type's default.
+            process = defaults["process"] if defaults.get("process") in processes else \
+                quality.resolve(processes, job["model"], job["nozzle"],
+                                quality.clean_intent(defaults.get("quality")) or "standard").profile
         elif not job["keep_project"]:
-            process = defaults.get("process") if defaults.get("process") in processes else \
-                pick_process(processes, job["model"], job["nozzle"])
-            if not process:
-                return self._fail(job["id"], "no_process_profile", printer)
+            if not intent and defaults.get("process") in processes:
+                process = defaults["process"]  # an exact default profile (Advanced, Settings > Slicing)
+            else:
+                res = quality.resolve(processes, job["model"], job["nozzle"],
+                                      intent or quality.clean_intent(defaults.get("quality")) or "standard")
+                process = res.profile
+        if (chosen_process or not job["keep_project"]) and not process:
+            return self._fail(job["id"], "no_process_profile", printer)
         chosen = (defaults.get("filament") or {}).get(job["material"])
-        filament = chosen if chosen in filaments else pick_filament(filaments, vendor, job["material"], job["model"])
+        filament = chosen if chosen in filaments else pick_filament(filaments, vendor, job["material"], job["model"],
+                                                                    job["nozzle"])
         if not filament:
             return self._fail(job["id"], "no_filament_profile", job["material"])
         src = self.archive.get(job["source_id"])
@@ -582,9 +663,13 @@ class SliceService:
                   "output": "3mf" if vendor == "bambu" else "gcode"}
         if chosen_process:
             fields["process_from"] = chosen_process  # its settings are carried over to ``process``
+        payload = (res or quality.Resolution("", process)).as_payload(quality.adjust_load(job.get("adjust")))
+        sent = json.dumps(payload, sort_keys=True) if payload and process else None
+        if sent:
+            fields["adjust"] = sent  # checked and limited again by the service
         rid = await self.client.submit(Path(src["stored_path"]), src["original_name"], fields)
         self._set(job["id"], state="sent", remote_id=rid, printer_profile=printer, process_profile=process,
-                  filament_profile=filament)
+                  filament_profile=filament, adjust_sent=sent)
 
     async def _follow(self, job: Dict[str, Any]) -> None:
         st = await self.client.status(job["remote_id"])
@@ -605,6 +690,10 @@ class SliceService:
             # A slicing service from before 1.0.11 ignores process_from: the file would have the defaults
             # without saying so.
             return self._fail(job["id"], "slicer_too_old", job["process_from"])
+        if job.get("adjust_sent") and "adjusted" not in info_in:
+            # A slicing service from before 1.0.12 ignores the settings on top of the profile (Strong, Fast,
+            # Adjust): the file would not be what was chosen, without saying so.
+            return self._fail(job["id"], "slicer_too_old", job.get("quality") or "adjust")
         name = st.get("result_name") or "resultat.gcode.3mf"
         src = self.archive.get(job["source_id"]) or {}
         out_name = variant_name(src.get("original_name") or "modell", job["model"], job["nozzle"], job["material"], name)
@@ -626,6 +715,10 @@ class SliceService:
         if info_in.get("process_from"):
             info["process_from"] = info_in["process_from"]
             info["transferred"] = info_in.get("transferred") or {}
+        if job.get("quality"):
+            info["quality"] = job["quality"]
+        if info_in.get("adjusted"):
+            info["adjusted"] = info_in["adjusted"]
         self.db.execute("UPDATE files SET source_id = ?, slice_info = ? WHERE id = ?",
                         (job["source_id"], json.dumps(info), fid))
         self._set(job["id"], state="done", result_id=fid)

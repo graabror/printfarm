@@ -1,18 +1,16 @@
-"""Projects: the findings of the code review of 2026-12-08 (Undo after a pull, what Undo puts back, a print the app
-did not see, BUSY after a finish, a slice job shared by two parts, a non-Latin project name in the CSV name).
-
-All against simulated printers.
-"""
+"""Projects: clearing a plate and pulling the next one: the grace after Undo, what Undo puts back, the ready flag after
+a print the app did not see, and BUSY after a finish. Against simulated printers."""
 from __future__ import annotations
 
 import pytest
-
 from app.domain import projects as P
 from app.domain.status import PrintState
 from tests.conftest import wait_until
 from tests.test_background_queue import Farm
-from tests.test_projects import _plate_jobs, _print_one, _project, _stl, _with_slicing
+from tests.test_projects import _plate_jobs, _print_one, _project
 
+
+# --- from test_projects_review.py: Projects: the findings of the code review of 2026-12-08 (Undo after a pull, what Undo puts back, a print the app
 anyio = pytest.mark.anyio
 
 
@@ -133,55 +131,3 @@ async def test_busy_after_a_finish_does_not_clear_the_plate(clock, tmp_path, mon
         ps.tick()
         plate = ps.plate_of_job(jid)
         assert (plate["verdict"], plate["verdict_auto"], plate["cleared_by"]) == ("accepted", 1, "system")
-
-
-@anyio
-async def test_two_parts_with_the_same_source_each_get_their_slice_job(clock, tmp_path):
-    from app.features import Features
-    from tests.fakes import files
-    async with Farm(clock, tmp_path) as e:
-        ps = e.svc.projects
-        _with_slicing(e)
-        Features(e.db).set("projects", True, "admin")
-        pid = ps.create("Brackets", reference="PO-5", user="ola")
-        a = ps.add_part(pid, "Left", 4, "ola")
-        b = ps.add_part(pid, "Right", 4, "ola")
-        ps.allocate(None, "printer", "p1", "ola")
-        src = ps.upload_source(a, _stl(tmp_path / "bracket.stl"), "bracket.stl", "PETG", "ola")
-        ps.set_material(b, "PETG", "ola")
-        ps.set_source(b, src, "ola")
-        ja, jb = ps.coverage(a)[0]["job"], ps.coverage(b)[0]["job"]
-        assert ja and jb and ja["id"] != jb["id"]
-        for n, job in enumerate((ja, jb)):
-            res = e.svc.archive.add(files.bambu_3mf(tmp_path / f"r{n}.gcode.3mf", objects=2), f"r{n}.gcode.3mf", "slicer")
-            e.db.execute("UPDATE slice_jobs SET state = 'done', result_id = ? WHERE id = ?", (res, job["id"]))
-        ps.tick()
-        assert ps.coverage(a)[0]["state"] == "awaiting" and ps.coverage(b)[0]["state"] == "awaiting"
-
-
-def test_the_csv_of_a_project_with_a_cyrillic_name_downloads(tmp_path):
-    from fastapi.testclient import TestClient
-
-    from app.adapters.registry import AdapterFactory
-    from app.domain.jobs import JobService, JobServiceConfig
-    from app.domain.manager import StatusManager
-    from app.features import Features
-    from app.web.app import create_app
-    from tests.conftest import FAST, Services, login
-    from tests.test_web_jobs import PRUSA
-
-    svc = Services(str(tmp_path / "db.sqlite3"))
-    svc.auth.create_user("ola", "operatør-passord-1", "operator")
-    factory = AdapterFactory()
-    manager = StatusManager([PRUSA], factory, backoff=FAST, watchdog_interval_s=0.05)
-    jobs = JobService(svc.db, manager, JobServiceConfig(files_dir=tmp_path / "files", reconcile_interval_s=0.05),
-                      audit=svc.auth.audit)
-    c = TestClient(create_app(manager, svc.auth, svc.repo, jobs=jobs))
-    with c:
-        Features(svc.db).set("projects", True, "admin")
-        login(c, "ola", "operatør-passord-1")
-        pid = jobs.projects.create("Кріплення", user="ola")
-        r = c.get(f"/projects/{pid}/plates.csv")
-        assert r.status_code == 200
-        cd = r.headers["content-disposition"]
-        assert 'filename="plates-' in cd and "filename*=UTF-8''plates-%D0%9A" in cd

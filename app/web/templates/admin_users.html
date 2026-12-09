@@ -5,6 +5,18 @@
   <h2>{{ t('users.title') }}</h2>
   <p class="note">{{ t('users.login_mode.' ~ login_mode) }}</p>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if confirm %}
+  <div class="warn-note" role="alert">
+    <p>{{ confirm.text }}</p>
+    <form method="post" action="{{ confirm.action }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="confirm_self" value="1">
+      {% if confirm.role %}<input type="hidden" name="role" value="{{ confirm.role }}">{% endif %}
+      <button type="submit" class="btn danger">{{ confirm.ok }}</button>
+      <a href="/admin/users" class="btn">{{ t('act.cancel') }}</a>
+    </form>
+  </div>
+  {% endif %}
   {% if pw_done %}<p class="note" role="status">{{ t('users.pw_done', name=pw_done) }}</p>{% endif %}
   <div class="table-wrap">
   <table class="table">
@@ -12,12 +24,24 @@
     <tbody>
       {% for u in users %}
       <tr>
-        <td>{{ u.username }}</td><td>{{ role_label(u.role) }}</td>
+        {% set me = user and u.id == user.id %}
+        <td>{{ u.username }}{% if me %} <span class="note">({{ t('users.you') }})</span>{% endif %}</td>
+        <td>
+          <form method="post" action="/admin/users/{{ u.id }}/role" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <select name="role" aria-label="{{ t('users.role_for', name=u.username) }}">{% for r in roles %}<option value="{{ r }}"{% if r == u.role %} selected{% endif %}>{{ role_label(r) }}</option>{% endfor %}</select>
+            <button type="submit" class="btn" aria-label="{{ t('users.save_role_named', name=u.username) }}">{{ t('act.save') }}</button>
+          </form>
+        </td>
         <td>{{ t('users.active') if u.active else t('users.inactive') }}</td>
         <td>
           <form method="post" action="/admin/users/{{ u.id }}/toggle" class="inline">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn">{{ t('act.disable') if u.active else t('act.enable') }}</button>
+            <button type="submit" class="btn" aria-label="{{ t('users.disable_named', name=u.username) if u.active else t('users.enable_named', name=u.username) }}">{{ t('act.disable') if u.active else t('act.enable') }}</button>
+          </form>
+          <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline"{% if not me %} data-confirm="{{ t('users.delete_confirm', name=u.username) }}" data-confirm-ok="{{ t('act.delete') }}" data-confirm-danger{% endif %}>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="btn link danger" aria-label="{{ t('users.delete_named', name=u.username) }}">{{ t('act.delete') }}</button>
           </form>
         </td>
       </tr>

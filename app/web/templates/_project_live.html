@@ -1,0 +1,96 @@
+{# The live part of the Overview tab (operator 2026-12-08): the status bar, Waiting to be cleared and Printers in the
+   project. Rendered with the page and again by /projects/{id}/live every 15 seconds. Clearing uses the same
+   endpoints as the tile and Attention (/api/projects/clear, /api/printers/bulk, /api/projects/undo). #}
+{% set fc = sm.forecast %}
+<section class="panel proj-status" aria-labelledby="sbar-h">
+  <h3 id="sbar-h" class="visually-hidden">{{ t('project.sbar.title') }}</h3>
+  <p class="proj-status-line tnum"><strong>{{ t('project.sbar.of', good=sm.good, target=sm.target) }}</strong>
+    {% if sm.progress %} · {{ t('project.col.in_progress', n=sm.progress) }}{% endif %}
+    {% if p.state == 'done' and p.finished_at %} · {{ t('project.sbar.done') }} <time datetime="{{ p.finished_at }}" data-local="day">{{ local(p.finished_at) }}</time>
+    {% elif fc %} · {{ t('project.sbar.earliest') }} {% if fc.earliest %}<time datetime="{{ fc.earliest }}" data-local="day">{{ local(fc.earliest) }}</time>{% else %}{{ t('project.ov.cannot_say') }}{% if fc.why %} <span class="note">({{ t('project.ov.why_no_file', part=fc.why_part) if fc.why == 'no_file' else t('project.ov.why_no_printers') }})</span>{% endif %}{% endif %}{% endif %}</p>
+  <div class="proj-bar proj-sbar" role="img" aria-label="{{ t('project.sbar.label', good=sm.good, progress=sm.progress, left=sm.left, target=sm.target, rejected=sm.rejected) }}"><i data-w="{{ sm.pct_good }}"></i><i class="prog" data-w="{{ sm.pct_progress }}"></i></div>
+  <ul class="proj-legend tnum" aria-hidden="true">
+    <li><i class="sw ok"></i>{{ t('project.verdict.accepted') }} {{ sm.good }}</li>
+    <li><i class="sw prog"></i>{{ t('project.sbar.in_progress') }} {{ sm.progress }}</li>
+    <li><i class="sw left"></i>{{ t('project.sbar.left') }} {{ sm.left }}</li>
+    <li class="proj-legend-rej"><i class="sw bad"></i>{{ t('project.verdict.rejected') }} {{ sm.rejected }} <span class="muted">({{ t('project.sbar.not_counted') }})</span></li>
+  </ul>
+</section>
+
+{% if waiting %}
+<section class="panel proj-waiting" id="proj-waiting" aria-labelledby="pwait-h">
+  <h3 id="pwait-h">{{ t('project.attn.waiting') }} <span class="muted tnum">({{ waiting | length }})</span></h3>
+  {% if can_edit %}
+  <div class="proj-actions">
+    <label class="check"><input type="checkbox" data-plate-all> {{ t('project.attn.select_all') }}</label>
+    <button type="button" class="btn" data-plate-bulk="accept" disabled>{{ t('project.tile.accepted') }} <span>(<span data-n>0</span>)</span></button>
+    <button type="button" class="btn" data-plate-bulk="reject" disabled>{{ t('project.tile.rejected') }} <span>(<span data-n>0</span>)</span></button>
+  </div>
+  {% endif %}
+  <ul class="proj-wlist">
+    {% for w in waiting %}
+    <li data-printer-id="{{ w.printer_id }}">
+      {% if can_edit %}<input type="checkbox" data-plate-pick value="{{ w.printer_id }}" aria-label="{{ w.printer }}">{% endif %}
+      <span class="proj-wname"><strong>{{ w.printer }}</strong>{% if w.rack_name %} <span class="muted">· {{ w.rack_name }}</span>{% endif %}</span>
+      <span class="proj-wwhat">{% if w.stop_reason %}{{ t('project.tile.stopped', reason=m(w.stop_reason | msg)) }} · {{ w.part }}{% elif w.auto_rejected %}{{ t('project.tile.failed', part=w.part) }}{% else %}{{ t('project.prn.part_n', part=w.part, n=w.parts_per_plate) }}{% endif %}</span>
+      <span class="muted tnum proj-wwait">{% if w.waited_s is not none %}{{ t('project.prn.waited', d=dur(w.waited_s) if w.waited_s >= 60 else t('project.prn.under_min')) }}{% endif %}</span>
+      {% if can_edit %}
+      <span class="proj-actions proj-wbtn">
+        {% if w.auto_rejected %}
+        <button type="button" class="btn" data-plate-one="cleared" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.cleared') }}: {{ w.printer }}">{{ t('project.tile.cleared') }}</button>
+        {% else %}
+        <button type="button" class="btn ok" data-plate-one="accept" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.accepted') }}: {{ w.printer }}">{{ t('project.tile.accepted') }}</button>
+        <button type="button" class="btn bad" data-plate-one="reject" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.rejected') }}: {{ w.printer }}">{{ t('project.tile.rejected') }}</button>
+        {% endif %}
+      </span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="panel" id="proj-printers" aria-labelledby="pprn-h">
+  <h3 id="pprn-h">{{ t('project.prn.title') }} <span class="muted tnum">({{ prn | length }})</span></h3>
+  {% if prn %}
+  <ul class="proj-plist">
+    {% for r in prn %}
+    <li class="ps-{{ r.state }}">
+      <span class="proj-pname"><strong>{{ r.name }}</strong>
+        <span class="muted">{% if r.rack %}{{ r.rack }} · {% endif %}{{ t('project.prn.reserved') if r.reserved else t('project.prn.pool') }}</span></span>
+      <span class="proj-pstate">
+        {%- if r.state == 'stopped' -%}{{ t('project.tile.stopped', reason=m(r.stop)) }}
+        {%- elif r.state == 'to_clear' -%}{% if r.stop %}{{ t('project.tile.stopped', reason=m(r.stop)) }}{% else %}{{ t('project.attn.waiting') }}{% endif %}{% if r.other_project %} <span class="muted">({{ r.other_project }})</span>{% endif %}
+        {%- elif r.state == 'cannot' -%}{{ t('project.prn.cannot', reason=m(r.why)) }}
+        {%- elif r.state == 'blocked' -%}{{ t('project.prn.blocked', part=r.blocked[0].part) }}
+        {%- elif r.state == 'off' -%}{{ t('cls.maint') if r.why == 'maintenance' else t('project.prn.no_contact') }}
+        {%- elif r.state == 'ready' -%}{{ t('project.tile.ready') }}
+        {%- elif r.state == 'idle' and r.can_ready -%}{{ t('project.prn.st.idle_wait') }}
+        {%- else -%}{{ t('project.prn.st.' ~ r.state) }}{%- endif -%}
+        {% if r.state != 'blocked' %}{% for b in r.blocked %} <span class="proj-worst">· {{ t('project.ov.blocked_for', part=b.part) }}</span>{% endfor %}{% endif %}
+      </span>
+      <span class="proj-pwhat muted">{% if r.part %}{{ t('project.prn.part_n', part=r.part, n=r.parts_per_plate) }}{% endif %}{% if r.file %}{% if r.part %} · {% endif %}<span class="proj-pfile">{{ r.file }}</span>{% endif %}</span>
+      <span class="proj-pend">
+        {% if r.state in ('to_clear', 'stopped') and can_edit %}
+        <span class="proj-actions">
+          {% if r.auto_rejected %}
+          <button type="button" class="btn" data-plate-one="cleared" data-for="{{ r.id }}" aria-label="{{ t('project.tile.cleared') }}: {{ r.name }}">{{ t('project.tile.cleared') }}</button>
+          {% else %}
+          <button type="button" class="btn ok" data-plate-one="accept" data-for="{{ r.id }}" aria-label="{{ t('project.tile.accepted') }}: {{ r.name }}">{{ t('project.tile.accepted') }}</button>
+          <button type="button" class="btn bad" data-plate-one="reject" data-for="{{ r.id }}" aria-label="{{ t('project.tile.rejected') }}: {{ r.name }}">{{ t('project.tile.rejected') }}</button>
+          {% endif %}
+        </span>
+        {% elif r.state in ('printing', 'busy') %}
+        <span class="proj-bar" role="img" aria-label="{{ t('project.prn.pct', n=r.pct) if r.pct is not none else t('project.prn.st.printing') }}"><i class="prog" data-w="{{ r.pct or 0 }}"></i></span>
+        <span class="tnum proj-pfin">{% if r.pct is not none %}{{ r.pct }} %{% endif %}{% if r.finish %} · {{ t('project.prn.done_at') }} <time datetime="{{ r.finish }}" data-local>{{ local(r.finish)[11:] }}</time>{% endif %}</span>
+        {% elif r.state == 'blocked' and can_edit %}
+        <button type="button" class="btn" data-try-again="{{ r.blocked[0].part_id }}" data-for="{{ r.id }}">{{ t('project.tile.try_again') }}</button>
+        {% elif r.state == 'idle' and r.can_ready and can_edit %}
+        <button type="button" class="btn" data-plate-one="ready" data-for="{{ r.id }}" aria-label="{{ t('project.prn.ready_btn') }}: {{ r.name }}">{{ t('project.prn.ready_btn') }}</button>
+        {% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">{{ t('project.ov.why_no_printers') }} · <a href="/projects/{{ p.id }}?tab=printers">{{ t('project.tab.printers') }}</a></p>{% endif %}
+</section>

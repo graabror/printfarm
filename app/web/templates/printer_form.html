@@ -91,7 +91,7 @@
     </label>
     {% if editing and hours_info is defined and hours_info %}
     <label>{{ t('printer.base_hours') }}
-      <input name="base_hours" inputmode="decimal" maxlength="10" value="{{ '%g' % hours_info.base_h if hours_info.base_h is not none else '' }}">
+      <input name="base_hours" inputmode="decimal" maxlength="10" value="{{ dec('%g' % hours_info.base_h) if hours_info.base_h is not none else '' }}">
       <small>{{ t('printer.base_hours_help', n='%.0f' % hours_info.counted_h) }}</small>
     </label>
     {% endif %}

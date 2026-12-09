@@ -21,6 +21,7 @@ anyio = pytest.mark.anyio
 @pytest.fixture(autouse=True)
 def _no_undo_wait(monkeypatch):
     monkeypatch.setattr(P, "UNDO_S", 0.0)
+    monkeypatch.setattr(P, "UNDO_GRACE_S", 0.5)  # an Undo right after still counts; the grace: test_projects_clearing
 
 
 def _project(e, *, target=4, per_plate=2, name="Brackets", reference="PO-1", priority="medium", printers=("p1",),
@@ -179,8 +180,9 @@ def test_the_feature_is_off_by_default(tmp_path):
     assert Features(Database(str(tmp_path / "db.sqlite3"))).on("projects") is False
 
 
-def test_the_pages_work_for_an_operator_and_are_hidden_when_switched_off(tmp_path):
+def test_the_pages_work_for_an_operator_and_are_hidden_when_switched_off(tmp_path, monkeypatch):
     """The Projects pages, a project from draft to active, and the Attention list, through the web app."""
+    monkeypatch.setattr(P, "UNDO_S", 60.0)  # the Undo below comes within its window, not by the grace
     from fastapi.testclient import TestClient
 
     from app.domain.jobs import JobService, JobServiceConfig
@@ -236,7 +238,8 @@ def test_the_pages_work_for_an_operator_and_are_hidden_when_switched_off(tmp_pat
         assert 'id="projBand"' in c.get("/").text
         h = {"x-csrf-token": tok}
         assert c.post("/api/projects/clear", json={"printer": "core", "verdict": None}, headers=h).json()["ok"] is True
-        assert c.post("/api/projects/undo", json={"ids": ["core"]}, headers=h).json()["ok"] is True
+        u = c.post("/api/projects/undo", json={"ids": ["core"]}, headers=h).json()
+        assert u["ok"] is True and u["message"] == "Undone: 1 plate is waiting again."  # not "1 undone."
         c.cookies.clear()
         login(c, "leser", VIEWER_PW)
         assert c.get(f"/projects/{pid}").status_code == 200  # a viewer sees the progress

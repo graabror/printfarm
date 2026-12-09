@@ -1,4 +1,5 @@
 {# Slicing for the file: on the file page and under "More" in the file panel #}
+{% from "_quality.html" import quality_seg, adjust_fields with context %}
 {% macro slice_job_row(j) %}<li>{{ j.model }} · {{ dec('%g' % j.nozzle) }} mm · {{ j.material }}: <b>{{ j.state_label }}</b>{% if j.error_text %} – {{ j.error_text }}{% if j.fix_text %}<br><span class="small">{{ j.fix_text }}</span>{% endif %}{% if j.detail %}<details class="small muted"><summary>{{ t('slice.detail') }}</summary>{{ j.detail }}</details>{% endif %}{% endif %}{% if j.result_id %} · <a href="/files/{{ j.result_id }}">{{ t('files.open') }}</a>{% endif %}
   {% if j.state == 'failed' and user.has_role('operator') %}
   {# Open in OrcaSlicer (A1): the project with the chosen profiles, otherwise the source file and the profile names #}
@@ -30,7 +31,7 @@
   {# Sliced by hand (docs/design/manual-slicing.md, A2–A3): the file becomes the variant, and the queue goes on #}
   <form method="post" action="/slice-jobs/{{ j.id }}/manual" enctype="multipart/form-data" class="form inline-upload" data-once>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="small">{{ t('slice.manual.label', model=j.model, nozzle='%g' % j.nozzle, material=j.material) }}
+    <label class="small">{{ t('slice.manual.label', model=j.model, nozzle=dec('%g' % j.nozzle), material=j.material) }}
       <input type="file" name="file" required accept=".3mf,.gcode,.bgcode"></label>
     <button type="submit" class="btn">{{ t('slice.manual.submit') }}</button>
     <p class="small muted">{{ t('slice.manual.help') }}</p>
@@ -56,6 +57,9 @@
     </fieldset>
     <label>{{ t('slice.material') }}
       <select name="material">{% for m in slice_materials %}<option value="{{ m }}" {% if m in f.profile.get('materials', []) %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+    {{ quality_seg(none) }}
+    <ul class="quality-res" data-quality-res data-quality-preview hidden></ul>
+    {{ adjust_fields({}) }}
     {% if f.original_name.lower().endswith('.3mf') %}<label class="check"><input type="checkbox" name="keep_project" value="1" checked> {{ t('slice.keep_project') }}</label>{% endif %}
     <div class="actions"><button type="submit" class="btn primary">{{ t('slice.submit') }}</button></div>
   </form>

@@ -5,6 +5,8 @@ network. All user-visible texts go through ``Translator`` (app/i18n.py).
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 from datetime import datetime
 
@@ -19,7 +21,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
@@ -74,6 +76,11 @@ from app.web.tiles import tile as build_tile
 
 HERE = Path(__file__).parent
 KEEPALIVE_S = 15.0
+ASK_TTL_S = 300  # how long the step that asks before changing one's own account can be opened
+RECHECK_S = 5.0  # how often an open live stream checks that its session still holds
+# The reasons Settings › Users can show after a refused change (?err=…); nothing else is shown from the address.
+USERS_ERRORS = ("users.err.last_admin_keep", "users.err.last_admin", "users.err.self", "auth.err.role",
+                "auth.err.not_found")
 SESSION_COOKIE = "pf_session"
 LOGIN_CSRF_COOKIE = "pf_login_csrf"
 LANG_COOKIE = "pf_lang"
@@ -84,6 +91,12 @@ UPDATE_FEED_KEY = "update.feed"
 JS_I18N_PREFIXES = ("wall.", "tile.", "detail.", "act.", "cls.", "attn.", "count.", "ui.", "nav.attention", "control.",
                     "attention.open_queue", "flash.maintenance_", "camera.", "time.",
                     "requests.submit", "tuning.", "printer_files.", "project.tile.")
+_DEC_POINT = re.compile(r"(?<=\d)\.(?=\d)")  # the decimal point in "0.4 mm" and "P1S 0.4 mm", not a full stop in a sentence
+
+
+def dec_text(v: Any, lang: str) -> str:
+    """A number or a label with numbers ("Bambu Lab P1S 0.4 mm") in the language's decimal sign."""
+    return str(v) if lang == "en" else _DEC_POINT.sub(",", str(v))
 
 # Everything is loaded from our own host. CSP enforces it in the browser too.
 CSP = (
@@ -326,6 +339,7 @@ def create_app(
         me = getattr(u, "username", None)
         return DEVICE_RE.sub(lambda m: tr.t("who.this_device" if m.group(0) == me else "who.device", lang, id=m.group(1)), text)
     templates.env.filters["who"] = who
+    templates.env.filters["msg"] = Msg.parse  # a Msg stored as JSON, for m() in a template
     templates.env.globals["READ_ONLY_MODELS"] = [p.model for p in PROFILES if p.support == READ_ONLY]
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     # Pictures of printer models (app/models.py), by fixed names: the installation's own from the data folder
@@ -492,7 +506,7 @@ def create_app(
             # A duration in the page's language: "1 h 5 min", "40 min" (never "0 h 40 min"; design review M6).
             "dur": lambda sec: fmt_duration(sec, lambda k, **p: tr.t(k, lang, **p)),
             # A decimal number with the language's sign: "1.5" in English, "1,5" in Norwegian and Ukrainian.
-            "dec": lambda v: str(v) if lang == "en" else str(v).replace(".", ","),
+            "dec": lambda v: dec_text(v, lang),  # only a point between digits
             "attention_count": attention_count() if s else 0,
             "app_version": APP_VERSION,
             "feedback_new": feedback.counts()["new"] if s and s.user.has_role("operator") else 0,
@@ -669,13 +683,15 @@ def create_app(
         pt = jobs.projects.tiles.get(pid)
         if not pt:
             return None
-        out = {k: v for k, v in pt.items() if k != "why"}
+        out = {k: v for k, v in pt.items() if k not in ("why", "stop")}
         b = pt.get("badge")
         if b:
             out["badge_text"] = (tr.t("project.badge", lang, project=b["project"], good=b["good"], target=b["target"])
                                  if b.get("project") else tr.t("project.badge_pool", lang))
         if pt.get("why") is not None:
             out["why"] = tr.text(pt["why"], lang)
+        if pt.get("stop") is not None:  # the printer stopped the print (operator 2026-12-09)
+            out["stop_text"] = tr.t("project.tile.stopped", lang, reason=tr.text(pt["stop"], lang))
         return out
 
     def waiting_job(pid: str) -> Optional[int]:
@@ -778,12 +794,20 @@ def create_app(
 
     @app.get("/events")
     async def events(request: Request) -> StreamingResponse:
-        require(request)
+        s = require(request)
         lang = lang_of(request)
         sub = manager.subscribe_latest()
 
+        def still_allowed() -> bool:
+            """A stream opened with a login ends when that session is taken back: the user was deleted, disabled,
+            given a lower role or a new password, or logged out. Not when it only ran out (12 h after login): a
+            wall screen keeps running until its next reconnect. A device without login (login off) has no session.
+            """
+            return not s.token_hash or not auth.revoked(s)
+
         async def stream() -> AsyncIterator[str]:
             seen_layout = layout["version"]
+            last_tick = checked = time.monotonic()
             try:
                 yield "retry: 3000\n\n"
                 snap = snapshot(lang)
@@ -792,10 +816,17 @@ def create_app(
                 while True:
                     if await request.is_disconnected():
                         break
+                    if time.monotonic() - checked >= RECHECK_S:
+                        checked = time.monotonic()
+                        if not still_allowed():
+                            yield sse("ended", {})  # the page reloads and meets the login
+                            break
                     try:
-                        await asyncio.wait_for(sub.event.wait(), timeout=KEEPALIVE_S)
+                        await asyncio.wait_for(sub.event.wait(), timeout=min(RECHECK_S, KEEPALIVE_S))
                     except asyncio.TimeoutError:
-                        yield sse("tick", {"now": time.time(), "health": manager.health(), "build": APP_VERSION})
+                        if time.monotonic() - last_tick >= KEEPALIVE_S:
+                            last_tick = time.monotonic()
+                            yield sse("tick", {"now": time.time(), "health": manager.health(), "build": APP_VERSION})
                         continue
                     await asyncio.sleep(coalesce_s)  # merge updates within the window
                     items = sub.take()
@@ -861,6 +892,11 @@ def create_app(
         ident = getattr(request.state, "ident", None)
         return s.user.username if not (ident and ident.anonymous) else f"device:{ident.device}" if ident else s.user.username
 
+    def since_of(request: Request, s: Session) -> Optional[str]:
+        """From when a logged-in user's own records count (see AuthService.created_at); None for a device."""
+        ident = getattr(request.state, "ident", None)
+        return None if ident and ident.anonymous else auth.created_at(s.user.username)
+
     @app.post("/api/feedback")
     async def feedback_send(request: Request) -> JSONResponse:
         s = require(request)
@@ -908,7 +944,7 @@ def create_app(
         s = require(request)
         from datetime import datetime, timedelta
         keep = feedback.keep_days()
-        items = feedback.mine(who_of(request, s))
+        items = feedback.mine(who_of(request, s), since_of(request, s))
         for f in items:
             f["delete_on"] = ((datetime.fromisoformat(f["exported_at"]) + timedelta(days=keep)).date().isoformat()
                               if f.get("exported_at") else None)
@@ -918,7 +954,7 @@ def create_app(
     async def feedback_mine_export(request: Request) -> Response:
         s = require(request)
         await form_with_csrf(request, s)
-        items = feedback.mine(who_of(request, s))
+        items = feedback.mine(who_of(request, s), since_of(request, s))
         if not items:
             return set_flash(RedirectResponse("/feedback/mine", status_code=303), Msg("flash.feedback_nothing"))
         data = feedback.export_zip([f["id"] for f in items], APP_VERSION, receipt="self")
@@ -1263,7 +1299,10 @@ def create_app(
         plates, project_lines = [], []
         if jobs is not None and jobs.projects.enabled():
             plates = jobs.projects.waiting_to_be_cleared()  # Waiting to be cleared (docs/features/projects.md)
-            project_lines = [{"text": tr.text(m, lang), "href": href} for m, href in jobs.projects.attention_items()]
+            # The printer types in a line ("P1S 0.4 mm") in the language's decimal sign, where the text is made for a person
+            project_lines = [{"text": tr.text(Msg(m.key, **{k: (dec_text(v, lang) if k == "types" else v)
+                                                             for k, v in m.params.items()}), lang), "href": href}
+                             for m, href in jobs.projects.attention_items()]
         return render(request, "attention.html", s, groups=list(groups.items()), total=len(tiles),  # the same number as the badge in the menu (design review L8)
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
                       cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines)
@@ -1536,7 +1575,10 @@ def create_app(
         if action == "release":
             return jobs is not None and jobs.requests.hold_for(pid) is not None
         if action in ("accept", "reject"):  # a plate waits to be cleared (docs/features/projects.md)
-            return jobs is not None and jobs.projects.enabled() and jobs.projects.waiting_plate(pid) is not None
+            # Not on a printer that stopped during a print: it is cleared one by one, with a confirmation
+            # (operator 2026-12-09); the message says how many were skipped for that.
+            return jobs is not None and jobs.projects.enabled() and jobs.projects.waiting_plate(pid) is not None \
+                and jobs.projects.halted(pid) is None
         return False
 
     @app.post("/api/printers/bulk")
@@ -1593,9 +1635,17 @@ def create_app(
         attn_cache["at"] = 0.0
         audit(request, s, "bulk_" + action, None, f"{done} of {len(ids)} printers")
         skipped = len(ids) - len(todo)
-        parts = [tr.t("bulk.done." + action, lang, n=done)]
-        if skipped:
-            parts.append(tr.t("bulk.skipped", lang, n=skipped))
+        one = "_one" if done == 1 and action in ("accept", "reject") else ""
+        parts = [tr.t("bulk.done." + action + one, lang, n=done)]
+        # Printers that stopped during a print are named on their own, not counted twice (review N1).
+        todo_set = set(todo)
+        stopped = sum(1 for pid in ids if pid not in todo_set and action in ("accept", "reject") and jobs is not None
+                      and pid in manager.configs and jobs.projects.enabled() and jobs.projects.halted(pid) is not None
+                      and (jobs.projects.waiting_plate(pid) or jobs.projects.stopped_plate(pid)))
+        if skipped - stopped:
+            parts.append(tr.t("bulk.skipped", lang, n=skipped - stopped))
+        if stopped:
+            parts.append(tr.t("bulk.skipped_stopped", lang, n=stopped))
         if failed:
             parts.append(tr.t("bulk.failed", lang, list="; ".join(f["name"] + ": " + f["reason"] for f in failed[:5]))
                          + (" …" if len(failed) > 5 else ""))
@@ -2733,8 +2783,22 @@ def create_app(
     @app.get("/admin/users", response_class=HTMLResponse)
     async def admin_users(request: Request) -> HTMLResponse:
         s = require(request, "admin")
-        done = next((u.username for u in auth.users() if str(u.id) == request.query_params.get("pw")), None)
-        return render(request, "admin_users.html", s, users=auth.users(), roles=ROLES, error=None, pw_done=done)
+        q = request.query_params
+        lang = lang_of(request)
+        done = next((u.username for u in auth.users() if str(u.id) == q.get("pw")), None)
+        # a refused change comes back here as a fixed text key, so a reload does not send the form again
+        error = tr.t(q["err"], lang) if q.get("err") in USERS_ERRORS else None
+        ask = None  # the step that asks an administrator who changes or deletes their own account
+        if q.get("ask") and not ask_ok(s, q.get("ask", ""), q.get("role", ""), q.get("at", ""), q.get("t", "")):
+            pass  # a link, an old address or a changed one: no step (the change itself still needs the form)
+        elif q.get("ask") == "delete":
+            ask = {"action": f"/admin/users/{s.user.id}/delete", "text": tr.t("users.delete_self_confirm", lang),
+                   "role": None, "ok": tr.t("act.delete", lang)}
+        elif q.get("ask") == "role" and q.get("role") in ROLES and q["role"] != s.user.role:
+            ask = {"action": f"/admin/users/{s.user.id}/role", "text": tr.t("users.role_self_confirm", lang),
+                   "role": q["role"], "ok": tr.t("act.save", lang)}
+        return render(request, "admin_users.html", s, users=auth.users(), roles=ROLES, error=error, pw_done=done,
+                      confirm=ask)
 
     @app.post("/admin/users", response_class=HTMLResponse)
     async def create_user(request: Request) -> Response:
@@ -2755,14 +2819,10 @@ def create_app(
         target = next((u for u in auth.users() if u.id == uid), None)
         if target is None:
             return HTMLResponse("Not found", status_code=404)
-        lang = lang_of(request)
-        error = None
         if target.id == s.user.id:
-            error = tr.t("users.err.self", lang)
-        elif target.active and target.role == "admin" and auth.active_admins() <= 1:
-            error = tr.t("users.err.last_admin", lang)
-        if error:
-            return render(request, "admin_users.html", s, status_code=400, users=auth.users(), roles=ROLES, error=error)
+            return users_error("users.err.self")
+        if target.active and target.role == "admin" and auth.active_admins() <= 1:
+            return users_error("users.err.last_admin")
         auth.set_active(uid, not target.active)
         audit(request, s, "user_disabled" if target.active else "user_enabled", target.username)
         return RedirectResponse("/admin/users", status_code=303)
@@ -2782,6 +2842,90 @@ def create_app(
                           error=err_text(exc, lang_of(request)))
         audit(request, s, "password_reset", target.username)
         return RedirectResponse("/admin/users?pw=" + str(target.id), status_code=303)
+
+    def users_error(key: str) -> Response:
+        """Back to the users page with the reason, as a fixed text key (USERS_ERRORS)."""
+        return RedirectResponse("/admin/users?err=" + (key if key in USERS_ERRORS else "auth.err.not_found"),
+                                status_code=303)
+
+    def ask_token(s: Session, ask: str, role: str, at: str) -> str:
+        """Binds the own-account step to this session and a moment: keyed with the session's CSRF secret, which
+        a link from elsewhere cannot know.
+        """
+        return hmac.new(s.csrf.encode("utf-8"), f"ask:{ask}:{role}:{at}".encode("utf-8"),
+                        hashlib.sha256).hexdigest()[:32]
+
+    def ask_ok(s: Session, ask: str, role: str, at: str, token: str) -> bool:
+        try:
+            age = time.time() - int(at)
+        except ValueError:
+            return False
+        # Compared as bytes: compare_digest raises on a str with characters outside ASCII (as the form token once did).
+        return 0 <= age <= ASK_TTL_S and hmac.compare_digest(ask_token(s, ask, role, at).encode("utf-8"),
+                                                              (token or "").encode("utf-8"))
+
+    def confirm_self(s: Session, ask: str, role: str = "") -> Response:
+        """The step that asks an administrator who changes or deletes their own account: the users page shows
+        it, and the form on it posts again with ``confirm_self``. From the server, so it asks also without
+        JavaScript.
+        """
+        at = str(int(time.time()))
+        query = urlencode({"ask": ask, **({"role": role} if role else {}), "at": at,
+                           "t": ask_token(s, ask, role, at)})
+        return RedirectResponse("/admin/users?" + query, status_code=303)
+
+    def signed_out(request: Request) -> Response:
+        """After an administrator changed or removed their own account: their sessions are gone."""
+        resp = RedirectResponse("/login" if access.mode == "all" else "/", status_code=303)
+        resp.delete_cookie(SESSION_COOKIE)
+        return resp
+
+    @app.post("/admin/users/{uid}/role", response_class=HTMLResponse)
+    async def set_user_role(request: Request, uid: int) -> Response:
+        """An administrator gives a user another role. The user's sessions end, so the new role holds at once.
+        Taking one's own administrator role needs ``confirm_self``; the last active administrator keeps theirs.
+        """
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        target = next((u for u in auth.users() if u.id == uid), None)
+        if target is None:
+            return HTMLResponse("Not found", status_code=404)
+        role = data.get("role", "")
+        if target.id == s.user.id and role != target.role and data.get("confirm_self") != "1":
+            if role not in ROLES:
+                return users_error("auth.err.role")
+            return confirm_self(s, "role", role)
+        try:
+            changed = auth.set_role(uid, role)
+        except AuthError as exc:
+            return users_error(exc.msg.key)
+        if not changed:
+            return RedirectResponse("/admin/users", status_code=303)
+        audit(request, s, "user_role_changed", target.username, f"{target.role}->{role}")
+        if target.id == s.user.id:
+            return signed_out(request)
+        return RedirectResponse("/admin/users", status_code=303)
+
+    @app.post("/admin/users/{uid}/delete", response_class=HTMLResponse)
+    async def delete_user(request: Request, uid: int) -> Response:
+        """An administrator removes a user: login, sessions and slicer-link key go; the history keeps the name.
+        Removing oneself needs ``confirm_self``; the last active administrator cannot be removed.
+        """
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        target = next((u for u in auth.users() if u.id == uid), None)
+        if target is None:
+            return HTMLResponse("Not found", status_code=404)
+        if target.id == s.user.id and data.get("confirm_self") != "1":
+            return confirm_self(s, "delete")
+        try:
+            auth.delete_user(uid)
+        except AuthError as exc:
+            return users_error(exc.msg.key)
+        audit(request, s, "user_deleted", target.username, target.role)
+        if target.id == s.user.id:
+            return signed_out(request)
+        return RedirectResponse("/admin/users", status_code=303)
 
     # --- administrasjon: tekster -------------------------------------------------
     @app.get("/admin/translations", response_class=HTMLResponse)

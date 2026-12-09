@@ -37,7 +37,7 @@ Both ways exist side by side:
    python scripts/publish_ghcr.py --dry-run
    ```
 
-3. Upload. The script takes the newest build in `dist/`, uploads the images with a version tag and moves `latest`:
+3. Upload. The script takes the newest build in `dist/`, uploads the images with a version tag and moves `latest`. The app's image has the app's version; the slicer's image has its own (below), and is in the build only when the slicer was built:
 
    ```bash
    python scripts/publish_ghcr.py
@@ -73,7 +73,31 @@ The app answers on port 8000. The update page shows that this installation is up
 
 ## The slicer
 
-`compose.ghcr.yaml` has the slicer as an optional profile (`--profile slicer`). The image on ghcr.io is a smaller edition of the slicer image: it has the service, the profiles and the system libraries, but not OrcaSlicer itself (about 240 MB smaller). The full slicer image, with OrcaSlicer, is still delivered as a file ([docker.md](docker.md)).
+`compose.ghcr.yaml` has the slicer as an optional profile (`--profile slicer`). The image on ghcr.io is a smaller edition of the slicer image: it has the service, the profiles and the system libraries, but not OrcaSlicer itself (about 240 MB smaller). It is the only slicer image a release publishes (operator 2026-12-08); the full image with OrcaSlicer inside is no longer delivered.
+
+The slicer has its own version (`packaging/docker/slicer.version`), and is built and published only when it has changed, as `ghcr.io/<owner>/printfarm-slicer:<slicer version>` and `latest`. The compose files name that version, so `docker compose --profile slicer pull` fetches the slicer that fits the app. The first slicer with its own version is 1.0.12; the app needs slicer 1.0.12 or newer for print quality and chosen profiles (Settings › Slicing says so when it is older).
+
+### In a release
+
+```bash
+python3 scripts/slicer_version.py check
+```
+
+```bash
+python3 scripts/publish_ghcr.py --slicer-published
+```
+
+Exit 0: this slicer version is on ghcr.io already, and nothing is built. Exit 1: build it for both architectures before publishing (the image without OrcaSlicer is built by default):
+
+```bash
+python3 packaging/docker/build_slicer.py --arch amd64,arm64
+```
+
+`publish_ghcr.py` then uploads it with the app. Without a slicer image in the build folder it says so and uploads the app only. Afterwards, `--slicer-published` answers exit 0.
+
+A published slicer version is never written again: before the upload `publish_ghcr.py` asks ghcr.io (also in a dry run). The same image there means nothing to do; another image under the same version stops the upload with "set a new one with scripts/slicer_version.py bump". The slicer's `latest` moves only to a version at least as new as every version on ghcr.io. The fingerprint counts only the files Git tracks (outside a Git checkout: the folders without caches and build output, which gives the same for a clean tree).
+
+### On the machine
 
 The first time the slicer starts, it fetches OrcaSlicer from OrcaSlicer's own releases on GitHub. The file is checked against the size and checksum in `slicer.lock` and unpacked into `./slicer-data/orcaslicer-app/<version>`. After that, slicing works without the network, also after a restart and `docker compose pull` with the same OrcaSlicer version. While OrcaSlicer is being fetched, Settings › Slicing shows how far the download has come, and the slice jobs wait.
 

@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import unquote
 
 from app.auth import now_iso
 from app.db import Database
@@ -61,6 +64,31 @@ class ProfileResult:
     error: Optional[Msg]  # the file could not be read as a sliced file
 
 
+# Linear: every "%" must start a %XX escape. (A pattern with the escape in the middle backtracked for minutes on a
+# long name of escapes and held the app; security review 2026-12-08.) A longer name is never decoded.
+_ENCODED = re.compile(r"(?:[^%]|%[0-9A-Fa-f]{2})*")
+_MAX_NAME = 1024
+
+
+def plain_name(name: str) -> str:
+    """A file name as a person wrote it. A name that is valid percent-encoding throughout ("Part%20A.stl") is
+    decoded when it is stored. A "+" is never turned into a space: it may be meant ("M3+M4+bolt.3mf"), and the
+    operator chose to leave such names as they are (2026-12-08). A "%" that is not a valid escape, bytes that
+    are not UTF-8 ("100%ABS.3mf"), and a result with control or format characters (such as U+202E, which turns
+    the text around), U+FFFD or a path sign leave the name as it is. A name already stored is never changed.
+    """
+    if "%" not in name or len(name) > _MAX_NAME or not _ENCODED.fullmatch(name):
+        return name
+    try:
+        out = unquote(name, errors="strict").strip()
+    except UnicodeDecodeError:
+        return name
+    if not out or "/" in out or "\\" in out or "\ufffd" in out or \
+            any(unicodedata.category(c) in ("Cc", "Cf") for c in out):
+        return name
+    return out
+
+
 class Archive:
     def __init__(self, db: Database, files_dir: Path, *, max_file_bytes: int,
                  audit: Optional[Callable[..., None]] = None) -> None:
@@ -102,6 +130,7 @@ class Archive:
         """Put a received file in the archive and return the file's id. The file is moved (or deleted if it
         existed).
         """
+        original_name = plain_name(Path(original_name).name)
         ext = file_extension(original_name)
         if not detect_format(original_name):
             raise ArchiveError(Msg("file.err.unknown_type"))

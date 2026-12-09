@@ -24,7 +24,7 @@
 <p class="note">{{ t('attention.help') }}</p>
 {% if plates %}
 <section class="panel attn-group" aria-labelledby="attn-plates" data-plates data-csrf="{{ csrf }}"
-         data-l-undo="{{ t('act.undo') }}" data-l-network="{{ t('control.err.network') }}">
+         data-l-undo="{{ t('act.undo') }}" data-l-network="{{ t('control.err.network') }}" data-l-not-now="{{ t('control.not_now') }}">
   <h3 id="attn-plates">{{ t('project.attn.waiting') }} <span class="muted tnum">{{ plates | length }}</span></h3>
   <p class="note">{{ t('project.attn.waiting_help') }}</p>
   {% if can_operate %}
@@ -41,7 +41,7 @@
         {% if can_operate %}<input type="checkbox" data-plate-pick value="{{ pl.printer_id }}" aria-label="{{ pl.printer }}">{% endif %}
         <span class="attn-name">{{ pl.printer }}</span>
         <span class="muted">{% if pl.rack and rack_names.get(pl.rack) %}{{ rack_names[pl.rack] }} · {% endif %}{{ pl.project }} · {{ pl.part }}</span>
-        <span class="attn-state">{{ t('project.tile.failed', part=pl.part) if pl.auto_rejected else t('project.tile.to_clear', part=pl.part, n=pl.parts_per_plate) }}</span>
+        <span class="attn-state">{% if pl.stop_reason %}{{ t('project.tile.stopped', reason=m(pl.stop_reason | msg)) }}{% elif pl.auto_rejected %}{{ t('project.tile.failed', part=pl.part) }}{% else %}{{ t('project.tile.to_clear', part=pl.part, n=pl.parts_per_plate) }}{% endif %}</span>
       </div>
       {% if can_operate %}
       <div class="actions">

@@ -308,10 +308,20 @@ body[data-wall] .map-wrap { margin-inline: auto; }
   .top .brand { order: -2; }
   #topmenu > .nav-lang, #topmenu.open > .nav-lang { display: inline-flex; width: auto; order: -1; margin-left: auto; }
   .top:has(.nav-lang) .menu-btn { margin-left: 8px; }
+  /* With more pages than fit (Projects, Stock and Statistics on, or longer words), the bar scrolls sideways and a
+     shadow at the edge shows that more is there; nothing is cut off (on-screen check of 1.0.12, M3). */
   .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; flex-wrap: nowrap; gap: 0;
-    background: var(--panel); border-top: 1px solid var(--line);
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    background:
+      linear-gradient(to right, var(--panel) 40%, transparent) left / 32px 100% no-repeat local,
+      linear-gradient(to left, var(--panel) 40%, transparent) right / 32px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 35%, transparent), transparent) left / 14px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 35%, transparent), transparent) right / 14px 100% no-repeat scroll,
+      var(--panel);
+    border-top: 1px solid var(--line);
     padding: 4px max(4px, env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(4px, env(safe-area-inset-left, 0px)); }
-  .nav a { flex: 1 1 0; display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding: 6px 4px; font-size: var(--fs-base); text-align: center; }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { flex: 1 0 auto; display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding: 6px 4px; font-size: var(--fs-base); text-align: center; }
   body { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
   .tools-btn, .btn.tools-btn { display: inline-flex; }
   .tools:not(.open) > :not(#q):not(.tools-btn):not(.live) { display: none; }
@@ -1152,6 +1162,42 @@ body[data-wall] .act-stack { display: none; }
 .proj-needs ul { margin: 0; padding-left: 18px; }
 .proj-bar i.bad { background: var(--error); }
 .proj-daybar { min-width: 160px; }
+/* Overview: the status bar, Waiting to be cleared and Printers in the project (operator 2026-12-08) */
+.proj-status { display: flex; flex-direction: column; gap: 8px; }
+.proj-status-line { margin: 0; font-size: var(--fs-m); }
+.proj-sbar { height: 14px; }
+.proj-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-s); }
+.proj-legend li { display: flex; align-items: center; gap: 6px; }
+.proj-legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: var(--hover); }
+.proj-legend .sw.ok { background: var(--done); }
+.proj-legend .sw.prog { background: var(--print); opacity: .55; }
+.proj-legend .sw.bad { background: var(--error); }
+.proj-legend-rej { margin-left: auto; }
+.proj-waiting { border: 1px solid var(--done); }
+.proj-wlist, .proj-plist { margin: 8px 0 0; padding: 0; list-style: none; }
+.proj-wlist li { display: grid; grid-template-columns: auto minmax(140px, 1.2fr) minmax(140px, 1.5fr) auto auto; gap: 6px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.proj-plist li { display: grid; grid-template-columns: minmax(150px, 1.2fr) minmax(150px, 1.3fr) minmax(120px, 1.5fr) minmax(180px, 1.3fr); gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.proj-pname, .proj-wname { display: flex; flex-direction: column; min-width: 0; }
+.proj-pname .muted { font-size: var(--fs-xs); }
+.proj-pfile { overflow-wrap: anywhere; }
+.proj-pend { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.proj-pend .proj-bar { flex: 1; min-width: 80px; }
+.proj-pfin { white-space: nowrap; font-size: var(--fs-s); }
+.proj-plist .ps-to_clear .proj-pstate { color: var(--done); font-weight: 600; }
+.proj-plist .ps-cannot .proj-pstate, .proj-plist .ps-blocked .proj-pstate { color: var(--attn); font-weight: 600; }
+.proj-plist .ps-off .proj-pstate { color: var(--muted); }
+.btn.ok { border-color: var(--done); color: var(--done); }
+.btn.bad { border-color: var(--error); color: var(--error); }
+@media (max-width: 720px) {
+  .proj-plist li { grid-template-columns: 1fr; gap: 2px; }
+  .proj-plist .proj-pend { justify-content: flex-start; margin-top: 4px; }
+  .proj-plist .proj-pname { flex-direction: row; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+  .proj-wlist li { grid-template-columns: auto 1fr; gap: 2px 12px; }
+  .proj-wlist li > :not(input) { grid-column: 2; }
+  .proj-wlist .proj-wname { flex-direction: row; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+  .proj-wlist .proj-wbtn { margin-top: 4px; }
+  .proj-legend-rej { margin-left: 0; }
+}
 .proj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
 .proj-grid > .panel { margin: 0; }
 .proj-worst { color: var(--error); font-weight: 600; }
@@ -1163,7 +1209,10 @@ body[data-wall] .act-stack { display: none; }
 .proj-now .c-attn { background: var(--attn-bg); }
 .proj-now .c-off { background: var(--off-bg); }
 .proj-sub { margin: 12px 0 4px; font-size: var(--fs-s); }
-.proj-diff { color: var(--attn); font-weight: 700; }
+/* A value that differs from the other printer types of the part: a warning, not an error (operator 2026-12-08).
+   The cell says the others' value too, so the mark does not rest on colour alone. */
+.proj-diff { background: var(--pause-bg); }
+.proj-others { display: block; color: var(--pause); font-size: var(--fs-s); font-weight: 600; }
 .cov-approved { color: var(--done); }
 .cov-failed { color: var(--error); }
 .proj-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 12px; align-items: end; margin: 8px 0; }
@@ -1172,22 +1221,28 @@ body[data-wall] .act-stack { display: none; }
 .proj-form .wide { grid-column: 1 / -1; }
 .proj-form label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
 .proj-form label > input[type="checkbox"] { width: auto; }
-.proj-pertype { grid-column: 1 / -1; display: grid; gap: 8px; }
 .proj-pertype-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 12px; }
-.proj-pertype:not(:has(input[name="per_type"]:checked)) .proj-pertype-list { display: none; }
 .proj-copy { display: inline-block; }
 .proj-copy > summary { list-style: none; }
 .proj-copy > summary::-webkit-details-marker { display: none; }
 .proj-copy[open] > .proj-form { min-width: min(320px, 90vw); }
 .proj-form > .btn { justify-self: start; }
 .proj-hint { font-weight: 400; font-size: var(--fs-xs); }
+.proj-form > p.proj-hint { margin: -4px 0 0; }
+.proj-appr tr[id]:focus, article[id^="part-"]:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* After Save or Approve the page lands on the row or part with room above it, so the table header stays in view
+   (final on-screen check 1.0.12, L1). */
+.proj-appr tr[id], article[id^="part-"] { scroll-margin-top: 25vh; }
+/* "0.2 mm" and "10 min" on one line (N1) */
+.proj-appr td.tnum { white-space: nowrap; }
 .proj-drop { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 14px; border: 2px dashed var(--field-line); border-radius: var(--r-surface); }
 .proj-drop-text { display: flex; flex-direction: column; gap: 2px; }
 .proj-drop-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .proj-drop-row label:not(.btn) { display: flex; gap: 6px; align-items: center; font-size: var(--fs-s); }
 .pf-drop-over { border-color: var(--accent) !important; background: var(--hover); }
 .proj-band { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; padding: 8px 12px; background: var(--panel); border-radius: var(--r-surface); }
-.pb-row { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(120px, 3fr) auto auto; gap: 12px; align-items: center; font-size: var(--fs-s); }
+.pb-row { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(120px, 3fr) auto auto auto; gap: 12px; align-items: center; font-size: var(--fs-s); }
+.pb-wait { color: var(--done); font-weight: 700; }
 .pb-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pb-done .pb-when { color: var(--done); font-weight: 700; }
 /* No "drag files here" where nothing can be dragged (a phone or a tablet; design review M10) */
@@ -1197,9 +1252,13 @@ body[data-wall] .pb-row { font-size: var(--fs-m); }
 html:fullscreen .pb-row { font-size: var(--fs-l); }
 .proj-filter { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 
-/* Files and approval on a narrow screen: one card per file, with its labels and buttons visible (design review
-   H3, 2026-12-08). The table is 759 px wide and its buttons were off the screen on a phone. */
-@media (max-width: 700px) {
+/* Files and approval in a narrow panel: one card per file, with its labels and buttons visible (design review
+   H3, 2026-12-08). The table needs about 900 px; in a narrower panel (a phone, or a desktop window of normal
+   width) its last columns were cut off, so the cards follow the panel's width, not the screen's (operator
+   2026-12-08). */
+.proj-appr-wrap { container-type: inline-size; }
+.proj-appr a[href^="/files/"] { overflow-wrap: anywhere; }
+@container (max-width: 900px) {
   .proj-appr thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .proj-appr, .proj-appr tbody, .proj-appr tr, .proj-appr td { display: block; width: 100%; }
   .proj-appr tr { border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 8px 10px; margin-bottom: 10px; }
@@ -1207,4 +1266,98 @@ html:fullscreen .pb-row { font-size: var(--fs-l); }
   .proj-appr td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-s); }
   .proj-appr td.proj-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
   .proj-appr td.empty { display: none; }  /* "–" rows only make the card long (on-screen check 2026-12-08) */
+}
+/* Print quality (docs/features/slicing.md): four equal buttons with a short line each, and what they give per type */
+.quality-pick { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+.quality-pick legend { font-size: var(--fs-s); font-weight: 600; padding: 0; margin-bottom: 6px; }
+.quality-seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+.quality-seg .seg-opt { display: block; position: relative; padding: 8px 10px; border-inline-start: 1px solid var(--line); min-height: 44px; }
+.quality-seg .seg-opt:first-child { border-inline-start: 0; }
+.quality-seg .seg-opt span { display: block; }
+.quality-seg .seg-opt input { width: 1px; height: 1px; margin: 0; inset: 0; }  /* not the forms' full-width inputs */
+.quality-seg .seg-opt small { display: block; font-weight: 400; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
+.quality-seg .seg-opt:has(input:checked) small { color: inherit; opacity: .85; }
+@media (max-width: 520px) { .quality-seg { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quality-seg .seg-opt:nth-child(3) { border-inline-start: 0; } .quality-seg .seg-opt:nth-child(n+3) { border-top: 1px solid var(--line); } }
+.quality-pick label.quality-default { font-size: var(--fs-s); font-weight: 400; flex-direction: row; align-items: center; gap: 6px; }
+.quality-pick label.quality-default input { width: auto; }
+.quality-res { list-style: none; margin: 8px 0 0; padding: 0; font-size: var(--fs-s); }
+.quality-res li { padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.quality-res li:first-child { border-top: 0; }
+.quality-res b { margin-inline-end: 6px; }
+.quality-adjust, .quality-advanced { margin-top: 8px; }
+.quality-adjust > summary, .quality-advanced > summary { cursor: pointer; font-weight: 600; font-size: var(--fs-s); min-height: 32px; }
+.quality-adjust-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 12px; }
+.quality-adjust-grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-s); font-weight: 600; }
+.quality-adjust-grid input, .quality-adjust-grid select { font-weight: 400; width: 100%; }
+.quality-advanced label { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.quality-advanced label.check { flex-direction: row; align-items: center; gap: 6px; }
+.quality-advanced label.check input { width: auto; }
+
+/* Choose printers (docs/features/projects.md, sketch approved 2026-12-08): a tree of rows, racks and printers, the
+   chosen ones beside it, one Save. Full screen on a phone. */
+dialog.pick { width: min(1080px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--line); border-radius: var(--r-surface);
+  background: var(--panel); color: var(--ink); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); }
+dialog.pick[open] { display: flex; flex-direction: column; }
+dialog.pick::backdrop { background: var(--scrim); }
+.pick-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.pick-h h2 { flex: 1; margin: 0; font-size: var(--fs-l); }
+.pick-mode { display: flex; flex-wrap: wrap; gap: 4px; }
+.pick-mode .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.pick-x { font-size: var(--fs-l); }
+.pick-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); min-height: 0; flex: 1; overflow: auto; }
+.pick-left { padding: 12px 16px; border-right: 1px solid var(--line); min-width: 0; }
+.pick-right { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pick-flt { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.pick-flt input[type="search"] { flex: 1 1 200px; }
+.pick-flt label.check { display: flex; gap: 6px; align-items: center; font-size: var(--fs-s); }
+.pick-tree, .pick-chosen { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctrl); max-height: 52vh; overflow: auto; }
+.pick-tree > li, .pick-chosen > li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line); }
+.pick-tree > li:first-child, .pick-chosen > li:first-child { border-top: 0; }
+.pick-ti { cursor: pointer; }
+.pick-ti:hover { background: var(--hover); }
+.pick-ti:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pick-ti.lv1 { font-weight: 700; background: var(--hover); }
+.pick-ti.lv2 { padding-left: 28px; font-weight: 600; }
+.pick-ti.lv3 { padding-left: 52px; font-weight: 400; }
+.pick-ti .tw { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; margin: -4px 0; color: var(--muted); font-size: var(--fs-s); border-radius: var(--r-ctrl); }
+.pick-ti .tw[data-tw]:hover { background: var(--line); }
+@media (pointer: coarse) { .pick-ti .tw[data-tw] { width: 44px; height: 44px; margin: -10px 0; } }
+.pick-ti input { flex: none; width: 18px; height: 18px; pointer-events: none; }
+.pick-ti { flex-wrap: wrap; }
+.pick-ti .nm { flex: 1 1 9em; min-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-ti .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pick-ti .meta { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+.pick-ti .dot { --s: var(--done); }
+.pick-ti .dot.no { --s: var(--off); }
+.pick-ti .tag { font-size: var(--fs-xs); padding: 1px 7px; border-radius: 999px; background: var(--hover); white-space: nowrap; }
+.pick-ti .tag.warn { color: var(--attn); }
+.pick-ti .tag.taken { color: var(--muted); }
+.pick-ti.dim .nm { color: var(--muted); }
+.pick-ti[aria-disabled="true"] { cursor: not-allowed; }
+.pick-ch-h { display: flex; align-items: baseline; gap: 8px; }
+.pick-ch-h h3 { margin: 0; font-size: var(--fs-m); }
+.pick-ch-h .btn { margin-left: auto; }
+.pick-chosen .k { min-width: 56px; font-size: var(--fs-xs); color: var(--muted); }
+.pick-chosen .btn { margin-left: auto; }
+.pick-keys, .pick-small { font-size: var(--fs-xs); margin: 6px 0 0; }
+.pick-err { margin: 0; padding: 8px 16px; color: var(--error); }
+.pick-f { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.pick-f > .muted { margin-right: auto; font-size: var(--fs-s); }
+@media (max-width: 760px) {
+  dialog.pick { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .pick-h h2 { order: 1; }
+  .pick-x { order: 2; }
+  .pick-mode { order: 3; flex-basis: 100%; }
+  .pick-body { grid-template-columns: 1fr; }
+  .pick-left { border-right: 0; border-bottom: 1px solid var(--line); }
+  .pick-tree { max-height: 46vh; }
+  .pick-ti.lv2 { padding-left: 20px; }
+  .pick-ti.lv3 { padding-left: 36px; }
+  .pick-ti .meta { display: none; }
+}
+
+/* New project at a narrow width: the Reference help comes right after Reference, before Priority (L7). */
+@media (max-width: 600px) {
+  .proj-new > .o-prio { order: 1; }
+  .proj-new > .o-after { order: 2; }
 }

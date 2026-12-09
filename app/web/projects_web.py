@@ -11,7 +11,7 @@ import csv
 import io
 import shutil
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 from typing import Any, Callable, Dict, List, Optional
@@ -22,7 +22,7 @@ from starlette.datastructures import UploadFile
 
 from app.auth import csrf_ok
 from app.domain.archive import ArchiveError
-from app.domain.projects import PRIORITIES, NeedsOrder, ProjectError, type_label
+from app.domain.projects import PRIORITIES, NeedsConfirm, NeedsOrder, ProjectError, type_label
 from app.i18n import Msg, Translator
 from app.web.flash import set_flash
 
@@ -114,31 +114,20 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         return {"part": part, "printer": printer, "verdict": verdict, "query": ("?" + urlencode(q)) if q else ""}
 
     # --- the list -------------------------------------------------------------------------------------
-    async def process_options(project_id: int) -> Dict[str, Any]:
-        """The process profiles the slicing service lists for each of the project's printer types, for a part's
-        "Slicer settings". When the service does not answer the list is empty and says so."""
+    async def process_options(project_id: int, lang: str) -> Dict[str, Any]:
+        """Print quality for each of the project's printer types, for a part's "Slicer settings": what each choice
+        resolves to, and the profiles made for the type ("Advanced"; the rest behind "Show all"). When the service
+        does not answer the list is empty and says so."""
         import httpx  # noqa: PLC0415
 
-        from app.domain.slicing import pick_printer  # noqa: PLC0415
+        from app.web.quality_web import type_options  # noqa: PLC0415
         sl = jobs.slicing
+        types = [{"label": type_label(key, nozzle), "type": type_label(key, nozzle), "key": key, "nozzle": nozzle,
+                  "model": model} for key, nozzle, model, _names in ps.project_types(project_id)]
         out: List[Dict[str, Any]] = []
 
-        # The slicer lists a maker's profiles for every printer when they name no compatible printers (Prusa's do),
-        # so a P1S got 181, most of them Prusa's. The type's own maker comes first; the rest wait in "Other
-        # makers" at the end (operator 2026-12-08). Profiles without "@" belong to no maker and stay.
-        tags = {"bambu": ("@bbl",), "prusa": ("@prusa",)}
-
         async def fetch() -> None:
-            machines = await sl.client.profiles("machine")
-            for key, nozzle, model, _names in ps.project_types(project_id):
-                vendor = sl.vendor_of(model) or ""
-                printer = pick_printer(machines, vendor, model, nozzle)
-                names = await sl.client.profiles("process", printer) if printer else []
-                mine = tags.get(vendor)
-                own = [n for n in names if not mine or "@" not in n or any(x in n.lower() for x in mine)]
-                other = [n for n in names if n not in own]
-                out.append({"type": type_label(key, nozzle), "key": key, "nozzle": nozzle, "names": names,
-                            "own": own, "other": other})
+            out.extend(await type_options(sl, types, lambda k, **kw: tr.t(k, lang, **kw)))
         try:
             await asyncio.wait_for(fetch(), 8)  # the page does not wait long for a slow slicing service
         except (httpx.HTTPError, asyncio.TimeoutError):
@@ -180,6 +169,24 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         except ProjectError as exc:
             return failed(request, None, exc)
         return back_to(None, Msg("flash.project_saved"))
+
+    def live_ctx(project_id: int) -> Dict[str, Any]:
+        """The live part of the Overview tab: the status bar, Waiting to be cleared and Printers in the project.
+        Read again every 15 seconds by the page (``/projects/{id}/live``)."""
+        rk = {r.id: r.name for r in racks.list()}
+        now = datetime.now(timezone.utc)
+        waiting = []
+        for w in ps.waiting_to_be_cleared():
+            if w["project_id"] != project_id:
+                continue
+            t = None
+            try:
+                t = datetime.fromisoformat(w["ended_at"]) if w["ended_at"] else None
+            except ValueError:
+                pass
+            waiting.append({**w, "rack_name": rk.get(w["rack"] or "", ""),
+                            "waited_s": max(0, int((now - t).total_seconds())) if t else None})
+        return {"sm": ps.summary(project_id), "waiting": waiting, "prn": ps.printer_rows(project_id)}
 
     # --- one project ----------------------------------------------------------------------------------
     @app.get("/projects/{project_id}", response_class=HTMLResponse)
@@ -233,25 +240,42 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         folder = p["folder_id"] if p["folder_id"] and jobs.archive.folder(p["folder_id"]) else None
         from app.domain.slicing import MATERIALS  # noqa: PLC0415
         sl = getattr(jobs, "slicing", None)
-        procs = await process_options(project_id) if tab == "parts" and sl is not None and sl.enabled else None
+        procs = await process_options(project_id, lang) if tab == "parts" and sl is not None and sl.enabled else None
         if procs is not None:
+            from app.domain import quality as pq  # noqa: PLC0415
             for pt in parts:
-                own = ps.type_processes(pt["id"])
+                pt["adjust_v"] = pq.adjust_load(pt.get("adjust"))
                 pt["process_types"] = []
                 for o in procs["types"]:
-                    used = ps.process_for(pt, o["key"], o["nozzle"])
+                    # "Advanced": the type's exact profile, its own or the part's from before 1.0.12.
+                    used = ps.process_for(pt, o["key"], o["nozzle"]) or ""
                     pt["process_types"].append({**o, "own_names": o["own"], "other_names": o["other"],
-                                                "own": own.get((o["key"], round(o["nozzle"], 2)), ""),
-                                                "used": used, "as_is": bool(used) and used in o["names"]})
-                pt["per_type"] = bool(own)
+                                                "exact": used, "as_is": bool(used) and used in o["names"],
+                                                "now": (used if used in o["names"] else
+                                                        tr.t("project.proc.moved_from", lang, name=used)) if used
+                                                else (o["res"][pt["quality"]] if pt.get("quality") else o["default_text"])})
+                pt["per_type"] = any(x["exact"] for x in pt["process_types"])
         return render(request, "project.html", s, p=p, parts=parts, priorities=PRIORITIES, tab=tab, pool_n=len(ps.pool()),
                       materials=MATERIALS, slicing_on=bool(sl is not None and sl.enabled), procs=procs, flt=flt,
                       plate_printers=plate_printers,
                       ov=ps.overview(project_id) if tab == "overview" else None,
+                      **(live_ctx(project_id) if tab == "overview" else {}),
                       allocs=alloc_rows(project_id, lang), scopes=scopes(lang), plates=plates,
                       adjustments=ps.adjustments(project_id), can_edit=s.user.has_role("operator"),
                       ask_order=started, local=_local, folder=folder,
                       copied_from=ps.get(p["copied_from"]) if p["copied_from"] else None)
+
+    @app.get("/projects/{project_id}/live", response_class=HTMLResponse)
+    async def project_live(request: Request, project_id: int) -> HTMLResponse:
+        """The live part of the Overview tab as HTML, for the page to swap in (no clearing logic here)."""
+        s = require(request)
+        p = ps.get(project_id)
+        if p is None:
+            return HTMLResponse("", status_code=404)
+        resp = render(request, "_project_live.html", s, p=p, can_edit=s.user.has_role("operator"), local=_local,
+                      **live_ctx(project_id))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.post("/projects/{project_id}/edit")
     async def project_edit(request: Request, project_id: int) -> Response:
@@ -333,10 +357,13 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         action = str(form.get("action", ""))
         pf_id = _int(form.get("file"))
         try:
+            back = "?tab=parts"
             if pf_id is not None:
                 f = ps._file(pf_id)
                 if ps.part(f["part_id"])["project_id"] != project_id:
                     raise ProjectError(Msg("project.err.file_not_found"))
+                # Back to the same row, or to its part when the row is gone (operator 2026-12-08)
+                back = f"?tab=parts#part-{f['part_id']}" if action == "remove" else f"?tab=parts#file-{pf_id}"
             if action == "per_plate" and pf_id:
                 ps.set_per_plate(pf_id, form.get("per_plate"), user)
             elif action == "approve" and pf_id:
@@ -348,7 +375,7 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
                 f = ps._file(pf_id)
                 have = {(k, round(float(n or 0), 2)) for k, n, _m, _p in ps.project_types(project_id)}
                 if (f["printer_key"], round(float(f["nozzle"] or 0), 2)) not in have:
-                    return back_to(project_id, Msg("flash.project_approved_unused"), tab_of(request) or "?tab=parts")
+                    return back_to(project_id, Msg("flash.project_approved_unused"), back)
             elif action == "remove" and pf_id:
                 ps.remove_file(pf_id, user)
             elif action == "archive":
@@ -360,7 +387,7 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
                 return JSONResponse({"detail": "bad request"}, status_code=400)
         except ProjectError as exc:
             return failed(request, project_id, exc)
-        return back_to(project_id, Msg("flash.project_saved"), "?tab=parts")
+        return back_to(project_id, Msg("flash.project_saved"), back)
 
     @app.post("/projects/{project_id}/upload")
     async def project_upload(request: Request, project_id: int) -> Response:
@@ -528,6 +555,16 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         msg = Msg("flash.project_dropped", added=added, sources=sources, errors=note)
         return back_to(project_id, msg, f"?tab=parts#part-{part_id}")
 
+    def _nozzle(value: Any) -> float:
+        """A nozzle from a form: a number, else the printer type is unknown (not an internal error; review N2)."""
+        try:
+            n = float(str(value or "").strip().replace(",", "."))
+        except ValueError:
+            raise ProjectError(Msg("project.err.type_not_in_project")) from None
+        if not 0 < n < 5:
+            raise ProjectError(Msg("project.err.type_not_in_project"))
+        return n
+
     @app.post("/projects/{project_id}/slice")
     async def project_slice(request: Request, project_id: int) -> Response:
         s, form = await form_of(request)
@@ -542,17 +579,23 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
                 msg = Msg("flash.project_sliced", n=n) if n or ps.project_types(project_id) else \
                     Msg("project.cov.no_types")
             elif action == "reslice":
-                ps.reslice(part_id, str(form.get("key", "")), float(str(form.get("nozzle", "0")) or 0), user)
+                ps.reslice(part_id, str(form.get("key", "")), _nozzle(form.get("nozzle")), user)
                 msg = Msg("flash.project_sliced", n=1)
             elif action == "process":
+                # Print quality, Adjust and Advanced (docs/features/projects.md, "Slicer settings"). The part's one
+                # profile for all types from before 1.0.12 becomes the types' own under Advanced when saved.
+                from app.domain import quality as pq  # noqa: PLC0415
                 per_type: Dict[Any, str] = {}
-                if form.get("per_type") == "1":
-                    for i in range(200):
-                        if f"tkey_{i}" not in form:
-                            break
-                        per_type[(str(form[f"tkey_{i}"]), float(str(form.get(f"tnoz_{i}", "0")) or 0))] = \
-                            str(form.get(f"tproc_{i}", ""))
-                n = ps.set_process(part_id, str(form.get("process", "")), user, per_type)
+                for i in range(200):
+                    if f"tkey_{i}" not in form:
+                        break
+                    per_type[(str(form[f"tkey_{i}"]), _nozzle(form.get(f"tnoz_{i}")))] = str(form.get(f"tproc_{i}", ""))
+                try:
+                    adjust = pq.adjust_from_form(form)
+                except pq.AdjustError as exc:
+                    raise ProjectError(Msg("quality.err.adjust", field=tr.t(f"quality.adj.{exc}", lang_of(request))))
+                n = ps.set_slicer(part_id, user, intent=str(form.get("quality", "")), adjust=adjust, profile="",
+                                  per_type=per_type if "tkey_0" in form else None)
                 msg = Msg("flash.project_process", n=n)
             elif action == "approve_alike":
                 msg = Msg("flash.project_approved", n=ps.approve_all_alike(part_id, user))
@@ -657,8 +700,70 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
                 when = ""
             rows.append({"name": b["name"], "reference": b["reference"], "state": b["state"], "pct": b["pct"],
                          "count": tr.t("project.col.progress_label", lang, good=b["good"], target=b["target"]),
-                         "when": when, "priority": b["priority"]})
+                         "when": when, "priority": b["priority"],
+                         "waiting": tr.t("project.band.waiting", lang, n=b["waiting"]) if b.get("waiting") else ""})
         return JSONResponse({"projects": rows}, headers={"Cache-Control": "no-store"})
+
+    # --- choosing printers (operator 2026-12-08): the dialog's data and one Save --------------------------
+    def layout() -> List[tuple]:
+        rows_on = racks.rows_on()
+        return [(r.id, r.row_id if rows_on else None) for r in racks.list()]
+
+    def picker(project_id: Optional[int], lang: str) -> Dict[str, Any]:
+        rows_on = racks.rows_on()
+        row_names = {r.id: r.name for r in racks.rows()} if rows_on else {}
+        rack_list = [{"id": r.id, "name": r.name, "row": r.row_id if rows_on else None} for r in racks.list()]
+        rows = []
+        for r in rack_list:
+            if r["row"] and r["row"] not in [x["id"] for x in rows]:
+                rows.append({"id": r["row"], "name": tr.t("project.scope.row", lang) + " " + row_names.get(r["row"], "")})
+        printers = sorted(ps.picker_printers(project_id), key=lambda x: x["name"].lower())
+        return {"rows": rows, "racks": rack_list, "printers": printers}
+
+    @app.get("/api/projects/picker")
+    async def api_picker(request: Request) -> JSONResponse:
+        """?project=<id> for a project, nothing for the pool."""
+        require(request, "operator")
+        pid = _int(request.query_params.get("project"))
+        if pid is not None and ps.get(pid) is None:
+            return JSONResponse({"ok": False}, status_code=404)
+        lang = lang_of(request)
+        data = picker(pid, lang)
+        # What is saved now, so the dialog keeps a ticked row as a row and shows entries that cover no printer.
+        data["allocs"] = [{k: a[k] for k in ("id", "scope", "ref", "name", "printers")} for a in alloc_rows(pid, lang)]
+        # Whether any part has an approved file: without one, "Only with an approved file" is off and says why.
+        data["approved"] = bool(pid is not None and any(ps.approved_files(pt["id"]) for pt in ps.parts(pid)))
+        if pid is not None:
+            data["pool"] = picker(None, lang)["printers"]  # the same printers, as the pool has them
+            data["pool_allocs"] = [{k: a[k] for k in ("id", "scope", "ref", "name", "printers")}
+                                   for a in alloc_rows(None, lang)]
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/choose")
+    async def api_choose(request: Request) -> JSONResponse:
+        """{"project": id | null, "reserved": part | null, "pool": part | null}; a part is {"printers": [id, …],
+        "rows": [row ticked as a whole, …], "drop": [allocation id, …]}. Both are saved in one transaction."""
+        s, body = await json_of(request)
+        lang = lang_of(request)
+        pid = _int(body.get("project")) if body.get("project") is not None else None
+
+        def part(x: Any) -> Optional[Dict[str, Any]]:
+            if not isinstance(x, dict):
+                return None
+            return {"printers": [str(v) for v in (x.get("printers") or [])][:5000],
+                    "rows": [str(v) for v in (x.get("rows") or [])][:500],
+                    "drop": [v for v in (x.get("drop") or []) if isinstance(v, int)][:5000]}
+        reserved, pool = part(body.get("reserved")) if pid is not None else None, part(body.get("pool"))
+        before = {x for a in ps.allocations(pid) for x in ps.printers_of(a)} | ps.pool()
+        try:
+            r = ps.choose_all(pid, reserved, pool, layout(), s.user.username)
+        except ProjectError as exc:
+            return JSONResponse({"ok": False, "message": tr.text(exc.msg, lang)}, status_code=409)
+        after = {x for a in ps.allocations(pid) for x in ps.printers_of(a)} | ps.pool()
+        for x in before | after:
+            if x in manager.configs:
+                refresh(x)
+        return set_flash(JSONResponse({"ok": True, **r}), Msg("project.pick.saved", n=r["printers"]))
 
     @app.post("/api/projects/clear")
     async def api_clear(request: Request) -> JSONResponse:
@@ -668,7 +773,12 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         pid = str(body.get("printer", ""))
         verdict = body.get("verdict")
         try:
-            r = ps.clear(pid, verdict if verdict in ("accepted", "rejected") else None, s.user.username)
+            r = ps.clear(pid, verdict if verdict in ("accepted", "rejected") else None, s.user.username,
+                         confirm=body.get("confirm") is True)
+        except NeedsConfirm as exc:
+            # The printer stopped during a print: the page asks, and sends again with "confirm": true.
+            return JSONResponse({"ok": False, "confirm": tr.text(exc.msg, lang),
+                                 "confirm_ok": tr.t("project.confirm.ok", lang)}, status_code=409)
         except ProjectError as exc:
             return JSONResponse({"ok": False, "message": tr.text(exc.msg, lang)}, status_code=409)
         finally:
@@ -679,7 +789,8 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         elif r["auto"]:
             text = tr.t("project.cleared.auto", lang, name=name)
         else:
-            text = tr.t(f"project.cleared.{r['verdict']}", lang, name=name, n=r["parts"])
+            one = "_one" if r["verdict"] == "accepted" and r["parts"] == 1 else ""
+            text = tr.t(f"project.cleared.{r['verdict']}{one}", lang, name=name, n=r["parts"])
         return JSONResponse({"ok": True, "message": text, "undo_s": 10})
 
     @app.post("/api/projects/undo")
@@ -696,7 +807,8 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
             except ProjectError:
                 late += 1
             refresh(pid)
-        text = tr.t("project.undo.done", lang, n=done) + (" " + tr.t("project.undo.late", lang, n=late) if late else "")
+        text = tr.t("project.undo.done_one" if done == 1 else "project.undo.done", lang, n=done) + \
+            (" " + tr.t("project.undo.late", lang, n=late) if late else "")
         return JSONResponse({"ok": not late, "message": text})
 
     @app.post("/api/projects/try-again")

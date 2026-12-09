@@ -46,7 +46,9 @@ class ProfileIndex:
                         except (OSError, ValueError):
                             log.warning("Profile could not be read: %s", f)
                             continue
-                        name = data.get("name") or f.stem
+                        if not isinstance(data, dict) or not data.get("name"):
+                            continue  # not a profile (filament_id_map.json, support_recommended_params.json …)
+                        name = data["name"]
                         self.by_name[name] = data
                         self.kind_of[name] = kind
                         self.vendor_of[name] = vdir.name

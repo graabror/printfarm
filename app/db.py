@@ -802,6 +802,38 @@ SCHEMA = [
     """
     ALTER TABLE printer_ready ADD COLUMN ended_job TEXT;
     """,
+    # 47: print quality (docs/features/slicing.md, "Print quality"): the intent (standard, fine, strong, fast;
+    # NULL = the printer type's default from Settings > Slicing) and the user's own numbers ("Adjust", JSON), on
+    # a project part and on a slice job. On a slice job also what was sent to the slicing service on top of the
+    # profile (adjust_sent, JSON), so a service that ignores it is caught. The part's process profiles from 44 and 45 are now "Advanced".
+    """
+    ALTER TABLE project_parts ADD COLUMN quality TEXT;
+    ALTER TABLE project_parts ADD COLUMN adjust TEXT;
+    ALTER TABLE slice_jobs ADD COLUMN quality TEXT;
+    ALTER TABLE slice_jobs ADD COLUMN adjust TEXT;
+    ALTER TABLE slice_jobs ADD COLUMN adjust_sent TEXT;
+    """,
+    # 48: a user's id is never given again (users can be deleted since 1.0.12). Without AUTOINCREMENT, SQLite gives
+    # a new user the highest id + 1, so the next user after the newest was deleted got their id, and what is
+    # stored by id (a personal notification target). Migrations only add, so the table is not rebuilt: the highest
+    # id ever given is kept, and a new user who got one at or below it is moved above it at once.
+    """
+    CREATE TABLE user_id_mark (last INTEGER NOT NULL);
+    INSERT INTO user_id_mark (last) SELECT COALESCE(MAX(id), 0) FROM users;
+    CREATE TRIGGER users_id_never_reused AFTER INSERT ON users
+    BEGIN
+        UPDATE users SET id = (SELECT last FROM user_id_mark) + 1
+            WHERE id = NEW.id AND NEW.id <= (SELECT last FROM user_id_mark);
+        UPDATE user_id_mark SET last = (SELECT MAX(id) FROM users) WHERE (SELECT MAX(id) FROM users) > last;
+    END;
+    """,
+    # 49: a plate the printer stopped during its print (operator 2026-12-09): when the app first saw the printer
+    # paused, in attention or in error with the plate's job running, and why (a Msg as JSON). Such a plate that
+    # ends without finishing is Rejected by itself, and clearing a stopped printer asks for a confirmation.
+    """
+    ALTER TABLE project_plates ADD COLUMN stopped_at TEXT;
+    ALTER TABLE project_plates ADD COLUMN stop_reason TEXT;
+    """,
 ]
 
 

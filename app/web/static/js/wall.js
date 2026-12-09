@@ -240,7 +240,7 @@
       '<dt class="tt">' + esc(t("tile.bed")) + '</dt><dd class="tt">' + esc(d.bed_temp) + "</dd>" +
       (d.chamber ? '<dt class="tt">' + esc(t("tile.chamber")) + '</dt><dd class="tt">' + esc(d.chamber) + "</dd>" : "") +
       "<dt>" + esc(t("tile.filament")) + "</dt><dd>" + swatch + esc(d.filament) + "</dd>" +
-      '<dt class="xl">' + esc(t("tile.nozzle_size")) + '</dt><dd class="xl">' + esc(d.nozzle) + "</dd>" +
+      '<dt class="xl">' + esc(t("tile.nozzle_size")) + '</dt><dd class="xl">' + esc(window.pfDec(d.nozzle)) + "</dd>" +
       (p.cls === "off" || p.cls === "access" || !(p.stale || p.age_s > 120) ? "" : '<dt class="xl">' + esc(t("tile.contact")) + '</dt><dd class="xl" data-age="' + esc(p.id) + '">' + esc(age(p)) + "</dd>") +  // funn 49
       (p.errors && p.errors.length ? '<dt class="xl">' + esc(t("tile.code")) + '</dt><dd class="xl">' + esc(p.errors.map(function (e) { return e.code; }).join(", ")) + "</dd>" : "") +
       "</dl>" + badgeRow(p) + "</button>" + act + camIcon(p) + "</div>";
@@ -429,7 +429,8 @@
     if (!pj) return "";
     var out = "";
     if (pj.badge_text) out += '<div class="queue proj-badge"><span class="pbadge">' + esc(pj.badge_text) + "</span></div>";
-    if (pj.clear) out += '<div class="queue proj-clear">' + esc(pj.clear.auto_rejected ? t("project.tile.failed", { part: pj.clear.part })
+    if (pj.clear) out += '<div class="queue proj-clear' + (pj.stop_text ? " proj-stopped" : "") + '">' + esc(pj.stop_text ? pj.stop_text
+      : pj.clear.auto_rejected ? t("project.tile.failed", { part: pj.clear.part })
       : t("project.tile.to_clear", { part: pj.clear.part, n: pj.clear.parts })) + "</div>";
     else if (pj.ready) out += '<div class="queue proj-ready">' + esc(pj.why || t("project.tile.ready")) + "</div>";
     if (pj.blocked) out += '<div class="queue why">' + esc(t("project.tile.blocked", { part: pj.blocked.part })) + "</div>";
@@ -1308,7 +1309,7 @@
     }
     var now = '<section class="pd-now"><h4>' + esc(t("detail.now")) + '</h4><div class="pd-temps">' + temps.join("") + "</div>" + fans +
       (online ? '<div class="pd-chart-wrap">' + chartHtml(p.id) + "</div>" : "") +
-      '<dl class="kv">' + filRow + row(t("tile.nozzle_size"), esc(d.nozzle)) + tune +
+      '<dl class="kv">' + filRow + row(t("tile.nozzle_size"), esc(window.pfDec(d.nozzle))) + tune +
       (p.hours ? row(t("detail.hours"), esc(p.hours)) : "") + "</dl></section>" + filesHtml(p);
 
     // 5. Details (collapsed): technical, rarely needed, but always available
@@ -1577,6 +1578,7 @@
     // (on-screen check 2026-12-08).
     if (!deepOpened) {
       deepOpened = true;
+      pickFromProject();
       var want = new URLSearchParams(location.search).get("printer");
       if (want && tiles[want]) openDrawer(want);
     }
@@ -1600,6 +1602,8 @@
       var k = {}; try { k = JSON.parse(ev.data); } catch (e) { /* empty heartbeat */ }
       beat(k.health, k.build);
     });
+    // The session behind the stream ended (logged out, deleted, another role): reload, which meets the login.
+    es.addEventListener("ended", function () { es.close(); location.reload(); });
     es.onopen = function () { setLive("up", t("wall.live")); };
     es.onerror = function () { setLive("down", t("wall.reconnecting")); };
   }
@@ -1664,13 +1668,23 @@
   });
 
   // Clear the plate (docs/features/projects.md): one tap, no question; Undo for 10 seconds.
-  function clearPlate(id, a, btn) {
+  // A printer that stopped during a print (paused, attention, error) asks first, naming the printer and the reason
+  // (operator 2026-12-09); the server refuses without the confirmation.
+  function clearPlate(id, a, btn, confirmed) {
     var verdict = a === "accept" ? "accepted" : a === "reject" ? "rejected" : null;
     if (btn) btn.disabled = true;
     fetch("/api/projects/clear", { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
-      body: JSON.stringify({ printer: id, verdict: verdict }) })
+      body: JSON.stringify({ printer: id, verdict: verdict, confirm: !!confirmed }) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
       .then(function (res) {
+        var d = res[1] || {};
+        if (!res[0] && d.confirm && !confirmed && !window.pfConfirm) { say(d.confirm, true); return; }  // never silent
+        if (!res[0] && d.confirm && !confirmed) {
+          window.pfConfirm({ text: d.confirm, ok: d.confirm_ok, cancel: t("control.not_now"), danger: true }).then(function (yes) {
+            if (yes) clearPlate(id, a, btn, true);
+          });
+          return;
+        }
         if (!res[0] || !res[1].ok) { say((res[1] && res[1].message) || t("control.err.network"), true); return; }
         undoToast(res[1].message, [id]);
       })
@@ -1692,15 +1706,20 @@
     ["maintenance_off", "act.maintenance_off", function (p) { return !!p.maintenance; }],
     ["release", "wall.sel_release", function (p) { return !!p.hold_queue; }],
     // Projects: clear several plates at once (Accepted or Rejected), no question, one Undo for all.
-    ["accept", "project.tile.accepted", function (p) { return !!(p.project && p.project.clear); }],
-    ["reject", "project.tile.rejected", function (p) { return !!(p.project && p.project.clear); }],
+    // Not a printer that stopped during a print: that one is cleared on its own, with a confirmation.
+    ["accept", "project.tile.accepted", function (p) { return !!(p.project && p.project.clear && !p.project.clear.stopped); }],
+    ["reject", "project.tile.rejected", function (p) { return !!(p.project && p.project.clear && !p.project.clear.stopped); }],
   ];
   var $selbar = document.getElementById("selbar"), $selectBtn = document.getElementById("selectBtn");
   function selIds() { return Object.keys(selected).filter(function (id) { return tiles[id]; }); }
   function setSelecting(on) {
     if (!$selbar) return;
     selecting = on;
-    if (!on) selected = {};
+    if (!on) {
+      selected = {};
+      // Done ends pick mode too: the next Select is the ordinary one, with its actions.
+      if (pick) { pick = null; var u = document.getElementById("selUse"); if (u) u.remove(); }
+    }
     body.toggleAttribute("data-selecting", on);
     $selbar.hidden = !on;
     $selectBtn.setAttribute("aria-pressed", String(on));
@@ -1728,16 +1747,18 @@
     if (!selecting) return;
     var ids = selIds();
     document.getElementById("selCount").textContent = t("wall.sel_count", { n: ids.length });
-    var html = BULK.map(function (b) {
+    // Choosing printers for a project (pick mode): only ticking, no actions on the printers (review of part B, M1).
+    var html = pick ? "" : BULK.map(function (b) {
       var n = ids.filter(function (id) { return b[2](tiles[id]); }).length;
       if (!n) return "";
       return '<button type="button" class="btn" data-bulk="' + b[0] + '">' + esc(t(b[1])) + ' <span class="muted">' + n + "</span></button>";
     }).join("");
-    if (!html && ids.length) html = '<span class="muted">' + esc(t("wall.sel_nothing")) + "</span>";
+    if (!html && ids.length && !pick) html = '<span class="muted">' + esc(t("wall.sel_nothing")) + "</span>";
     var $acts = document.getElementById("selActs");
     if ($acts.innerHTML !== html) keepFocus($acts, function () { $acts.innerHTML = html; });
   }
   function runBulk(action, btn) {
+    if (pick) return;  // no actions while choosing printers for a project
     var b = BULK.filter(function (x) { return x[0] === action; })[0];
     var all = selIds(), ids = all.filter(function (id) { return b[2](tiles[id]); });
     if (!ids.length) return;
@@ -1769,6 +1790,27 @@
         .catch(function () { say(t("control.err.network"), true); })
         .then(function () { btn.disabled = false; });
     });
+  }
+  // "Choose on Status" from a project's Choose printers dialog (docs/features/projects.md): "/?pick=1" opens Select
+  // with the dialog's choice ticked, and "Use for …" in the bar takes the ticked printers back to the dialog.
+  var pick = null;
+  function pickFromProject() {
+    if (!$selbar || new URLSearchParams(location.search).get("pick") !== "1") return;
+    try { pick = JSON.parse(sessionStorage.getItem("pf-pick") || "null"); } catch (e) { pick = null; }
+    if (!pick || typeof pick.back !== "string" || !/^\/[^\/\\]/.test(pick.back)) { pick = null; return; }
+    selected = {};
+    (pick.chosen || []).forEach(function (id) { if (tiles[id]) selected[id] = 1; });
+    setSelecting(true);
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "btn primary"; b.id = "selUse";
+    b.textContent = pick.project ? t("wall.sel_use_for", { name: pick.name || "" }) : t("wall.sel_use_pool");
+    b.addEventListener("click", function () {
+      if (!pick) return;
+      pick.chosen = selIds();
+      try { sessionStorage.setItem("pf-pick", JSON.stringify(pick)); } catch (e) { /* no storage: back without */ }
+      location.href = pick.back;
+    });
+    $selbar.insertBefore(b, document.getElementById("selDone"));
   }
   if ($selbar) {
     $selectBtn.addEventListener("click", function () { setSelecting(!selecting); });
@@ -1807,7 +1849,9 @@
           return '<div class="pb-row' + (b.state === "done" ? " pb-done" : "") + '"><span class="pb-name">' + esc(b.name) +
             (b.reference ? ' <span class="muted">' + esc(b.reference) + "</span>" : "") + "</span>" +
             '<span class="proj-bar" aria-hidden="true"><i data-w="' + Math.max(0, Math.min(100, b.pct)) + '"></i></span>' +
-            '<span class="pb-count tnum">' + esc(b.count) + '</span><span class="pb-when tnum">' + esc(b.when) + "</span></div>";
+            '<span class="pb-count tnum">' + esc(b.count) + "</span>" +
+            '<span class="pb-wait tnum">' + (b.waiting ? esc(b.waiting) : "") + "</span>" +
+            '<span class="pb-when tnum">' + esc(b.when) + "</span></div>";
         }).join("");
         $band.innerHTML = rows;
         $band.querySelectorAll("[data-w]").forEach(function (el) { el.style.width = el.getAttribute("data-w") + "%"; });

@@ -37,13 +37,14 @@ services:
         max-file: "5"
 
   # Optional slicer: docker compose --profile slicer pull && docker compose --profile slicer up -d
+  # The slicer has its own version and is published only when it changes, so its tag is not the app's.
   # The image has the service, not OrcaSlicer itself. OrcaSlicer (AGPL-3.0) is downloaded from OrcaSlicer's own
   # releases the first time the slicer starts (needs the network then), checked against a locked checksum and stored in
   # ./slicer-data. After that slicing works without network. Without network: put the AppImage file in ./slicer-data yourself.
   # Set PRINTFARM_SLICER_URL=http://slicer:8091 and the same PRINTFARM_SLICER_KEY in printfarm.env.
   slicer:
     profiles: [slicer]
-    image: ghcr.io/graabror/printfarm-slicer:${PRINTFARM_TAG:-latest}
+    image: ghcr.io/graabror/printfarm-slicer:1.0.12     # its own version: packaging/docker/slicer.version
     restart: unless-stopped
     init: true
     env_file:                     # reads PRINTFARM_SLICER_KEY

@@ -12,6 +12,7 @@ Exit code 0 means every automatic check passed. The list for a person is printed
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -85,6 +86,28 @@ def check_translations() -> Tuple[bool, str]:
     return True, "; ".join(notes) if notes else f"{len(paths)}, all up to date"
 
 
+def check_texts_in_every_language() -> Tuple[bool, str]:
+    """Every English text of the app is also in Norwegian and Ukrainian. While a version is being made only English is
+    required (the app falls back to English); the translation round fills in the rest before a release."""
+    i18n = ROOT / "app" / "web" / "i18n"
+    en = json.loads((i18n / "en.json").read_text(encoding="utf-8"))
+    missing = []
+    for lang in ("nb", "uk"):
+        data = json.loads((i18n / f"{lang}.json").read_text(encoding="utf-8"))
+        gone = sorted(k for k in en if k not in data)
+        if gone:
+            missing.append(f"{lang}: {len(gone)} ({', '.join(gone[:5])}{', …' if len(gone) > 5 else ''})")
+    return (not missing, "all there" if not missing else "missing in " + "; ".join(missing))
+
+
+def check_slicer() -> Tuple[bool, str]:
+    """The slicer image has its own version: a change to what it is built from needs a new version
+    (scripts/slicer_version.py), or the release would publish other content under an old tag, or none at all."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import slicer_version as sv
+    return sv.check(ROOT)
+
+
 def check_private_names() -> Tuple[bool, str]:
     """No private name or address in a tracked file (scripts/check_private_names.py, the guard the git hooks run).
 
@@ -128,8 +151,10 @@ def main() -> int:
     checks = [("Working tree", check_tree()),
               ("Changelog", check_changelog(v)),
               ("Private names", check_private_names()),
+              ("Slicer", check_slicer()),
               ("Documents and design" if args.fast else "All tests", pytest(DOC_TESTS if args.fast else [])),
               ("Documents follow the code", check_docs_follow_code()),
+              ("Texts in every language", check_texts_in_every_language()),
               ("Translations", check_translations())]
     ok = True
     for name, (passed, detail) in checks:

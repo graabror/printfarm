@@ -346,3 +346,21 @@ def test_export_of_chosen_printers_carries_them_alone_to_another_farm():
     (row,) = new.repo.list()
     assert row["enabled"] == 1 and row["rack_id"] is None and row["host"] == "192.0.2.11"
     assert new.repo.secret("bambu-test0001") == {"access_code": "12345678"}
+
+
+def test_personal_notification_targets_stay_out_of_the_setup_file():
+    """They are stored by user id, and users get other ids on another machine (final review 1.0.12, N1)."""
+    old = _farm()
+    old.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('notify.user.1', ?, 't')",
+                   (json.dumps({"fmt": "ntfy", "events": ["failed"], "lang": "nb"}),))
+    data = setup_io.export(old.db, old.box)
+    keys = [s["key"] for s in data["settings"]]
+    assert "notify.user.1" not in keys and "notify.shared" in keys
+    # a file from before carries them: they are neither shown nor imported
+    data["settings"].append({"key": "notify.user.1", "value": json.dumps({"fmt": "ntfy", "events": ["done"]})})
+    data = setup_io.parse(json.dumps(data).encode())
+    new = Services()
+    assert "notify.user.1" not in json.dumps(setup_io.preview(new.db, data, None)["sections"]["settings"])
+    setup_io.apply(new.db, new.box, data, user="admin")
+    assert new.db.one("SELECT 1 FROM settings WHERE key = 'notify.user.1'") is None
+    assert new.db.one("SELECT 1 FROM settings WHERE key = 'notify.shared'") is not None

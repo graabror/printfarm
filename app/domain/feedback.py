@@ -74,10 +74,12 @@ class FeedbackStore:
         r = self.db.one("SELECT * FROM feedback WHERE id = ?", (fid,))
         return self._decode(r) if r else None
 
-    def mine(self, who: str) -> List[Dict[str, Any]]:
-        """What a user (or device, when login is off) has sent, newest first."""
-        return [self._decode(r) for r in self.db.all("SELECT * FROM feedback WHERE created_by = ? ORDER BY id DESC",
-                                                      (who[:80],))]
+    def mine(self, who: str, since: Optional[str] = None) -> List[Dict[str, Any]]:
+        """What a user (or device, when login is off) has sent, newest first. ``since``: the user's creation
+        time, so a new user with a deleted user's name does not get that user's reports.
+        """
+        return [self._decode(r) for r in self.db.all(
+            "SELECT * FROM feedback WHERE created_by = ? AND at >= ? ORDER BY id DESC", (who[:80], since or ""))]
 
     def keep_days(self) -> int:
         r = self.db.one("SELECT value FROM settings WHERE key = ?", (KEEP_KEY,))

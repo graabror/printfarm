@@ -2,7 +2,7 @@
 // in the templates (final design check of 1.0.11).
 window.pfDec = function (v) {
   var s = String(v);
-  return (document.documentElement.lang || "en").slice(0, 2) === "en" ? s : s.replace(".", ",");
+  return (document.documentElement.lang || "en").slice(0, 2) === "en" ? s : s.replace(/(\d)\.(\d)/g, "$1,$2");  // only a point between digits
 };
 
 // Shared by all pages: theme choice, confirmation before actions and a block against double submission.
@@ -92,6 +92,11 @@ window.pfDec = function (v) {
     }
     var hm = d.toLocaleTimeString(document.documentElement.lang || undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     if (el.getAttribute("data-local") === "time" || d.toDateString() === today) { el.textContent = hm; return; }
+    // "day": within the coming week the weekday ("Thursday 14:00"), the project's finish (operator 2026-12-08).
+    if (el.getAttribute("data-local") === "day" && d > new Date() && d - new Date() < 6 * 86400000) {
+      el.textContent = d.toLocaleDateString(document.documentElement.lang || undefined, { weekday: "long" }) + " " + hm;
+      return;
+    }
     el.textContent = d.toLocaleDateString(document.documentElement.lang || undefined, { day: "numeric", month: "short" }) + " " + hm;
   });
   root.querySelectorAll(".job-progress i[data-w], .stat-bar i[data-w], .proj-bar i[data-w]").forEach(function (i) {
@@ -432,4 +437,24 @@ document.addEventListener("click", function (e) {
     var b = form.querySelector('button[type="submit"]');
     if (b) b.focus();
   });
+})();
+
+// Back on the row or part a form was sent from (#file-12, #part-3): the browser scrolls there, and the focus
+// goes there too, so the keyboard and a screen reader go on from the same place (operator 2026-12-08).
+(function () {
+  function focusTarget() {
+    var m = /^#((?:file|part)-\d+)$/.exec(location.hash || "");
+    var el = m && document.getElementById(m[1]);
+    if (el && el.hasAttribute("tabindex")) el.focus({ preventScroll: true });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", focusTarget); else focusTarget();
+})();
+
+// On a phone the bottom bar can be wider than the screen: show the page you are on (on-screen check of 1.0.12, M3).
+(function () {
+  function showCurrent() {
+    var nav = document.querySelector("nav.nav"), cur = nav && nav.querySelector('a[aria-current="page"]');
+    if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2;
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", showCurrent); else showCurrent();
 })();

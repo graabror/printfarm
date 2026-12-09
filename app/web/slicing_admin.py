@@ -11,8 +11,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile
 
 from app.auth import csrf_ok
-from app.domain.slicing import (MATERIALS, SlicingError, load_defaults, load_gui_url, pick_filament, pick_printer,
-                                pick_process, save_defaults, save_gui_url)
+from app.domain import quality
+from app.domain.slicing import (FILAMENT_MODEL, MATERIALS, SLICER_MIN, SlicingError, _model_tags, defaults_for,
+                                filament_names, missing_features,
+                                load_defaults, load_gui_url, pick_filament, save_defaults, save_gui_url, slicer_model,
+                                type_key)
 from app.i18n import Msg, Translator
 from app.web.flash import set_flash
 from app.web.orca import gate_on, gate_port
@@ -23,18 +26,35 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
     def svc() -> Any:
         return getattr(jobs, "slicing", None)
 
-    def models() -> List[Dict[str, Any]]:
+    def types() -> List[Dict[str, Any]]:
+        """Every model and nozzle in the farm (read-only printers left out). Unknown nozzle: 0.4 mm."""
         seen: Dict[str, Dict[str, Any]] = {}
         for pid, cfg in jobs.manager.configs.items():
             if cfg.read_only:
                 continue
             v = jobs.manager.snapshot(pid).get("nozzle_diameter")
             nz = float(v.value) if v.known and v.value else 0.4
-            seen.setdefault(cfg.model, {"model": cfg.model, "vendor": cfg.vendor, "nozzle": nz})
-        return sorted(seen.values(), key=lambda m: (m["vendor"], m["model"]))
+            k = type_key(cfg.model, nz)
+            seen.setdefault(k, {"key": k, "label": f"{cfg.model} {nz:g}", "model": cfg.model, "vendor": cfg.vendor,
+                                "nozzle": nz})
+        return sorted(seen.values(), key=lambda m: (m["vendor"], m["model"], m["nozzle"]))
+
+    def own_filament(name: str, vendor: str, model: str) -> bool:
+        """A filament profile made for this model: Prusa names the model ("@CORE One", "@Prusa XL"), Bambu writes
+        "@BBL"; generic profiles without "@" count too."""
+        n = quality.norm(name).lower()
+        if "@" not in n:
+            return True
+        if vendor == "bambu":
+            return "@bbl" in n
+        tags = _model_tags(model) + (["@xl", "@prusa xl"] if slicer_model(model).startswith("XL") else [])
+        if model in FILAMENT_MODEL:
+            tags += _model_tags(FILAMENT_MODEL[model])
+        return any(n.endswith(t) or (t + " ") in n for t in tags)
 
     async def page(request: Request, s: Any, *, error: str = "", status_code: int = 200,
                    gui_typed: Any = None) -> HTMLResponse:
+        from app.web.quality_web import type_options  # noqa: PLC0415
         sl = svc()
         lang = lang_of(request)
         health, rows, problem = None, [], None
@@ -43,20 +63,27 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
                 health = await sl.client.health()
                 machines = await sl.client.profiles("machine")
                 defaults = load_defaults(jobs.db)
-                for m in models():
-                    printer = pick_printer(machines, m["vendor"], m["model"], m["nozzle"])
-                    procs = await sl.client.profiles("process", printer) if printer else []
-                    fils = await sl.client.profiles("filament", printer) if printer else []
-                    d = defaults.get(m["model"]) or {}
-                    rows.append({**m, "printer": printer, "processes": procs,
-                                 "process": d.get("process") or (pick_process(procs, m["model"], m["nozzle"]) if procs else None),
-                                 "materials": [{"m": mat, "options": [f for f in fils if mat in f.upper()],
-                                                "chosen": (d.get("filament") or {}).get(mat)
-                                                or pick_filament(fils, m["vendor"], mat, m["model"])} for mat in MATERIALS]})
+                for t in await type_options(sl, types(), lambda k, **kw: tr.t(k, lang, **kw)):
+                    fils = await filament_names(sl.client, machines, t["vendor"], t["model"], t["nozzle"],
+                                                t["printer"]) if t["printer"] else []
+                    d = defaults_for(defaults, t["model"], t["nozzle"])
+                    mats = []
+                    for mat in MATERIALS:
+                        opts = [f for f in fils if mat in f.upper()]
+                        if not opts:
+                            continue
+                        chosen = (d.get("filament") or {}).get(mat)
+                        mats.append({"m": mat, "own": [f for f in opts if own_filament(f, t["vendor"], t["model"])],
+                                     "other": [f for f in opts if not own_filament(f, t["vendor"], t["model"])],
+                                     "chosen": chosen if chosen in opts else "",
+                                     "auto": pick_filament(fils, t["vendor"], mat, t["model"], t["nozzle"])})
+                    rows.append({**t, "materials": mats, "quality": t["default_quality"],
+                                 "exact": t["default_exact"] or ""})
             except httpx.HTTPError as exc:
                 problem = tr.t("slice.err.unreachable", lang, error=type(exc).__name__)
         return render(request, "admin_slicer.html", s, status_code=status_code, enabled=bool(sl and sl.enabled),
                       health=health, rows=rows, problem=problem, error=error,
+                      too_old=bool(health) and bool(missing_features(health)), slicer_min=SLICER_MIN,
                       gui_url=load_gui_url(jobs.db) if gui_typed is None else gui_typed,
                       gate_on=gate_on(), gate_port=gate_port(),
                       exchange=sl.exchange.status() if sl is not None and getattr(sl, "exchange", None) is not None
@@ -73,11 +100,16 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
         form = await request.form()
         if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
             raise forbidden()
-        data: Dict[str, Any] = {}
-        for m in models():
-            proc = str(form.get(f"process:{m['model']}", "") or "")
-            fils = {mat: str(form.get(f"filament:{m['model']}:{mat}", "")) for mat in MATERIALS}
-            data[m["model"]] = {"process": proc or None, "filament": {k: v for k, v in fils.items() if v}}
+        # Per model and nozzle since 1.0.12. A model's entry from before is dropped once its types are saved: the
+        # page showed its choices on each type, and they are saved there.
+        data: Dict[str, Any] = dict(load_defaults(jobs.db))
+        for t in types():
+            k = t["key"]
+            fils = {mat: str(form.get(f"filament:{k}:{mat}", "")) for mat in MATERIALS}
+            data[k] = {"quality": quality.clean_intent(form.get(f"quality:{k}")) or "standard",
+                       "process": str(form.get(f"process:{k}", "") or "") or None,
+                       "filament": {m: v for m, v in fils.items() if v}}
+            data.pop(t["model"], None)
         save_defaults(jobs.db, data, s.user.username)
         return set_flash(RedirectResponse("/admin/slicer", status_code=303), Msg("flash.saved"))
 

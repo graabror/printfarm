@@ -31,7 +31,7 @@ On a file's page and on a failed slice job, **Open in OrcaSlicer** opens the fil
 - **With login off there is one key for the installation** (owner `shared`): every device sees the same key on the page, and the log names no person. Such a key stops working when login is required of everyone.
 - **A key stays the same until it is revoked** (operator 2026-12-07): several PCs, and with login off several operators, use the same key, so nothing replaces it by itself. "Revoke the key" on the page removes it; a new one can then be made, and every OrcaSlicer needs the new one. An administrator sees every key (its owner, its last four characters, when it was made and last used) and can revoke any of them.
 - A request is checked against the key's SHA-256 hash. The key itself (24 random bytes) is kept sealed with the installation's own key (`SecretBox`, as the printers' access codes are), so that the owner's page can show it and put it into profile files. It is shown to its owner only; the administrator's list shows the end of it.
-- A key stops working when it is revoked, when its owner is switched off or is no longer an operator, and when the feature is off.
+- A key stops working when it is revoked, when its owner is switched off, deleted or no longer an operator, and when the feature is off. Deleting a user removes their key, so a new user with the same name does not get it.
 - The key gives the two things above and nothing else: no page, no list, no control.
 - Ten wrong keys from one address and that address waits a minute (`429`).
 - The key travels in the `X-Api-Key` header. Without HTTPS it can be read by whoever can listen on the network; the page says so.

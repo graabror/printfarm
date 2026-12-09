@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('files.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block head %}<script src="/static/js/files.js" defer></script><script src="/static/js/quality.js" defer></script>{% endblock %}
 {% macro keep(extra={}) -%}
 {%- set p = {'folder': folder_id if folder_id is not none else '', 'q': flt.q, 'model': flt.model, 'material': flt.material, 'nozzle': flt.nozzle, 'time': flt.time, 'sort': flt.sort, 'order': flt.order, 'view': flt.view, 'printer': send_to.id if send_to else ''} -%}
 {%- for k, v in extra.items() %}{% set _ = p.update({k: v}) %}{% endfor -%}

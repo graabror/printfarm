@@ -225,25 +225,49 @@ def test_the_part_page_folds_the_slicer_settings_away_and_saves_a_choice(tmp_pat
         part = ps.add_part(pid, "Clip", 10, "ola")
         ps.allocate(None, "printer", "core", "ola")
         page = c.get(f"/projects/{pid}?tab=parts").text
-        assert '<details class="proj-slicer">' in page  # closed by default
-        assert "Slicer settings: Default profiles" in page and "0.15mm STRUCTURAL @COREONE 0.4" in page
-        r = c.post(f"/projects/{pid}/slice", data={"csrf": csrf_of(page), "part": str(part), "action": "process",
-                                                   "process": "0.15mm STRUCTURAL @COREONE 0.4"})
-        assert r.status_code == 200 and ps.part(part)["process_profile"] == "0.15mm STRUCTURAL @COREONE 0.4"
-        page = c.get(f"/projects/{pid}?tab=parts").text
-        assert "Slicer settings: 0.15mm STRUCTURAL @COREONE 0.4" in page and "the chosen profile" in page
-        assert 'name="per_type"' in page and 'name="with_slicer"' in page
+        assert '<details class="proj-slicer" >' in page  # closed by default
+        assert "Print quality: Default" in page and 'name="quality" value="strong"' in page
+        # Advanced lists only the CORE One's own profiles, and the slicer's choice per intent is shown.
+        assert "0.15mm STRUCTURAL @COREONE 0.4" in page and 'data-q-strong="0.15mm STRUCTURAL' not in page
         core = ps.coverage(part)[0]
+        r = c.post(f"/projects/{pid}/slice", data={"csrf": csrf_of(page), "part": str(part), "action": "process",
+                                                   "quality": "strong", "adj_wall_loops": "5",
+                                                   "tkey_0": core["key"], "tnoz_0": str(core["nozzle"]), "tproc_0": ""})
+        assert r.status_code == 200
+        pt = ps.part(part)
+        assert pt["quality"] == "strong" and json.loads(pt["adjust"]) == {"wall_loops": 5}
+        assert pt["process_profile"] is None and ps.type_processes(part) == {}
+        page = c.get(f"/projects/{pid}?tab=parts").text
+        assert "Print quality: Strong · 1 changed" in page and 'name="adj_wall_loops" min="1" max="20" value="5"' in page
         r = c.post(f"/projects/{pid}/slice", data={
-            "csrf": csrf_of(page), "part": str(part), "action": "process", "process": "0.15mm STRUCTURAL @COREONE 0.4",
-            "per_type": "1", "tkey_0": core["key"], "tnoz_0": str(core["nozzle"]), "tproc_0": "0.20mm SPEED @COREONE 0.4"})
+            "csrf": csrf_of(page), "part": str(part), "action": "process", "quality": "strong", "adj_wall_loops": "5",
+            "tkey_0": core["key"], "tnoz_0": str(core["nozzle"]), "tproc_0": "0.20mm SPEED @COREONE 0.4"})
         assert r.status_code == 200 and list(ps.type_processes(part).values()) == ["0.20mm SPEED @COREONE 0.4"]
         page = c.get(f"/projects/{pid}?tab=parts").text
-        assert "own profile 0.20mm SPEED @COREONE 0.4" in page
+        assert "own profile on some types" in page and 'value="0.20mm SPEED @COREONE 0.4" selected' in page
+        r = c.post(f"/projects/{pid}/slice", data={"csrf": csrf_of(page), "part": str(part), "action": "process",
+                                                   "quality": "strong", "adj_wall_loops": "99"})
+        assert "Check the value: Walls." in r.text and json.loads(ps.part(part)["adjust"]) == {"wall_loops": 5}
+        # Review N1, L2 and N2: walls with a decimal, a layer height too thick for the 0.4 nozzle, and a nozzle that
+        # is not a number are refused with a message, and nothing is changed.
+        for data, text in (({"adj_wall_loops": "2.7"}, "Check the value: Walls."),
+                           ({"adj_layer_height": "0.9"}, "Layer height must be 0.08–0.3 mm for the nozzles in use."),
+                           ({"tkey_0": core["key"], "tnoz_0": "abc", "tproc_0": ""},
+                            "No printer of that type works for the project.")):
+            r = c.post(f"/projects/{pid}/slice", data={"csrf": csrf_of(page), "part": str(part), "action": "process",
+                                                       "quality": "fast", **data})
+            assert r.status_code == 200 and text in r.text and ps.part(part)["quality"] == "strong", (data, r.status_code)
+        r = c.post(f"/projects/{pid}/slice", data={"csrf": csrf_of(page), "part": str(part), "action": "process",
+                                                   "quality": "strong", "adj_wall_loops": "5", "adj_layer_height": "0.2"})
+        assert json.loads(ps.part(part)["adjust"]) == {"layer_height": 0.2, "wall_loops": 5}
+        r = c.post(f"/projects/{pid}/slice", data={"csrf": csrf_of(page), "part": str(part), "action": "process",
+                                                   "quality": "strong", "adj_wall_loops": "5"})
         r = c.post(f"/projects/{pid}/state", data={"csrf": csrf_of(page), "action": "copy", "with_slicer": "1"})
         new = max(x["id"] for x in ps.list())
         copied = ps.parts(new)[0]
-        assert copied["process_profile"] == "0.15mm STRUCTURAL @COREONE 0.4" and copied["material"] is None
+        assert copied["quality"] == "strong" and json.loads(copied["adjust"]) == {"wall_loops": 5}
+        assert list(ps.type_processes(copied["id"]).values()) == ["0.20mm SPEED @COREONE 0.4"]
+        assert copied["material"] is None
 
 
 @anyio

@@ -40,8 +40,11 @@ Built 2026-12-08, simulated. Decided with the operator before the build:
   **No source file**. **Slice for new types (n)** slices for types that came after; **Slice again** makes a new
   version of one type, which is approved before use while the approved one keeps working.
 - **Files and approval** shows every file of the part: type, where it came from, process profile, layer height,
-  walls and infill, supports, print time, grams and parts per plate. A value that differs from the others is
-  flagged (layer height, walls and infill, supports, parts per plate). Each file is approved on its own;
+  walls and infill, supports, print time, grams and parts per plate. On a file that awaits approval, a value
+  that differs from the other printer types (layer height, walls and infill, supports, parts per plate) is
+  marked in its cell with the others' value beside it ("the others: 2 · 15 %"); a difference is a warning, not an
+  error, and is approved if it is intended. An approved file is not marked. Save and Approve come back to the
+  same row. Each file is approved on its own;
   **Approve all alike** approves the files that await approval, have parts per plate and differ in nothing.
 - **Parts per plate** is filled in from the number of objects on the plate when the file tells it (Bambu, Prusa
   files with `objects_info`, and `.gcode` from OrcaSlicer by its object table), and shown as "n objects in the
@@ -49,28 +52,36 @@ Built 2026-12-08, simulated. Decided with the operator before the build:
 - Slicing uses the slicing service and its defaults (Settings › Slicing). Without it, the source box says so and
   sliced files work as in phase 1.
 
-### Slicer settings (a part's own process profile)
+### Slicer settings (print quality)
 
-Built 2026-12-08, covered by tests (the simulator has no slicer). Decided with the operator: one profile per part,
-its settings carried over to each printer type, in a section that is folded away.
+Built 2026-12-08 as a profile list; replaced on 2026-12-08 (1.0.12) by **Print quality**, after the operator called
+the list of about 180 profile names chaos. Covered by tests and a trial against the real slicer (the simulator has no
+slicer). How the choice is made per printer type: [slicing.md](slicing.md), "Print quality".
 
-- Each part has **Slicer settings**, closed by default; its summary line shows the chosen profile, or "Default
-  profiles (Settings › Slicing)". Nothing chosen = slicing as before.
-- The list offers every process profile the slicing service has for the project's printer types (system profiles
-  and profiles uploaded under Settings › Slicing), grouped by type.
-- On a printer type the chosen profile fits, it is used as it is. On the other types the type's own default
-  profile is used, with these settings carried over from the chosen one: layer height (kept within what the
-  nozzle allows), walls, top and bottom shells, infill density and pattern, supports, brim, seam and ironing.
-  Speeds, accelerations and line widths stay the type's own. The section lists what each type gets, and the
-  approval table shows "settings from <profile>" on such a file.
-- **Own profile per printer type** (a tick, off by default): one list per type, where a type can get another
-  profile than the part's. Empty = the part's profile, carried over. Taking the tick off removes them.
-- A chosen profile also wins over the settings in a 3MF source file; the model is then placed and turned again.
-- Changing a profile slices the part again for every type whose profile changed. The new files await approval; an approved or
-  locked file keeps working until its new version is approved. A type with an uploaded sliced file keeps it. A
-  slicing asked for before the latest change is not used.
-- The choice needs the slicing service from 1.0.11: an older one would ignore it, so the slice job fails with
-  "The slicing service is too old…" instead of making a file with the default settings.
+- Each part has a section **Print quality**, closed until something is chosen; its summary line says the choice
+  ("Print quality: Strong · 1 changed"), or "Default" when nothing is chosen.
+- Four buttons: **Standard**, **Fine detail**, **Strong** and **Fast**. Under them, one line per printer type of the
+  project says what the choice gives there ("CORE One 0.4: 0.20mm STRUCTURAL @CORE One 0.4 + at least 4 walls · at
+  least 25 % infill"). Nothing chosen = each type's default from Settings › Slicing.
+- **Adjust** (folded): layer height, walls, infill, supports and brim, put on top of the chosen quality for every
+  type alike. Empty = from the profile.
+- **Advanced** (folded): an exact profile per printer type. The list holds only the profiles made for that model
+  and nozzle; **Show all profiles** shows the rest. An exact profile wins over Print quality for its type; Adjust
+  still applies. On a type the profile does not fit, its settings are carried over to the type's own profile
+  (layer height kept within the nozzle, walls, shells, infill, supports, brim, seam and ironing; speeds stay the
+  type's own).
+- A part that had a profile from before keeps it: it is shown under Advanced for each type, and saving the form
+  keeps it there.
+- A chosen quality, Adjust or an exact profile also wins over the settings in a 3MF source file; the model is then
+  placed and turned again.
+- Changing any of them slices the part again for every type whose result changes. The new files await approval;
+  an approved or locked file keeps working until its new version is approved. A type with an uploaded sliced file
+  keeps it. A slicing asked for before the latest change is not used.
+- The approval table shows the quality and the profile it became ("Strong → 0.20mm STRUCTURAL @CORE One 0.4"), and
+  what the app added on top, under it.
+- It needs the slicing service from 1.0.12 when something is added on top of the profile (Strong, Fast with thicker
+  layers, Adjust), and from 1.0.11 for an exact profile carried over: an older one would ignore it, so the slice job
+  fails with "The slicing service is too old…" instead of making a file with other settings.
 
 ## Where the files live
 
@@ -79,15 +90,42 @@ when it has no reference), and one folder per part inside it: `projects/<referen
 were uploaded with. A file that is already in the archive moves into the part's folder when it is added, since the
 archive keeps one copy of a file. A new reference or name renames the folder. A copied project gets its own folder; its
 parts point to the same files until new ones are uploaded. **Copy project** has three ticks, all on by default:
-**Source files**, **Materials** and **Slicer settings** (the part's profile and its profiles per type). Nothing is
+**Source files**, **Materials** and **Slicer settings** (the part's print quality, Adjust and its profiles per type). Nothing is
 sliced in the copy until it is asked for. The copy is a new order: its name gets " (2)" when taken, it has no
 reference until you give it one, and it opens on Parts and files. A folder name that is taken also gets " (2)". The archive does not lock
 the files: a file moved out of the folder still works; a file in the trash is no longer pulled.
 
 ## Printers: reserved and the pool
 
-- A row, a rack or a printer can be **reserved** for one project (the project page), or put in the **pool** (the
-  Projects page). A printer is reserved for at most one draft, active or paused project at a time.
+- A row, a rack or a printer can be **reserved** for one project, or put in the **pool**. A printer is reserved for at
+  most one draft, active or paused project at a time.
+- **Choose printers…** on the project's Printers tab (and **Choose the pool's printers…** on the Projects page) opens
+  one dialog for both (sketch approved by the operator 2026-12-08, added 1.0.12):
+  - Left, a tree **Row → Rack → Printer** with boxes; a partly chosen row or rack shows a dash, and one click on it
+    chooses all of it. Without rows (Settings › Racks) the tree starts at the racks; printers in no rack are under
+    "Not in a rack". Each printer shows model, nozzle and contact, "Reserved: <project>" when another project holds
+    it (it cannot be ticked then), and "In the pool". A printer whose type has no approved file in any of the
+    project's parts is grey with "No approved file for <type>", but can still be ticked, since a source file is
+    sliced for the types the project's printers have. A project without approved files greys nothing.
+  - Filters: search (name, rack, model), model, nozzle, **Only with a file for this project** and **Only free**.
+  - Right, **Chosen (n)**, grouped as rows, racks and printers, each with **Remove**.
+  - **Reserved for <project>** / **Pool (all projects)** switches what is being chosen; **Save** saves what changed
+    in either in one go: both are saved, or, on an error, neither. **Cancel** or Esc leaves everything as it was.
+  - Saved as rows, racks and printers, as chosen: a whole rack is kept as the rack, so printers added to it later
+    come along, and a row only when the row itself was ticked (whole racks that happen to fill a row stay racks).
+    The rest are saved one by one. An entry that covers no printer at the moment (an empty rack or row, an archived
+    printer) stays, listed under Chosen with 0 printers, until it is removed there. A choice that includes a
+    printer reserved for another project is refused as a whole.
+  - **Choose on Status…** opens the Status page in Select mode with the choice ticked, and without the bar's actions
+    (pause, maintenance, Accepted …), so nothing happens to the printers while choosing. **Use for <project>** (or
+    **Use for the pool**) in the selection bar brings the ticked printers back to the dialog, still unsaved; **Done**
+    leaves it and returns to the ordinary Select mode.
+  - Keyboard: the tree is one tab stop; arrow keys move, → opens, ← closes or goes to the parent, Space ticks. A
+    screen reader hears it as a tree with checked, partly checked and disabled items. On a phone the dialog fills
+    the screen, the tree above the chosen list.
+- The Printers tab lists the reserved rows and racks one per line with **Remove**, and the printers chosen one by
+  one on a single line. The Projects page shows the pool as one line. Without JavaScript the earlier select is
+  shown instead.
 - A printer reserved for an active project works only for that project. Otherwise, a pool printer works for every
   active project, in order: priority, a started project before one that has not started, the oldest first.
 - Activating a project while a project of lower priority has started asks: **Jump ahead**, or **Let … finish first**
@@ -137,6 +175,43 @@ The project is a backlog. Nothing is sent to a printer until the operator has cl
 - **Three Rejected in a row** for one part on one printer stop that printer from pulling the part. **Try again** on
   the tile or the project page lets it try again.
 
+## Stopped by the printer
+
+When the printer stops a project plate's print by itself or is stopped during it (**paused**, **attention** such
+as a filament runout, or **error**), a part of the print may still be on the bed. Decided with the operator
+2026-12-09, built in 1.0.12:
+
+- **The plate is marked as stopped**, with the printer's reason: its own message, otherwise its error code,
+  otherwise the state. The tile, the project's Overview and Attention show **Stopped: <reason>** with one button,
+  **Cleared**.
+- **A stop takes the ready flag.** A flag set before the stop goes, at every round and after a restart, so nothing
+  is pulled when the printer is idle again.
+- **Clearing a stopped printer asks first.** **Cleared**, **Accepted**, **Rejected** and **Ready for projects**, on
+  the tile, the Overview and Attention, ask "<printer> stopped during a print: <reason>. Has the print been aborted
+  and the plate emptied?". Without the confirmation nothing changes: the server refuses a clear without it
+  (`"confirm": true` on `POST /api/projects/clear`). Several at once (Select, Attention) skips such printers and says
+  how many; they are cleared one by one.
+- **A confirmed clear** makes the plate **Rejected** by itself, whichever button was used, clears it and sets the
+  ready flag. That flag lasts through the end of this stopped print (aborted on the screen, idle), but not through a
+  new stop or a new print. A restart of the app drops it while the printer is still stopped. Nothing is pulled until
+  the printer is idle.
+- **Resumed after all:** if the same print goes on after a confirmed clear (someone resumed it on the printer), the
+  clear is taken back as Undo does: the flag goes, the plate counts as in progress again, and it waits for
+  **Accepted** or **Rejected** when it finishes (or is Rejected by itself if it does not). The job's events say so.
+  The same happens when the app sees only the end, a finish of that job, without the resume (no contact, the app
+  down or restarted): what the plate needs is kept in the database. Until the stopped job has ended, nothing is
+  pulled to the printer.
+- **A stopped print that ends without finishing** (aborted on the screen, or idle without a finish seen) is
+  **Rejected** by itself, like a failed print, even when nobody tapped anything during the stop. A stopped print that
+  is resumed and finishes is judged as usual, with **Accepted** or **Rejected**.
+- Every Rejected verdict can be changed to Accepted on the job page.
+- **Nothing is pulled** to a stopped printer, nor to a printer with a plate that waits to be cleared, whatever its
+  ready flag says. The tile says why.
+- The door (door-ready) acts only on a finished printer, so it never counts for a stopped one.
+- Before 1.0.12 (in 1.0.11) a printer in attention or error offered **Ready for projects** with the stopped print on
+  the bed, and a flag from that tap could pull a new plate onto it once the print was aborted on a printer that gives
+  no job name. That gap is closed.
+
 ## Started again on the printer
 
 When an operator starts a print on the printer's own screen without clearing the plate in the app (decided with
@@ -174,13 +249,33 @@ The count is read from the plates, never kept as a counter:
 ## The project page
 
 The project page opens on **Overview**; **Parts and files**, **Printers** and **Plates** are the other tabs. The
-overview (sketch approved by the operator 2026-12-08) is read from the plates and jobs already stored:
+overview (sketch approved by the operator 2026-12-08) is read from the plates and jobs already stored.
 
-- **Done** of the target, with in progress and left; **Pace**, good parts in the last 24 hours and the 24 before;
+At the top, and read again every 15 seconds while the page is open (not while boxes are ticked or a button has the
+focus; added 1.0.12 after the operator's walk-through):
+
+- **The status bar:** one bar of the target, Accepted, in progress and left, and the parts on Rejected plates beside
+  it, marked as not counted. The line above it says "140 of 400 · 24 in progress · earliest Thursday 14:00" (the
+  weekday within the coming week, otherwise the date).
+- **Waiting to be cleared (n)**, when a plate of the project waits: one row per printer with its rack, the part and
+  parts on the plate, and how long it has waited, the oldest first, with **Accepted** and **Rejected** (**Cleared**
+  for a plate that failed by itself). **Select all** and **Accepted (n)** / **Rejected (n)** clear several at once.
+  The buttons use the same clear and bulk calls as the tile and Attention, with the same Undo.
+- **Printers in the project:** every printer that works for it (reserved, and the pool while it is active), with
+  its rack and whether it is reserved or from the pool, and one state: waiting to be cleared (with the two buttons),
+  ready but cannot start (with the reason), stopped for a part after three Rejected (with **Try again**), printing
+  (part × parts on the plate, the file, a bar with percent and the finish time), printing something else, ready (the
+  next plate comes), idle (with **Ready for projects** when the tile offers it), no contact, or in maintenance.
+  Needs a person first (the longest wait first), then printing by least time left, then the rest. A pool printer
+  waiting with another project's plate shows that project's name.
+
+Below them:
+
+- **Pace**, good parts in the last 24 hours and the 24 before;
   **Rejected**, the share of plates with a verdict, and how many failed by themselves. **Finished** shows the
   forecast (below), or the date for a done project.
-- **Needs a person**: plates waiting to be cleared, ready printers that cannot start and why, parts without an
-  approved file for a printer type, and plates without a verdict, each with a link.
+- **Needs a person**: parts without an approved file for a printer type, and plates without a verdict, each with a
+  link (plates to clear and printers that cannot start are in the lists above).
 - **Good parts per day**: Accepted and Rejected parts per day, from the first day with a verdict (at most 7 days).
 - **Parts**: progress and the share Rejected; the worst part is marked.
 - **Printers now**: of the printers working for the project, how many are printing, waiting to be cleared, ready but
@@ -201,7 +296,8 @@ Built 2026-12-08, simulated.
   - **At today's pace:** what is left of the targets at the pace of Accepted parts in the last 24 hours. Without an
     Accepted plate in that time, there is no pace.
 - **The TV wall** (Status › Wall view, except the map) shows a band over the racks with each active project:
-  name, reference, a bar, done of target and the two finish times; a project done in the last 12 hours stays in the
+  name, reference, a bar, done of target, "n waiting to be cleared" when the project has plates waiting, and the two
+  finish times; a project done in the last 12 hours stays in the
   band as "Done 14:20". The band is read every 30 seconds. The finished notice is also in the app's messages; nothing
   is sent out of the app.
 - **The plate log** on the **Plates** tab can be filtered by part, printer and verdict (Accepted, Rejected, No
@@ -219,6 +315,16 @@ Operators and administrators create and manage projects and clear plates. Viewer
 progress.
 
 ## Limitations
+
+- **A printer that gives no job name after a confirmed stop** (a CORE One). If it prints again, the app cannot tell
+  a resume of the stopped print from a new print started on its screen, and takes it for a resume: the stopped plate
+  waits to be cleared again (and is Rejected by itself if that print was not ours). Nothing is pulled onto the bed,
+  but the plate needs one more tap.
+
+- **A stop the app did not see.** A plate is marked as stopped only when the app sees the printer paused, in
+  attention or in error during the print. A stop and an abort that both happen while the app is down or has no
+  contact look like a print that ended unseen: the plate waits with Accepted and Rejected, so look at the plate
+  before you tap.
 
 - **The ready flag after a print the app did not see.** The flag remembers the print that had ended when the plate
   was cleared, and is dropped when the printer shows another ended print. If the printer prints the **same file**

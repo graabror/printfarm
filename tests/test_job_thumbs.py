@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import os
+import time
 import zipfile
 
 import pytest
@@ -138,3 +139,17 @@ async def test_service_fetches_once_caches_on_disk_and_republishes(clock, tmp_pa
         assert svc.url_for(m.view("p1s")) is None  # no job, no fetch
     finally:
         await m.stop()
+
+
+# --- from test_review_perf.py (review 2026-11-25): old thumbnails are pruned
+def test_job_thumbs_pruned_after_a_week(tmp_path):
+    from app.thumbs import JobThumbs
+    t = JobThumbs(None, tmp_path / "job-thumbs")
+    t.dir.mkdir(parents=True)
+    old, new = t.dir / "a.png", t.dir / "b.png"
+    old.write_bytes(b"x")
+    new.write_bytes(b"x")
+    week_ago = time.time() - 8 * 86400
+    os.utime(old, (week_ago, week_ago))
+    t._failed["gammel"] = t.clock() - 10_000
+    assert t.prune() == 1 and not old.exists() and new.exists() and "gammel" not in t._failed

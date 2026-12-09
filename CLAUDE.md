@@ -29,8 +29,9 @@ allowed that machine in their own `.claude/settings.local.json`; force-push, ski
 - Simulator by default. Never connect to, send to or start a real printer unless the person you work for says
   so, for that printer, in this session.
 - Every change carries its documents in the same commit: the table "When this changes, update that" in
-  [docs/release-checklist.md](docs/release-checklist.md). Every new text in the app is in `en.json`, `nb.json`
-  and `uk.json`.
+  [docs/release-checklist.md](docs/release-checklist.md). Every new text in the app is in `en.json`; Norwegian
+  and Ukrainian are filled in by the translation round before a release, and the release check refuses a release
+  with a text missing there.
 - Someone with little technical knowledge must manage with the defaults; a professional must find how to
   change them. A new setting has a default that works, and a place in the app or in
   [docs/operations/configuration.md](docs/operations/configuration.md) that explains it.

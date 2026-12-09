@@ -507,11 +507,26 @@ def register(
         targets = [str(v) for v in form.getlist("targets")]
         if sl is None or not targets:
             return file_page(request, s, file_id, error=tr.t("slice.err.pick_target", lang), status_code=400)
+        from app.domain import quality as pq  # noqa: PLC0415
+        intent = pq.clean_intent(form.get("quality"))
+        try:
+            adjust = pq.adjust_from_form(form)
+        except pq.AdjustError as exc:
+            return file_page(request, s, file_id, error=tr.t("quality.err.adjust", lang,
+                                                             field=tr.t(f"quality.adj.{exc}", lang)), status_code=400)
+        try:
+            pq.check_layer(adjust, [float(t.partition("|")[2] or 0.4) for t in targets])
+        except pq.LayerError as exc:
+            from app.domain.projects import layer_msg  # noqa: PLC0415
+            return file_page(request, s, file_id, error=tr.text(layer_msg(exc), lang), status_code=400)
+        except ValueError:
+            return file_page(request, s, file_id, error=tr.t("slice.err.pick_target", lang), status_code=400)
+        keep = True if form.get("keep_project") == "1" and not intent and not adjust else None
         try:
             for t in targets:
                 model, _, nz = t.partition("|")
                 sl.create(file_id, model=model, nozzle=float(nz or 0.4), material=str(form.get("material", "PLA")).upper().split("-")[0],
-                          user=s.user.username, keep_project=True if form.get("keep_project") == "1" else None)
+                          user=s.user.username, keep_project=keep, intent=intent, adjust=adjust)
         except (SlicingError, ValueError) as exc:
             msg = exc.msg if isinstance(exc, SlicingError) else Msg("slice.err.model")
             return file_page(request, s, file_id, error=tr.text(msg, lang), status_code=400)
@@ -520,6 +535,29 @@ def register(
             folder = (archive.get(file_id) or {}).get("folder_id")
             target = "/files?" + (f"folder={folder}&" if folder is not None else "") + f"file={file_id}"
         return set_flash(RedirectResponse(target, status_code=303), Msg("flash.slice_started", n=len(targets)))
+
+    @app.get("/slicing/resolve")
+    async def slicing_resolve(request: Request) -> JSONResponse:
+        """What each print quality resolves to for the ticked models and nozzles (the slice form on a file).
+        Only the farm's own types (``slice_targets``); at most 30."""
+        import httpx  # noqa: PLC0415
+
+        from app.web.quality_web import type_options  # noqa: PLC0415
+        require(request, "operator")
+        sl = getattr(jobs, "slicing", None)
+        known = {x["key"]: x for x in slice_targets()}
+        wanted = [known[k] for k in dict.fromkeys(request.query_params.getlist("t")) if k in known][:30]
+        if sl is None or not sl.enabled or not wanted:
+            return JSONResponse({"types": []})
+        lang = lang_of(request)
+        types = [{"label": f"{x['model']} {x['nozzle']:g}", "key": x["key"], "model": x["model"], "nozzle": x["nozzle"]}
+                 for x in wanted]
+        try:
+            out = await asyncio.wait_for(type_options(sl, types, lambda k, **kw: tr.t(k, lang, **kw)), 8)
+        except (httpx.HTTPError, asyncio.TimeoutError):
+            return JSONResponse({"types": [], "unreachable": True})
+        return JSONResponse({"types": [{"label": o["label"], "res": o["res"], "default_text": o["default_text"]}
+                                       for o in out]})
 
     @app.get("/slice-jobs/{jid}/project")
     async def slice_project(request: Request, jid: int) -> Response:

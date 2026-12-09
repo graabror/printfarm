@@ -11,6 +11,8 @@ What the app does when it is updated, and how to go back. The commands for `.deb
 
 Nothing in the setup has to be entered again: printers, racks, users, settings, start rules, jobs and the queue are left untouched. The test suite checks this from every earlier schema version (`tests/test_upgrade.py`).
 
+**Docker, from 1.0.11 or earlier, with the slicer:** the update changes only the app. Move the slicer once by hand, as [docker.md](docker.md) says under "From 1.0.11 or earlier: move the slicer"; until then Strong, Fast and Adjust do not slice.
+
 ## If an older version is started against a newer database
 
 The app does not start and changes nothing. The log and the console show:
@@ -55,7 +57,7 @@ python -m app.cli export-config printers.json --with-secrets --printers bambu-12
 
 That file has the printers with address, serial number and, with a passphrase, access code. It leaves out their place in a rack, whether they are archived, and every other part of the setup. The import is the same; the printers arrive unplaced and connected when they have their code. They are still connected on this farm too until you archive them here. An id on the command line that is not a printer here stops the export, and nothing is written.
 
-Access codes, API keys and relay passwords are only included when you give a passphrase, and then encrypted with it. Notification receivers are included without address and key. The file contains the printers' addresses: keep it as connection data, and never in Git.
+Access codes, API keys and relay passwords are only included when you give a passphrase, and then encrypted with it. The farm's notification receiver is included without address and key; each person's own notification settings are left out, and each sets theirs again on the new farm. The file contains the printers' addresses: keep it as connection data, and never in Git.
 
 **The import:**
 - First shows what will be added and changed.

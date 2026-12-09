@@ -1,15 +1,18 @@
 """Builds the Docker image printfarm-slicer without Docker: an OCI archive that is loaded with ``docker load``.
 
-The image runs the slicer sidecar (slicer/printfarm_slicer) with OrcaSlicer 2.5.2, unchanged from the official
-AppImage. Everything is fetched locked in slicer.lock, and the result ends up in the same folder as the app's
-image:
+The image runs the slicer sidecar (slicer/printfarm_slicer). It has its own version, kept in
+packaging/docker/slicer.version (scripts/slicer_version.py), and is built and published only when it has changed
+(operator 2026-12-08). Everything is fetched locked in slicer.lock, and the result ends up in the same folder as
+the app's image:
 
-    dist/printfarm-docker-<tag>/
-        printfarm-slicer-<tag>-amd64.tar      the image for amd64 (docker load -i …)
-        printfarm-slicer-<tag>-arm64.tar      the image for arm64 (Raspberry Pi 4/5, 64-bit)
-        printfarm-slicer-ghcr-<tag>-<arch>.tar  the same image without OrcaSlicer, only for ghcr.io (see below)
-        OrcaSlicer-2.5.2-source.tar.gz        the source code (AGPL-3.0) for exactly the version in the image
-        SHA256SUMS                            rewritten for all the files in the folder
+    dist/printfarm-docker-<app tag>/
+        printfarm-slicer-ghcr-<slicer version>-<arch>.tar   the image without OrcaSlicer, for ghcr.io (see below)
+        printfarm-slicer-<slicer version>-<arch>.tar        the full image with OrcaSlicer 2.5.2, only with --full
+        OrcaSlicer-2.5.2-source.tar.gz                      the source code (AGPL-3.0) for exactly that version
+        SHA256SUMS                                          rewritten for all the files in the folder
+
+When the slicer changed since its version was set, the tag is "<version>-unversioned", and publish_ghcr.py
+refuses it. A release publishes only the image without OrcaSlicer.
 
 The base image is ubuntu:24.04, since the AppImages are built for Ubuntu 24.04. On top of it are three layers:
   1. the system libraries OrcaSlicer needs, as Ubuntu packages from snapshot.ubuntu.com (locked time and
@@ -18,7 +21,7 @@ The base image is ubuntu:24.04, since the AppImages are built for Ubuntu 24.04. 
   3. the service in /opt/printfarm-slicer: Python 3.12, printfarm_slicer, the profiles from the source code,
      licences and scripts
 
-Usage:  python packaging/docker/build_slicer.py [--arch amd64,arm64] [--offline]
+Usage:  python packaging/docker/build_slicer.py [--arch amd64,arm64] [--offline] [--full]
         python packaging/docker/build_slicer.py --pin     (looks up the base image and packages again, writes slicer.lock)
 
 The smaller image for ghcr.io (docs/operations/ghcr.md) has layers 1 and 3, but not OrcaSlicer. The service
@@ -994,11 +997,12 @@ def verify(path: Path, arch: str, tag: str, allow_missing: Iterable[str] = (), l
 
 
 # --- bygget ------------------------------------------------------------------------------------------
-def fetch_orca(arch: str, cache: Path, offline: bool) -> Tuple[Path, Path]:
+def fetch_orca(arch: str, cache: Path, offline: bool, appimage: bool = True) -> Tuple[Optional[Path], Path]:
+    """The AppImage (only for the full image) and the source code (the profiles come from it)."""
     orca = read_lock()["orcaslicer"]
     a = orca["appimage"][arch]
     folder = cache / "orcaslicer"
-    app = fetch(orca["release"] + a["name"], folder / a["name"], a["sha256"], offline, a["size"])
+    app = fetch(orca["release"] + a["name"], folder / a["name"], a["sha256"], offline, a["size"]) if appimage else None
     src = fetch(orca["source"]["url"], folder / orca["source"]["name"], orca["source"]["sha256"], offline)
     return app, src
 
@@ -1017,14 +1021,15 @@ def template_values(arch: str, tag: str) -> Dict[str, str]:
 def build(arch: str, cache: Path, folder: Path, offline: bool, tag: str, version: str, build_id: str,
           revision: Optional[str], epoch: int, *, base: Optional[Tuple[Dict[str, Any], List[Path]]] = None,
           orca: Optional[Tuple[Path, Path]] = None, debs: Optional[List[Tuple[Dict[str, Any], Path]]] = None,
-          py_tar: Optional[Path] = None, site: Optional[Path] = None) -> Tuple[Path, Path]:
-    """The images for ``arch``: the full one and the one without OrcaSlicer (for ghcr.io), with the same layers
-    otherwise.
+          py_tar: Optional[Path] = None, site: Optional[Path] = None,
+          full: bool = True) -> Tuple[Optional[Path], Path]:
+    """The images for ``arch``: the full one (only with ``full``) and the one without OrcaSlicer (for ghcr.io),
+    with the same layers otherwise. A release builds only the one without (operator 2026-12-08).
         The tests give fake inputs (base, orca, debs, py_tar, site).
     """
     lock = read_lock()
     base_cfg, base_layers = base or fetch_base(arch, cache, offline)
-    appimage, src = orca or fetch_orca(arch, cache, offline)
+    appimage, src = orca or fetch_orca(arch, cache, offline, appimage=full)
     debs = fetch_debs(arch, cache, offline) if debs is None else debs
     links = base_links(base_layers)
     cache.mkdir(parents=True, exist_ok=True)
@@ -1041,11 +1046,12 @@ def build(arch: str, cache: Path, folder: Path, offline: bool, tag: str, version
         l1.file("var/lib/dpkg/status", status.encode())
         layers.append(l1.close())
         print(f"  {arch}: {len(debs)} Ubuntu-pakker ({layers[-1]['size'] >> 20} MB)", flush=True)
-        # 2. OrcaSlicer, unchanged
-        l2 = Layer(tmpd / "orca.tar.gz", epoch, links)
-        add_appimage(l2, appimage)
-        layers.append(l2.close())
-        print(f"  {arch}: OrcaSlicer {lock['orcaslicer']['version']} ({layers[-1]['size'] >> 20} MB)", flush=True)
+        # 2. OrcaSlicer, unchanged (only in the full image)
+        if full:
+            l2 = Layer(tmpd / "orca.tar.gz", epoch, links)
+            add_appimage(l2, appimage)
+            layers.append(l2.close())
+            print(f"  {arch}: OrcaSlicer {lock['orcaslicer']['version']} ({layers[-1]['size'] >> 20} MB)", flush=True)
         # 3. tjenesten
         l3 = Layer(tmpd / "service.tar.gz", epoch, links)
         n = add_profiles(l3, src, ("BBL", "Prusa"))
@@ -1053,13 +1059,15 @@ def build(arch: str, cache: Path, folder: Path, offline: bool, tag: str, version
                       py_tar, site)
         layers.append(l3.close())
         print(f"  {arch}: the service and {n} profile files ({layers[-1]['size'] >> 20} MB)", flush=True)
-        path = assemble(arch, tag, base_cfg, base_layers, layers, version, build_id, revision, epoch, folder)
-        lean = assemble(arch, tag, base_cfg, base_layers, [layers[0], layers[2]], version, build_id, revision, epoch,
-                        folder, lean=True)
+        path = assemble(arch, tag, base_cfg, base_layers, layers, version, build_id, revision, epoch, folder) \
+            if full else None
+        lean = assemble(arch, tag, base_cfg, base_layers, [layers[0], layers[-1]], version, build_id, revision,
+                        epoch, folder, lean=True)
     allow = [a["pattern"] for a in lock.get("allow_missing", [])]
-    print(f"  {arch}: kontrollerer {path.name} …", flush=True)
-    print(f"  {arch}: {verify(path, arch, tag, allow)}", flush=True)
-    print(f"  {arch}: kontrollerer {lean.name} …", flush=True)
+    if path is not None:
+        print(f"  {arch}: checking {path.name} …", flush=True)
+        print(f"  {arch}: {verify(path, arch, tag, allow)}", flush=True)
+    print(f"  {arch}: checking {lean.name} …", flush=True)
     print(f"  {arch}: {verify(lean, arch, tag, allow, lean=True)}", flush=True)
     return path, lean
 
@@ -1071,6 +1079,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out", default=str(ROOT / "dist"))
     ap.add_argument("--offline", action="store_true", help="Only what has already been downloaded")
     ap.add_argument("--pin", action="store_true", help="Look up the base image and packages again and write slicer.lock")
+    ap.add_argument("--full", action="store_true",
+                    help="Also the full image with OrcaSlicer inside (not part of a release; for delivery as a file)")
     a = ap.parse_args(argv)
     cache = Path(a.cache)
     if not has_zstd():
@@ -1084,20 +1094,31 @@ def main(argv: Optional[List[str]] = None) -> int:
         pin(cache)
         return 0
     count, sha, dirty, epoch = deb.git_info()
-    version = deb.deb_version(deb.upstream_version(), count, sha, deb.dev_build())
-    tag = img.image_tag(version) + ("-dirty" if dirty else "")
+    app_version = deb.deb_version(deb.upstream_version(), count, sha, deb.dev_build())
+    app_tag = img.image_tag(app_version) + ("-dirty" if dirty else "")
     build_id = f"{sha or 'unknown'}{'-dirty' if dirty else ''}"
-    folder = Path(a.out) / f"printfarm-docker-{tag}"
+    # The slicer has its own version (packaging/docker/slicer.version), and its images are tagged with it. When
+    # the slicer changed since that version was set, the tag says so ("-unversioned"), and publish_ghcr.py refuses it.
+    spec = importlib.util.spec_from_file_location("slicer_version", ROOT / "scripts" / "slicer_version.py")
+    sv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sv)  # type: ignore[union-attr]
+    ok, why = sv.check()
+    version = sv.read()["version"]
+    tag = version if ok else f"{version}-unversioned"
+    if not ok:
+        print(f"Note: {why}", flush=True)
+    folder = Path(a.out) / f"printfarm-docker-{app_tag}"
     folder.mkdir(parents=True, exist_ok=True)
     for arch in a.arch.split(","):
         if arch not in deb.MACHINE:
             raise SystemExit(f"unknown architecture: {arch}")
-        for p in build(arch, cache, folder, a.offline, tag, version, build_id, sha, epoch):
-            print(f"{p} ({p.stat().st_size >> 20} MB)", flush=True)
+        for p in build(arch, cache, folder, a.offline, tag, version, build_id, sha, epoch, full=a.full):
+            if p is not None:
+                print(f"{p} ({p.stat().st_size >> 20} MB)", flush=True)
     orca = read_lock()["orcaslicer"]
     shutil.copy2(fetch(orca["source"]["url"], cache / "orcaslicer" / orca["source"]["name"],
                        orca["source"]["sha256"], True), folder / orca["source"]["name"])
-    img.bundle_files(folder, tag)  # compose.yaml, printfarm.env and SHA256SUMS for everything in the folder
+    img.bundle_files(folder, app_tag)  # compose.yaml, printfarm.env and SHA256SUMS for everything in the folder
     print(f"{folder}/SHA256SUMS")
     return 0
 

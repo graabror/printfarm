@@ -1,0 +1,63 @@
+{# "Choose printers" (sketch approved by the operator 2026-12-08): a tree Row → Rack → Printer with filters, the
+   chosen printers on the right, Reserved for the project or the Pool, one Save. Filled by project_picker.js from
+   /api/projects/picker; saved with /api/projects/choose. `pick_project` is the project, or none for the pool. #}
+{% set L = {
+  'title': t('project.pick.title'), 'mode': t('project.pick.mode'), 'mode_res': t('project.pick.mode_res', name=pick_project.name if pick_project else ''),
+  'mode_pool': t('project.pick.mode_pool'), 'help_res': t('project.pick.help_res'), 'help_pool': t('project.pick.help_pool'),
+  'chosen_res': t('project.pick.chosen_res', name=pick_project.name if pick_project else ''), 'chosen_pool': t('project.pool.help'),
+  'search': t('project.pick.search'), 'all_models': t('project.pick.all_models'), 'all_nozzles': t('project.pick.all_nozzles'),
+  'only_file': t('project.pick.only_file'), 'only_free': t('project.pick.only_free'), 'tree': t('project.pick.tree'),
+  'keys': t('project.pick.keys'), 'chosen': t('project.pick.chosen'), 'remove_all': t('project.pick.remove_all'),
+  'remove': t('project.alloc.remove'), 'nothing': t('project.pick.nothing'), 'no_match': t('project.pick.no_match'),
+  'n_printers': t('project.alloc.printers', n='{n}'), 'k_of_n': t('project.pick.k_of_n', k='{k}', n='{n}'),
+  'other': t('project.pick.other', name='{name}'), 'in_pool': t('project.pick.in_pool'), 'here': t('project.pick.here'),
+  'no_file': t('project.pick.no_file', type='{type}'), 'contact': t('project.pick.contact'), 'no_contact': t('project.prn.no_contact'),
+  'no_rack': t('project.pick.no_rack'), 'row': t('project.scope.row'), 'rack': t('project.scope.rack'), 'printer': t('project.scope.printer'),
+  'sum': t('project.pick.sum', n='{n}'),
+  'loading': t('wall.loading'), 'network': t('control.err.network'),
+} %}
+<dialog class="pick" id="pickDlg" aria-labelledby="pickH" data-csrf="{{ csrf }}"
+        data-project="{{ pick_project.id if pick_project else '' }}" data-project-name="{{ pick_project.name if pick_project else '' }}"
+        data-back="{{ pick_back }}">
+  <script type="application/json" id="pickL">{{ L | tojson }}</script>
+  <div class="pick-h">
+    <h2 id="pickH">{{ t('project.pick.title') }}</h2>
+    {% if pick_project %}
+    <div class="pick-mode" role="group" aria-label="{{ t('project.pick.mode') }}">
+      <button type="button" class="btn" data-pick-mode="res" aria-pressed="true">{{ L.mode_res }}</button>
+      <button type="button" class="btn" data-pick-mode="pool" aria-pressed="false">{{ t('project.pick.mode_pool') }}</button>
+    </div>
+    {% endif %}
+    <button type="button" class="btn link pick-x" data-pick-close aria-label="{{ t('act.close') }}">×</button>
+  </div>
+  <div class="pick-body">
+    <div class="pick-left">
+      <p class="note" id="pickModeHelp"></p>
+      <div class="pick-flt">
+        <input type="search" id="pickQ" placeholder="{{ t('project.pick.search') }}" aria-label="{{ t('project.pick.search') }}">
+        <select id="pickModel" aria-label="{{ t('project.pick.model') }}"><option value="">{{ t('project.pick.all_models') }}</option></select>
+        <select id="pickNoz" aria-label="{{ t('project.pick.nozzle') }}"><option value="">{{ t('project.pick.all_nozzles') }}</option></select>
+        {% if pick_project %}<label class="check" id="pickFileL"><input type="checkbox" id="pickFile" aria-describedby="pickFileWhy"> {{ t('project.pick.only_file') }}</label>
+        <span class="muted pick-small" id="pickFileWhy" hidden>{{ t('project.pick.no_approved') }}</span>{% endif %}
+        <label class="check"><input type="checkbox" id="pickFree"> {{ t('project.pick.only_free') }}</label>
+      </div>
+      <ul class="pick-tree" role="tree" aria-label="{{ t('project.pick.tree') }}" aria-multiselectable="true" id="pickTree"><li class="muted">{{ t('wall.loading') }}</li></ul>
+      <p class="muted pick-keys">{{ t('project.pick.keys') }}</p>
+    </div>
+    <div class="pick-right">
+      <div class="pick-ch-h"><h3 id="pickChH">{{ t('project.pick.chosen') }} <span class="muted tnum" id="pickN"></span></h3>
+        <button type="button" class="btn link" id="pickClear">{{ t('project.pick.remove_all') }}</button></div>
+      <ul class="pick-chosen" id="pickChosen" aria-labelledby="pickChH"></ul>
+      <p class="note" id="pickChHelp"></p>
+      <button type="button" class="btn" id="pickOnStatus">{{ t('project.pick.on_status') }}</button>
+      <p class="muted pick-small">{{ t('project.pick.on_status_help') }}</p>
+    </div>
+  </div>
+  <p class="pick-err" id="pickErr" role="alert" hidden></p>
+  <div class="pick-f">
+    <span class="muted" id="pickSum" role="status"></span>
+    <button type="button" class="btn" data-pick-close>{{ t('project.pick.cancel') }}</button>
+    <button type="button" class="btn primary" id="pickSave">{{ t('project.save') }}</button>
+  </div>
+</dialog>
+<script src="/static/js/project_picker.js" defer></script>

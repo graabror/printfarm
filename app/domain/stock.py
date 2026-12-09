@@ -343,12 +343,13 @@ class StockRepo:
         with self.db.transaction():
             return self._apply(user, item["id"], loc["id"], None, qty, "out", reason if reason in REASONS else "other")
 
-    def undo(self, user: str, move_id: Any) -> int:
+    def undo(self, user: str, move_id: Any, since: Optional[str] = None) -> int:
+        """``since``: the user's creation time; a change made under the same name before it was someone else's."""
         try:
             m = self.db.one("SELECT * FROM stock_moves WHERE id = ?", (int(move_id),))
         except (TypeError, ValueError):
             m = None
-        if m is None or m["user"] != user or m["undone"] or m["kind"] == "undo":
+        if m is None or m["user"] != user or m["undone"] or m["kind"] == "undo" or (since and m["at"] < since):
             raise StockError(Msg("stock.err.undo"))
         at = datetime.fromisoformat(m["at"].replace("Z", "+00:00"))
         if datetime.now(timezone.utc) - at > UNDO_WINDOW:

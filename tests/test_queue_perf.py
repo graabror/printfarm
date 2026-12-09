@@ -74,3 +74,14 @@ def test_the_print_count_on_files_reads_an_index_and_not_every_job(tmp_path):
         "GROUP BY file_id"))
     assert "COVERING INDEX jobs_file_finished" in plan, plan
     assert Archive.printed_counts(type("A", (), {"db": db})()) == {1: c}
+
+
+# --- from test_review_perf.py (review 2026-11-25): the indexes the queue and the log rely on
+def test_indexes_for_log_and_open_requests(tmp_path):
+    db = Database(str(tmp_path / "db.sqlite3"))
+    names = {r["name"] for r in db.all("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"job_events_at", "jobs_open_request"} <= names
+    plan = " ".join(str(tuple(r)) for r in db.all(
+        "EXPLAIN QUERY PLAN SELECT * FROM jobs WHERE request_id IS NOT NULL AND outcome IS NULL "
+        "AND state IN ('UPLOAD_FAILED','UPLOADED','VALIDATED') AND return_reason IS NULL"))
+    assert "jobs_open_request" in plan  # the background queue does not scan the whole table every second

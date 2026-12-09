@@ -333,7 +333,7 @@ def _source(tmp: Path) -> Path:
 
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
-    def make(arch="amd64", machine=62, need_extra=()):
+    def make(arch="amd64", machine=62, need_extra=(), full=True):
         trip = bs.TRIPLET[arch]
         w = tmp_path / f"w-{arch}-{len(list(tmp_path.iterdir()))}"
         w.mkdir()
@@ -366,7 +366,7 @@ def fake(tmp_path, monkeypatch):
             (site / mod).mkdir()
             (site / mod / "__init__.py").write_text("")
         return bs.build(arch, w / "cache", w / "out", True, TAG, "0.4.0~dev.1+gabc", "abc", "abc", 1_700_000_000,
-                        base=base, orca=(app, src), debs=pkgs, py_tar=_python_tar(w, machine), site=site)
+                        base=base, orca=(app, src), debs=pkgs, py_tar=_python_tar(w, machine), site=site, full=full)
     return make
 
 
@@ -453,6 +453,16 @@ def test_ghcr_image_has_same_layers_without_orcaslicer(fake):
     assert spec == {"version": "2.5.2", "name": lock["appimage"]["amd64"]["name"], "size": lock["appimage"]["amd64"]["size"],
                     "sha256": lock["appimage"]["amd64"]["sha256"], "url": lock["release"] + lock["appimage"]["amd64"]["name"]}
     assert spec["url"].startswith("https://github.com/OrcaSlicer/OrcaSlicer/releases/download/")
+
+
+def test_a_release_builds_only_the_image_without_orcaslicer(fake):
+    """Operator 2026-12-08: only the small image goes on ghcr.io. Without --full the full image is not made, and
+    the small one is the same as the one made beside a full build."""
+    _full, lean_beside = fake()
+    none, lean = fake(full=False)
+    assert none is None and lean.name == f"printfarm-slicer-ghcr-{TAG}-amd64.tar"
+    assert not list(lean.parent.glob(f"printfarm-slicer-{TAG}-*.tar"))
+    assert _image(lean)[2]["rootfs"]["diff_ids"] == _image(lean_beside)[2]["rootfs"]["diff_ids"]
 
 
 def test_missing_library_stops_build(fake):
@@ -582,6 +592,11 @@ def test_entrypoint_requires_key_and_writable_data(tmp_path):
 
 def test_compose_points_to_slicer_image():
     compose = (DOCKER / "compose.yaml").read_text()
-    slicer = compose.split("  slicer:")[1]
-    assert "image: printfarm-slicer:@TAG@" in slicer and "8091" in slicer and "./slicer-data:/data" in slicer
+    slicer = compose.split("  slicer:")[1].split("\n\n")[0]
+    # The slicer image from ghcr.io, with the slicer's own version (packaging/docker/slicer.version), not the app's.
+    v = json.loads((DOCKER / "slicer.version").read_text())["version"]
+    assert f"image: ghcr.io/graabror/printfarm-slicer:{v}" in slicer and "@TAG@" not in slicer
+    assert "8091" in slicer and "./slicer-data:/data" in slicer
+    ghcr = (DOCKER / "compose.ghcr.yaml").read_text().split("  slicer:")[1].split("\n\n")[0]
+    assert f"image: ghcr.io/graabror/printfarm-slicer:{v} " in ghcr and "PRINTFARM_TAG" not in ghcr
     assert "env_file: printfarm.env" in slicer

@@ -1,0 +1,154 @@
+<!-- translated from README.md at 57b49de278bb -->
+# printfarm
+
+Локальний вебзастосунок для ферми принтерів Bambu Lab і Prusa. Він безпосередньо зв'язується з принтерами в локальній мережі: з Bambu Lab — через локальні інтерфейси (Developer Mode), з Prusa — через PrusaLink. Хмарний обліковий запис та інтернет не потрібні: запуск, вхід і все, що завантажує браузер, надходить із комп'ютера самої ферми.
+
+Версія 1.0.12 розробляється; найновіший випуск — 1.0.11. Завантажте його з [Releases](https://github.com/graabror/printfarm/releases). Що ще не перевірено на справжніх пристроях, описано в [docs/release-1.0.md](../release-1.0.md). Типова мова застосунку — англійська; норвезьку й українську можна обрати окремо на кожному пристрої.
+
+> **Безпека.** 3D-принтер, що друкує без нагляду, створює ризик пожежі. printfarm не є засобом безпеки: він показує дані принтерів і може помилятися чи запізнюватися. Дотримуйтеся інструкцій виробника принтера й установіть виявлення диму там, де стоять принтери. Програма надається без жодних гарантій.
+
+## Можливості
+
+- **Стіна статусів:** усі принтери на стелажах, розміри плиток S/M/L/XL і настінний режим на повний екран телевізора. Невідомі дані показуються як невідомі, без припущень.
+- **Файли й завдання:** архів із перевіркою файлу (модель, сопло й матеріал щодо принтера). Надісланий файл запускається, коли принтер готовий; застосунок спершу попереджає, якщо є ознаки неготовності, наприклад завершена деталь може залишатися на столі. Підтверджене передавання відрізняється від підтвердженого запуску; запуск із невідомим результатом звіряється зі станом самого принтера.
+- **Черга:** надсилання очікує в черзі до запуску. Правила запуску розподіляють запуски в часі, а в разі проблем черга утримує принтер і просить втручання людини.
+- **Нарізання:** необов'язкова служба слайсера з OrcaSlicer для файлів, які не підходять принтеру, куди їх надсилають.
+- **Робота ферми:** склад (філамент і запчастини), резервні копії, встановлення підписаних оновлень із застосунку, сповіщення в локальній мережі й реле живлення.
+
+Які моделі перевірені, підтримка яких припускається та які лише для читання: [docs/compat-matrix.md](../compat-matrix.md).
+
+## Встановлення
+
+Три способи. Оберіть відповідний до комп'ютера й вставте один рядок.
+
+### 1. Linux з інтернетом
+
+Для ПК або Raspberry Pi 4 чи 5 з Ubuntu 24.04 або 26.04, Debian 12 або 13 чи Raspberry Pi OS 64-bit. Відкрийте Terminal на комп'ютері й вставте:
+
+```bash
+wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh
+```
+
+Покроково й що робити в разі зупинки: [docs/operations/install-linux.md](operations/install-linux.md).
+
+### 2. Docker Compose
+
+Для комп'ютера з Docker. На Linux і Mac у Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh | sh
+```
+
+На Windows у PowerShell (ще не перевірено на комп'ютері з Windows):
+
+```powershell
+irm https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.ps1 | iex
+```
+
+Покроково, а також інші порти й теки: [docs/operations/install-docker.md](operations/install-docker.md).
+
+### 3. USB-флешка, без інтернету
+
+Для комп'ютера без інтернету з тими самими системами, що й у способі 1. Завантажте [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) на будь-якому комп'ютері з інтернетом, скопіюйте на USB-флешку, вставте її в комп'ютер printfarm, відкрийте там Terminal і вставте:
+
+```bash
+sudo sh /media/*/*/printfarm-installer.sh
+```
+
+Покроково, з пам'яткою для друку: [docs/operations/install-usb.md](operations/install-usb.md).
+
+### Після встановлення
+
+Кожен спосіб наприкінці показує адресу printfarm, наприклад `http://printfarm.local` або `http://192.168.1.50:8000`. Відкрийте її в браузері й додайте принтери в Налаштування › Принтери. Далі допоможе [посібник користувача](../../app/web/help/user-guide.uk.md).
+
+- Оновлення: [docs/operations/update.md](operations/update.md). Зміни за версіями: [CHANGELOG.md](../../CHANGELOG.md).
+- Усі налаштування: [docs/operations/configuration.md](../operations/configuration.md).
+- Щоденна робота, відкат і видалення: [docs/operations/deb.md](../operations/deb.md) для способів 1 і 3, [docs/operations/docker.md](../operations/docker.md) для способу 2.
+- Ручне встановлення пакета `.deb` і Docker із файлів без мережі: ті самі дві сторінки. Усі файли є на сторінці [Releases](https://github.com/graabror/printfarm/releases).
+
+Вхід визначає `PRINTFARM_REQUIRE_LOGIN`:
+- `off` (типово): без входу в закритій мережі. Дії записуються із пристроєм і мережею.
+- `remote`: вхід потрібен лише ззовні.
+- `all`: вхід потрібен усім.
+
+## Розробка
+
+Типово застосунок використовує симульовані принтери.
+
+```bash
+./scripts/start-sim.sh
+```
+
+Перший запуск створює `.venv` і встановлює зафіксовані залежності з `requirements.txt` (для цього один раз потрібна мережа). Створіть першого адміністратора:
+
+```bash
+.venv/bin/python -m app.cli create-admin
+```
+
+Потім відкрийте <http://127.0.0.1:8000>.
+
+Демонстрація з 96 симульованими принтерами на 6 стелажах:
+
+```bash
+PRINTFARM_SIM_FLEET=config/demo-fleet.json PRINTFARM_DATA_DIR=/tmp/pf-demo ./scripts/start-sim.sh
+```
+
+Необов'язкові змінні середовища:
+
+| Змінна | Типове значення | Значення |
+|---|---|---|
+| `PRINTFARM_SIM_FLEET` | `config/sim-fleet.json` | Файл із симульованими принтерами. Задайте порожнє значення, щоб працювати без них |
+| `PRINTFARM_DATA_DIR` | `data/` | База даних і файл ключа (ніколи не в Git) |
+| `PRINTFARM_SECRET_KEY_FILE` | `data/secret.key` | Ключ шифрування секретів принтерів |
+| `PRINTFARM_COOKIE_SECURE` | `0` | Задайте `1` за HTTPS |
+| `PRINTFARM_HOST` | `127.0.0.1` | Адреса прослуховування. Використайте `0.0.0.0` для доступу з інших комп'ютерів локальної мережі |
+| `PRINTFARM_PORT` | `8000` | Порт або кілька портів через кому (`8000,80`) |
+
+### Тести
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+```bash
+.venv/bin/python -m pytest
+```
+
+Тести працюють із симульованими принтерами й імітаціями серверів протоколів (TLS-MQTT і FTPS для Bambu Lab, PrusaLink із Digest). Навантажувальний тест:
+
+```bash
+.venv/bin/python scripts/loadtest.py --printers 700 --clients 10 --seconds 60
+```
+
+### Структура
+
+```
+app/domain/      status model, printer manager, jobs, queue, stock, statistics
+app/adapters/    one adapter per protocol: bambu/ (MQTT, FTPS), prusalink/ (HTTP), sim/ (simulated printers)
+app/files/       file profile from .gcode.3mf, .bgcode and .gcode, and the check against the printer
+app/web/         FastAPI, Jinja templates, local CSS and JavaScript, translations in i18n/
+app/orca_gate.py the gate in front of the full OrcaSlicer (optional, Docker only)
+app/cli.py       the command line (sudo printfarm …)
+slicer/          the optional slicer service (OrcaSlicer)
+packaging/       .deb, Docker images, USB installer, signed update packages
+docs/            operations, compatibility, design and plans
+```
+
+### Документи проєкту
+
+- Для користувачів: [app/web/help/user-guide.md](../../app/web/help/user-guide.uk.md), [docs/operations/configuration.md](../operations/configuration.md)
+- Перед випуском: [docs/release-checklist.md](../release-checklist.md)
+- Що таке printfarm та його незмінні вимоги: [docs/requirements.md](../requirements.md). Що ще не вирішено: [docs/roadmap.md](../roadmap.md)
+- Участь у розробці: [CONTRIBUTING.md](../../CONTRIBUTING.md). Проблеми безпеки: [SECURITY.md](../../SECURITY.md)
+- Терміни: [docs/glossary.md](glossary.md)
+- Перевірки оператором: [docs/operations/checklist.md](../operations/checklist.md)
+
+Репозиторій ведеться англійською.
+
+## Ліцензія
+
+printfarm — вільне програмне забезпечення за GNU Affero General Public License версії 3 або пізнішої: [LICENSE](../../LICENSE). Використані компоненти перелічено в [THIRD_PARTY.md](../../THIRD_PARTY.md).
+
+printfarm не пов'язаний із Bambu Lab чи Prusa Research. Їхні назви вказують лише на те, з якими принтерами він працює.
+
+Повідомлення про помилки й запити: <https://github.com/graabror/printfarm/issues>.

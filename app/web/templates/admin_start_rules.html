@@ -12,7 +12,7 @@
     <label class="check"><input type="checkbox" name="batch_on" value="1" {% if rules.batch_on %}checked{% endif %}> {{ t('rules.on') }}</label>
     <div class="row2">
       <label>{{ t('rules.n_starts') }} <input name="batch_n" inputmode="numeric" required value="{{ rules.batch_n }}"></label>
-      <label>{{ t('rules.gap_min') }} <input name="batch_gap_min" inputmode="decimal" required value="{{ '%g'|format(rules.batch_gap_min) }}"></label>
+      <label>{{ t('rules.gap_min') }} <input name="batch_gap_min" inputmode="decimal" required value="{{ dec('%g' % rules.batch_gap_min) }}"></label>
     </div>
     <p class="note">{{ t('rules.batch_help') }}</p>
   </section>
@@ -30,7 +30,7 @@
           <td>{{ r.name }}</td>
           <td><input type="checkbox" name="g_{{ r.id }}_on" value="1" {% if r.rule and r.rule.on %}checked{% endif %} aria-label="{{ t('rules.on') }} {{ r.name }}"></td>
           <td><input name="g_{{ r.id }}_n" inputmode="numeric" size="4" value="{{ r.rule.n if r.rule else 2 }}" aria-label="{{ t('rules.n_starts') }} {{ r.name }}"></td>
-          <td><input name="g_{{ r.id }}_gap" inputmode="decimal" size="4" value="{{ '%g'|format(r.rule.gap_min) if r.rule else 2 }}" aria-label="{{ t('rules.gap_min') }} {{ r.name }}"></td>
+          <td><input name="g_{{ r.id }}_gap" inputmode="decimal" size="4" value="{{ dec('%g' % r.rule.gap_min) if r.rule else 2 }}" aria-label="{{ t('rules.gap_min') }} {{ r.name }}"></td>
         </tr>
         {% endfor %}
       </tbody>
@@ -56,7 +56,7 @@
 
   <section class="panel narrow">
     <h3>{{ t('rules.expire_title') }}</h3>
-    <label>{{ t('rules.send_expire_min') }} <input name="send_expire_min" inputmode="numeric" required value="{{ '%g' % rules.send_expire_min }}"></label>
+    <label>{{ t('rules.send_expire_min') }} <input name="send_expire_min" inputmode="numeric" required value="{{ dec('%g' % rules.send_expire_min) }}"></label>
     <p class="note">{{ t('rules.expire_help') }}</p>
   </section>
 
@@ -65,7 +65,7 @@
     {% for d in door_models %}
     <label class="check"><input type="checkbox" name="door_{{ d.model }}" value="1" {% if d.on %}checked{% endif %}> {{ t('rules.door_model', model=d.model) }}</label>
     {% endfor %}
-    <label>{{ t('rules.door_open_min_s') }} <input name="door_open_min_s" inputmode="numeric" required value="{{ '%g' % rules.door_open_min_s }}"></label>
+    <label>{{ t('rules.door_open_min_s') }} <input name="door_open_min_s" inputmode="numeric" required value="{{ dec('%g' % rules.door_open_min_s) }}"></label>
     <p class="note">{{ t('rules.door_help') }}</p>
   </section>
   <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>

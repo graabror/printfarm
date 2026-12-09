@@ -201,11 +201,16 @@ def test_docker_helper_installs_or_rolls_back(tmp_path, health, state):
     compose = (d / "compose.yaml").read_text()
     log = (tmp_path / "log").read_text()
     assert "printfarm-slicer:0.4.0-beta.1" in compose
+    # Only the app is started or fetched: never the slicer, so a farm without internet is never sent to ghcr.io.
+    assert all(l.split()[-1] == "printfarm" for l in log.splitlines() if l.startswith(("compose up", "compose pull")))
     if state == "ok":
         assert "image: printfarm:0.4.0-beta.2.3-gbbb" in compose and "load" in log
         # older images go; the one that runs and the previous one stay, and nothing else is touched
         assert [l for l in log.splitlines() if l.startswith("rmi")] == ["rmi printfarm:0.3.0", "rmi printfarm:0.2.0"]
-        assert st["detail"].endswith("Older images removed: 1")
+        assert "Older images removed: 1." in st["detail"]
+        # The farm's own slicer image from before 1.0.12 is named, never changed (it comes from ghcr.io now).
+        assert st["detail"].endswith("The slicer in compose.yaml is the old one: move it as Help says under "
+                                     "Files that do not fit.")
     else:
         assert "image: printfarm:0.4.0-beta.1\n" in compose and "restore /data/backups/preupdate-1.zip --yes" in log
         assert "rmi" not in log  # nothing is removed when the update did not take
@@ -304,17 +309,24 @@ def test_publish_plan_for_ghcr(tmp_path):
     assert pub.plan(one, "eier", latest=True) == [
         ["push", str(one / "printfarm-0.4.0-beta.9.1-gabc-amd64.tar"), "ghcr.io/eier/printfarm:0.4.0-beta.9.1-gabc"],
         ["tag", "ghcr.io/eier/printfarm:0.4.0-beta.9.1-gabc", "latest"]]
-    (one / "printfarm-slicer-0.4.0-beta.9.1-gabc-amd64.tar").write_bytes(b"x")  # the full one: only as a file
+    (one / "printfarm-slicer-0.4.0-beta.9.1-gabc-amd64.tar").write_bytes(b"x")  # the full one: never uploaded
     assert len(pub.plan(one, "eier", latest=False)) == 1
-    (one / "printfarm-slicer-ghcr-0.4.0-beta.9.1-gabc-amd64.tar").write_bytes(b"x")
-    (one / "printfarm-slicer-ghcr-0.4.0-beta.9.1-gabc-arm64.tar").write_bytes(b"x")
-    cmds = pub.plan(one, "eier", latest=False)
-    assert ["push", str(one / "printfarm-slicer-ghcr-0.4.0-beta.9.1-gabc-amd64.tar"),
-            "ghcr.io/eier/printfarm-slicer:0.4.0-beta.9.1-gabc-amd64"] in cmds
-    assert ["index", "append", "-t", "ghcr.io/eier/printfarm-slicer:0.4.0-beta.9.1-gabc",
-            "-m", "ghcr.io/eier/printfarm-slicer:0.4.0-beta.9.1-gabc-amd64",
-            "-m", "ghcr.io/eier/printfarm-slicer:0.4.0-beta.9.1-gabc-arm64"] in cmds
-    assert not any(c[0] == "tag" for c in cmds)
+    # The slicer image carries its own version (packaging/docker/slicer.version), not the app's tag.
+    sv = pub.slicer_version()
+    (one / f"printfarm-slicer-ghcr-{sv}-amd64.tar").write_bytes(b"x")
+    (one / f"printfarm-slicer-ghcr-{sv}-arm64.tar").write_bytes(b"x")
+    cmds = pub.plan(one, "eier", latest=True)
+    assert ["push", str(one / f"printfarm-slicer-ghcr-{sv}-amd64.tar"),
+            f"ghcr.io/eier/printfarm-slicer:{sv}-amd64"] in cmds
+    assert ["index", "append", "-t", f"ghcr.io/eier/printfarm-slicer:{sv}",
+            "-m", f"ghcr.io/eier/printfarm-slicer:{sv}-amd64",
+            "-m", f"ghcr.io/eier/printfarm-slicer:{sv}-arm64"] in cmds
+    assert ["tag", f"ghcr.io/eier/printfarm-slicer:{sv}", "latest"] in cmds
+    assert not any(c[0] == "tag" for c in pub.plan(one, "eier", latest=False))
+    # A slicer image of another version, or built from changed slicer code, is refused.
+    (one / f"printfarm-slicer-ghcr-{sv}-unversioned-amd64.tar").write_bytes(b"x")
+    with pytest.raises(SystemExit, match="is not slicer version"):
+        pub.plan(one, "eier", latest=False)
     dirty = tmp_path / "printfarm-docker-0.4.0-beta.9.2-gabc-dirty"
     dirty.mkdir()
     (dirty / "printfarm-0.4.0-beta.9.2-gabc-dirty-amd64.tar").write_bytes(b"x")

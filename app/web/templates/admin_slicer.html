@@ -1,5 +1,7 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('slicer.title') }} · {{ t('app.title') }}{% endblock %}
+{% from "_quality.html" import quality_seg, resolution_list with context %}
+{% block head %}<script src="/static/js/quality.js" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('slicer.title') }}</h2>
 <p class="note">{{ t('slicer.help') }}</p>
@@ -18,21 +20,37 @@
     <dt>{{ t('slicer.profiles') }}</dt><dd class="tnum">{{ health.profiles }}</dd>
     <dt>{{ t('slicer.queued') }}</dt><dd class="tnum">{{ health.queued }}</dd>
   </dl>{% endif %}
+  {% if too_old %}<p class="error" role="alert">{{ t('slicer.too_old', min=slicer_min) }} <a href="/help#files-that-do-not-fit">{{ t('slicer.too_old_how') }}</a></p>{% endif %}
 </section>
 {% if rows %}
 <form method="post" action="/admin/slicer/defaults" class="form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="note">{{ t('slicer.defaults_help') }}</p>
   {% for r in rows %}
-  <section class="panel narrow">
-    <h3><span class="with-mark">{{ model_mark(r.model, r.vendor, 24) }}<span>{{ r.model }}</span></span></h3>
+  <section class="panel narrow" data-quality-row>
+    <h3><span class="with-mark">{{ model_mark(r.model, r.vendor, 24) }}<span>{{ r.model }} · {{ dec('%g' % r.nozzle) }} mm</span></span></h3>
     {% if not r.printer %}<p class="error">{{ t('slice.err.no_printer_profile') }}</p>{% else %}
     <p class="muted">{{ r.printer }}</p>
-    <label>{{ t('slicer.process') }}
-      <select name="process:{{ r.model }}">{% for p in r.processes %}<option value="{{ p }}" {% if p == r.process %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
-    {% for m in r.materials if m.options %}
-    <label>{{ m.m }}
-      <select name="filament:{{ r.model }}:{{ m.m }}">{% for o in m.options %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}</select></label>
-    {% endfor %}
+    {{ quality_seg(r.quality, name='quality:' ~ r.key, with_default=false, label=t('slicer.default_quality')) }}
+    {{ resolution_list([r], r.quality) }}
+    <details class="quality-advanced" {% if r.exact %}open{% endif %}>
+      <summary>{{ t('slicer.profiles_title') }}</summary>
+      <label>{{ t('slicer.process') }}
+        <select name="process:{{ r.key }}" data-advanced>
+          <option value="">{{ t('quality.advanced.follow') }}</option>
+          {% for p in r.own %}<option value="{{ p }}" {% if p == r.exact %}selected{% endif %}>{{ p }}</option>{% endfor %}
+          {% if r.other %}<optgroup label="{{ t('quality.advanced.all') }}" data-other {% if r.exact not in r.other %}hidden{% endif %}>{% for p in r.other %}<option value="{{ p }}" {% if p == r.exact %}selected{% endif %}>{{ p }}</option>{% endfor %}</optgroup>{% endif %}
+        </select></label>
+      {% for m in r.materials %}
+      <label>{{ m.m }}
+        <select name="filament:{{ r.key }}:{{ m.m }}">
+          <option value="">{{ t('slicer.filament_auto', name=m.auto or '–') }}</option>
+          {% for o in m.own %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}
+          {% if m.other %}<optgroup label="{{ t('quality.advanced.all') }}" data-other {% if m.chosen not in m.other %}hidden{% endif %}>{% for o in m.other %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}</optgroup>{% endif %}
+        </select></label>
+      {% endfor %}
+      <label class="check small"><input type="checkbox" data-show-all> {{ t('quality.advanced.show_all') }}</label>
+    </details>
     {% endif %}
   </section>
   {% endfor %}

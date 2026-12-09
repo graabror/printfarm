@@ -153,25 +153,19 @@ If an older version is started without the database being put back, it refuses t
 
 ## Slicer (optional)
 
-The slicer is OrcaSlicer 2.5.2 (AGPL-3.0) in its own image, `printfarm-slicer`, with the same version number as the app. It is a separate service in `compose.yaml` with the profile `slicer`, and only starts when you ask for it. The app talks to it over the Docker network. Port 8091 is not open to the host.
+The slicer is OrcaSlicer 2.5.2 (AGPL-3.0) run by a small service of ours, in its own image, `printfarm-slicer`. It is a separate service in `compose.yaml` with the profile `slicer`, and only starts when you ask for it. The app talks to it over the Docker network. Port 8091 is not open to the host.
 
-Files in the folder in addition to the app's:
-
-| File | What |
-|---|---|
-| `printfarm-slicer-<version>-amd64.tar` | the slicer image for amd64 |
-| `printfarm-slicer-<version>-arm64.tar` | the slicer image for arm64 (Raspberry Pi 4 and 5) |
-| `OrcaSlicer-2.5.2-source.tar.gz` | the source code for exactly the OrcaSlicer version in the image |
-
-The image is large: about 460 MB as a file and 1.3 GB after `docker load`. On a Raspberry Pi, slicing can instead run on a more powerful machine on the network (set `PRINTFARM_SLICER_URL` to that machine, see [slicing.md](../features/slicing.md)).
+The slicer has **its own version**, not the app's (`packaging/docker/slicer.version`), and a new one is published only when the slicer has changed. The compose files name that version. Since 1.0.12 the image is published on ghcr.io only, and only the smaller edition without OrcaSlicer inside: the slicer fetches OrcaSlicer from OrcaSlicer's own releases the first time it starts ([ghcr.md](ghcr.md), "The slicer"). The full image with OrcaSlicer inside is no longer part of a release; it can still be built with `build_slicer.py --full`.
 
 ### Enable
 
-1. Load the image (after `sha256sum -c SHA256SUMS`):
+1. Fetch the image (needs the network once):
 
    ```bash
-   docker load -i printfarm-slicer-<version>-amd64.tar
+   docker compose --profile slicer pull
    ```
+
+   **A farm without internet:** fetch the image on a machine that has it (`docker pull ghcr.io/graabror/printfarm-slicer:<version>` and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:<version>`), and `docker load -i printfarm-slicer.tar` on the farm's machine. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches.
 
 2. Create the data folder. The slicer also runs as uid 10001:
 
@@ -192,13 +186,29 @@ The image is large: about 460 MB as a file and 1.3 GB after `docker load`. On a 
    docker compose --profile slicer up -d
    ```
 
-Without a key the slicer refuses to start, and the log says what is missing (`docker compose logs slicer`). `docker compose ps` shows `healthy` when OrcaSlicer and the profiles are in place. The app shows the slicer version under Settings › Slicing.
+Without a key the slicer refuses to start, and the log says what is missing (`docker compose logs slicer`). `docker compose ps` shows `healthy` when OrcaSlicer and the profiles are in place. The app shows the slicer version under Settings › Slicing, and says so there when the slicer is older than the app needs.
+
+### From 1.0.11 or earlier: move the slicer
+
+A farm set up before 1.0.12 names its own slicer image in `compose.yaml` (`image: printfarm-slicer:<version>` with `pull_policy: never`), loaded from a file that came with the release. Releases no longer have that file, and an update changes only the app's line: the old slicer keeps running. It slices with Standard, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail with "The slicing service is too old", and Settings › Slicing says so. The update helper says it too, in the update's status. Move it once:
+
+1. In `compose.yaml`, under `slicer:`, change the image line to `image: ghcr.io/graabror/printfarm-slicer:1.0.12` (the version in `packaging/docker/slicer.version` of the printfarm you run) and replace `pull_policy: never` with `pull_policy: missing`.
+2. **With internet:**
+
+   ```bash
+   docker compose --profile slicer pull
+   ```
+
+   **Without internet:** on a machine that has internet, `docker pull ghcr.io/graabror/printfarm-slicer:1.0.12` and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.12`. Copy the file, run `docker load -i printfarm-slicer.tar` on the farm, and put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/`. The old image had OrcaSlicer inside; the new one takes it from there.
+3. Start it: `docker compose --profile slicer up -d`. Settings › Slicing then shows the new version and no warning.
+
+The old image can be removed afterwards: `docker image rm printfarm-slicer:<old version>`. A plain `docker compose up -d` without the slicer profile, and the update helper, never fetch the slicer: only `--profile slicer` (or `COMPOSE_PROFILES=slicer`) does.
 
 ### What is in the image
 
 - `ubuntu:24.04`, locked by digest. OrcaSlicer for Linux is built for Ubuntu 24.04, so the image does not use `debian:12-slim` like the app.
 - The system libraries OrcaSlicer needs (GTK 3, WebKitGTK 4.1, OpenGL, Xvfb and more). They are ordinary Ubuntu packages from snapshot.ubuntu.com at a fixed point in time, locked by version and checksum. The packages' own install scripts are not run.
-- OrcaSlicer in `/opt/orcaslicer`, unchanged from the official AppImage (amd64 and aarch64), unpacked without FUSE.
+- OrcaSlicer, unchanged from the official AppImage (amd64 and aarch64), unpacked without FUSE: fetched or taken from `./slicer-data` the first time the slicer starts, into `./slicer-data/orcaslicer-app/<version>` (in the full image, built with `--full`, it is in `/opt/orcaslicer`).
 - The service `printfarm-slicer` in `/opt/printfarm-slicer`, with the system profiles for Bambu Lab and Prusa from the source code of the same version.
 - Licences in `/opt/printfarm-slicer/licenses`: the AGPL text, `SOURCE-CODE.txt` with version, checksum and where the source code is, and `ubuntu-packages.txt` with all the Ubuntu packages and their source packages.
 
@@ -217,7 +227,7 @@ docker compose exec slicer cat /opt/printfarm-slicer/licenses/SOURCE-CODE.txt
 
 ```bash
 docker compose --profile slicer down
-docker image rm printfarm-slicer:<version>
+docker image rm ghcr.io/graabror/printfarm-slicer:<version>
 ```
 
 Also remove `PRINTFARM_SLICER_URL` from `printfarm.env`, so the app does not try to slice.
@@ -329,9 +339,25 @@ The build reads the image back before accepting it. It stops if a digest does no
 
 ### The slicer image
 
+The slicer is built only when its version in `packaging/docker/slicer.version` is not on ghcr.io yet:
+
+```bash
+python3 scripts/publish_ghcr.py --slicer-published
+```
+
 ```bash
 python3 packaging/docker/build_slicer.py --arch amd64,arm64
 ```
+
+The images are tagged with the slicer's version, `printfarm-slicer-ghcr-<slicer version>-<arch>.tar`. When the slicer changed since that version was set, the tag ends in `-unversioned`, and `publish_ghcr.py` refuses it. `--full` also builds the full image with OrcaSlicer inside, which is not part of a release.
+
+**A change to the slicer needs a new version.** `scripts/slicer_version.py` keeps a fingerprint of what the image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`, `squashfs.py` and `elfinfo.py`; the OrcaSlicer program, its source and so the profiles are locked in `slicer.lock`). `scripts/release_check.py` fails with "the slicer changed since version … without a new version" until it is bumped:
+
+```bash
+python3 scripts/slicer_version.py bump 1.0.13
+```
+
+That writes the version into `slicer.version`, the service (`slicer/printfarm_slicer/__init__.py`) and both compose files. `build.py` and the Debian helper are shared with the app's image and are not in the fingerprint: a change there that matters to the slicer needs a bump by hand.
 
 Everything is locked in `packaging/docker/slicer.lock`: the OrcaSlicer files (AppImage and source code) with checksums from the GitHub release, the base image, the point in time in snapshot.ubuntu.com, the package lists and every package with its checksum. Downloads go to `build/cache/slicer`. The archives, the source tarball and a new `SHA256SUMS` go into the same folder as the app image.
 

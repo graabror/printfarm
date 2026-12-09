@@ -41,7 +41,7 @@ Whoever installed printfarm chose who must log in: nobody, only people outside t
 | **Operator** | Also send files to printers, control prints, manage projects and clear plates, keep the stock and change a printer's settings |
 | **Administrator** | Also add and delete printers and users and change the app's settings |
 
-An administrator adds people under **Settings › Users**, and sets a new password there for someone who has forgotten theirs. The first administrator is made during installation. If that was skipped, or the only administrator's password is lost, run one of these on the printfarm machine:
+An administrator adds people under **Settings › Users**, and sets a new password there for someone who has forgotten theirs. There a person's role is changed with the list beside their name and **Save**; the change logs them out, so they log in again with the new role. **Disable** stops someone logging in and can be undone; **Delete** removes the user for good, and what they did stays in the history under their name. A new user with the same name gets nothing of theirs: no notifications, feedback reports or stock changes. The farm always keeps at least one active administrator, and changing or deleting your own account asks you to confirm and logs you out. The first administrator is made during installation. If that was skipped, or the only administrator's password is lost, run one of these on the printfarm machine:
 
 ```bash
 sudo printfarm create-admin
@@ -185,7 +185,9 @@ It is off until you turn it on: for a whole printer type under **Settings › St
 
 ### Files that do not fit
 
-When automatic slicing is set up, the app can slice a model (STL or a 3MF project) for the printer it is going to, and "Slice for …" makes a version for another model or nozzle. Without it, slice the file yourself and upload the result. See [features/slicing.md](../../../docs/features/slicing.md).
+When automatic slicing is set up, the app can slice a model (STL or a 3MF project) for the printer it is going to, and "Slice for …" makes a version for another model or nozzle. The slice form has the same **Print quality** and **Adjust**; with nothing chosen, each model uses its default from Settings › Slicing. Without it, slice the file yourself and upload the result. See [features/slicing.md](../../../docs/features/slicing.md).
+
+When Settings › Slicing says the slicer is too old (a farm set up with Docker before 1.0.12), Standard still slices, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail until the slicer is moved. In `compose.yaml`, change the slicer's line `image: printfarm-slicer:<version>` to `image: ghcr.io/graabror/printfarm-slicer:1.0.12` and remove `pull_policy: never` under it. Then, with internet: `docker compose --profile slicer pull` and `docker compose --profile slicer up -d`. Without internet: on a machine that has it, `docker pull ghcr.io/graabror/printfarm-slicer:1.0.12` and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.12`; on the farm, `docker load -i printfarm-slicer.tar`, put the OrcaSlicer AppImage named in `slicer.lock` in `./slicer-data`, and start the slicer as above. The update itself never changes the slicer.
 
 Every place in the app that takes a file also takes files dragged onto it.
 
@@ -241,18 +243,19 @@ Select a printer and choose "Set to maintenance" to take it out of use. The queu
 A project is one order: one or more parts, each with a **Target count** ("400 brackets"). Switch it on under **Settings › Features**; then **Projects** is in the menu. The design, with every rule, is in [features/projects.md](../../../docs/features/projects.md).
 
 1. **New project:** a name, a reference (an order number) and a priority: High, Medium or Low. It starts as a draft.
-2. **Parts:** add each part with its target count. Then drag files onto the part, one or several at once: a source file (STL or 3MF) is sliced for every printer type the project uses, with the material you choose, and a 3MF project keeps its own settings for the same printer brand; a finished sliced file is used for its own printer type. Check **Parts per plate** and the settings in the table, and press **Approve** (or **Approve all alike**). Automatic slicing needs the source file: finished G-code only fits the printer type it was sliced for. To slice a part with another process profile than the defaults, open **Slicer settings** on the part and choose one; it is used on the printer types it fits, and its layer height, walls, infill and supports are carried over to the others. The files are kept in the file archive under `projects/<reference>/<part>`.
-3. **Printers:** reserve a row, a rack or printers for the project, or put printers in the **Pool** on the Projects page; pool printers work for every active project, the highest priority first.
+2. **Parts:** add each part with its target count. Then drag files onto the part, one or several at once: a source file (STL or 3MF) is sliced for every printer type the project uses, with the material you choose, and a 3MF project keeps its own settings for the same printer brand; a finished sliced file is used for its own printer type. Check **Parts per plate** and the settings in the table, and press **Approve** (or **Approve all alike**). Automatic slicing needs the source file: finished G-code only fits the printer type it was sliced for. To say how the part should come out, open **Print quality** on the part and choose **Standard**, **Fine detail**, **Strong** or **Fast**: the app picks each printer type's own profile for it and shows which. **Adjust** sets your own layer height, walls, infill, supports and brim on top, and **Advanced** chooses an exact profile for one printer type. The files are kept in the file archive under `projects/<reference>/<part>`.
+3. **Printers:** on the **Printers** tab, press **Choose printers…**. Tick rows, racks or single printers in the tree (filter by model, nozzle or name), and see what is chosen on the right. Reserved for the project means only it uses them; **Pool (all projects)** is shared by every active project, the highest priority first. A whole rack or row also takes printers added to it later. **Choose on Status…** lets you tick printers on the Status page instead and bring them back. Press **Save**.
 4. **Activate.** If a project with a lower priority has started, you choose: **Jump ahead**, or let it finish first.
 
-A project opens on **Overview**: how much is done, when it is finished (earliest, and at today's pace), the pace, the share Rejected, what needs a person, and filament and printer hours so far. In the wall view the Status page shows a band with each active project's progress and finish time. The other tabs hold the parts and files, the printers and the plates.
+A project opens on **Overview**. At the top a bar shows Accepted, in progress and left of the target, with the parts on Rejected plates beside it (they do not count), and when the project can be finished at the earliest. Under it, **Waiting to be cleared** lists the project's printers with a finished plate, with **Accepted** and **Rejected** on each and **Select all** to clear several at once, and **Printers in the project** lists every printer that works for it: what it does, the part and file, and how far the print has come and when it is done. Printers that need a person come first. The lists update by themselves. Further down: the pace, the share Rejected, what else needs a person, and filament and printer hours so far. In the wall view the Status page shows a band with each active project's progress, how many of its printers wait to be cleared, and the finish time. The other tabs hold the parts and files, the printers and the plates.
 
 The app does not push plates to the printers. A printer pulls the next plate when its plate has been cleared:
 
 - When a project plate is finished, the tile says "Clear the plate". Empty it, and tap **Accepted** if the parts are good or **Rejected** if not. That one tap counts the parts, releases the printer and lets it pull the next plate after 10 seconds. **Undo** in the message takes it back within those 10 seconds.
 - A print that failed or was cancelled is Rejected by itself: the tile shows one button, **Cleared**.
+- A print the printer stopped (paused, a filament runout, an error) shows "Stopped: <reason>" and **Cleared**. The app asks first whether the print has been aborted and the plate emptied, and the plate counts as Rejected; nothing is sent to the printer while it is stopped. If the print is resumed and finishes, you judge it as usual.
 - A printer that has no plate to judge (a new one, or after other work) gets **Ready for projects**.
-- Several at once: **Select** on the Status page, tick the printers, and press **Accepted** or **Rejected** in the bar; or tick them on the Attention page, under **Waiting to be cleared**.
+- Several at once: **Select** on the Status page, tick the printers, and press **Accepted** or **Rejected** in the bar; or tick them under **Waiting to be cleared**, on the Attention page or on the project's Overview.
 - Three Rejected in a row for a part on one printer stops that printer from pulling the part; **Try again** on the tile or the project page lets it try again.
 - Started again on the printer's own screen without a tap: a finished plate is counted as Accepted (assumed), and the new print is followed as a plate when the printer tells which file it is (Bambu Lab).
 - A wrong verdict is changed on the job's page; a wrong count is adjusted on the part, with a reason. The project is **Done** by itself when every part has its count.
@@ -272,11 +275,11 @@ These are for the administrator. Each is one page under Settings, where the page
 | **Features** | Parts of the app you can switch on or off, listed below |
 | **Start rules** | How many printers may start or heat up at the same time, for the whole farm and per rack. Use it when many printers share a power circuit. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
 | **Notifications** | Messages inside the local network when a print finishes or a printer needs attention |
-| **Users** | People and their roles, and a new password for someone who has forgotten theirs |
+| **Users** | People and their roles: add, change the role, disable or delete someone, and set a new password for someone who has forgotten theirs |
 | **Remote access** | Whether the app can be used from outside the local network, and who has logged in from there |
 | **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
 | **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
-| **Slicing** | The slicer service, its profiles and OrcaSlicer in the browser |
+| **Slicing** | The slicer service, the default print quality and profiles per model and nozzle, and OrcaSlicer in the browser |
 | **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
 | **Texts** | Change any text in the app, per language. Your changes survive updates |
 | **Log** | What the app and the users have done |

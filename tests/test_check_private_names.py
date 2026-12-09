@@ -9,9 +9,20 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_private_names.py"
 
 
-def run(patterns, *args):
+def run(patterns, *args, cwd=None):
     env = dict(os.environ, PRIVATE_PATTERNS_FILE=str(patterns))
-    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env)
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env, cwd=cwd)
+
+
+def _small_repo(path):
+    """A repository of one committed file: the script reads the tree of the repository it runs in."""
+    git = lambda *a: subprocess.run(["git", *a], cwd=path, check=True, capture_output=True)  # noqa: E731
+    path.mkdir()
+    git("init", "-q")
+    (path / "f.txt").write_text("nothing here\n")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+    return path
 
 
 def test_a_match_fails_and_names_the_file_but_never_the_text(tmp_path):
@@ -25,7 +36,7 @@ def test_a_match_fails_and_names_the_file_but_never_the_text(tmp_path):
 def test_no_match_passes(tmp_path):
     p = tmp_path / "p.txt"
     p.write_text("zz-no-file-" + "has-this-zz\n", encoding="utf-8")  # in two parts, or this file would match
-    r = run(p, "--ref", "HEAD")
+    r = run(p, "--ref", "HEAD", cwd=_small_repo(tmp_path / "repo"))  # a whole tree, but a small one
     assert r.returncode == 0 and "is clean (1 patterns)" in r.stdout
 
 

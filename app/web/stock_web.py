@@ -246,7 +246,8 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
         s, form = await form_of(request)
         back = _back(form.get("back"))
         try:
-            stock.undo(s.user.username, form.get("move"))
+            made = db.one("SELECT created_at FROM users WHERE username = ?", (s.user.username,))
+            stock.undo(s.user.username, form.get("move"), made["created_at"] if made else None)
         except StockError as exc:
             return failed(request, back, exc)
         return done(back, Msg("flash.stock_undone"))

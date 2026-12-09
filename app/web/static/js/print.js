@@ -141,7 +141,7 @@
       var why = mine[r.filament] ? "" : (r.match === "exact" ? "" : r.why);
       if (mine[r.filament] && tray && (tray.type || "").toUpperCase() !== r.type) why = r.type + " ≠ " + tray.type;
       return "<tr><td>" + dot(r.color) + " " + esc(L("slot_file", { n: r.filament, material: r.type })) +
-        (r.used_g != null ? ' <span class="muted">' + esc(Math.round(r.used_g * 10) / 10 + " g") + "</span>" : "") + "</td>" +
+        (r.used_g != null ? ' <span class="muted">' + esc(window.pfDec(Math.round(r.used_g * 10) / 10) + " g") + "</span>" : "") + "</td>" +
         "<td>→</td><td>" + dot(tray ? tray.color : null) + ' <select data-slot-pid="' + esc(p.id) + '" data-slot-fil="' + esc(r.filament) +
         '" aria-label="' + esc(p.name + ": " + L("slot_file", { n: r.filament, material: r.type })) + '">' + opts + "</select>" +
         (why ? ' <span class="pc-note">' + esc(why) + "</span>" : "") + "</td></tr>";

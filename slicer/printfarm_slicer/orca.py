@@ -86,6 +86,70 @@ def transfer(chosen: Dict[str, Any], process: Dict[str, Any], machine: Dict[str,
     return moved
 
 
+# Settings the app may put on top of a process profile (print quality and "Adjust", docs/features/slicing.md).
+# Key -> (type, lowest, highest). "brim" is on (1) or off (0) and sets brim_type.
+ADJUST = {"layer_height": (float, 0.04, 1.0), "wall_loops": (int, 1, 20), "sparse_infill_density": (int, 0, 100),
+          "enable_support": (int, 0, 1), "brim": (int, 0, 1)}
+
+
+class AdjustError(ValueError):
+    """The ``adjust`` field is not what the app sends."""
+
+
+def parse_adjust(text: str) -> Dict[str, Dict[str, Any]]:
+    """``{"set": {key: value}, "min": {key: value}}`` from the app, checked against ``ADJUST``. Anything else is
+    refused, so a mistake never reaches the slicer as an unknown setting."""
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise AdjustError("bad_adjust") from None
+    if not isinstance(data, dict) or set(data) - {"set", "min"}:
+        raise AdjustError("bad_adjust")
+    out: Dict[str, Dict[str, Any]] = {}
+    for part in ("set", "min"):
+        vals = data.get(part) or {}
+        if not isinstance(vals, dict):
+            raise AdjustError("bad_adjust")
+        for key, val in vals.items():
+            if key not in ADJUST or (part == "min" and key not in ("wall_loops", "sparse_infill_density")) \
+                    or isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise AdjustError("bad_adjust")
+            kind, lo, hi = ADJUST[key]
+            if not lo <= val <= hi:
+                raise AdjustError("bad_adjust")
+            out.setdefault(part, {})[key] = kind(val)
+    return out
+
+
+def apply_adjust(adj: Dict[str, Dict[str, Any]], process: Dict[str, Any], machine: Dict[str, Any]) -> Dict[str, Any]:
+    """Put the app's settings on top of ``process`` (changed in place): "set" values as they are, "min" values only
+    where the profile has less. The layer height is kept within what the nozzle allows (``min_layer_height`` /
+    ``max_layer_height``). Returns what was changed, for the file's slicing info."""
+    done: Dict[str, Any] = {}
+    for key, val in (adj.get("set") or {}).items():
+        if key == "brim":
+            process["brim_type"] = done["brim_type"] = "outer_only" if val else "no_brim"
+        elif key == "enable_support":
+            process["enable_support"] = done["enable_support"] = "1" if val else "0"
+        elif key == "sparse_infill_density":
+            process[key] = done[key] = f"{val}%"
+        else:
+            process[key] = done[key] = f"{val:g}" if isinstance(val, float) else str(val)
+    for key, val in (adj.get("min") or {}).items():
+        have = _num(process.get(key))
+        if have is None or have < val:
+            process[key] = done[key] = f"{val}%" if key == "sparse_infill_density" else str(val)
+    if "layer_height" in done:
+        lh = _num(done["layer_height"])
+        lo, hi = _num(machine.get("min_layer_height")), _num(machine.get("max_layer_height"))
+        fit = min(max(lh, lo if lo else lh), hi if hi else lh)
+        if fit != lh:
+            process["layer_height"] = done["layer_height"] = f"{fit:g}"
+    return done
+
+
 class OrcaRunner:
     def __init__(self, binary: Path, index: ProfileIndex, *, datadir: Path) -> None:
         self.binary = Path(binary)
@@ -170,6 +234,12 @@ class OrcaRunner:
                 job.error = "no_process_profile"
                 return
             moved = transfer(chosen, process, machine)
+        adjusted: Optional[Dict[str, Any]] = None
+        if r.get("adjust"):
+            if process is None:
+                job.error = "no_process_profile"
+                return
+            adjusted = apply_adjust(r["adjust"], process, machine)
         if process is not None and r.get("bed_type"):
             process["curr_bed_type"] = r["bed_type"]
         files = {}
@@ -202,6 +272,7 @@ class OrcaRunner:
         job.info = {"slicer": self.version(), "printer": r["printer"], "process": r.get("process"), "filament": r["filament"],
                     "keep_project": keep, "return_code": proc.returncode,
                     **({"process_from": r["process_from"], "transferred": moved} if r.get("process_from") else {}),
+                    **({"adjusted": adjusted} if adjusted is not None else {}),
                     "checksums": {k: self.index.checksum(v) for k, v in (("printer", r["printer"]),
                                   ("filament", r["filament"])) + ((("process", r["process"]),) if r.get("process") else ())}}
         if proc.returncode == 0 and r.get("output") == "gcode":

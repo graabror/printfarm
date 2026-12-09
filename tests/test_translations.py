@@ -86,3 +86,17 @@ def test_links_point_at_a_translation_when_there_is_one_and_at_the_english_other
 def test_a_ukrainian_readme_is_linked_from_the_english_one():
     if (ROOT / "docs/uk/README.md").exists():
         assert "(docs/uk/README.md)" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_placing_a_translation_again_where_it_lies_keeps_its_links(tmp_path, monkeypatch):
+    """Bringing a translation up to date: its links were written for its own place, not the English one's."""
+    monkeypatch.setattr(tr, "ROOT", tmp_path)
+    for f in ("docs/features/a.md", "docs/roadmap.md"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("# A\n", encoding="utf-8")
+    monkeypatch.setattr(tr, "git", lambda *a: (0, "abc1234") if a[0] == "rev-parse" else (0, ""))
+    target = tmp_path / "docs/uk/features/a.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("<!-- translated from docs/features/a.md at 0000000 -->\n[r](../../roadmap.md)\n", encoding="utf-8")
+    assert tr.cmd_place(str(target), "docs/features/a.md", "uk") == 0
+    assert target.read_text(encoding="utf-8") == "<!-- translated from docs/features/a.md at abc1234 -->\n[r](../../roadmap.md)\n"

@@ -36,6 +36,9 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 |---|---|---|
 | file archive, archive | filarkiv, arkiv | **Files** in the menu |
 | sliced file | slicet fil | |
+| print quality: Standard, Fine detail, Strong, Fast | utskriftskvalitet: Standard, Fine detaljer, Sterk, Rask | The choice by intent that picks each printer type's own process profile ([features/slicing.md](features/slicing.md), "Print quality") |
+| Adjust | Juster | The user's own layer height, walls, infill, supports and brim on top of the print quality |
+| Advanced (exact profile) | Avansert (eksakt profil) | An exact process profile for one printer type, over the print quality |
 | slice, slicer, slicer service | slice, slicer, slicertjenesten | |
 | file check | filkontroll | Model, nozzle and material checked against the printer |
 | job | jobb | **Jobs** in the menu |

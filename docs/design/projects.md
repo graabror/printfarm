@@ -116,6 +116,12 @@ anywhere, and nothing about a project leaves the app.
   the whole selection.
 - **A printer with no plate to judge** (a pool printer after a normal job, or an idle printer just allocated) gets one
   tap, **Ready for projects**, with no verdict. It says the plate is empty, as the verdict tap does.
+- **A printer that stopped during a print** (paused, attention, error; operator 2026-12-09, built in 1.0.12): the
+  plate is marked as stopped with the reason. A stop drops a ready flag set before it. Every clear of a stopped
+  printer needs an explicit confirmation ("Bare be om en ekstra bekreftelse i dialogboksen"), which makes the plate
+  Rejected by itself; bulk skips such printers. A stopped print that ends without finishing is Rejected by itself
+  ("Forkastet av seg selv"). Nothing is pulled to a stopped printer or onto a plate that waits to be cleared ("Ja").
+  Details in [features/projects.md](../features/projects.md), "Stopped by the printer".
 - **Failures:** after 3 Rejected in a row on one printer for one part, that printer stops taking that part; the
   other printers continue. The tile and the panel show "Blocked for <part> after 3 failures" with **Try again**, which
   lifts the block; the same button is on the part's row on the project page.

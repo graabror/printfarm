@@ -17,6 +17,7 @@ from app.db import Database
 
 ROLES = ("viewer", "operator", "admin")
 ROLE_RANK = {r: i for i, r in enumerate(ROLES)}
+RESET_KEY = "sessions.reset."  # + user id: when the user's sessions were last ended (a wall time)
 MIN_PASSWORD_LEN = 10
 
 _ph = PasswordHasher()
@@ -44,6 +45,7 @@ class Session:
     user: User
     csrf: str
     token_hash: str
+    expires_at: float = 0.0
 
 
 class AuthError(Exception):
@@ -115,29 +117,85 @@ class AuthService:
             raise AuthError(Msg("auth.err.role"))
         if self.db.one("SELECT 1 FROM users WHERE username = ?", (username,)):
             raise AuthError(Msg("auth.err.exists"))
-        cur = self.db.execute(
+        self.db.execute(
             "INSERT INTO users (username, pw_hash, role, active, created_at) VALUES (?,?,?,1,?)",
             (username, _ph.hash(password), role, now_iso()),
         )
-        return User(cur.lastrowid, username, role, True)
+        # read back: the database may move a new id above every id given before (migration 48)
+        return User(self.db.one("SELECT id FROM users WHERE username = ?", (username,))["id"], username, role, True)
 
     def set_password(self, username: str, password: str) -> None:
         validate_password(password)
         cur = self.db.execute("UPDATE users SET pw_hash = ? WHERE username = ?", (_ph.hash(password), username))
         if cur.rowcount == 0:
             raise AuthError(Msg("auth.err.not_found"))
-        self.db.execute(
-            "DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)", (username,)
-        )
+        self._reset_sessions(self.db.one("SELECT id FROM users WHERE username = ?", (username,))["id"])
+
+    def _reset_sessions(self, user_id: int) -> None:
+        """End every session of the user and note when, so a live stream whose session began before then ends
+        too, also after the session ran out and its row was cleared (see ``revoked``). Kept as a setting per
+        user id (RESET_KEY), which delete_user removes and the setup file leaves out.
+        """
+        self.db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        self.db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,NULL) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                        (f"{RESET_KEY}{user_id}", repr(self.wall()), now_iso()))
 
     def set_active(self, user_id: int, active: bool) -> None:
         self.db.execute("UPDATE users SET active = ? WHERE id = ?", (1 if active else 0, user_id))
         if not active:
+            self._reset_sessions(user_id)
+
+    def _guard_last_admin(self, user_id: int) -> None:
+        """Refuse taking away the farm's last active administrator. Call inside a transaction."""
+        row = self.db.one("SELECT role, active FROM users WHERE id = ?", (user_id,))
+        if row is None:
+            raise AuthError(Msg("auth.err.not_found"))
+        if row["role"] == "admin" and row["active"] and self.active_admins() <= 1:
+            raise AuthError(Msg("users.err.last_admin_keep"))
+
+    def set_role(self, user_id: int, role: str) -> bool:
+        """Give a user another role. Every session of that user ends, so nobody keeps rights they lost.
+        Returns False when the user already has that role (nothing changes then).
+        """
+        if role not in ROLES:
+            raise AuthError(Msg("auth.err.role"))
+        with self.db.transaction():
+            row = self.db.one("SELECT role FROM users WHERE id = ?", (user_id,))
+            if row is None:
+                raise AuthError(Msg("auth.err.not_found"))
+            if row["role"] == role:
+                return False
+            if role != "admin":
+                self._guard_last_admin(user_id)
+            self.db.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+            self._reset_sessions(user_id)
+        return True
+
+    def delete_user(self, user_id: int) -> None:
+        """Remove a user's login, sessions and slicer-link key. What they did stays in the history, which names
+        them as plain text, so nothing refers to the removed row. The name can be given to a new user later.
+        """
+        with self.db.transaction():
+            self._guard_last_admin(user_id)
+            row = self.db.one("SELECT username FROM users WHERE id = ?", (user_id,))
             self.db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            self.db.execute("DELETE FROM host_keys WHERE username = ?", (row["username"],))
+            # what is stored per user id: the personal notification target (app.domain.notify.USER_KEY)
+            self.db.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                            (f"notify.user.{user_id}", f"{RESET_KEY}{user_id}"))
+            self.db.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
     def users(self) -> List[User]:
         return [User(r["id"], r["username"], r["role"], bool(r["active"]))
                 for r in self.db.all("SELECT * FROM users ORDER BY username")]
+
+    def created_at(self, username: str) -> Optional[str]:
+        """When the user with this name was made. Records that go by name (own feedback, undo in the stock) count
+        from here, so someone given a deleted user's name gets nothing of theirs.
+        """
+        row = self.db.one("SELECT created_at FROM users WHERE username = ?", (username,))
+        return row["created_at"] if row else None
 
     def has_users(self) -> bool:
         return self.db.one("SELECT 1 FROM users LIMIT 1") is not None
@@ -182,7 +240,8 @@ class AuthService:
         )
         if row is None or row["expires_at"] < self.wall() or not row["active"]:
             return None
-        return Session(User(row["id"], row["username"], row["role"], True), row["csrf"], row["token_hash"])
+        return Session(User(row["id"], row["username"], row["role"], True), row["csrf"], row["token_hash"],
+                       row["expires_at"])
 
     def session_alive(self, token_hash: str, role: str = "viewer") -> bool:
         """Whether the session with this hash is still good and its user has the role. For the OrcaSlicer gate,
@@ -193,6 +252,26 @@ class AuthService:
             "WHERE s.token_hash = ?", (token_hash,))
         return bool(row is not None and row["expires_at"] >= self.wall() and row["active"]
                     and ROLE_RANK[row["role"]] >= ROLE_RANK[role])
+
+    def revoked(self, s: Session) -> bool:
+        """Whether a session someone still uses (an open live stream) was taken back, as opposed to only having run
+        out: the user was deleted or disabled, has a lower role than when the session began, or the session was
+        removed before its time (logged out, a new password, another role). A session that only ran out is not
+        revoked, so a wall screen keeps its stream; it meets the login at the next page load or reconnect. An
+        expired session's row is cleared at the next login, so after its time a missing row says nothing.
+        """
+        row = self.db.one("SELECT role, active FROM users WHERE id = ?", (s.user.id,))
+        if row is None or not row["active"] or ROLE_RANK[row["role"]] < ROLE_RANK[s.user.role]:
+            return True
+        mark = self.db.one("SELECT value FROM settings WHERE key = ?", (f"{RESET_KEY}{s.user.id}",))
+        try:
+            if mark is not None and float(mark["value"]) >= s.expires_at - self.session_ttl_s:
+                return True  # a new password, another role or disabling since this session began
+        except ValueError:
+            pass
+        if self.db.one("SELECT 1 FROM sessions WHERE token_hash = ?", (s.token_hash,)) is not None:
+            return False
+        return self.wall() < s.expires_at
 
     def end_session(self, token: Optional[str]) -> None:
         if token:

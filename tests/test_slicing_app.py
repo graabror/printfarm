@@ -215,16 +215,22 @@ def test_admin_page_defaults_and_file_page_slice(tmp_path):
             time.sleep(0.05)
         page = c.get("/admin/slicer").text
         assert "Bambu Lab P1S 0.4 nozzle" in page and "0.20mm Standard @BBL X1C" in page and "Klar" in page
-        r = c.post("/admin/slicer/defaults", data={"csrf": csrf_of(page), "process:P1S": "0.20mm Standard @BBL X1C",
-                                                   "filament:P1S:PETG": "Bambu PETG Basic @BBL X1C"},
+        r = c.post("/admin/slicer/defaults", data={"csrf": csrf_of(page), "quality:P1S 0.4": "fine",
+                                                   "process:P1S 0.4": "0.20mm Standard @BBL X1C",
+                                                   "filament:P1S 0.4:PETG": "Bambu PETG Basic @BBL X1C"},
                    follow_redirects=False)
         assert r.status_code == 303
-        assert load_defaults(svc.db)["P1S"] == {"process": "0.20mm Standard @BBL X1C",
-                                                 "filament": {"PETG": "Bambu PETG Basic @BBL X1C"}}
+        assert load_defaults(svc.db)["P1S 0.4"] == {"quality": "fine", "process": "0.20mm Standard @BBL X1C",
+                                                     "filament": {"PETG": "Bambu PETG Basic @BBL X1C"}}
         src = jobs.archive.add(_stl(tmp_path / "kube.stl"), "kube.stl", "admin")
         fp = c.get(f"/files/{src}").text
         assert "Slice for utskrift" in fp and 'value="P1S|0.4"' in fp and "Send til skriver" not in fp
         assert 'data-select-all="targets"' not in fp  # one model: nothing to select all of
+        # Adjust on the slice form: a layer height too thick for a 0.4 nozzle and walls with a decimal are refused
+        # (quality review L2 and N1), and nothing is queued.
+        for adj, text in (({"adj_layer_height": "0.9"}, "0.08–0.3 mm"), ({"adj_wall_loops": "2.5"}, "Vegger")):
+            r = c.post(f"/files/{src}/slice", data={"csrf": csrf_of(fp), "targets": "P1S|0.4", "material": "PETG", **adj})
+            assert r.status_code == 400 and text in r.text and not jobs.slicing.for_source(src), (adj, r.text[-3000:])
         r = c.post(f"/files/{src}/slice", data={"csrf": csrf_of(fp), "targets": "P1S|0.4", "material": "PETG"},
                    follow_redirects=False)
         assert r.status_code == 303

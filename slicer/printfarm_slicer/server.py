@@ -18,10 +18,10 @@ from typing import Any, AsyncIterator, Dict, Optional
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from printfarm_slicer import __version__
+from printfarm_slicer import FEATURES, __version__
 from printfarm_slicer import install as orca_install
 from printfarm_slicer.jobs import JobQueue
-from printfarm_slicer.orca import OrcaRunner
+from printfarm_slicer.orca import AdjustError, OrcaRunner, parse_adjust
 from printfarm_slicer.profiles import ProfileIndex
 
 MAX_MODEL_BYTES = 500 << 20
@@ -70,7 +70,7 @@ def create_app(*, binary: Optional[Path] = None, profile_roots: Optional[list] =
         guard(x_slicer_key)
         orca_ok = installer is None or installer.state == "ready"
         ready = binary.exists() and bool(index.by_name) and orca_ok
-        out = {"ok": ready, "service": __version__,
+        out = {"ok": ready, "service": __version__, "features": list(FEATURES),
                "slicer": runner.version() if orca_ok and hasattr(runner, "version") else None,
                "binary": binary.name, "profiles": len(index.by_name),
                "queued": sum(1 for j in queue.jobs.values() if j.state == "queued")}
@@ -125,7 +125,7 @@ def create_app(*, binary: Optional[Path] = None, profile_roots: Optional[list] =
     @app.post("/slice")
     async def slice_(model: UploadFile = File(...), printer: str = Form(...), filament: str = Form(...),
                      process: str = Form(""), keep_project: str = Form("0"), bed_type: str = Form(""),
-                     output: str = Form("3mf"), process_from: str = Form(""),
+                     output: str = Form("3mf"), process_from: str = Form(""), adjust: str = Form(""),
                      x_slicer_key: Optional[str] = Header(None)) -> JSONResponse:
         guard(x_slicer_key)
         if installer is not None and installer.state != "ready":
@@ -137,8 +137,12 @@ def create_app(*, binary: Optional[Path] = None, profile_roots: Optional[list] =
             raise HTTPException(status_code=400, detail="bed_type")
         if output not in ("3mf", "gcode"):
             raise HTTPException(status_code=400, detail="output")
+        try:
+            adj = parse_adjust(adjust)
+        except AdjustError:
+            raise HTTPException(status_code=400, detail="bad_adjust")
         job = queue.prepare({"printer": printer, "process": process or None, "filament": filament, "output": output,
-                             "process_from": process_from or None,
+                             "process_from": process_from or None, "adjust": adj or None,
                              "keep_project": keep_project == "1", "bed_type": bed_type or None,
                              "model_name": re.sub(r"[^\w.\- ]", "_", name)})
         size = 0

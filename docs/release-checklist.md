@@ -23,12 +23,14 @@ Done in the same commit as the change, not afterwards.
 
 | Change | Update |
 |---|---|
-| A page, button or menu name (`app/web/i18n/en.json`, templates) | `app/web/help/user-guide.md`; the feature document; `packaging/usb/guide.html` if it names it; `nb.json` and `uk.json` |
+| A page, button or menu name (`app/web/i18n/en.json`, templates) | `app/web/help/user-guide.md`; the feature document; `packaging/usb/guide.html` if it names it; `nb.json` and `uk.json` in the translation round before the release |
 | What a function does (start, queue, hold, files, stock …) | The feature document; `app/web/help/user-guide.md` if a user notices; `glossary.md` if a word changes meaning; `CHANGELOG.md` |
 | Something is removed | Every document that names it (search for the name); unused texts in the language files; the feature document says "Removed" with the date |
 | A setting (environment variable) is added, removed or gets a new default | `operations/configuration.md`; both `printfarm.env` examples (`packaging/docker/`, `packaging/deb/files/`); `docker.md` or `deb.md` when they show it |
 | The USB installer or the stick tool (a question, a default, a step) | `packaging/usb/guide.html`; `operations/usb.md`; `operations/configuration.md` when a variable changes; both stick tools (`.sh` and `.ps1`) stay alike |
 | `compose.yaml` or an image | `operations/docker.md`; `operations/ghcr.md` when it applies there too |
+| What the slicer image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`) | A new slicer version: `python3 scripts/slicer_version.py bump <version>` (`scripts/release_check.py` fails until it is done); `SLICER_MIN` in `app/domain/slicing.py` when the app needs the new slicer; `CHANGELOG.md` |
+| A new OrcaSlicer version in `slicer.lock` | The above, and `python3 tests/fixtures/make_orca_names.py <source>/resources/profiles` for the profile check |
 | The update or backup format | `operations/update.md`; `features/updates.md` or `features/operations.md`; the user guide's "Keeping printfarm running" |
 | A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
 | A new term | `glossary.md`, and the same word in the app, the guides and the code |
@@ -50,8 +52,8 @@ What no test can check is whether a text is easy to understand. That is the list
 
 One command runs all of them, in under a minute: `.venv/bin/python -m pytest`. A single file or test: `.venv/bin/python -m pytest tests/test_usb.py -k address`.
 
-- **A test says what the app does, not how the code is written.** It runs the code and looks at the result. A test that only searches the source for a line of text is kept for promises that cannot be run on the development machine (the installer's order of steps), and each of those has a trial in a container behind it.
-- **A fault that is fixed gets a test that fails without the fix.**
+- **A test says what the app does, not how the code is written.** It runs the code and looks at the result. A test that only searches the source for a line of text is kept for promises that cannot be run on the development machine (the installer's order of steps), and each of those has a trial in a container behind it. A promise only a browser can show (a script's behaviour, a rule in the style sheet) is one line in `BROWSER_ONLY` in `tests/test_design.py`, with the reason, not a test of its own.
+- **A fault that is fixed gets a test that fails without the fix.** The test goes in the file of the feature (`test_projects_clearing.py`, `test_texts.py`), not in a file named after the review that found it.
 - **No waiting.** A test that needs time to pass uses the fake clock (`clock` in `tests/conftest.py`) or sets the delay to zero. No test may take more than a few seconds; `--durations=10` shows the slowest.
 - **One check, one place.** What holds for every file of a kind (every shell script parses, every text is used, every link resolves) is one test that finds the files itself, so a new file is covered without anyone remembering it.
 - **A check that guards other checks has its own test** (`test_the_check_finds_a_dead_text…`), so a mistake in it cannot let everything through.

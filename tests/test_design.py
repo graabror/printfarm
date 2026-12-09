@@ -26,7 +26,7 @@ def _strip_comments(css: str) -> str:
 
 
 def _rules(css: str) -> List[Tuple[str, str, str]]:
-    """(media, selector, declarations) for each rule. One level of @media is enough for this style sheet."""
+    """(media, selector, declarations) for each rule. One level of @media (or @supports, @container) is enough for this style sheet."""
     css = _strip_comments(css)
     out: List[Tuple[str, str, str]] = []
     i, media = 0, ""
@@ -37,7 +37,7 @@ def _rules(css: str) -> List[Tuple[str, str, str]]:
         if c == "{":
             head = buf.strip()
             buf = ""
-            if head.startswith("@media") or head.startswith("@supports"):
+            if head.startswith(("@media", "@supports", "@container")):
                 media, depth_media = head, True
             elif head.startswith("@keyframes"):
                 end = _matching(css, i)
@@ -286,11 +286,12 @@ def test_motion_respects_reduced_motion():
 
 
 def test_i18n_files_are_valid_and_aligned():
-    """The same text keys in all languages, so no page shows raw keys."""
+    """Every key is in English; Norwegian and Ukrainian hold no key English lacks. A key only in English is shown in
+    English until the translation round (the release check refuses a release while one is missing)."""
     keys = {p.name: set(json.loads(p.read_text(encoding="utf-8"))) for p in I18N}
-    base = keys["nb.json"]
+    base = keys["en.json"]
     for name, ks in keys.items():
-        assert ks == base, (name, sorted(base ^ ks)[:10])
+        assert ks <= base, (name, sorted(ks - base)[:10])
 
 
 def test_clock_is_always_24_hours():
@@ -525,3 +526,93 @@ def test_the_button_that_completes_a_settings_form_is_the_highlighted_one():
     printers = (folder / "admin_printers.html").read_text(encoding="utf-8")
     head = printers.split('class="panel-head"', 1)[1].split("</div>", 2)[0]  # the page's own buttons: Add alone
     assert head.count('class="btn primary"') == 1 and "t('printers.add')" in head
+
+
+def test_no_text_is_empty_in_any_language():
+    """A text that is there but empty shows nothing on the page; the key check above does not see it."""
+    for p in I18N:
+        empty = [k for k, v in json.loads(p.read_text(encoding="utf-8")).items() if not str(v).strip()]
+        assert not empty, (p.name, empty[:10])
+
+
+def test_the_same_placeholders_in_every_language():
+    """A {name} the English text has must be in every translation, or the value is lost on the page. A text not
+    translated yet is left to the translation round before a release (operator 2026-12-08)."""
+    texts = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in I18N}
+    ph = lambda s: set(re.findall(r"\{(\w+)\}", str(s)))  # noqa: E731
+    bad = [(name, k) for name, d in texts.items() for k, v in texts["en.json"].items() if k in d and ph(v) != ph(d[k])]
+    assert not bad, bad[:10]
+
+
+# Promises that only a browser can show: a script's behaviour or a rule in the style sheet that no request to the
+# app can run. Each is a fixed fault from a review; the line here keeps it from coming back unnoticed.
+BROWSER_ONLY = [
+    ("static/css/app.css", "label.btn:has(input:focus-visible)", "a focus ring on a label that works as a button"),
+    ("static/js/wall.js", "aria-label=\"' + esc(text + \": \" + p.name)", "card buttons name their printer"),
+    ("static/css/app.css", "(hover: none) and (pointer: coarse) { .drop-hint { display: none; } }",
+     "no drag text on a touch screen"),
+    ("static/js/common.js", "dialog[data-page-drop]", "a file dropped anywhere on the archive opens the upload"),
+    ("static/css/app.css", "input[type=checkbox], input[type=radio] { width: 24px; height: 24px; }",
+     "boxes large enough to hit"),
+    ("static/js/wall.js", 'new URLSearchParams(location.search).get("printer")', "/?printer= opens its panel"),
+    ("static/js/common.js", "window.pfDec = function", "sizes and nozzles in the language's decimal sign"),
+    ("static/js/wall.js", "window.pfDec((n / 1048576).toFixed(1))", "file sizes on the wall"),
+    ("static/js/print.js", "window.pfDec(", "sizes in the print dialog"),
+    ("static/js/common.js", "(?:file|part)-\\d+", "Save and Approve come back to the same row"),
+    ("static/js/common.js", "el.focus({ preventScroll: true })", "the focus follows to that row"),
+    ("static/css/app.css", ".proj-appr-wrap { container-type: inline-size; }", "the approval table fits its panel"),
+    ("static/css/app.css", ".proj-appr td[data-label]::before", "the card rows keep their labels on a phone"),
+    ("static/js/common.js", "if (mine.parentNode) mine.remove();", "Undo goes when its time is up"),
+    ("static/js/projects.js", 'ae.matches("input, button, select, a, textarea")',
+     "the live lists keep updating after a clear moves the focus"),
+    ("static/js/common.js", 'nav.querySelector(\'a[aria-current="page"]\')', "the phone tab bar shows the page you are on"),
+    ("static/js/project_picker.js", "window.pfDec(p.file_why)", "printer types in the picker in the language's decimal sign"),
+]
+
+
+def test_promises_that_only_a_browser_can_show():
+    gone = [f"{rel}: {why}" for rel, snippet, why in BROWSER_ONLY if snippet not in (WEB / rel).read_text(encoding="utf-8")]
+    assert not gone, gone
+
+
+# A decimal a person reads goes through dec(), so Norwegian and Ukrainian show "0,4 mm" and "1,2 kg" (final review
+# of 1.0.12, L2). A format that can give a decimal ('%g', '%.1f', round(1)) inside {{ … }} must have dec( before it
+# in the same expression. The exceptions are places where a point is right, each with its reason.
+DECIMAL = re.compile(r"""'%[-+ 0-9]*(?:\.[1-9])?g[^']*'|'%[-+ 0-9]*\.[1-9]f[^']*'|\bround\([1-9]""")
+DECIMAL_ALLOWED = [
+    ("_project_overview.html", 'data-w="{{', "a bar width read by the script"),
+]
+
+
+def test_every_decimal_in_a_template_goes_through_dec():
+    bad = []
+    for path in TEMPLATES:
+        for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for m in re.finditer(r"\{\{(.*?)\}\}", line):
+                expr = m.group(1)
+                for d in DECIMAL.finditer(expr):
+                    if "dec(" in expr[:d.start()]:
+                        continue
+                    before = line[max(0, m.start() - 40):m.start()]
+                    if any(path.name == name and snippet in before + "{{" for name, snippet, _ in DECIMAL_ALLOWED):
+                        continue
+                    bad.append(f"{path.name}:{i}: {expr.strip()[:80]}")
+    assert not bad, bad
+
+
+def test_dec_changes_only_a_point_between_digits():
+    from app.web.app import _DEC_POINT
+    assert _DEC_POINT.sub(",", "Bambu Lab P1S 0.4 mm") == "Bambu Lab P1S 0,4 mm"
+    assert _DEC_POINT.sub(",", "Prusa CORE One L 0.6 mm. Done.") == "Prusa CORE One L 0,6 mm. Done."
+    common = (WEB / "static/js/common.js").read_text(encoding="utf-8")
+    assert 's.replace(/(\\d)\\.(\\d)/g, "$1,$2")' in common
+
+
+def test_the_phone_tab_bar_scrolls_instead_of_cutting_pages_off():
+    """On a phone with Projects, Stock and Statistics on, seven pages are wider than 375 px: the bar scrolls sideways,
+    no page shrinks below its text, and a shadow at the edge shows there is more (on-screen check of 1.0.12, M3)."""
+    phone = [(sel, _decls(body)) for media, sel, body in RULES if "max-width: 700px" in media]
+    nav = [d for sel, d in phone if sel.strip() == ".nav"]
+    links = [d for sel, d in phone if sel.strip() == ".nav a"]
+    assert nav and nav[0].get("overflow-x") == "auto" and "local" in nav[0].get("background", "")
+    assert links and links[0].get("flex") == "1 0 auto"

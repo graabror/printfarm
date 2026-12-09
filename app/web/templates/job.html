@@ -41,7 +41,7 @@
     <dt>{{ t('job.profile') }}</dt>
     <dd>
       {{ display_model(job.profile.printer_key) if job.profile.printer_key else t('ui.unknown') }}
-      · {{ '%g mm'|format(job.profile.nozzle) if job.profile.nozzle else t('ui.unknown') }}
+      · {{ dec('%g' % job.profile.nozzle) ~ ' mm' if job.profile.nozzle else t('ui.unknown') }}
       · {{ job.profile.materials|join(', ') or t('ui.unknown') }}
       {% if job.reasons_text %}<ul class="reasons">{% for r in job.reasons_text %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
     </dd>

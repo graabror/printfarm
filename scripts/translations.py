@@ -174,8 +174,11 @@ def cmd_place(file: str, source: str, lang: str) -> int:
     _, commit = git("rev-parse", "--short=12", "HEAD")
     path = target_of(source, lang)
     text = Path(file).read_text(encoding="utf-8")
+    # a translation brought up to date where it lies has its links written for that place already
+    in_place = Path(file).resolve() == (ROOT / path).resolve()
     text = MARKER.sub("", text).lstrip("\n")
-    text = f"<!-- translated from {source} at {commit} -->\n" + relink(text, path, lang, written_at=source)
+    text = f"<!-- translated from {source} at {commit} -->\n" + relink(text, path, lang,
+                                                                       written_at=path if in_place else source)
     (ROOT / path).parent.mkdir(parents=True, exist_ok=True)
     (ROOT / path).write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
     print(f"placed {path} (from {source} at {commit})")

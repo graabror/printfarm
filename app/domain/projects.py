@@ -16,6 +16,8 @@ Design: docs/design/projects.md (decided with the operator 2026-12-08). Phase 1.
 """
 from __future__ import annotations
 
+import json
+
 import logging
 import re
 import secrets
@@ -27,8 +29,9 @@ from urllib.parse import quote
 
 from app.auth import now_iso
 from app.domain.jobs import MARKER_RE, name_marker
-from app.domain.status import PrintState
+from app.domain.status import PrintState, errors_list
 from app.features import Features
+from app.domain import quality
 from app.i18n import Msg
 from app.models import display_model, file_key
 
@@ -59,12 +62,27 @@ MAX_PER_PLATE = 10_000
 # Jobs that never printed: the plate is void, and the copy goes back as the queue decides.
 DEAD_JOB = ("CANCELLED", "REJECTED", "NOT_STARTED", "START_REJECTED", "UPLOAD_FAILED")
 BUSY_STATES = (PrintState.PREPARING.value, PrintState.PRINTING.value, PrintState.PAUSED.value, PrintState.BUSY.value)
+# The printer has stopped by itself or been stopped during a print (operator 2026-12-09): a plate may still be on the
+# bed, so a ready flag from before goes, nothing is pulled, and clearing asks for a confirmation.
+HALT_STATES = (PrintState.PAUSED.value, PrintState.ATTENTION.value, PrintState.ERROR.value)
+
+
+def layer_msg(exc: "quality.LayerError") -> Msg:
+    """Adjust's layer height does not fit the nozzles: say the range that does, or that none does."""
+    if exc.limits is None:
+        return Msg("quality.err.layer_none")
+    return Msg("quality.err.layer", lo=f"{exc.limits[0]:g}", hi=f"{exc.limits[1]:g}")
 
 
 class ProjectError(Exception):
     def __init__(self, msg: Msg) -> None:
         self.msg = msg
         super().__init__(str(msg))
+
+
+class NeedsConfirm(ProjectError):
+    """The printer stopped during a print (paused, attention, error): clearing it needs an explicit confirmation
+    (operator 2026-12-09). ``msg`` is the question to ask."""
 
 
 class NeedsOrder(ProjectError):
@@ -122,6 +140,7 @@ class Plate:
     outcome: Optional[str]
     auto_rejected: bool
     ended_at: Optional[str]
+    stop_reason: Optional[str] = None  # a Msg as JSON: the printer stopped the print (operator 2026-12-09)
 
 
 class ProjectService:
@@ -132,6 +151,9 @@ class ProjectService:
         self.status: Dict[str, Msg] = {}  # ready printer → why it did not pull a plate this round
         self.tiles: Dict[str, Dict[str, Any]] = {}  # printer → what its tile shows (rebuilt every round)
         self._undo: Dict[str, Dict[str, Any]] = {}  # printer → what the last clear changed (10 s)
+        # Printers cleared with a confirmation while stopped: their ready flag survives that stop, but not the next
+        # stop or print. Kept in memory on purpose: after a restart a stopped printer must be cleared again.
+        self._stop_ok: Set[str] = set()
         self.on_change: Callable[[str], None] = lambda pid: None  # the wall redraws the printer
         self._settings_cache: Dict[int, Dict[str, Any]] = {}  # archive file → its slicing settings (read once)
 
@@ -289,7 +311,7 @@ class ProjectService:
              slicer: bool = False) -> int:
         """A new draft with the same parts, files and allocation, for a repeat order. No counts or history. The
         ticks on Copy (operator 2026-12-08) also take each part's source file, material and slicer settings
-        (its process profile, and per printer type). Nothing is sliced until it is asked for."""
+        (its print quality, Adjust, and its process profiles). Nothing is sliced until it is asked for."""
         p = self.require(project_id)
         # A copy is a new order: its own name (" (2)" when taken, as features/projects.md says) and no reference
         # until it is given one, so the list never shows two alike (design review H4).
@@ -304,9 +326,11 @@ class ProjectService:
             cur = self.db.execute("INSERT INTO project_parts (project_id, name, target, sort, created_at) "
                                   "VALUES (?,?,?,?,?)", (new, pt["name"], pt["target"], pt["sort"], now_iso()))
             npt = int(cur.lastrowid)
-            self.db.execute("UPDATE project_parts SET source_file_id = ?, material = ?, process_profile = ? WHERE id = ?",
+            self.db.execute("UPDATE project_parts SET source_file_id = ?, material = ?, process_profile = ?, quality = ?, "
+                            "adjust = ? WHERE id = ?",
                             (pt["source_file_id"] if source else None, pt["material"] if material else None,
-                             pt["process_profile"] if slicer else None, npt))
+                             pt["process_profile"] if slicer else None, pt.get("quality") if slicer else None,
+                             pt.get("adjust") if slicer else None, npt))
             if slicer:
                 self.db.execute("INSERT INTO project_part_processes (part_id, printer_key, nozzle, profile) "
                                 "SELECT ?, printer_key, nozzle, profile FROM project_part_processes WHERE part_id = ?",
@@ -403,7 +427,7 @@ class ProjectService:
         return [f for f in self.files(part_id) if f["state"] == "approved"]
 
     def add_file(self, part_id: int, file_id: int, user: str) -> int:
-        """A sliced file for one printer type. A source file is not taken in phase 1."""
+        """A sliced file for one printer type. A source file goes in as the part's source instead (set_source)."""
         pt = self.part(part_id)
         p = self.require(pt["project_id"])
         if p["state"] in ("done", "cancelled"):
@@ -530,6 +554,16 @@ class ProjectService:
         own = self.type_processes(pt["id"]).get((key, round(float(nozzle), 2)))
         return own or pt.get("process_profile") or None
 
+    def slice_args(self, pt: Dict[str, Any], key: str, nozzle: float) -> Dict[str, Any]:
+        """How a part is sliced for one printer type: its exact profile ("Advanced"), its print quality and its
+        own numbers ("Adjust")."""
+        return {"process_from": self.process_for(pt, key, nozzle), "intent": pt.get("quality") or None,
+                "adjust": quality.adjust_load(pt.get("adjust"))}
+
+    def _sliced_as(self, pt: Dict[str, Any], key: str, nozzle: float) -> Tuple[Any, ...]:
+        a = self.slice_args(pt, key, nozzle)
+        return a["process_from"], a["intent"], quality.adjust_json(a["adjust"])
+
     @staticmethod
     def _profile_name(profile: Any) -> str:
         profile = str(profile or "").strip()
@@ -539,22 +573,44 @@ class ProjectService:
 
     def set_process(self, part_id: int, profile: str, user: str,
                     per_type: Optional[Dict[Tuple[str, float], str]] = None) -> int:
-        """The part's own process profile ("" = the defaults from Settings > Slicing), and with ``per_type`` its
-        own profile per printer type ({} = none; None = leave them as they are). Every type whose profile changes
-        is sliced again from the part's source; the new files await approval, and an approved or locked file
-        keeps working until its new version is approved. Types with an uploaded sliced file keep it. Returns how
-        many slice jobs were made."""
+        """The part's own process profile only (see ``set_slicer``)."""
+        return self.set_slicer(part_id, user, profile=profile, per_type=per_type)
+
+    _KEEP: Any = object()
+
+    def set_slicer(self, part_id: int, user: str, *, intent: Any = _KEEP, adjust: Any = _KEEP,
+                   profile: Any = _KEEP, per_type: Optional[Dict[Tuple[str, float], str]] = None) -> int:
+        """A part's slicer settings (docs/features/projects.md, "Slicer settings"): its print quality (``intent``,
+        "" = the defaults from Settings > Slicing), its own numbers (``adjust``, {} = none), its own process
+        profile for all types (``profile``, "" = none) and with ``per_type`` its own profile per printer type
+        ({} = none; None = leave them as they are). What is not given stays. Every type whose result changes is
+        sliced again from the part's source; the new files await approval, and an approved or locked file keeps
+        working until its new version is approved. Types with an uploaded sliced file keep it. Returns how many
+        slice jobs were made."""
         pt = self.part(part_id)
         p = self.require(pt["project_id"])
         if p["state"] in ("done", "cancelled"):
             raise ProjectError(Msg("project.err.closed"))
-        profile = self._profile_name(profile)
-        old = pt.get("process_profile") or ""
+        new_profile = pt.get("process_profile") or "" if profile is self._KEEP else self._profile_name(profile)
+        new_intent = pt.get("quality") if intent is self._KEEP else quality.clean_intent(intent)
+        if intent is not self._KEEP and intent and not new_intent:
+            raise ProjectError(Msg("project.err.quality"))
+        try:
+            new_adjust = quality.adjust_load(pt.get("adjust")) if adjust is self._KEEP else quality.clean_adjust(adjust)
+        except quality.AdjustError as exc:
+            raise ProjectError(Msg("quality.err.adjust", field=str(exc))) from None
         clean = None if per_type is None else {(str(k), round(float(n), 2)): self._profile_name(v)
                                                for (k, n), v in per_type.items()}
         types = self.project_types(pt["project_id"])
-        before = {(k, round(n, 2)): self.process_for(pt, k, n) for k, n, _m, _x in types}
-        self.db.execute("UPDATE project_parts SET process_profile = ? WHERE id = ?", (profile or None, part_id))
+        if adjust is not self._KEEP:
+            try:
+                quality.check_layer(new_adjust, [n for _k, n, _m, _x in types])
+            except quality.LayerError as exc:
+                raise ProjectError(layer_msg(exc)) from None
+        before = {(k, round(n, 2)): self._sliced_as(pt, k, n) for k, n, _m, _x in types}
+        old = (pt.get("process_profile") or "", pt.get("quality"), pt.get("adjust"))
+        self.db.execute("UPDATE project_parts SET process_profile = ?, quality = ?, adjust = ? WHERE id = ?",
+                        (new_profile or None, new_intent, quality.adjust_json(new_adjust), part_id))
         if clean is not None:
             self.db.execute("DELETE FROM project_part_processes WHERE part_id = ?", (part_id,))
             for (k, n), v in clean.items():
@@ -562,11 +618,13 @@ class ProjectService:
                     self.db.execute("INSERT INTO project_part_processes (part_id, printer_key, nozzle, profile) "
                                     "VALUES (?,?,?,?)", (part_id, k, n, v))
         pt = self.part(part_id)
-        changed = [(k, n, m) for k, n, m, _x in types if self.process_for(pt, k, n) != before[(k, round(n, 2))]]
-        if changed or profile != old:
+        changed = [(k, n, m) for k, n, m, _x in types if self._sliced_as(pt, k, n) != before[(k, round(n, 2))]]
+        if changed or (new_profile, new_intent, quality.adjust_json(new_adjust)) != old:
             own = ", ".join(f"{type_label(k, n)}={v}" for (k, n), v in sorted((clean or {}).items()) if v)
+            adj = ", ".join(f"{k}={v}" for k, v in sorted(new_adjust.items()))
             self.jobs._audit(user, "project_part_process", str(pt["project_id"]),
-                             f"{pt['name']}: {profile or '-'}" + (f"; {own}" if own else ""))
+                             f"{pt['name']}: {new_intent or '-'}" + (f"; {adj}" if adj else "")
+                             + (f"; {new_profile}" if new_profile else "") + (f"; {own}" if own else ""))
         sl = self._slicing()
         if not pt["source_file_id"] or not pt["material"] or sl is None or not sl.enabled:
             return 0  # used at the next slicing
@@ -577,7 +635,7 @@ class ProjectService:
                 continue
             try:
                 jid = sl.create(pt["source_file_id"], model=model, nozzle=nozzle, material=pt["material"],
-                                user=user, process_from=self.process_for(pt, key, nozzle), reuse=False)
+                                user=user, reuse=False, **self.slice_args(pt, key, nozzle))
             except Exception as exc:  # noqa: BLE001  SlicingError: the coverage shows the type as not sliced
                 log.info("Project part %s: no slice job for %s %s (%s)", part_id, key, nozzle, exc)
                 continue
@@ -657,7 +715,7 @@ class ProjectService:
                 continue
             try:
                 jid = sl.create(pt["source_file_id"], model=model, nozzle=nozzle, material=pt["material"], user=user,
-                                process_from=self.process_for(pt, key, nozzle), reuse=False)
+                                reuse=False, **self.slice_args(pt, key, nozzle))
             except Exception as exc:  # noqa: BLE001  SlicingError: the coverage shows the type as not sliced
                 log.info("Project part %s: no slice job for %s %s (%s)", part_id, key, nozzle, exc)
                 continue
@@ -756,7 +814,7 @@ class ProjectService:
             raise ProjectError(Msg("project.err.type_not_in_project"))
         try:
             jid = sl.create(pt["source_file_id"], model=model, nozzle=nozzle, material=pt["material"], user=user,
-                            process_from=self.process_for(pt, key, nozzle), reuse=False)
+                            reuse=False, **self.slice_args(pt, key, nozzle))
         except Exception as exc:  # noqa: BLE001
             raise ProjectError(getattr(exc, "messages", [Msg("slice.err.slicer_failed")])[0]) from None
         self.db.execute("INSERT OR IGNORE INTO project_slices (slice_job_id, part_id, printer_key, nozzle, created_by, "
@@ -788,22 +846,34 @@ class ProjectService:
             if f["state"] == "retired":
                 continue
             st = self.file_settings(f["file_id"])
-            sj = self.db.one("SELECT process_from, process_profile FROM slice_jobs WHERE id = ?",
+            sj = self.db.one("SELECT process_from, process_profile, quality, adjust_sent FROM slice_jobs WHERE id = ?",
                              (f["slice_job_id"],)) if f["slice_job_id"] else None
             moved = sj["process_from"] if sj and sj["process_from"] and sj["process_from"] != sj["process_profile"] \
                 else None
+            try:
+                added = json.loads(sj["adjust_sent"]) if sj and sj["adjust_sent"] else {}
+            except ValueError:
+                added = {}
             rows.append({**f, "settings": st, "origin": "sliced" if f["slice_job_id"] else "uploaded",
-                         "process_from": moved})
+                         "process_from": moved, "quality": sj["quality"] if sj else None,
+                         "added": quality.summary(quality.Resolution("", None, added.get("set") or {},
+                                                                     added.get("min") or {}))})
+        common: Dict[str, Any] = {}
+        for r in rows:
+            r["diff"], r["mark"] = set(), set()
         for k in self.DIFF_KEYS:
             vals = [(r["parts_per_plate"] if k == "parts_per_plate" else r["settings"][k]) for r in rows]
             known = [v for v in vals if v is not None]
-            common = max(set(known), key=known.count) if known else None
+            common[k] = max(set(known), key=known.count) if known else None
             for r, v in zip(rows, vals):
-                r.setdefault("diff", set())
-                if len(rows) > 1 and v is not None and common is not None and v != common:
+                if len(rows) > 1 and v is not None and common[k] is not None and v != common[k]:
                     r["diff"].add("walls" if k == "infill" else k)
         for r in rows:
             r["alike"] = not r["diff"]
+            # What the table marks, with the others' value beside it: only on a file that still awaits approval.
+            # An approved file is the operator's choice, so a difference there is intended (operator 2026-12-08).
+            r["mark"] = set(r["diff"]) if r["state"] == "awaiting" else set()
+            r["common"] = common
         return rows
 
     def approve_all_alike(self, part_id: int, user: str) -> int:
@@ -905,7 +975,8 @@ class ProjectService:
         ref = str(ref or "").strip()
         if scope == "printer" and ref not in self.jobs.manager.configs:
             raise ProjectError(Msg("job.err.printer_missing"))
-        if scope == "rack" and not self.db.one("SELECT 1 FROM racks WHERE id = ?", (ref,)):
+        if scope == "rack" and not (self.db.one("SELECT 1 FROM racks WHERE id = ?", (ref,))
+                                    or any(c.rack_id == ref for c in self.jobs.manager.configs.values())):
             raise ProjectError(Msg("project.err.rack"))
         if scope == "row" and not self.db.one("SELECT 1 FROM rack_rows WHERE id = ?", (ref,)):
             raise ProjectError(Msg("project.err.row"))
@@ -925,6 +996,113 @@ class ProjectService:
             raise ProjectError(Msg("project.err.already_allocated")) from None
         self.jobs._audit(user, "project_printers_added", str(project_id or "pool"), f"{scope}:{ref}")
         return int(cur.lastrowid)
+
+    def picker_printers(self, project_id: Optional[int]) -> List[Dict[str, Any]]:
+        """Every printer as the "Choose printers" dialog shows it (operator 2026-12-08): model, nozzle, contact, the
+        project it is reserved for, whether it is in the pool or chosen here, and, for a project with approved files,
+        whether one of them fits its type (``file``: True, False with ``file_why``, or None when it cannot be said)."""
+        m = self.jobs.manager
+        held = self._held()
+        pool = self.pool()
+        mine = ({x for a in self.allocations(project_id) for x in self.printers_of(a)} if project_id is not None
+                else pool)
+        have: Set[Tuple[str, float]] = set()
+        if project_id is not None:
+            for pt in self.parts(project_id):
+                have |= {(f["printer_key"], round(float(f["nozzle"] or 0), 2)) for f in self.approved_files(pt["id"])}
+        out = []
+        for pid, cfg in m.configs.items():
+            snap = m.snapshot(pid)
+            key, nozzle = self.printer_type(pid)
+            h = held.get(pid)
+            fits: Optional[bool] = None
+            if have and key and nozzle:
+                fits = (key, round(nozzle, 2)) in have
+            out.append({"id": pid, "name": cfg.name, "rack": cfg.rack_id or "", "model": display_model(key) if key else cfg.model,
+                        "nozzle": nozzle, "contact": snap.connection.value == "CONNECTED",
+                        "other": h["name"] if h is not None and h["id"] != project_id else "",
+                        "pool": pid in pool, "chosen": pid in mine, "file": fits,
+                        "file_why": type_label(key, nozzle) if fits is False else ""})
+        return out
+
+    def choose(self, project_id: Optional[int], printer_ids: Iterable[str], layout: List[Tuple[str, Optional[str]]],
+               user: str, *, rows: Iterable[str] = (), drop: Iterable[int] = ()) -> Dict[str, int]:
+        """Replace the printers reserved for a project (``project_id`` None: the pool) by a choice of printers, saved
+        as rows, racks and printers (review of part B, 2026-12-08):
+
+        - a whole rack is kept as the rack, so printers added to it later come along; the rest one by one;
+        - a row only when the person ticked the row itself (``rows``) and every printer in it is chosen; whole racks
+          that happen to fill a row stay racks;
+        - an entry that covers no printer now (an empty rack or row, a printer that is archived) is kept, unless its
+          id is in ``drop`` (removed in the dialog's Chosen list);
+        - nothing changes when a chosen printer is reserved for another project.
+        ``layout`` is the racks in order with their row (None when rows are off). Call it inside
+        ``choose_all`` to save the reservation and the pool together."""
+        cfgs = self.jobs.manager.configs
+        chosen = {str(p) for p in printer_ids if str(p) in cfgs}
+        ticked_rows = {str(r) for r in rows}
+        dropped = {int(x) for x in drop if str(x).lstrip("-").isdigit()}
+        if project_id is not None:
+            p = self.require(project_id)
+            if p["state"] in ("done", "cancelled"):
+                raise ProjectError(Msg("project.err.closed"))
+        by_rack: Dict[str, List[str]] = {}
+        for pid, c in cfgs.items():
+            if c.rack_id:
+                by_rack.setdefault(c.rack_id, []).append(pid)
+        row_racks: Dict[str, List[str]] = {}
+        for rack, row in layout:
+            if row:
+                row_racks.setdefault(row, []).append(rack)
+        want: List[Tuple[str, str]] = []
+        covered: Set[str] = set()
+        for row, racks in row_racks.items():
+            members = [x for r in racks for x in by_rack.get(r, [])]
+            if row in ticked_rows and members and all(x in chosen for x in members):
+                want.append(("row", row))
+                covered |= set(members)
+        for rack, _row in layout:
+            members = by_rack.get(rack, [])
+            if members and not set(members) <= covered and all(x in chosen for x in members):
+                want.append(("rack", rack))
+                covered |= set(members)
+        want += [("printer", x) for x in sorted(chosen - covered, key=lambda x: cfgs[x].name.lower())]
+        if project_id is not None:
+            held = self._held()
+            clash = next((held[x] for x in chosen if x in held and held[x]["id"] != project_id), None)
+            if clash is not None:
+                raise ProjectError(Msg("project.err.dedicated_elsewhere", project=clash["name"]))
+        rr = self._rack_rows()
+        removed = added = 0
+        current = self.allocations(project_id)
+        have = {(a["scope"], a["ref"]) for a in current}
+        for a in current:
+            if (a["scope"], a["ref"]) in want:
+                continue
+            if not self.printers_of(a, rr) and a["id"] not in dropped:
+                continue  # covers no printer now: kept until removed in the dialog
+            self.unallocate(a["id"], user)
+            removed += 1
+        for scope, ref in want:
+            if (scope, ref) not in have:
+                self.allocate(project_id, scope, ref, user)
+                added += 1
+        return {"added": added, "removed": removed, "printers": len(chosen)}
+
+    def choose_all(self, project_id: Optional[int], reserved: Optional[Dict[str, Any]],
+                   pool: Optional[Dict[str, Any]], layout: List[Tuple[str, Optional[str]]], user: str) -> Dict[str, int]:
+        """The dialog's one Save: the reservation of ``project_id`` and the pool, each when given, in one
+        transaction, so either both are saved or neither (review of part B, L3)."""
+        out = {"added": 0, "removed": 0, "printers": 0}
+        with self.db.transaction():
+            for target, part in ((project_id, reserved), (None, pool)):
+                if part is None or (target is None and part is reserved):
+                    continue
+                r = self.choose(target, part.get("printers") or [], layout, user, rows=part.get("rows") or [],
+                                drop=part.get("drop") or [])
+                for k in out:
+                    out[k] += r[k]
+        return out
 
     def unallocate(self, alloc_id: int, user: str) -> None:
         """A printer that is printing a plate finishes it, and the plate counts; it pulls no more."""
@@ -1079,12 +1257,40 @@ class ProjectService:
         if r is None:
             return None
         return Plate(r["job_id"], r["part_id"], r["part"], r["project_id"], r["project"], r["parts_per_plate"],
-                     r["outcome"], bool(r["verdict_auto"] and r["verdict"] == "rejected"), r["ended_at"] or r["job_ended"])
+                     r["outcome"], bool(r["verdict_auto"] and r["verdict"] == "rejected"), r["ended_at"] or r["job_ended"],
+                     # Only a stop that ended the print is shown; one that was resumed and finished is judged as usual.
+                     r["stop_reason"] if r["verdict_auto"] and r["verdict"] == "rejected" else None)
+
+    def halted(self, pid: str) -> Optional[Msg]:
+        """Why the printer is stopped now (paused, attention or error), or None. The printer's own message first,
+        then its code, then the state."""
+        if pid not in self.jobs.manager.configs:
+            return None
+        snap = self.jobs.manager.snapshot(pid)
+        st = snap.get("state")
+        sv = getattr(st.value, "value", st.value) if st.known else None
+        if sv not in HALT_STATES:
+            return None
+        errs = errors_list(snap.get("errors"))
+        text = next((e.message for e in errs if e.message), "")
+        if text:
+            return Msg("project.stop.text", text=text)
+        if errs:
+            return Msg("project.stop.code", code=errs[0].code)
+        return Msg(f"state.{sv}")
+
+    def stopped_plate(self, pid: str) -> Optional[Dict[str, Any]]:
+        """The plate whose print is still running on the printer (started, not ended, not cleared)."""
+        r = self.db.one("SELECT pp.*, pt.name AS part, pt.project_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                        "JOIN project_parts pt ON pt.id = pp.part_id WHERE pp.printer_id = ? AND pp.cleared_at IS NULL "
+                        "AND j.outcome IS NULL AND j.state = 'START_OBSERVED' ORDER BY pp.job_id DESC LIMIT 1", (pid,))
+        return dict(r) if r else None
 
     def waiting_to_be_cleared(self) -> List[Dict[str, Any]]:
         """Every printer with a plate to clear, the oldest first (Attention › Waiting to be cleared)."""
         cfgs = self.jobs.manager.configs
-        rows = self.db.all("SELECT pp.*, j.outcome, j.ended_at AS job_ended, pt.name AS part, p.name AS project "
+        rows = self.db.all("SELECT pp.*, j.outcome, j.ended_at AS job_ended, pt.name AS part, p.name AS project, "
+                           "pt.project_id "
                            "FROM project_plates pp JOIN jobs j ON j.id = pp.job_id JOIN project_parts pt ON pt.id = pp.part_id "
                            "JOIN projects p ON p.id = pt.project_id WHERE pp.cleared_at IS NULL AND j.outcome IS NOT NULL "
                            "ORDER BY COALESCE(pp.ended_at, j.ended_at), pp.job_id")
@@ -1096,8 +1302,9 @@ class ProjectService:
             seen.add(r["printer_id"])
             cfg = cfgs[r["printer_id"]]
             out.append({"printer_id": r["printer_id"], "printer": cfg.name, "rack": cfg.rack_id, "job_id": r["job_id"],
-                        "part": r["part"], "project": r["project"], "parts_per_plate": r["parts_per_plate"],
+                        "part": r["part"], "project": r["project"], "project_id": r["project_id"], "parts_per_plate": r["parts_per_plate"],
                         "ended_at": r["ended_at"] or r["job_ended"],
+                        "stop_reason": r["stop_reason"] if r["verdict_auto"] and r["verdict"] == "rejected" else None,
                         "auto_rejected": bool(r["verdict_auto"] and r["verdict"] == "rejected")})
         return out
 
@@ -1139,6 +1346,9 @@ class ProjectService:
         rows = [dict(r) for r in self.db.all("SELECT * FROM projects WHERE state = 'active' OR (state = 'done' AND "
                                              "finished_at >= ?)", (since,))]
         order = {p["id"]: i for i, p in enumerate(self.ordered_active())}
+        waiting: Dict[int, int] = {}
+        for w in self.waiting_to_be_cleared():
+            waiting[w["project_id"]] = waiting.get(w["project_id"], 0) + 1
         rows.sort(key=lambda p: (p["state"] != "active", order.get(p["id"], 0), -(p["id"])))
         for p in rows:
             prog = self.progress(p["id"])
@@ -1147,15 +1357,15 @@ class ProjectService:
             out.append({"id": p["id"], "name": p["name"], "reference": p["reference"], "state": p["state"],
                         "priority": p["priority"], "good": good, "target": target,
                         "pct": round(100 * good / target) if target else 0, "finished_at": p["finished_at"],
-                        **self.forecast(p["id"])})
+                        "waiting": waiting.get(p["id"], 0), **self.forecast(p["id"])})
         return out
 
     def can_ready(self, pid: str) -> bool:
         """"Ready for projects": an idle printer that works for an active project, with no plate to judge."""
         if pid not in self.jobs.manager.configs or not self.projects_for(pid):
             return False
-        if self.waiting_plate(pid) is not None:
-            return False
+        if self.waiting_plate(pid) is not None or self.stopped_plate(pid) is not None:
+            return False  # a plate on the printer: it is cleared (Accepted, Rejected, Cleared), not made ready
         if self.db.one("SELECT 1 FROM printer_ready WHERE printer_id = ?", (pid,)):
             return False
         st = self.jobs.manager.snapshot(pid).get("state")
@@ -1174,11 +1384,15 @@ class ProjectService:
             return None
         return _job_key(name.value)
 
-    def clear(self, pid: str, verdict: Optional[str], user: str) -> Dict[str, Any]:
+    def clear(self, pid: str, verdict: Optional[str], user: str, *, confirm: bool = False) -> Dict[str, Any]:
         """Clear the plate on the printer: the verdict (Accepted / Rejected), the release, and the ready flag.
 
         ``verdict`` None: "Ready for projects" (a printer with no plate to judge). Returns what was done:
         {"printer", "verdict": accepted|rejected|None, "auto": bool, "parts": n}.
+
+        A printer that is stopped (paused, attention, error; operator 2026-12-09) is cleared only with ``confirm``;
+        without it NeedsConfirm is raised and nothing changes. A confirmed clear makes a plate still running on it
+        Rejected by itself (it can be corrected on the job page), and its ready flag survives this stop only.
         """
         if not self.enabled():
             raise ProjectError(Msg("project.err.off"))
@@ -1186,11 +1400,27 @@ class ProjectService:
             raise ProjectError(Msg("project.err.verdict"))
         if pid not in self.jobs.manager.configs:
             raise ProjectError(Msg("job.err.printer_missing"))
+        halt = self.halted(pid)
+        if halt is not None and not confirm:
+            raise NeedsConfirm(Msg("project.confirm.stopped", printer=self.jobs.manager.configs[pid].name,
+                                   reason=halt.to_json()))
         plate = self.waiting_plate(pid)
+        live = self.stopped_plate(pid) if halt is not None and plate is None else None
         undo: Dict[str, Any] = {"pid": pid, "job_id": None, "locked": None, "released": None}
         result: Dict[str, Any] = {"printer": pid, "verdict": None, "auto": False, "parts": 0}
         now = now_iso()
-        if plate is not None:
+        if live is not None:
+            # The print stopped and the person confirmed it is off the bed: Rejected by itself, whatever was tapped.
+            undo.update(prev=(live["verdict"], live["verdict_auto"], live["verdict_by"], live["verdict_at"]))
+            self.db.execute("UPDATE project_plates SET verdict = 'rejected', verdict_auto = 1, verdict_by = ?, "
+                            "verdict_at = ?, cleared_by = ?, cleared_at = ?, stopped_at = COALESCE(stopped_at, ?), "
+                            "stop_reason = COALESCE(stop_reason, ?) WHERE job_id = ?",
+                            (user, now, user, now, now, halt.to_json(), live["job_id"]))
+            undo["job_id"] = live["job_id"]
+            result.update(verdict="rejected", auto=True, parts=0)
+            self.jobs._event(live["job_id"], Msg("job.ev.plate_cleared", user=user,
+                                                 verdict=Msg("project.verdict.rejected").to_json()))
+        elif plate is not None:
             if plate.auto_rejected:
                 final = "rejected"  # the print failed: it stays Rejected, whatever was tapped
                 self.db.execute("UPDATE project_plates SET cleared_by = ?, cleared_at = ? WHERE job_id = ?",
@@ -1229,12 +1459,23 @@ class ProjectService:
         self.jobs.requests.release(pid, user)
         until = _iso(_now() + timedelta(seconds=UNDO_S))
         top = self.db.one("SELECT COALESCE(MAX(id), 0) AS m FROM jobs")["m"]
+        ended = self._ended_job(pid)
+        if halt is not None:
+            # The flag survives the end of this stopped job, not the next stop or print: the job on the printer now
+            # counts as the one that ended, so its end is not taken for a print the app missed.
+            name = self.jobs.manager.snapshot(pid).get("job_name")
+            # No name now: "" as for any clear outside an ended state, so a print that ends later under a name is
+            # still taken as one the app missed (review L1).
+            ended = _job_key(name.value) if name.known and name.value else ""
+            self._stop_ok.add(pid)
+        else:
+            self._stop_ok.discard(pid)
         self.db.execute("INSERT OR REPLACE INTO printer_ready (printer_id, since, by, undo_until, after_job, ended_job) "
-                        "VALUES (?,?,?,?,?,?)", (pid, now, user, until, top, self._ended_job(pid)))
+                        "VALUES (?,?,?,?,?,?)", (pid, now, user, until, top, ended))
         self._undo[pid] = undo
         self.jobs._audit(user, "plate_cleared", pid, f"{result['verdict'] or 'ready'} job {undo['job_id'] or '-'}")
-        if plate is not None:
-            self._reopen_or_finish(plate.project_id)
+        if plate is not None or live is not None:
+            self._reopen_or_finish(plate.project_id if plate is not None else live["project_id"])
         self._refresh_tile(pid)
         return result
 
@@ -1250,6 +1491,7 @@ class ProjectService:
                                              (pid, after["after_job"])):
             raise ProjectError(Msg("project.err.undo_late"))  # something was sent to it since: too late
         self.db.execute("DELETE FROM printer_ready WHERE printer_id = ?", (pid,))
+        self._stop_ok.discard(pid)
         if u.get("job_id"):
             v, auto, by, at = u.get("prev") or (None, 0, None, None)
             self.db.execute("UPDATE project_plates SET verdict = ?, verdict_auto = ?, verdict_by = ?, verdict_at = ?, "
@@ -1340,11 +1582,60 @@ class ProjectService:
         self._adopt()
         self.db.execute("UPDATE project_plates SET started_at = ? WHERE started_at IS NULL AND cleared_at IS NULL "
                         "AND job_id IN (SELECT id FROM jobs WHERE state = 'START_OBSERVED')", (now,))
+        # A plate whose printer stops during its print (paused, attention, error) is marked, with the printer's
+        # reason; the reason follows the printer while the stop lasts (codes may come a moment after the state).
+        for r in self.db.all("SELECT pp.job_id, pp.printer_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                             "WHERE pp.cleared_at IS NULL AND j.outcome IS NULL AND j.state = 'START_OBSERVED'"):
+            halt = self.halted(r["printer_id"])
+            if halt is not None:
+                self.db.execute("UPDATE project_plates SET stopped_at = COALESCE(stopped_at, ?), stop_reason = ? "
+                                "WHERE job_id = ?", (now, halt.to_json(), r["job_id"]))
+        # Cleared with a confirmation during a stop, and then the same print went on (resumed on the printer): the
+        # plate is not off the bed after all. The clear is taken back, as Undo does, so the plate ends as one to
+        # judge, or is Rejected by itself if it does not finish (review M1, 2026-12-09).
+        for r in self.db.all("SELECT pp.job_id, pp.printer_id, pp.part_id, j.remote_name FROM project_plates pp "
+                             "JOIN jobs j ON j.id = pp.job_id WHERE pp.stopped_at IS NOT NULL AND pp.cleared_at IS NOT NULL "
+                             "AND pp.cleared_by <> 'system' AND pp.verdict_auto = 1 AND j.outcome IS NULL "
+                             "AND j.state = 'START_OBSERVED'"):
+            pid = r["printer_id"]
+            if pid not in m.configs:
+                continue
+            snap = m.snapshot(pid)
+            st, name = snap.get("state"), snap.get("job_name")
+            if not (st.known and getattr(st.value, "value", st.value) in STARTED_STATES):
+                continue
+            later = self.db.one("SELECT 1 FROM jobs WHERE printer_id = ? AND id > ? AND state = 'START_OBSERVED'",
+                                (pid, r["job_id"]))
+            other = name.known and bool(name.value) and _job_key(name.value) != _job_key(r["remote_name"])
+            if later or other:
+                continue  # another print: the stopped one is over
+            self.db.execute("UPDATE project_plates SET verdict = NULL, verdict_auto = 0, verdict_by = NULL, "
+                            "verdict_at = NULL, cleared_by = NULL, cleared_at = NULL WHERE job_id = ?", (r["job_id"],))
+            self.db.execute("DELETE FROM printer_ready WHERE printer_id = ?", (pid,))
+            self._stop_ok.discard(pid)
+            self._undo.pop(pid, None)
+            self.jobs._event(r["job_id"], Msg("job.ev.plate_resumed"))
+        # The same when the app did not see the resume, only the end: a confirmed-stop plate whose job FINISHED was
+        # resumed after all (no contact, the app down, or a restart). It waits to be judged, and the ready flag goes,
+        # so nothing is pulled onto the finished print (review M1b). The knowledge is in the plate row
+        # (stopped_at, cleared by a person, Rejected by itself), so it survives a restart.
+        for r in self.db.all("SELECT pp.job_id, pp.printer_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                             "WHERE pp.stopped_at IS NOT NULL AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' "
+                             "AND pp.verdict_auto = 1 AND pp.verdict = 'rejected' AND j.outcome = 'FINISHED'"):
+            self.db.execute("UPDATE project_plates SET verdict = NULL, verdict_auto = 0, verdict_by = NULL, "
+                            "verdict_at = NULL, cleared_by = NULL, cleared_at = NULL, ended_at = NULL WHERE job_id = ?",
+                            (r["job_id"],))
+            self.db.execute("DELETE FROM printer_ready WHERE printer_id = ?", (r["printer_id"],))
+            self._stop_ok.discard(r["printer_id"])
+            self._undo.pop(r["printer_id"], None)
+            self.jobs._event(r["job_id"], Msg("job.ev.plate_resumed"))
         changed: Set[int] = set()
-        for r in self.db.all("SELECT pp.job_id, pp.part_id, j.outcome, j.ended_at FROM project_plates pp "
+        for r in self.db.all("SELECT pp.job_id, pp.part_id, pp.stopped_at, j.outcome, j.ended_at FROM project_plates pp "
                              "JOIN jobs j ON j.id = pp.job_id WHERE pp.cleared_at IS NULL AND pp.ended_at IS NULL "
                              "AND j.outcome IS NOT NULL"):
-            if r["outcome"] in ("FAILED", "CANCELLED"):
+            # Failed, cancelled, or stopped by the printer and ended without finishing: Rejected by itself
+            # (operator 2026-12-09: "Forkastet av seg selv"). A stopped print that was resumed and finished is not.
+            if r["outcome"] in ("FAILED", "CANCELLED") or (r["stopped_at"] and r["outcome"] != "FINISHED"):
                 self.db.execute("UPDATE project_plates SET verdict = 'rejected', verdict_auto = 1, verdict_at = ?, "
                                 "ended_at = ? WHERE job_id = ? AND verdict IS NULL", (now, r["ended_at"] or now, r["job_id"]))
             else:
@@ -1357,7 +1648,16 @@ class ProjectService:
             st = m.snapshot(pid).get("state")
             # BUSY alone does not take the flag: a PrusaLink printer is BUSY while it unloads or moves the bed right
             # after the clear (final code review 2026-12-08). A new print is caught by `started` and `missed`.
-            busy = st.known and getattr(st.value, "value", st.value) in STARTED_STATES + (PrintState.PAUSED.value,)
+            sv = getattr(st.value, "value", st.value) if st.known else None
+            # A stop (paused, attention, error) takes it too (operator 2026-12-09), also one that began before the
+            # clear, unless the clear was confirmed during that stop: then only the next stop or print does.
+            halted = sv in HALT_STATES
+            if pid in self._stop_ok and not halted:
+                self._stop_ok.discard(pid)  # that stop is over; the next one takes the flag
+                kept = True
+            else:
+                kept = pid in self._stop_ok
+            busy = sv in STARTED_STATES or (halted and not kept)
             started = self.db.one("SELECT 1 FROM jobs WHERE printer_id = ? AND state = 'START_OBSERVED' AND id > ?",
                                   (pid, r["after_job"])) is not None
             # Printed while the app did not see it (down, or no contact): another ended job than at the clear.
@@ -1366,6 +1666,7 @@ class ProjectService:
             if busy or started or missed:
                 self.db.execute("DELETE FROM printer_ready WHERE printer_id = ?", (pid,))
                 self._undo.pop(pid, None)
+                self._stop_ok.discard(pid)
         # A printer started again from its own screen after a plate nobody cleared (operator 2026-12-08): the
         # plate is cleared by the system with the verdict its end gives. Finished: Accepted, marked as assumed
         # (verdict_auto); failed or cancelled: Rejected already; unknown: no verdict, listed under Attention.
@@ -1493,6 +1794,22 @@ class ProjectService:
             projects = self.projects_for(pid, held, pool, ordered)
             if not projects:
                 continue
+            # Never onto a plate that waits to be cleared, nor to a stopped printer, whatever the flag says
+            # (operator 2026-12-09).
+            halt = self.halted(pid)
+            if halt is not None:
+                status[pid] = Msg("project.st.stopped", reason=halt.to_json())
+                continue
+            if self.waiting_plate(pid) is not None or self.stopped_plate(pid) is not None:
+                status[pid] = Msg("project.st.plate_waiting")
+                continue
+            # A plate cleared during a stop whose job has not ended yet: wait for its end, which may be a finish the
+            # app did not see the resume of (review M1b). At most a round's delay after an abort.
+            if self.db.one("SELECT 1 FROM project_plates pp JOIN jobs j ON j.id = pp.job_id WHERE pp.printer_id = ? "
+                           "AND pp.stopped_at IS NOT NULL AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' "
+                           "AND pp.verdict_auto = 1 AND j.outcome IS NULL AND j.state = 'START_OBSERVED'", (pid,)):
+                status[pid] = Msg("project.st.plate_waiting")
+                continue
             ps = reqs.printer_state(pid)
             if not ps.ok:
                 status[pid] = Msg("project.st.not_ready", reason=ps.message.to_json())
@@ -1595,9 +1912,17 @@ class ProjectService:
         for r in self.db.all("SELECT pp.printer_id, pt.project_id FROM project_plates pp JOIN project_parts pt "
                              "ON pt.id = pp.part_id WHERE pp.cleared_at IS NULL ORDER BY pp.job_id"):
             current[r["printer_id"]] = r["project_id"]
+        # Plates still running (started, not ended): a stopped printer shows "Stopped: <reason>" and Cleared.
+        running: Dict[str, Dict[str, Any]] = {}
+        for r in self.db.all("SELECT pp.job_id, pp.printer_id, pp.parts_per_plate, pt.name AS part, p.name AS project "
+                             "FROM project_plates pp JOIN jobs j ON j.id = pp.job_id JOIN project_parts pt ON "
+                             "pt.id = pp.part_id JOIN projects p ON p.id = pt.project_id WHERE pp.cleared_at IS NULL "
+                             "AND j.outcome IS NULL AND j.state = 'START_OBSERVED' ORDER BY pp.job_id"):
+            running[r["printer_id"]] = dict(r)
         for pid in cfgs:
             projects = self.projects_for(pid, held, pool, ordered)
             plate = self.waiting_plate(pid)
+            halt = self.halted(pid) if pid in running else None
             t: Dict[str, Any] = {}
             pr = current.get(pid) or (projects[0]["id"] if len(projects) == 1 else None)
             if pr is not None:
@@ -1610,6 +1935,14 @@ class ProjectService:
             if plate is not None:
                 t["clear"] = {"part": plate.part, "parts": plate.parts_per_plate, "auto_rejected": plate.auto_rejected,
                               "project": plate.project}
+                if plate.stop_reason:
+                    t["clear"]["stopped"] = True
+                    t["stop"] = Msg.parse(plate.stop_reason)
+            elif halt is not None:
+                lp = running[pid]
+                t["clear"] = {"part": lp["part"], "parts": lp["parts_per_plate"], "auto_rejected": True,
+                              "project": lp["project"], "stopped": True, "running": True}
+                t["stop"] = halt
             elif pid in ready:
                 t["ready"] = True
             elif projects and self.can_ready(pid):
@@ -1634,6 +1967,125 @@ class ProjectService:
             held = self._held()
             mine |= {x for x in self.pool() if x not in held or held[x]["state"] != "active"}
         return sorted(x for x in mine if x in self.jobs.manager.configs)
+
+    def summary(self, project_id: int) -> Dict[str, Any]:
+        """The status bar at the top of the Overview tab: Accepted, in progress and left of the target, the parts on
+        Rejected plates (not counted, shown apart), and the earliest finish (operator 2026-12-08)."""
+        p = self.require(project_id)
+        rows = self.progress(project_id)
+        target = sum(r["target"] for r in rows)
+        good = sum(min(r["good"], r["target"]) for r in rows)
+        # Capped per part: one part's last plate running over does not shorten what another part has left.
+        progress = sum(min(r["progress"], max(0, r["target"] - r["good"])) for r in rows)
+        left = sum(max(0, r["target"] - r["good"] - r["progress"]) for r in rows)
+        rejected = self.db.one("SELECT COALESCE(SUM(pp.parts_per_plate), 0) AS n FROM project_plates pp "
+                               "JOIN project_parts pt ON pt.id = pp.part_id WHERE pt.project_id = ? "
+                               "AND pp.verdict = 'rejected'", (project_id,))["n"]
+
+        def pct(n: int) -> float:
+            return round(100 * n / target, 1) if target else 0.0
+        return {"target": target, "good": good, "progress": progress, "left": left,
+                "rejected": int(rejected or 0), "pct_good": pct(good), "pct_progress": pct(progress),
+                "forecast": self.forecast(project_id) if p["state"] in ("active", "paused") else None}
+
+    # The order of the rows in "Printers in the project": what needs a person first, then printing, then the rest.
+    ROW_ORDER = ("stopped", "to_clear", "cannot", "blocked", "printing", "busy", "ready", "idle", "off")
+
+    def printer_rows(self, project_id: int) -> List[Dict[str, Any]]:
+        """One row per printer working for the project, for the Overview tab (operator 2026-12-08).
+
+        ``state``: ``to_clear`` (a plate waits for a verdict), ``cannot`` (ready, but cannot start: ``why``),
+        ``blocked`` (idle and stopped for a part after three Rejected), ``printing`` (a plate of this project),
+        ``busy`` (printing something else), ``ready`` (the next plate comes), ``idle``, ``off`` (no contact or in
+        maintenance). Sorted: needs a person first (the longest wait first), printing by least time left, the rest.
+        """
+        p = self.require(project_id)
+        m = self.jobs.manager
+        cfgs = m.configs
+        mine = set(self.project_printers(project_id))
+        if p["state"] != "active":  # a paused or draft project: its reserved printers, nothing from the pool
+            mine |= {x for a in self.allocations(project_id) for x in self.printers_of(a) if x in cfgs}
+        reserved = {x for a in self.allocations(project_id) for x in self.printers_of(a)}
+        racks = {r["id"]: r["name"] for r in self.db.all("SELECT id, name FROM racks")}
+        maint = {r["printer_id"] for r in self.db.all("SELECT printer_id FROM printer_maintenance")}
+        ready = {r["printer_id"] for r in self.db.all("SELECT printer_id FROM printer_ready")}
+        waiting = {w["printer_id"]: w for w in self.waiting_to_be_cleared()}
+        part_names = {r["id"]: r["name"] for r in self.parts(project_id)}
+        blocked: Dict[str, List[Dict[str, Any]]] = {}
+        for part, pid in sorted(self.blocked(active_only=False)):
+            if part in part_names:
+                blocked.setdefault(pid, []).append({"part_id": part, "part": part_names[part]})
+        # The plate each printer prints for this project now: sent or printing, not ended.
+        live: Dict[str, Dict[str, Any]] = {}
+        dead = ",".join("?" * len(DEAD_JOB))
+        for r in self.db.all(f"SELECT pp.printer_id, pp.parts_per_plate, pp.file_name, pt.name AS part "
+                             f"FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                             f"JOIN project_parts pt ON pt.id = pp.part_id WHERE pt.project_id = ? "
+                             f"AND pp.cleared_at IS NULL AND j.outcome IS NULL AND j.state NOT IN ({dead}) "
+                             f"ORDER BY pp.job_id", (project_id, *DEAD_JOB)):
+            live[r["printer_id"]] = dict(r)
+        now = _now()
+        out = []
+        for pid in mine:
+            cfg = cfgs[pid]
+            snap = m.snapshot(pid)
+            st = snap.get("state")
+            sv = getattr(st.value, "value", st.value) if st.known else None
+            row: Dict[str, Any] = {"id": pid, "name": cfg.name, "rack": racks.get(cfg.rack_id or "", ""),
+                                   "reserved": pid in reserved, "part": None, "file": None, "parts_per_plate": None,
+                                   "pct": None, "finish": None, "left_s": None, "why": None, "since": None,
+                                   "auto_rejected": False, "other_project": None, "blocked": blocked.get(pid, []),
+                                   "stop": None}
+            w = waiting.get(pid)
+            lp = live.get(pid)
+            halt = self.halted(pid) if lp is not None else None
+            if w is not None:
+                row.update(state="to_clear", part=w["part"], parts_per_plate=w["parts_per_plate"], since=w["ended_at"],
+                           auto_rejected=w["auto_rejected"], stop=Msg.parse(w["stop_reason"]) if w["stop_reason"] else None,
+                           other_project=w["project"] if w["project_id"] != project_id else None)
+            elif halt is not None:
+                # The printer stopped this plate's print (operator 2026-12-09): "Stopped: <reason>" and Cleared,
+                # which asks for a confirmation.
+                row.update(state="stopped", part=lp["part"], file=lp["file_name"], parts_per_plate=lp["parts_per_plate"],
+                           stop=halt, auto_rejected=True)
+            elif pid in maint or snap.connection.value != "CONNECTED":
+                row["state"] = "off"
+                row["why"] = "maintenance" if pid in maint else None
+            # Printing as in _sync: started or paused. BUSY alone (a Prusa right after a clear) is not "printing
+            # something else"; with a plate of this project on its way it is that plate.
+            elif sv in STARTED_STATES + (PrintState.PAUSED.value,) or (sv == PrintState.BUSY.value and lp is not None):
+                row["state"] = "printing" if lp is not None else "busy"
+                if lp is not None:
+                    row.update(part=lp["part"], file=lp["file_name"], parts_per_plate=lp["parts_per_plate"])
+                else:
+                    jn = snap.get("job_name")
+                    row["file"] = jn.value if jn.known and jn.value else None
+                pr, rem = snap.get("progress_pct"), snap.get("remaining_s")
+                if pr.known and pr.value is not None:
+                    row["pct"] = max(0, min(100, round(float(pr.value))))
+                if rem.known and rem.value is not None:
+                    row["left_s"] = max(0, int(rem.value))
+                    row["finish"] = _iso(now + timedelta(seconds=row["left_s"]))
+            elif pid in ready and self.status.get(pid) is not None:
+                row.update(state="cannot", why=self.status[pid])
+            elif pid in ready:
+                row["state"] = "ready"
+            elif row["blocked"]:
+                row["state"] = "blocked"
+            else:
+                row["state"] = "idle"
+                row["can_ready"] = bool(self.tiles.get(pid, {}).get("can_ready"))
+            out.append(row)
+
+        def key(r: Dict[str, Any]) -> tuple:
+            rank = self.ROW_ORDER.index("printing" if r["state"] == "busy" else r["state"])
+            if r["state"] == "to_clear":
+                return rank, r["since"] or "", r["name"].lower()
+            if r["state"] in ("printing", "busy"):
+                return rank, r["left_s"] if r["left_s"] is not None else 10 ** 9, r["name"].lower()
+            return rank, 0, r["name"].lower()
+        out.sort(key=key)
+        return out
 
     def forecast(self, project_id: int) -> Dict[str, Optional[str]]:
         """When the project is finished (phase 3), as ISO times, or None where it cannot be said.
@@ -1795,7 +2247,7 @@ class ProjectService:
                             .get("materials", [])} if printed else set())
         # Needs a person.
         no_verdict = sum(1 for x in plates if x["verdict"] is None and x["cleared_by"] == "system")
-        to_clear = sum(1 for w in self.waiting_to_be_cleared() if w["project"] == p["name"] and w["printer_id"] in mine)
+        to_clear = sum(1 for w in self.waiting_to_be_cleared() if w["project_id"] == project_id)
         missing = []
         types = sorted({self.printer_type(pid) for pid in mine} - {(None, None)}, key=lambda k: (str(k[0]), k[1] or 0))
         for r in rows:
@@ -1813,6 +2265,7 @@ class ProjectService:
                                 round(100 * progress / target) if target else 0),
             "last24": last24, "prev24": prev24,
             "plates_judged": len(judged), "plates_rejected": len(rejected),
+            "rejected_parts": sum(x["parts_per_plate"] for x in rejected),
             "plates_auto": sum(1 for x in rejected if x["verdict_auto"]),
             "rejected_pct": round(100 * len(rejected) / len(judged)) if judged else None,
             "per_day": per_day, "parts": parts, "worst_printers": worst_printers, "clean_printers": clean,

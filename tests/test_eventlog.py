@@ -112,7 +112,10 @@ def test_log_page_filters_and_is_accessible(clock, services):
         assert "Heater fault" in r.text and "Tilstand:" in r.text
         assert '<th scope="col">' in r.text and 'aria-labelledby="log-title"' in r.text
         assert "Feil</span>" in r.text  # the level is shown as text, not only as colour
-        assert r.text.count("E9") == 1  # the code is shown once, next to the text
+        # The code is shown once, next to the text. Counted in the table only: the page's form token is random and
+        # holds "E9" now and then, which made this fail by chance.
+        table = r.text[r.text.index("<table"):r.text.index("</table>")]
+        assert table.count("E9") == 1
         app.state.translator.set_override("nb", "hms.E9", "Varmeelementet svikter", "test", "2026-11-24T12:00:00+00:00")
         assert "Varmeelementet svikter" in c.get("/log").text  # the same error code text as on the wall
         only = c.get("/log?level=error&source=printer&printer=p1s").text

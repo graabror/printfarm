@@ -30,6 +30,13 @@ FORMAT = "printfarm-config"
 FORMAT_VERSION = 1
 NOTIFY_PREFIX = "notify."
 SKIP_SETTINGS = ("app.version",)  # applies to this machine, not the setup
+# A person's own notification target is stored by user id, and users get other ids on another machine: it
+# would land on whoever has that id there. Each person sets theirs again after a move.
+SKIP_PREFIXES = ("notify.user.", "sessions.reset.")
+
+
+def _skip_setting(key: Any) -> bool:
+    return not key or key in SKIP_SETTINGS or str(key).startswith(SKIP_PREFIXES)
 MIN_PHRASE = 10
 
 
@@ -87,7 +94,7 @@ def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: 
         r.pop("secret", None)
     settings = []
     for r in _rows(db, "SELECT key, value FROM settings ORDER BY key"):
-        if r["key"] in SKIP_SETTINGS:
+        if _skip_setting(r["key"]):
             continue
         if r["key"].startswith(NOTIFY_PREFIX):
             r["value"] = _strip_notify(r["value"])
@@ -237,7 +244,7 @@ def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> 
     old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
     section("settings", [(s["key"], "new" if s["key"] not in old_s else
                           ("same" if _setting_value(s, old_s.get(s["key"])) == old_s[s["key"]] else "changed"))
-                         for s in data.get("settings", []) if s.get("key") not in SKIP_SETTINGS])
+                         for s in data.get("settings", []) if not _skip_setting(s.get("key"))])
     old_u = {r["username"].lower() for r in db.all("SELECT username FROM users")}
     section("users", [(u["username"], "same" if u["username"].lower() in old_u else "new") for u in data.get("users", [])])
     old_t = {(r["lang"], r["key"]): r["text"] for r in db.all("SELECT lang, key, text FROM translation_overrides")}
@@ -344,7 +351,7 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
             old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
             for s in data.get("settings", []):
                 key = s.get("key")
-                if not key or key in SKIP_SETTINGS:
+                if _skip_setting(key):
                     continue
                 db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "

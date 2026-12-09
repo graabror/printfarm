@@ -15,7 +15,8 @@ browser → printfarm (the app) ──HTTP──▶ printfarm-slicer (separate s
 - **printfarm-slicer** is our own small Python service (`slicer/printfarm_slicer`). It runs OrcaSlicer on the command line, flattens the system profiles and offers `GET /health`, `GET /profiles`, `POST /slice`, `GET /slice/{id}` and `GET /slice/{id}/result`. It is a separate, optional image with the licence text and the OrcaSlicer source.
 - One slicing at a time per CPU core, with a queue. Nothing is stored permanently. Access is limited to the app with a shared key.
 - By default the service runs on the same machine (`http://127.0.0.1:8091`). It can run on another machine, for example when the app runs on a Pi.
-- Two images: the full slicer image for delivery as a file (works without WAN), and a smaller image for ghcr.io that fetches OrcaSlicer at first start and checks it against `slicer.lock`.
+- One image, on ghcr.io: the service without OrcaSlicer, which fetches OrcaSlicer at first start and checks it against `slicer.lock` (without internet, the AppImage is put in the slicer's data folder by hand). The full image with OrcaSlicer inside is no longer part of a release (1.0.12). See [ghcr.md](../operations/ghcr.md), "The slicer".
+- The slicer has its own version (`packaging/docker/slicer.version`), built and published only when it has changed; `scripts/release_check.py` stops a release where the slicer changed without a new version. This app needs the slicing service 1.0.12 or newer (`SLICER_MIN` in `app/domain/slicing.py`): the service reports what it can do in `GET /health` (`features`: `process_from`, `adjust`), Settings › Slicing says when it is older, and a slice job that needs more than an older service can do fails with "The slicing service is too old" instead of making another file.
 
 ## Profiles
 
@@ -26,9 +27,27 @@ browser → printfarm (the app) ──HTTP──▶ printfarm-slicer (separate s
    as it is when it fits the printer.
 3. **Custom profiles** uploaded by the administrator. They are locked by checksum; a new version needs a new name.
 
-The slice form on a source file lists every model and nozzle in the farm; "Select all" ticks them all, and each one gets its own slice job.
+The slice form on a source file lists every model and nozzle in the farm; "Select all" ticks them all, and each one gets its own slice job. It has the same **Print quality** and **Adjust** as a project part (below); the ticked types show what the choice gives.
 
-Settings › Slicing shows the service status and the default choices per model and nozzle (process and filament per material). Each sliced file stores the slicer version, profile names and checksums, and its source file.
+Settings › Slicing shows the service status and, per model and nozzle in the farm, the default print quality, an exact process profile under **Profiles** (optional) and the filament per material. The lists hold only the profiles made for that model; **Show all profiles** shows the rest. A filament left at "Automatic" follows the app's choice, which is shown. Defaults saved per model before 1.0.12 count for every nozzle of the model until the page is saved again. Each sliced file stores the slicer version, profile names and checksums, its print quality and what was added on top, and its source file.
+
+## Print quality
+
+Decided with the operator on 2026-12-08: choose how the part should come out, not a profile name, and get the same on every printer type. Code: `app/domain/quality.py`.
+
+| Choice | Target layer (0.4 / 0.6 / 0.8 nozzle) | Words looked for in the name, best first | Added on top |
+|---|---|---|---|
+| **Standard** | 0.20 / 0.30 / 0.40 mm | Standard, SPEED, Optimal, QUALITY | – |
+| **Fine detail** | 0.12 / 0.18 / 0.24 mm | Fine, High Quality, DETAIL, FastDetail, STRUCTURAL | the target layer height when the type has nothing finer than its Standard profile (the MINI) |
+| **Strong** | as Standard | Strength, STRUCTURAL (else the Standard profile) | at least 4 walls and 25 % infill |
+| **Fast** | 0.24 / 0.36 / 0.48 mm | Draft, SPEED, Standard | the target layer height when the profile is thinner |
+
+- Only the type's own system profiles are used: Prusa's by name ("@CORE One 0.4", "@Prusa XL 5T 0.4", "@MINI" for the MINI's 0.4), Bambu's "@BBL …" as the slicing service lists them for the printer. Never another maker's, and never the SOLUBLE profiles. The full-width "＠" in some OrcaSlicer versions counts as "@".
+- A profile within 0.04 mm of the target counts as near; among those the best word wins, then the nearest layer (Fine detail prefers the thinner). With none near, the nearest is used.
+- What each choice gives with OrcaSlicer 2.5.2, for example: P1S 0.4 Strong = 0.20mm Strength @BBL X1C (it already has 6 walls); P2S and H2S have no Strength profile, so Strong = 0.20mm Standard plus the minimums; CORE One 0.4 Fast = 0.20mm SPEED with 0.24 mm layers, since Prusa has nothing faster for a 0.4 nozzle (operator 2026-12-08).
+- **Adjust** puts the user's own numbers on top: layer height, walls (1–20, whole numbers), infill (0–100 %, whole numbers), supports and brim on or off. They win over what the choice adds. The layer height must fit every nozzle it is used on, 20–75 % of the nozzle (0.08–0.30 mm on a 0.4 nozzle; 0.12–0.30 mm for a project with 0.4 and 0.6); otherwise the form says the range, or that the nozzles are too different for one layer height. The approval table's Layer column shows the layer height in the sliced file.
+- Order per type: an exact profile (Advanced, or the default under Settings › Slicing when no quality is chosen) → the chosen quality → the type's default quality → Standard. Adjust applies in every case.
+- The slicing service gets the additions as `adjust` (`{"set": {…}, "min": {…}}`) on `POST /slice`. It accepts only the keys above and their limits, keeps the layer height within what the printer's nozzle allows (`min_layer_height` / `max_layer_height`), and says what it changed (`adjusted` in the job's info). A slicing service from before 1.0.12 does not; the slice job then fails with "The slicing service is too old" instead of making a file without them.
 
 ## The three cases
 
@@ -68,6 +87,11 @@ In both cases operators get the button "Open OrcaSlicer" at the top of the Files
 - Prusa profiles are chosen by name (`@CORE One 0.4`). The app reads the Prusa model from `M862.3 P "…"` in the G-code.
 - The XL family is written differently (`0.20mm Speed @Prusa XL 5T 0.4`, `Prusament PETG @XL`), and OrcaSlicer 2.5.2 has no XL 2T. The XL 2T is sliced with the XL 5T profile (`SLICER_MODEL` in `app/domain/slicing.py`): its start G-code picks up and parks the head, and with one filament only head 1 is used (`T0`). Tried against the real slicer on 2026-12-06; the first print on an XL 2T is a hands-on test.
 - For Bambu the service sets the plate type (Textured PEI Plate).
+- OrcaSlicer 2.5.2 has only PLA filament profiles for the CORE One L. It uses the CORE One's filament profiles for the same nozzle (`FILAMENT_MODEL` in `app/domain/slicing.py`); the hotend is the same. Tried against the real slicer on 2026-12-08: PETG and ABS for CORE One L 0.4 slice and pass the app's file check.
+- The slicer's profile folders hold some files that are not profiles (`filament_id_map.json`, `filaments_color_codes.json` …); the service leaves out every file without a `name`.
+- Bambu has no PETG profile of its own for the 0.6 nozzle; its "0.8 nozzle" profile is the one marked for it.
+- OrcaSlicer names the X1C "Bambu Lab X1 Carbon"; the app looks it up by that name (`SLICER_MODEL`). Before 1.0.12 an X1C could not be sliced.
+- OrcaSlicer 2.5.2 has no printer profile for the MK3.9, MK3.9S and HT90, and no process profile of their own for MK4 0.6 and 0.8 and MK3.5 0.8. Slicing for them says "no printer profile" or "no process profile"; the app never takes another model's profile. `tests/test_slicer_release.py` checks the profiles for every supported model, nozzle and material against OrcaSlicer's names, and lists these gaps.
 
 ## Verified
 
