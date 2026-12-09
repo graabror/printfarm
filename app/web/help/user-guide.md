@@ -139,14 +139,24 @@ Each tile is one printer. Its colour and text show the state:
 
 A value the printer has not reported in this connection is shown as **unknown**. The app never guesses. When a connected printer has sent no news for a while, its tile says when it was last heard from, "last seen 14:02", and the values from then are dimmed.
 
-Each tile has a short model label by the name, for example "P2S" or "C1L" (CORE One L); rest the pointer on it for the full model. L and XL write the model out. The dot after the name has the state's colour; rest the pointer on it for its name. On L and XL an idle printer says how its last print ended, for example "Last: benchy · finished 14:02", "stopped" or "failed"; the line is left out when the app does not know.
+Every tile size reads in the same order: the name and the model at the top, then the state, then the job and its progress (or the error, or the last print), and at the bottom the nozzle and the loaded material, for example "0.4 · PETG".
 
-Click a tile to open the printer: temperatures, material, the job, error texts and the buttons for that printer. The tile itself has one button for the most likely next step: **Pause**, **Resume**, **Show cause**, **Start …** or **Print**.
+- S writes the model as a short label in the top-right corner, for example "P2S" or "C1L" (CORE One L); rest the pointer on it for the full model. A print shows the bar and "38 %  27 min  19:12".
+- M has a picture of the printer in the corner and the model under the name, then the job, the bar, and "38 %  27 min  19:12  93/240" (the last numbers are the layers).
+- L adds the picture of the plate beside the job, the temperatures of the nozzle, the bed and the chamber ("–" when the printer has none), the spools of the AMS in use with the one in use framed ("+1 AMS" when there are more; "External spool" without an AMS), and one small line with the operating hours, "In maintenance" when the printer is set to maintenance and not printing, and the last contact when it is more than two minutes ago.
+- Without a picture of the plate the text takes the whole width; when the app does not know the loaded filament, the spools line says so.
+- Every size starts the bottom line with a Wi-Fi symbol: one, two or three arcs for a weak, fair or strong signal, struck through when the app has no connection to the printer. Rest the pointer on it for the words.
+- A warning from a printer that goes on printing, or stands idle, is written in short yellow text under the job; the whole text and the code are in the printer's panel.
+- XL shows the same in two columns, with the temperature graph of the last 30 minutes beside the job.
+
+The dot after the name has the state's colour; rest the pointer on it for its name. A printer paused by a person keeps its bar, in yellow, with "Paused" where the end time would be. A printer that stopped for an error shows the error itself in red, for example "Paused: AMS slot 2 is empty", or only its code when the app has no text for it ("error 0300-8000"); rest the pointer on it for the whole text and the code. An idle printer says what it printed last, "Last: benchy", and on L and XL also how it ended, "finished 14:02", "stopped" or "failed", with the plate picture when the app still has it; the line is left out when the app does not know.
+
+Click a tile to open the printer: temperatures, material, the job, error texts and the buttons for that printer. The tile itself has one button for the most likely next step: **Pause**, **Resume**, **Details** (on a printer with an error; it opens the printer and never resumes it), **Start …** or **Print**. A printer with a camera has a camera button beside it, on M, L and XL.
 
 Useful on this page:
 
 - **Filter** and the search field narrow the page down to a model, a rack, a material, a nozzle or a name.
-- Each tile shows the nozzle and the loaded material under the model, for example "0.4 · PETG"; with an AMS the tray in use, or "AMS" when none is.
+- The bottom line of each tile shows the nozzle and the loaded material, for example "0.4 · PETG"; with an AMS the tray in use, or "AMS" when none is.
 - **Select** lets you tick several printers and pause, resume, release or set them to maintenance together.
 - **Full screen** fills a screen on the wall: everything at once, one rack at a time, or a map of the room. With everything at once the racks stand side by side and wrap like text, so the tiles are as large as the screen allows. What does not fill the screen stands in the middle of it.
 - **Tile size** goes from S to XL.
@@ -251,7 +261,7 @@ The app sent a start and lost the answer. It does not send again, because that c
 
 ### An error on the printer
 
-The tile shows the printer's error code, and the text for it when the app has one. **Show cause** opens the explanation. Texts for Bambu Lab printers are added under **Settings › Error codes**.
+The tile shows the error's text, or its code when the app has no text for it. **Details** opens the printer with the whole text and the code. Texts for Bambu Lab printers are added under **Settings › Error codes**.
 
 ### Maintenance
 

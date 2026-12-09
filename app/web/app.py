@@ -764,6 +764,12 @@ def create_app(
             label_cache.update(key=key, labels=model_labels(key))
         return label_cache["labels"]
 
+    last_thumbs: Dict[str, Any] = {}  # printer → (job name, image address) of the newest job with an image
+
+    def job_name_of(view: Dict[str, Any]) -> Optional[str]:
+        f = view["fields"].get("job_name") or {}
+        return str(f["value"]) if f.get("known") and f.get("value") else None
+
     def tile_for(view: Dict[str, Any], lang: str) -> Dict[str, Any]:
         pid = view["id"]
         uncertain = False
@@ -784,6 +790,21 @@ def create_app(
         t["model_short"] = farm_labels().get(view["model"] or "", t["model_short"])
         t["since_ts"] = eventlog.since(pid, t["state_code"])  # "Finished 14:02"
         t["last_print"] = eventlog.last_print(pid)  # "Last: <job> · finished 14:02" on an idle L tile (1.0.14)
+        # 1.0.15: the idle L and XL tile shows the last job's picture. Only an image the app already has: the
+        # archive's, or the one fetched while that job was on the printer (kept in memory, so gone after a restart).
+        now_job = job_name_of(view)
+        if thumb and now_job:
+            last_thumbs[pid] = (now_job, thumb)
+        t["last_thumb"] = None
+        lp = t["last_print"]
+        if lp and lp.get("job"):
+            if thumb and now_job == lp["job"]:  # the same job is still on the printer: its picture is known already
+                t["last_thumb"] = thumb
+            elif jobs is not None:
+                t["last_thumb"] = jobs.thumbnail_url_for(pid, lp["job"])
+            seen = last_thumbs.get(pid)
+            if t["last_thumb"] is None and seen and seen[0] == lp["job"]:
+                t["last_thumb"] = seen[1]
         t["camera"] = camera.available(pid)
         t["queue_text"] = None
         t["hold_text"] = None

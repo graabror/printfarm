@@ -119,22 +119,19 @@ def test_the_card_says_why_it_matches_a_material_filter():
     assert 'return x.m.toLowerCase() === matFilter;' in WALL_JS
     assert 't("tile.kit.match_short", { material: hit.m, where: hit.s })' in WALL_JS
     assert 't("tile.kit.match", { material: hit.m, feeder: hit.f })' in WALL_JS
-    assert 'body[data-size="L"] .tile .kit .kit-s, body[data-size="XL"] .tile .kit .kit-s { display: none; }' in CSS
+    assert 'body[data-size="L"] .tile-wrap .kit .kit-s, body[data-size="XL"] .tile-wrap .kit .kit-s { display: none; }' in CSS
     # N4: nothing matches → the filters that are on, and a button that clears them
     assert 't("wall.no_match_which", { filters: on.join(", ") })' in WALL_JS
     assert 'if (e.target.closest("[data-clear-all]")) { clearFilters(true); return; }' in WALL_JS
 
 
 def test_the_line_is_drawn_on_every_size_with_dec_and_without_doubling_on_l_and_xl():
-    # Under the model in the name block, which every size shows (S shows the name only, the line under it)
-    assert "esc(p.model) + \"</span>\" + kitLine(p)" in WALL_JS
-    assert ".tile .name .kit { display: flex;" in CSS
+    # 1.0.15: on the bottom line of every size, beside the camera and the main button
+    assert "var foot = wifiMark(p) + kitLine(p)" in WALL_JS and '<div class="t-bar"><div class="t-foot">' in WALL_JS
+    assert ".t-foot .kit { display: flex;" in CSS
     assert "window.pfDec(k.nozzle)" in WALL_JS  # the decimal comma in Norwegian and Ukrainian
-    # The filament and nozzle rows of the L/XL list only when the line has none of them
-    assert '(k.material || k.ams ? "" : "<dt>" + esc(t("tile.filament"))' in WALL_JS
-    assert '(k.nozzle ? "" : \'<dt class="xl">\' + esc(t("tile.nozzle_size"))' in WALL_JS
     # A long material name is cut with an ellipsis, the whole line is in the title and in the card's label
-    assert ".tile .kit-mt { flex: 0 1 auto; min-width: 2em; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }" in CSS
+    assert ".tile-wrap .kit-mt { flex: 0 1 auto; min-width: 2em; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }" in CSS
     assert "parts.push(kitText(p));" in WALL_JS
 
 

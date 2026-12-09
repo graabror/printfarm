@@ -169,3 +169,20 @@ def test_new_rack_opens_by_itself_only_on_a_farm_with_no_racks_at_all(clock, ser
         assert "+ New rack" in page and not opened.search(page)
         racks.create("R1")
         assert not opened.search(c.get("/admin/racks").text)
+
+
+def test_no_racks_yet_counts_the_simulated_racks(clock, services):
+    """Home demo after 1.0.14: with only simulated racks Settings › Racks said both "Every printer is in a rack." and
+    "No racks yet." The note counts every rack, the simulator's too, as the New rack menu does."""
+    from app.web.app import create_app
+    from tests.conftest import make_manager
+    none = "No racks yet. Make one with New rack."
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    with TestClient(app) as c:
+        login(c)
+        assert none in c.get("/admin/racks").text  # truly none: the note, and the New rack menu open
+        app.state.racks.add_sim("Sim A")
+        page = c.get("/admin/racks").text
+        assert none not in page
+        assert '<details class="pop pop-right" >' in page or '<details class="pop pop-right">' in page

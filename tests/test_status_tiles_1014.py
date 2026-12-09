@@ -39,8 +39,8 @@ def test_tiles_carry_the_short_model(clock, services):
 
 def test_label_in_place_of_the_drawn_icon():
     assert "function lineIcon" in WALL  # still used inside the model image on L and XL
-    assert 'class="form-ico mlabel" title="' in WALL
-    assert "body[data-wall] .tile .mlabel" in CSS
+    assert 'class="mlabel" title="' in WALL  # 1.0.15: S and full screen only, as muted text
+    assert ".tile .mlabel { flex: none; margin-left: auto;" in CSS
 
 
 def test_dot_names_its_state_and_stale_says_when_last_seen():
@@ -111,9 +111,10 @@ def test_group_colours_keep_clear_of_the_state_colours():
 
 def test_idle_l_tile_says_how_the_last_print_ended():
     """Operator (via the main thread, 2026-12-09): only the last print and its result, left out when unknown."""
-    assert "lastPrint(p) +" in WALL
+    # 1.0.15: on every size ("Last: <job>"); L and XL put the result on its own line
+    assert "lastPrint(p, big)" in WALL
     assert '["FINISHED", "FAILED", "STOPPED"].indexOf(p.state_code) >= 0) return "";' in WALL
-    assert 'body[data-size="L"]:not([data-wall]) .tile .last' in CSS and ".tile .last { display: none;" in CSS
+    assert ".tile .last { font-size: 0.75em;" in CSS and EN["tile.last"] == "Last: {job}"
     assert EN["tile.last_job"] == "Last: {job} · {result}"
     for r in ("FINISHED", "FAILED", "STOPPED"):
         assert "{time}" in EN[f"tile.last.{r}"]

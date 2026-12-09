@@ -281,19 +281,25 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
             return f"{cur:.0f} °C → {target:.0f} °C"
         return f"{cur:.0f} °C"
 
+    def now_c(cur: Optional[float]) -> str:
+        """The tile (1.0.15): only the temperature now, "215 °C"; the target is in its title and in the panel."""
+        return unknown if cur is None else f"{cur:.0f} °C"
+
     temps: List[Dict[str, Any]] = []
     kn, nozzles = val("nozzles")
     if kn and nozzles:
         for n in nozzles:
             temps.append({"label": t("tile.nozzle_n", n=n["id"] + 1), "value": heat(n["temp"], n["target"]),
-                          "active": bool(n.get("active"))})
+                          "now": now_c(n["temp"]), "active": bool(n.get("active"))})
     else:
         kt, nt = val("nozzle_temp")
         _, ntg = val("nozzle_target")
-        temps.append({"label": t("tile.nozzle"), "value": heat(nt if kt else None, ntg), "active": False})
+        temps.append({"label": t("tile.nozzle"), "value": heat(nt if kt else None, ntg), "now": now_c(nt if kt else None),
+                      "active": False})
     kb, bt = val("bed_temp")
     _, btg = val("bed_target")
-    temps.append({"label": t("tile.bed"), "value": heat(bt if kb else None, btg), "active": False})
+    temps.append({"label": t("tile.bed"), "value": heat(bt if kb else None, btg), "now": now_c(bt if kb else None),
+                  "active": False})
     kc, ch = val("chamber_temp")
     chamber = f"{ch:.0f} °C" if kc and ch is not None else ""
 
@@ -327,9 +333,14 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         if not isinstance(x, dict):
             continue
         kv = (kmap or {}).get(x.get("source"))
+        src = str(x.get("source") or "")
+        n = int(src[4:]) if src.startswith("ams:") and src[4:].isdigit() else None
         trays.append({"label": feeder_text(x.get("source"), t), "type": x.get("type") or unknown,
                       "color": x.get("color"), "k": f"{kv:.3f}" if isinstance(kv, (int, float)) else None,
-                      "active": bool(active_src and x.get("source") == active_src)})
+                      "active": bool(active_src and x.get("source") == active_src),
+                      # 1.0.15: the spools on the L and XL tile show one AMS at a time, its four slots in order
+                      "unit": n // 4 if n is not None else None, "slot": n % 4 + 1 if n is not None else None,
+                      "empty": not (isinstance(x.get("type"), str) and x["type"].strip())})
     if not trays and kf and fil:  # one feeder without a list (for example Prusa)
         trays.append({"label": feeder_text(fil.get("source"), t), "type": fil.get("type") or unknown,
                       "color": fil.get("color"), "k": None, "active": True})
@@ -418,10 +429,12 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
                                      "text": t(f"conn.{view['connection']}")}]
     if dbm is not None and k_wifi:
         q = wifi_quality(dbm)
-        badges.append({"kind": "wifi", "tone": "bad" if q == "weak" else "ok",
+        # 1.0.15 (operator 2026-12-09): the tile draws the Wi-Fi symbol with this many arcs filled (3 strong, 2 fair,
+        # 1 weak, 0 unknown)
+        badges.append({"kind": "wifi", "tone": "bad" if q == "weak" else "ok", "level": {"strong": 3, "ok": 2}.get(q, 1),
                        "text": t("tile.badge.wifi", q=t("detail.wifi_" + q)), "title": f"{dbm} dBm"})
     else:
-        badges.append({"kind": "wifi", "tone": "unknown", "text": t("tile.badge.wifi", q=unknown)})
+        badges.append({"kind": "wifi", "tone": "unknown", "level": 0, "text": t("tile.badge.wifi", q=unknown)})
     if not ke:
         if connected:
             badges.append({"kind": "errors", "tone": "unknown", "text": t("tile.badge.errors_unknown")})

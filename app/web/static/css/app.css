@@ -202,18 +202,8 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 .bar { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--s) 22%, transparent); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--s); }
 .tile .time { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; font-size: 0.75em; color: var(--muted); font-variant-numeric: tabular-nums; }
-.tile dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; margin: 4px 0 0; font-size: 0.72em; }
-.tile dt { color: var(--muted); }
-.tile dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .err { font-size: 0.75em; color: var(--error); overflow-wrap: anywhere; }
-.tile[data-stale] > :not(.name):not(.state) { opacity: 0.5; }
-.tile .thumb { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: var(--r-ctrl); background: var(--thumb-bg); }
-.tile .thumb.ph { display: none; align-items: center; justify-content: center; color: var(--thumb-ink); }
-/* Status block: the image of the file on the left, job, progress and time on the right (L and XL). On S and M as before. */
-.tile .jb, .tile .jb-info { display: contents; }
-body[data-size="L"] .tile .jb.has-img, body[data-size="XL"] .tile .jb.has-img { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
-body[data-size="XL"] .tile .jb.has-img { grid-template-columns: 112px minmax(0, 1fr); }
-body[data-size="L"] .tile .jb.has-img .jb-info, body[data-size="XL"] .tile .jb.has-img .jb-info { display: grid; gap: 4px; min-width: 0; }
+.tile[data-stale] > :not(.name):not(.state), .tile-wrap:has(> .tile[data-stale]) .t-foot { opacity: 0.5; }
 .swatch { display: inline-block; width: 0.75em; height: 0.75em; border-radius: 2px; vertical-align: -1px; margin-right: 4px; border: 1px solid var(--line); }
 .tile.pulse { animation: pulse 1.6s ease-out 1; }
 /* Needs attention without its own error colour (for example held by the queue): a thin ring in the attention colour. */
@@ -234,22 +224,6 @@ body[data-size="L"] .tile .jb.has-img .jb-info, body[data-size="XL"] .tile .jb.h
 /* To maintenance (P1): calm, dashed border, so it is told apart from disconnected without a new colour */
 .c-maint { --s: var(--idle); --sbg: var(--off-bg); border: 1.5px dashed var(--line); }
 
-/* sizes: S = place, state, progress · M = + name, job, time, error · L = + temp, filament · XL = + image, firmware, contact */
-.tile .full, .tile .job, .tile .err, .tile .eta, .tile dl, .tile .thumb, .tile .model { display: none; }
-body:not([data-size="S"]) .tile .full, body:not([data-size="S"]) .tile .job, body:not([data-size="S"]) .tile .err, body:not([data-size="S"]) .tile .eta { display: revert; }
-body:not([data-size="S"]) .tile .short { display: none; }
-body[data-size="L"] .tile dl, body[data-size="XL"] .tile dl { display: grid; }
-body[data-size="L"] .tile .model, body[data-size="XL"] .tile .model { display: inline; }
-body[data-size="L"] .tile .thumb, body[data-size="XL"] .tile .thumb { display: block; }
-body[data-size="L"] .tile .thumb.ph, body[data-size="XL"] .tile .thumb.ph { display: flex; }
-body:not([data-size="XL"]) .tile .xl { display: none; }
-/* K6: temperature fields on L and XL (replace the text lines for nozzle, plate and chamber there) */
-.tile .ttemps { display: none; }
-body[data-size="L"] .tile .ttemps, body[data-size="XL"] .tile .ttemps { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 4px; margin-top: 6px; }
-body[data-size="L"] .tile dl .tt, body[data-size="XL"] .tile dl .tt { display: none; }
-.tile .ttemp { display: grid; gap: 1px; padding: 4px 6px; border-radius: var(--r-ctrl); background: var(--hover); min-width: 0; }
-.tile .ttemp span { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
-.tile .ttemp b { font-size: var(--fs-s); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* K6: graph of the last 30 min in the panel */
 .pd-chart { position: relative; margin: 4px 0 10px; }
 .pd-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -267,20 +241,6 @@ body[data-size="L"] .tile dl .tt, body[data-size="XL"] .tile dl .tt { display: n
 .pd-legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pd-tip { position: absolute; top: 0; pointer-events: none; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); font-size: var(--fs-s); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pd-tip[hidden] { display: none; }
-/* K4: layer only on L and XL */
-.tile .time .layers { display: none; }
-body[data-size="L"] .tile .time .layers, body[data-size="XL"] .tile .time .layers { display: inline; }
-/* K3: the phase after the state only on L and XL, not in wall view */
-.tile .stage { display: none; }
-body[data-size="L"]:not([data-wall]) .tile .stage, body[data-size="XL"]:not([data-wall]) .tile .stage { display: inline; }
-/* K2: label line only on L and XL, not in wall view */
-.tile .tbadges { display: none; list-style: none; margin: 6px 0 0; padding: 0; flex-wrap: wrap; gap: 4px; }
-body[data-size="L"]:not([data-wall]) .tile .tbadges, body[data-size="XL"]:not([data-wall]) .tile .tbadges { display: flex; }
-.tile .tbadge { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); line-height: 1.2; padding: 2px 6px;
-  border: 1px solid var(--line); border-radius: 999px; color: var(--muted); white-space: nowrap; }
-.tile .tbadge.b-ok .ico { color: var(--print); }
-.tile .tbadge.b-bad { color: var(--error); border-color: currentColor; }
-.tile .tbadge.b-warn { color: var(--pause); border-color: currentColor; }
 
 .drawer { position: fixed; inset: 0 0 0 auto; width: min(440px, 100%); background: var(--panel); border-left: 1px solid var(--line); padding: 16px; padding-top: calc(16px + env(safe-area-inset-top, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); overflow-y: auto; box-shadow: -8px 0 24px rgb(0 0 0 / 0.18); z-index: 20; }
 .drawer h3 { font: 600 var(--fs-l) var(--sans); margin: 0 0 4px; }
@@ -566,17 +526,6 @@ summary { padding-block: 4px; cursor: pointer; }
 .tile-wrap { position: relative; display: grid; min-width: 0; }
 .tile-wrap > .tile { height: 100%; }
 #racks .tile-wrap { min-height: var(--tile-h, 0); }  /* equal height, set by wall.js */
-.tile[data-has-act] { padding-bottom: 46px; }
-/* B5: on a touch screen the button is 44 px high; the error text must not go under it */
-@media (pointer: coarse) { .tile[data-has-act] { padding-bottom: 60px; } }
-/* Camera (phase 5): small icon at the top right of the tile, the image in the panel or in its own window */
-.tile-cam { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center;
-  width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--panel);
-  color: var(--muted); cursor: pointer; }
-.tile-wrap.has-cam > .tile .name { padding-right: 34px; }
-@media (pointer: coarse) { .tile-wrap.has-cam > .tile .name { padding-right: 46px; } }
-.tile-cam:hover, .tile-cam:focus-visible { color: var(--ink); }
-.tile-cam:active { transform: scale(0.94); }
 .cam { margin: 0 0 12px; }
 .cam img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--thumb-bg); border-radius: var(--r-ctrl); }
 .cam figcaption { margin-top: 4px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -587,8 +536,7 @@ summary { padding-block: 4px; cursor: pointer; }
 .cam-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .cam-head h3 { margin: 0; }
 /* B4: the card's single action is small and on the right, so it is not taken for the whole card */
-.card-act { position: absolute; right: 8px; bottom: 8px; justify-content: center; min-width: 88px; }
-.card-act.pending { left: 8px; }
+.card-act { justify-content: center; min-width: 88px; }
 .btn.card-act { min-height: 32px; background: var(--panel); }
 .card-act.pending { display: block; padding: 6px 8px; font-size: var(--fs-s); color: var(--muted); background: var(--panel); border-radius: var(--r-ctrl); text-align: center; }
 /* Dialog: layer over the content. The final, destructive button is filled red (Apple), other red buttons have only red text. */
@@ -760,16 +708,10 @@ body[data-wall] { --muted: var(--muted-wall); }
 .mbadge[data-px="24"] { width: 24px; height: 24px; }
 .mbadge[data-px="28"] { width: 28px; height: 28px; }
 .mbadge[data-px="32"] { width: 32px; height: 32px; }
+.mbadge[data-px="34"] { width: 34px; height: 34px; }
 .mbadge[data-px="48"] { width: 48px; height: 48px; }
-.tile .form-ico { display: none; align-self: center; }
-.jb-img { position: relative; display: block; min-width: 0; }
-.jb-img .jb-model { position: absolute; left: 4px; bottom: 4px; border: 1px solid var(--line); background: var(--panel); }
-.tile .thumb.mbadge { width: 100%; height: auto; aspect-ratio: 1; }
-.tile .thumb.mbadge.dim { opacity: 0.4; filter: grayscale(1); }
-body:not([data-size="L"]):not([data-size="XL"]) .tile .jb-img, body[data-wall] .tile .jb-img { display: none; }
 .pd-model { margin-top: 2px; }
 .pd-img { flex: none; }
-body[data-size="L"] .tile .thumb.mbadge, body[data-size="XL"] .tile .thumb.mbadge { display: flex; }
 .attn-changed { margin: 0 0 12px; }
 /* Finding 26: the model image and the file image also on Attention, the file page and the plate confirmation */
 .with-mark { display: inline-flex; align-items: center; gap: 8px; }
@@ -787,7 +729,6 @@ body[data-size="L"] .tile .thumb.mbadge, body[data-size="XL"] .tile .thumb.mbadg
 .tile[data-sel] .selmark { border-color: var(--accent); background: var(--accent); }
 .tile[data-sel] .selmark::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px;
   border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-body[data-selecting] .tile .name .model { margin-right: 24px; }
 .selbar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 20; display: flex; flex-wrap: wrap;
   align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 12px;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctrl); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
@@ -815,7 +756,6 @@ body[data-selecting] main { padding-bottom: 120px; }
 .pd-files li div { display: grid; min-width: 0; }
 .pd-files b { font-weight: 600; overflow-wrap: anywhere; }
 .pd-files form { margin: 0; flex: none; }
-.card-act.card-stop { right: auto; left: 8px; min-width: 0; }
 @media (pointer: coarse) { .pd-speed button { min-height: 44px; } }
 .btn.small { padding: 4px 10px; font-size: var(--fs-s); min-height: 32px; }
 @media (pointer: coarse) { .btn.small { min-height: 44px; } }
@@ -832,51 +772,32 @@ body[data-selecting] main { padding-bottom: 120px; }
 .tile .nm1 { display: flex; align-items: center; gap: 0.45em; min-width: 0; font: 600 1.05em var(--sans); }
 .tile .name .dot { flex: none; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--s); margin: 0; }
 .tile .name .model { margin: 0; font: 400 0.8em var(--sans); color: var(--muted); }
-body:not([data-size="S"]) .tile .name .model { display: block; }
 /* #29/#30: nozzle and loaded material, one line under the model on every size ("0.4 · PETG" with the colour
    dot). A long material name is cut with an ellipsis; L and XL add the unit and the feeder. */
-.tile .name .kit { display: flex; align-items: center; min-width: 0; font: 400 0.8em var(--sans); color: var(--muted);
+.t-foot .kit { display: flex; align-items: center; min-width: 0; font: 400 0.8em var(--sans); color: var(--muted);
   white-space: nowrap; overflow: hidden; }
-.tile .kit-noz, .tile .kit-sep { flex: none; font-variant-numeric: tabular-nums; }
-.tile .kit-sep { margin: 0 0.35em; }  /* a flex item loses its own leading and trailing spaces */
-.tile .kit-mat { display: inline-flex; align-items: center; min-width: 0; }
-.tile .kit-mt { flex: 0 1 auto; min-width: 2em; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
-.tile .kit-feed { flex: 0 2 auto; min-width: 0; margin-left: 0.35em; overflow: hidden; text-overflow: ellipsis; }
-.tile .kit-dot { flex: none; width: 0.7em; height: 0.7em; border-radius: 50%; margin-right: 0.3em; border: 1px solid var(--line); }
-.tile .kit-unit, .tile .kit-feed { display: none; }
-body[data-size="L"] .tile .kit-unit, body[data-size="XL"] .tile .kit-unit { display: inline; }
-body[data-size="L"] .tile .kit-feed, body[data-size="XL"] .tile .kit-feed { display: block; }
+.tile-wrap .kit-noz, .tile-wrap .kit-sep { flex: none; font-variant-numeric: tabular-nums; }
+.tile-wrap .kit-sep { margin: 0 0.35em; }  /* a flex item loses its own leading and trailing spaces */
+.tile-wrap .kit-mat { display: inline-flex; align-items: center; min-width: 0; }
+.tile-wrap .kit-mt { flex: 0 1 auto; min-width: 2em; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+.tile-wrap .kit-feed { flex: 0 2 auto; min-width: 0; margin-left: 0.35em; overflow: hidden; text-overflow: ellipsis; }
+.tile-wrap .kit-dot { flex: none; width: 0.7em; height: 0.7em; border-radius: 50%; margin-right: 0.3em; border: 1px solid var(--line); }
+.tile-wrap .kit-unit, .tile-wrap .kit-feed { display: none; }
+body[data-size="L"] .tile-wrap .kit-unit, body[data-size="XL"] .tile-wrap .kit-unit { display: inline; }
+body[data-size="L"] .tile-wrap .kit-feed, body[data-size="XL"] .tile-wrap .kit-feed { display: block; }
 /* Review 2026-12-09: a short form for S/M and a long one for L/XL (the AMS list, the tray that matches a filter) */
-.tile .kit .kit-l { display: none; }
-body[data-size="L"] .tile .kit .kit-l, body[data-size="XL"] .tile .kit .kit-l { display: inline-flex; }
-body[data-size="L"] .tile .kit .kit-s, body[data-size="XL"] .tile .kit .kit-s { display: none; }
-.tile .kit .kit-mt.kit-l { display: none; }
-.tile .kit .kit-keep { flex: none; }  /* the material in use stays whole; the matching tray is cut first */
-.tile .kit .kit-keep .kit-mt { max-width: 8em; }
-body[data-size="L"] .tile .kit .kit-mt.kit-l, body[data-size="XL"] .tile .kit .kit-mt.kit-l { display: block; }
+.tile-wrap .kit .kit-l { display: none; }
+body[data-size="L"] .tile-wrap .kit .kit-l, body[data-size="XL"] .tile-wrap .kit .kit-l { display: inline-flex; }
+body[data-size="L"] .tile-wrap .kit .kit-s, body[data-size="XL"] .tile-wrap .kit .kit-s { display: none; }
+.tile-wrap .kit .kit-mt.kit-l { display: none; }
+.tile-wrap .kit .kit-keep { flex: none; }  /* the material in use stays whole; the matching tray is cut first */
+.tile-wrap .kit .kit-keep .kit-mt { max-width: 8em; }
+body[data-size="L"] .tile-wrap .kit .kit-mt.kit-l, body[data-size="XL"] .tile-wrap .kit .kit-mt.kit-l { display: block; }
 .tile .state { font-weight: 500; }
-.tile.c-print:not([data-stale]) .state { display: none; }
-.tile .prog { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6em; }
-.tile .bar { height: 0.42em; border-radius: 999px; background: var(--line); }
-.tile .bar i { border-radius: 999px; background: var(--s); }
-.tile .pct { font-size: 0.8em; font-variant-numeric: tabular-nums; }
 .tile .time { justify-content: flex-start; gap: 0.25em 0.9em; font-size: 0.75em; }
 .tile .time span { display: inline-flex; align-items: center; gap: 0.3em; white-space: nowrap; }
 .tile .time .ico { flex: none; }
 .tile .time .eta { color: var(--print); }
-.tile .time .layers { display: inline-flex; }
-body[data-size="S"] .tile .time .layers { display: none; }
-.tile .err { display: none !important; }
-body[data-size="XL"]:not([data-wall]) .tile .err { display: revert !important; }
-/* 1.0.14 (operator review): a short model label ("P2S", "C1L") by the name on S, M and full screen, in place of
-   the drawn icon. Neutral, so it is never read as a state or a rack colour. L and XL write the model out. */
-.tile .mlabel { flex: none; align-self: center; min-width: 2.4em; padding: 0.15em 0.35em; border: 1px solid var(--line);
-  border-radius: var(--r-ctrl); font: 600 0.72em/1.2 var(--sans); letter-spacing: 0.02em; text-align: center;
-  color: var(--muted); background: var(--panel); white-space: nowrap; }
-body[data-size="S"] .tile .mlabel, body[data-size="M"] .tile .mlabel, body[data-wall] .tile .mlabel { display: inline-block; }
-body[data-size="L"]:not([data-wall]) .tile .mlabel, body[data-size="XL"]:not([data-wall]) .tile .mlabel { display: none; }
-/* M has the label, so the model is not written a second time under the name */
-body[data-size="M"] .tile .name .model, body[data-wall] .tile .name .model { display: none; }
 body[data-wall] .tile { padding: 0.6em 0.7em; gap: 0.45em; }
 /* Feedback 5: all cards in a rack have the same height, however much text they have. */
 .tiles { grid-auto-rows: 1fr; }
@@ -906,6 +827,141 @@ body[data-wall="fit"] #racks { display: block; }
 .tile .state { white-space: normal; overflow: hidden; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 /* One line for state and error on all card sizes (operator 2026-11-26). The text is shortened in wall.js. */
 .tile .state { -webkit-line-clamp: 1; line-clamp: 1; }
+/* --- 1.0.15 (operator 2026-12-09): one order on every size --------------------------------------------------
+   Name and model; state; detail; nozzle and filament on the bottom line. The bottom line lies over the foot of the
+   tile (.t-bar), beside the camera and the main button, so it is in the same place on every tile of a row. wall.js
+   writes only what each size shows. */
+.tile { padding-bottom: calc(0.8em + 1.25em); }
+.tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 32px); }
+@media (pointer: coarse) { .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 44px); } }
+.t-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 0 8px 8px 0.95em; pointer-events: none; }  /* a click on the line reaches the tile under it */
+.t-foot { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; overflow: hidden; font-size: 0.8em; color: var(--muted); }
+.t-foot .kit { flex: 0 1 auto; font-size: 1em; }
+.tile-wrap .t-foot .kit .kit-unit, .tile-wrap .t-foot .kit .kit-feed { display: none; }  /* "0.4 · PETG"; L and XL show the feeder in the spools */
+.t-acts { flex: none; display: flex; align-items: center; gap: 6px; pointer-events: auto; }
+.tile-cam { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--muted); cursor: pointer; }
+.tile-cam:hover, .tile-cam:focus-visible { color: var(--ink); }
+.tile-cam:active { transform: scale(0.94); }
+@media (pointer: coarse) { .tile-cam { width: 44px; height: 44px; } }
+.tile .name { align-items: flex-start; justify-content: space-between; }
+.tile .nm { flex: 1 1 auto; }
+.tile .name .model { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .name .t-img { flex: none; width: 34px; height: 34px; }
+.tile .mlabel { flex: none; margin-left: auto; font: 500 0.72em/1.4 var(--sans); color: var(--muted); white-space: nowrap; }
+body[data-selecting] .tile .name { padding-right: 26px; }
+/* The name on one line, cut with "…" when it is long (the whole name is in its title and the tile's label), so it
+   never runs under the image or pushes the dot out of the tile (phone review 2026-12-09) */
+.tile .name .n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .nm1 { min-width: 0; overflow: hidden; }
+.tile .nm1 .dot, .tile .nm1 .warnmark { flex: none; }
+body[data-size="S"] .tile .time { gap: 0.2em 0.45em; }
+body[data-size="S"] .tile .time .left .ico { display: none; }  /* S: "38 %  27 min  19:12" on one line */
+.tile .job { display: block; }
+.tile .time { gap: 0.2em 0.65em; }  /* one line when the tile is wide enough; never a value cut away */
+.tile .time .pct { color: var(--ink); font-weight: 600; }
+.tile .time .eta.paused { color: var(--pause); font-weight: 600; }
+.tile .last { font-size: 0.75em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .err { font-size: 0.8em; font-weight: 600; color: var(--error); overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+body[data-size="S"] .tile .err { -webkit-line-clamp: 2; line-clamp: 2; }
+.tile.c-error { border-color: var(--error); }
+/* L and XL: the picture beside the job, temperatures on one row, the spools, and one muted line about the connection */
+.t-job { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; align-items: center; min-width: 0; }
+.t-jobinfo { display: grid; gap: 4px; min-width: 0; }
+.t-thumb { display: flex; align-items: center; justify-content: center; border-radius: var(--r-ctrl); background: var(--thumb-bg);
+  color: var(--thumb-ink); overflow: hidden; }
+.t-job.no-thumb { grid-template-columns: minmax(0, 1fr); }  /* no picture: the text takes the full width */
+.tile .spools.unknown { grid-template-columns: minmax(0, 1fr); }
+.t-thumb[data-px="64"] { width: 64px; height: 64px; }
+.t-thumb[data-px="80"] { width: 80px; height: 80px; }
+.t-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.t-thumb.dim { opacity: 0.45; }
+.tile .ttemps { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 4px; }
+.tile .ttemp { display: grid; gap: 1px; padding: 3px 6px; border-radius: var(--r-ctrl); background: var(--hover); min-width: 0; }
+.tile .ttemp span { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .ttemp b { font-size: var(--fs-s); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .spools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tile .spools.one { grid-template-columns: minmax(0, 1fr) auto; }
+.tile .spool { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 5px; border: 1px solid var(--line);
+  border-radius: var(--r-ctrl); font-size: var(--fs-xs); }
+.tile .spool span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .spool.on { border: 2px solid var(--ink); font-weight: 600; }
+.tile .spool.empty { color: var(--muted); border-style: dashed; }
+.tile .spool .kit-dot { margin: 0; }
+.tile-wrap .kit-dot.none { background: transparent; border-style: dashed; }
+.tile .spool-note { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--muted); }
+.tile .spools.one .spool-note { grid-column: auto; align-self: center; }
+.t-meta { font-size: 0.75em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-meta { display: flex; align-items: center; min-width: 0; }
+.t-meta .m-maint { color: var(--pause); }
+/* The Wi-Fi symbol first on the bottom line (operator 2026-12-09, corner B), every size and full screen */
+.m-wifi { display: inline-flex; align-items: center; flex: none; color: var(--ink); margin-right: 0.45em; }
+.m-wifi .wifi-ico { width: 16px; height: 16px; }
+.m-wifi .wifi-ico .dim { opacity: 0.25; }
+.m-wifi.m-weak { color: var(--pause); }
+.m-wifi.m-off { color: var(--muted); }
+.m-wifi.m-off .cut { stroke: var(--error); opacity: 1; }
+.m-wifi.m-off .wifi-ico .dim { opacity: 0.7; }  /* the whole symbol stays readable under the stroke */
+/* Review L3: the titles on the bottom line answer the pointer (the bar itself lets clicks through) */
+.t-foot [title] { pointer-events: auto; }
+/* Review L2: a warning on a tile that goes on: short yellow text, cut like the error */
+.tile .warn-line { font-size: 0.75em; color: var(--pause); overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.t-meta .kit-sep { margin: 0 0.35em; }
+/* XL: L's content in two columns; the footer line carries the connection too */
+.t-cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px 14px; align-items: start; }
+.t-col { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.t-chart .pd-legend { gap: 2px 10px; font-size: var(--fs-xs); }
+.t-chart .pd-chart { margin: 0; pointer-events: none; }
+.t-chart p { margin: 0; font-size: var(--fs-xs); }
+body[data-size="XL"] .t-foot .t-meta { flex: 0 1 auto; font-size: 1em; }
+body[data-size="XL"] .t-foot .kit + .t-meta::before { content: "·"; margin: 0 0.35em; }
+/* S: only as tall as its lines (name, state or bar, numbers, bottom line) */
+body[data-size="S"] .tile { padding: 0.55em 0.7em calc(0.5em + 1.15em); gap: 0.3em; }
+body[data-size="S"] .t-bar { padding: 0 0.7em 0.5em; }
+body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="S"] .tile .state { line-height: 1.25; }
+/* A narrow tile (a phone, or a rack whose shape keeps many columns): the bottom line takes a row of its own above the
+   buttons, and L and XL shrink their picture, temperatures and spools instead of running past the edge. */
+.tile-wrap { container-type: inline-size; }
+@container (max-width: 220px) {
+  .t-bar { flex-wrap: wrap; row-gap: 4px; }
+  .t-foot { flex: 1 0 100%; }
+  .t-acts { margin-left: auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+  .t-acts .card-act { min-width: 0; padding-inline: 10px; }
+  .t-foot { flex-wrap: wrap; }
+  .t-foot .t-meta { white-space: normal; }
+  body[data-size="XL"] .t-foot .kit + .t-meta::before { content: none; }  /* the connection on a line of its own */
+  .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 32px + 1.3em); }
+  /* XL: the footer's connection line wraps under the nozzle and filament, and Cancel print … takes a row of its own
+     under Pause and Resume */
+  body[data-size="XL"] .tile { padding-bottom: calc(0.8em + 4em); }
+  body[data-size="XL"] .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 32px + 4em); }
+  body[data-size="XL"] .tile-wrap.has-btns:has(.card-stop) > .tile { padding-bottom: calc(24px + 64px + 4em); }
+  /* L/XL: a small plate picture beside the job name; the bar and the numbers across the whole tile */
+  .t-job { grid-template-columns: 32px minmax(0, 1fr); gap: 4px 8px; }
+  .t-jobinfo { display: contents; }
+  .t-jobinfo > :not(.job) { grid-column: 1 / -1; }
+  .t-thumb[data-px] { width: 32px; height: 32px; }
+  .t-thumb svg { width: 18px; height: 18px; }
+  /* the temperatures as a short list, one per line */
+  .tile .ttemps { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .tile .ttemp { display: flex; justify-content: space-between; gap: 6px; padding: 2px 6px; }
+  .tile .spools, .tile .spools.one { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .t-meta { white-space: normal; }
+}
+@media (pointer: coarse) {
+  @container (max-width: 220px) {
+    .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 44px + 1.3em); }
+    body[data-size="XL"] .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 44px + 4em); }
+    body[data-size="XL"] .tile-wrap.has-btns:has(.card-stop) > .tile { padding-bottom: calc(24px + 88px + 4em); }
+  }
+}
+@container (max-width: 420px) { .t-cols { grid-template-columns: minmax(0, 1fr); } }
+/* Full screen: the S tile, no buttons */
+body[data-wall] .tile { padding-bottom: calc(0.6em + 1.25em); }
+body[data-wall] .t-bar { padding: 0 0.7em 0.55em; }
 /* Feedback 10: the search field on Files gets a sensible width, and "Upload" is in the toolbar. */
 .files-toolbar input[type="search"] { flex: 0 1 320px; }
 .files-upload-btn { display: inline-flex; align-items: center; gap: 6px; }
@@ -1224,8 +1280,8 @@ body[data-wall] .act-stack { display: none; }
 .pbadge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 1px 6px; border-radius: 999px; font-size: var(--fs-xs); background: var(--hover); color: var(--ink); }
 .queue.proj-clear { color: var(--done); font-weight: 600; }
-.card-act.card-accept { right: 8px; min-width: 0; border-color: var(--done); color: var(--done); }
-.card-act.card-reject { right: auto; left: 8px; min-width: 0; border-color: var(--error); color: var(--error); }
+.card-act.card-accept { min-width: 0; border-color: var(--done); color: var(--done); }
+.card-act.card-reject { min-width: 0; border-color: var(--error); color: var(--error); }
 .proj-bar { display: flex; height: 8px; border-radius: 3px; background: var(--hover); overflow: hidden; min-width: 120px; }
 .proj-bar i { display: block; height: 100%; width: 0; background: var(--done); }
 .proj-bar i.prog { background: var(--print); opacity: .55; }
@@ -1551,9 +1607,6 @@ body[data-wall] .getting-started, html[data-wall-start] .getting-started { displ
 .colour-pop { width: min(320px, calc(100vw - 32px)); }
 .colour-pop .choice label.check { color: var(--ink); font-size: var(--fs-base); display: flex; }
 .grp-sw { width: 22px; height: 14px; border-radius: 3px; background: var(--grp); }
-/* The last print on an idle tile (1.0.14): L and XL only, one calm line; a failed print says so in words. */
-.tile .last { display: none; font-size: 0.8em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body[data-size="L"]:not([data-wall]) .tile .last, body[data-size="XL"]:not([data-wall]) .tile .last { display: block; }
 /* Settings › Backup: the question before a copy is deleted, beside the list it is about (operator 2026-12-09) */
 .ask-box { border: 1px solid color-mix(in srgb, var(--error) 45%, var(--line)); border-radius: var(--r-ctrl); padding: 10px 12px; margin: 10px 0 14px; }
 .ask-box h5 { margin: 0 0 6px; font-size: var(--fs-m); }

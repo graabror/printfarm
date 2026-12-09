@@ -142,16 +142,6 @@
     if (p.age_s == null) return p.seen_ts ? seenText(p.seen_ts) : t("tile.never");
     return seenText(received / 1000 + serverSkew - p.age_s);
   }
-  // The last print on an idle tile (1.0.14, operator review; L and XL, CSS): "Last: <job> · finished 14:02",
-  // "stopped 11:20", "failed yesterday 09:15". Only while the printer is idle again: when it still says
-  // Finished or Stopped, its state line says it already. Left out when the app does not know.
-  function lastPrint(p) {
-    var x = p.last_print;
-    if (!x || !x.ts || p.cls !== "idle" || ["FINISHED", "FAILED", "STOPPED"].indexOf(p.state_code) >= 0) return "";
-    var res = t("tile.last." + x.result, { time: seenText(x.ts) });
-    var text = x.job ? t("tile.last_job", { job: x.job, result: res }) : t("tile.last_nojob", { result: res });
-    return '<div class="last last-' + esc(x.result.toLowerCase()) + '" title="' + esc(text) + '">' + esc(text) + "</div>";
-  }
   function warnMark(p) {
     if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
     var full = p.errors.map(function (e) { return (e.text || e.code) + (e.text && e.code ? " (" + e.code + ")" : ""); }).join("\n");
@@ -259,64 +249,199 @@
     if (!parts.length) return "";
     return '<span class="kit" title="' + esc(kitText(p)) + '">' + parts.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</span>";
   }
+  // 1.0.15 (operator 2026-12-09): one order on every size. Name and model; state; detail (job and progress, the
+  // error, or the last print); nozzle and loaded filament on the bottom line, beside the camera and the main
+  // button. S is the short form, M adds the job and the printer image, L adds the plate picture, temperatures,
+  // spools and one muted line about the connection, and XL sets L's content in two columns with the
+  // temperature graph. The sizes are chosen here (size), so each one gets only what it shows.
   function tileHTML(p) {
-    var d = p.d;
-    // Calm card (operator 2026-11-26): colour only in the dot and the line. The percent is by the line.
-    var progress = p.progress_value != null && printing(p)
-      ? '<div class="prog"><div class="bar"><i data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></i></div>' +
-        '<span class="pct">' + esc(d.progress) + "</span></div>" : "";
-    var time = "";
-    if (printing(p)) {
-      // Unknown values are left out here (they are shown as "unknown" in the detail panel and in L/XL).
-      var parts = [];
-      if (p.remaining_known) parts.push('<span class="left">' + CLOCK_SVG + esc(d.remaining) + "</span>");
-      if (p.eta_ts) parts.push('<span class="eta">' + esc(t("tile.ends", { time: when(p.eta_ts) })) + "</span>");
-      if (d.layers) parts.push('<span class="layers" title="' + esc(t("detail.layer", { layers: d.layers })) + '">' + LAYERS_SVG + esc(d.layers) + "</span>");
-      if (parts.length) time = '<div class="time">' + parts.join("") + "</div>";
-    } else if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) {
-      time = '<div class="time"><span' + (p.seen_ts ? ' title="' + esc(fullDate(p.seen_ts)) + '"' : "") + ">" + esc(t("tile.contact")) + ": " + '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span></div>";
-    }
-    var err = p.errors && p.errors.length ? '<div class="err">' + esc(p.errors.map(function (e) { return e.text || e.code; }).join("; ")) + "</div>" : "";
-    var swatch = p.color ? '<i class="swatch" data-color="' + esc(p.color) + '"></i>' : "";
-    var k = p.kit || {};
+    var d = p.d, big = size === "L" || size === "XL";
     var showJob = p.cls !== "off" && p.cls !== "access" && d.job && !p.no_job && (p.cls !== "idle" || p.state_code === "FINISHED");
-    var act = cardAction(p);
-    return '<div class="tile-wrap' + (hasCam(p) ? " has-cam" : "") + '"><button type="button" class="tile c-' + p.cls + '" data-id="' + esc(p.id) + '"' + (p.stale ? " data-stale" : "") + (p.attention ? " data-attn" : "") + (act ? " data-has-act" : "") +
-      (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
-      ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
-      '<div class="name">' + formIcon(p) + '<span class="nm"><span class="nm1"><span class="n short">' + esc(label(p)) + '</span><span class="n full">' + esc(p.name) +
-      '</span>' + (warnMark(p) || '<i class="dot" title="' + esc(dotName(p)) + '"></i>') + '</span><span class="model">' + esc(p.model) + "</span>" + kitLine(p) + "</span></div>" +
-      '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(stateLine(p)) + stageSpan(p) +
-      (p.stale ? ' · <span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</div>" +
-      lastPrint(p) +
-      (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
+    var err = errBlock(p);
+    var run = !err && printing(p);
+    var act = cardAction(p), cam = camIcon(p);
+    var head = '<div class="name"><span class="nm"><span class="nm1"><span class="n" title="' + esc(p.name) + '">' + esc(size === "S" ? label(p) : p.name) + "</span>" +
+      (warnMark(p) || '<i class="dot" title="' + esc(dotName(p)) + '"></i>') + "</span>" +
+      (size === "S" ? "" : '<span class="model">' + esc(p.model) + "</span>") + "</span>" +
+      (size === "S" ? modelLabel(p) : modelVisual(p, 34, "t-img")) + "</div>";
+    // The state line: not while printing or paused by a person (the dot, the bar and "Paused" say it), and not
+    // for an error (the error line names the state). L and XL add the print phase.
+    var st = err || ((p.cls === "print" || p.cls === "pause") && !p.stale && !(big && d.stage)) ? "" : stateLine(p);
+    if (!err && p.cls === "error" && !st) st = t("cls.error");  // an error state without an error the app can name
+    var state = st || p.stale || (big && run && d.stage)
+      ? '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(st || (run ? "" : stateText(p))) + (big ? stageSpan(p) : "") +
+        (p.stale ? ' · <span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</div>"
+      : "";
+    var job = showJob && size !== "S" ? '<div class="job" title="' + esc(d.job_full || d.job) + '">' + esc(d.job) + "</div>" : "";
+    var detail = "";
+    var warn = err ? "" : warnLine(p);
+    if (err) detail = job + err;
+    else if (run) detail = job + progressRows(p);
+    else if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) {
+      detail = '<div class="time"><span' + (p.seen_ts ? ' title="' + esc(fullDate(p.seen_ts)) + '"' : "") + ">" + esc(t("tile.contact")) + ": " +
+        '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span></div>";
+    } else detail = job + lastPrint(p, big);
+    detail += warn;
+    var extra = (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
       (p.door_text ? '<div class="queue door">' + esc(p.door_text) + "</div>" : "") +
-      (p.queue_text ? '<div class="queue"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg> ' + esc(p.queue_text) + "</div>" : "") +
+      (p.queue_text ? '<div class="queue">' + CLOCK_SVG + " " + esc(p.queue_text) + "</div>" : "") +
       (p.next_text ? '<div class="queue next" title="' + esc(p.next_text) + '"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg> ' + esc(p.next_text) + "</div>" +
         (p.next_why_short ? '<div class="queue why">' + esc(p.next_why_short) + "</div>" : "") : "") +
-      projectLine(p) +
-      jobBlock(p, showJob ? '<div class="job" title="' + esc(d.job_full || d.job) + '">' + esc(d.job) + "</div>" : "", progress, time) + err +
-      tempCells(p) +
-      "<dl>" +
-      '<dt class="tt">' + esc(t("tile.nozzle")) + '</dt><dd class="tt">' + esc(d.nozzle_temp) + "</dd>" +
-      '<dt class="tt">' + esc(t("tile.bed")) + '</dt><dd class="tt">' + esc(d.bed_temp) + "</dd>" +
-      (d.chamber ? '<dt class="tt">' + esc(t("tile.chamber")) + '</dt><dd class="tt">' + esc(d.chamber) + "</dd>" : "") +
-      // #30: the material and the nozzle are in the line under the model; here only when that line has none of
-      // them (unknown, or nothing loaded), so L and XL show what they showed, once.
-      (k.material || k.ams ? "" : "<dt>" + esc(t("tile.filament")) + "</dt><dd>" + swatch + esc(d.filament) + "</dd>") +
-      (k.nozzle ? "" : '<dt class="xl">' + esc(t("tile.nozzle_size")) + '</dt><dd class="xl">' + esc(window.pfDec(d.nozzle)) + "</dd>") +
-      (p.cls === "off" || p.cls === "access" || !(p.stale || p.age_s > 120) ? "" : '<dt class="xl">' + esc(t("tile.contact")) + '</dt><dd class="xl" data-age="' + esc(p.id) + '">' + esc(age(p)) + "</dd>") +  // funn 49
-      (p.errors && p.errors.length ? '<dt class="xl">' + esc(t("tile.code")) + '</dt><dd class="xl">' + esc(p.errors.map(function (e) { return e.code; }).join(", ")) + "</dd>" : "") +
-      "</dl>" + badgeRow(p) + "</button>" + act + camIcon(p) + "</div>";
+      projectLine(p);
+    var body;
+    if (big) {
+      // L: picture beside the job, then temperatures, spools and the connection line. XL: the same in two
+      // columns, the graph under the temperatures, and the connection line in the footer.
+      var pic = plateImg(p, size === "XL" ? 80 : 64);
+      var jobRow = '<div class="t-job' + (pic ? "" : " no-thumb") + '">' + pic + '<div class="t-jobinfo">' + detail + "</div></div>";
+      var temps = tempRow(p), sp = spools(p);
+      body = size === "XL"
+        ? '<div class="t-cols"><div class="t-col">' + jobRow + extra + sp + '</div><div class="t-col">' + temps + tempChart(p) + "</div></div>"
+        : jobRow + extra + temps + sp + metaLine(p);
+    } else body = detail + extra;
+    var foot = wifiMark(p) + kitLine(p) + (size === "XL" ? metaLine(p) : "");
+    return '<div class="tile-wrap' + (cam ? " has-cam" : "") + (act || cam ? " has-btns" : "") + '"><button type="button" class="tile c-' + p.cls + '" data-id="' + esc(p.id) + '"' + (p.stale ? " data-stale" : "") + (p.attention ? " data-attn" : "") + (act ? " data-has-act" : "") +
+      (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
+      ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
+      head + state + body + "</button>" +
+      '<div class="t-bar"><div class="t-foot">' + foot + "</div>" + (cam || act ? '<div class="t-acts">' + cam + act + "</div>" : "") + "</div></div>";
   }
-
-  // K6: the temperatures as their own fields on L and XL (nozzle or nozzles, plate, chamber). The same values
-  // as in the panel.
-  function tempCells(p) {
+  // The error itself on the tile (1.0.15): "Paused: AMS slot 2 is empty", or only the code when the app has no
+  // text for it ("error 0300-8000"). Cut to two lines on S and three on the larger sizes; the whole text and the
+  // codes are in its title and in the panel.
+  function errCode(c) { return String(c || "").replace(/_/g, "-"); }
+  function errBlock(p) {
+    // An error, or a pause with a cause the printer reports (it waits for a person, like an error)
+    if ((p.cls !== "error" && p.cls !== "pause") || !p.errors || !p.errors.length) return "";
+    var head = ["PAUSED", "FAILED", "ERROR"].indexOf(p.state_code) >= 0 ? p.d.state : t("cls.error");
+    var text = p.errors.map(function (e) { return e.text || t("tile.err_code", { code: errCode(e.code) }); }).join("; ");
+    var full = p.errors.map(function (e) { return e.text ? e.text + " (" + errCode(e.code) + ")" : t("tile.err_code", { code: errCode(e.code) }); }).join("\n");
+    return '<div class="err" title="' + esc(full) + '">' + esc(t("tile.err_line", { state: head, text: text })) + "</div>";
+  }
+  // A warning or error on a tile that is not stopped by it (printing, idle): short yellow text on the detail line,
+  // on every size, cut like the error text; the progress stays (operator 2026-12-09, review L2).
+  function warnLine(p) {
+    if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
+    var text = p.errors.map(function (e) { return e.text || t("tile.err_code", { code: errCode(e.code) }); }).join("; ");
+    var full = p.errors.map(function (e) { return e.text ? e.text + " (" + errCode(e.code) + ")" : t("tile.err_code", { code: errCode(e.code) }); }).join("\n");
+    return '<div class="warn-line" title="' + esc(full) + '">' + esc(text) + "</div>";
+  }
+  // The bar and one line of numbers: "38 %  27 min  19:12  93/240" ("layer 93/240" on L and XL). Paused by a
+  // person: "Paused" where the end time would be.
+  function progressRows(p) {
+    var d = p.d, nums = [];
+    if (p.progress_value != null) nums.push('<span class="pct">' + esc(d.progress) + "</span>");
+    if (p.remaining_known) nums.push('<span class="left">' + CLOCK_SVG + esc(d.remaining) + "</span>");
+    if (p.cls === "pause") nums.push('<span class="eta paused">' + esc(t("cls.pause")) + "</span>");
+    else if (p.eta_ts) nums.push('<span class="eta" title="' + esc(t("tile.ends", { time: when(p.eta_ts) })) + '">' + esc(when(p.eta_ts)) + "</span>");
+    if (d.layers && size !== "S") {
+      var lay = String(d.layers).replace(/\s+/g, "");
+      nums.push('<span class="layers" title="' + esc(t("detail.layer", { layers: d.layers })) + '">' +
+        (size === "M" ? LAYERS_SVG + esc(lay) : esc(t("tile.layer", { n: lay }))) + "</span>");
+    }
+    var bar = p.progress_value != null ? '<div class="bar"><i data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></i></div>' : "";
+    return bar + (nums.length ? '<div class="time">' + nums.join("") + "</div>" : "");
+  }
+  // The last print on an idle tile (1.0.14; 1.0.15 on every size): "Last: <job>", and on L and XL the result on
+  // a line of its own, "finished 14:02". Only while the printer is idle again: when it still says Finished or
+  // Stopped, its state line says it already. Left out when the app does not know.
+  function lastPrint(p, big) {
+    var x = p.last_print;
+    if (!x || !x.ts || p.cls !== "idle" || ["FINISHED", "FAILED", "STOPPED"].indexOf(p.state_code) >= 0) return "";
+    var res = t("tile.last." + x.result, { time: seenText(x.ts) });
+    var full = x.job ? t("tile.last_job", { job: x.job, result: res }) : t("tile.last_nojob", { result: res });
+    var cls = "last last-" + esc(x.result.toLowerCase());
+    if (!big) return '<div class="' + cls + '" title="' + esc(full) + '">' + esc(x.job ? t("tile.last", { job: x.job }) : full) + "</div>";
+    return (x.job ? '<div class="' + cls + '" title="' + esc(full) + '">' + esc(t("tile.last", { job: x.job })) + "</div>" : "") +
+      '<div class="time last-res">' + esc(x.job ? res : full) + "</div>";
+  }
+  // The picture on L and XL: the plate from the file, or the last job's picture on an idle printer. Without one
+  // there is no box: the job or state text takes the full width (operator 2026-12-09, option A).
+  function plateImg(p, px) {
+    var src = p.thumb && p.cls !== "idle" ? p.thumb : p.cls === "idle" && p.last_print ? p.last_thumb : p.thumb;
+    return src ? '<span class="t-thumb" data-px="' + px + '"><img alt="" loading="lazy" src="' + esc(src) + '"></span>' : "";
+  }
+  // Temperatures on one row: nozzle (or nozzles), bed and chamber, "–" when the printer has none.
+  function tempRow(p) {
     if (p.cls === "off" || p.cls === "access") return "";
-    var cells = (p.temps || []).map(function (x) { return '<div class="ttemp"><span>' + esc(x.label) + "</span><b>" + esc(x.value) + "</b></div>"; });
-    if (p.d.chamber) cells.push('<div class="ttemp"><span>' + esc(t("tile.chamber")) + "</span><b>" + esc(p.d.chamber) + "</b></div>");
-    return cells.length ? '<div class="ttemps">' + cells.join("") + "</div>" : "";
+    var cells = (p.temps || []).map(function (x) {
+      return '<div class="ttemp" title="' + esc(x.label + ": " + x.value) + '"><span>' + esc(x.label) + "</span><b>" + esc(x.now || x.value) + "</b></div>";
+    });
+    cells.push('<div class="ttemp"><span>' + esc(t("tile.chamber")) + "</span><b>" + esc(p.d.chamber || "–") + "</b></div>");
+    return '<div class="ttemps">' + cells.join("") + "</div>";
+  }
+  // The spools: the four slots of the AMS in use (or the first), each with colour and material, the slot in use
+  // marked, and "+1 AMS" when there are more. Without an AMS: one slot, "External spool".
+  function spools(p) {
+    if (p.cls === "off" || p.cls === "access") return "";
+    var trays = (p.trays || []).filter(function (x) { return x.unit != null; });
+    var slot = function (c, m, label, on, empty) {
+      return '<li class="spool' + (on ? " on" : "") + (empty ? " empty" : "") + '" title="' + esc(label + ": " + m + (on ? " · " + t("tile.spool.in_use") : "")) + '">' +
+        '<i class="kit-dot' + (c ? "" : " none") + '"' + (c ? ' data-color="' + esc(c) + '"' : "") + "></i><span>" + esc(m) + "</span></li>";
+    };
+    var ext = (p.trays || []).filter(function (x) { return x.unit == null && x.active; })[0];
+    if (!trays.length || ext) {  // no AMS, or the external spool is the one in use
+      var k = p.kit || {}, one = ext || (p.trays || []).filter(function (x) { return x.unit == null; })[0];
+      var m = k.material || (one && !one.empty ? one.type : "–");
+      if (m === "–" && !ext) return '<ul class="spools one unknown"><li class="spool-note">' + esc(t("tile.spool.unknown")) + "</li></ul>";
+      return '<ul class="spools one">' + slot(k.color || (one && one.color), m, t("tile.spool.external"), !!ext, m === "–") +
+        '<li class="spool-note">' + esc(t("tile.spool.external")) + "</li></ul>";
+    }
+    var act = trays.filter(function (x) { return x.active; })[0];
+    var unit = act ? act.unit : trays[0].unit, units = {};
+    trays.forEach(function (x) { units[x.unit] = 1; });
+    var mine = trays.filter(function (x) { return x.unit === unit; }).sort(function (a, b) { return a.slot - b.slot; }).slice(0, 4);
+    var more = Object.keys(units).length - 1;
+    return '<ul class="spools">' + mine.map(function (x) { return slot(x.color, x.empty ? "–" : x.type, x.label, x.active, x.empty); }).join("") +
+      (more > 0 ? '<li class="spool-note">' + esc(t("tile.spool.more_ams", { n: more })) + "</li>" : "") + "</ul>";
+  }
+  // One small muted line in place of the badges (L, and XL's footer): the Wi-Fi symbol, then the operating hours.
+  // The symbol (operator 2026-12-09) fills one, two or three arcs for a weak, fair or strong signal, and is struck
+  // through when the printer has no connection; its words ("Connected · Wi-Fi strong") are in its title.
+  var WIFI_ARCS = ["M8.5 15.5a5 5 0 0 1 7 0", "M5.5 12.3a9.5 9.5 0 0 1 13 0", "M2.5 9a14 14 0 0 1 19 0"];
+  function wifiIcon(level, off) {
+    return '<svg class="ico wifi-ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">' +
+      WIFI_ARCS.map(function (d, i) { return '<path class="' + (!off && i < level ? "on" : "dim") + '" d="' + d + '"/>'; }).join("") +
+      '<circle cx="12" cy="19" r="1.1"' + (off ? ' class="dim"' : "") + "/>" + (off ? '<path class="cut" d="M4 4l16 16"/>' : "") + "</svg>";
+  }
+  // The Wi-Fi symbol first on the bottom line of every size, full screen too (operator 2026-12-09, corner B).
+  // The pointer shows its words; a screen reader hears them (role="img").
+  function wifiMark(p) {
+    var by = {};
+    (p.badges || []).forEach(function (b) { by[b.kind] = b; });
+    var c = by.conn, w = by.wifi;
+    if (!c) return "";
+    var off = c.tone === "bad", words = c.text + (w && !off ? " · " + w.text : "") + (w && w.title && !off ? " (" + w.title + ")" : "");
+    return '<span class="m-wifi' + (off ? " m-off" : w && w.tone === "bad" ? " m-weak" : "") + '" role="img" aria-label="' + esc(words) + '" title="' + esc(words) + '">' +
+      wifiIcon(w ? w.level || 0 : 0, off) + "</span>";
+  }
+  // One small muted line on L (in XL's footer): maintenance and an old last contact only when they apply
+  // (operator 2026-12-09, review L1; "Last contact" by the panel's rule, finding 49), then the operating hours.
+  function metaLine(p) {
+    var by = {}, parts = [];
+    (p.badges || []).forEach(function (b) { by[b.kind] = b; });
+    // While a print runs, "Maintenance after this print" says it already (operator 2026-12-09)
+    if (by.maint && p.cls !== "maint" && !printing(p)) parts.push('<span class="m-maint">' + esc(by.maint.text) + "</span>");
+    if (p.cls !== "off" && p.cls !== "access" && !p.stale && p.age_s > 120)
+      parts.push("<span>" + esc(t("tile.contact")) + ': <span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span>");
+    if (by.hours) parts.push("<span>" + esc(by.hours.text) + "</span>");
+    return parts.length ? '<div class="t-meta">' + parts.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</div>" : "";
+  }
+  // XL's graph is asked for after the tiles are drawn, not while their HTML is made (review N4)
+  function chartFetch(roots) {
+    if (size !== "XL" || wallMode !== "off") return;
+    roots.forEach(function (r) {
+      r.querySelectorAll(".t-chart").forEach(function (c) {
+        var tile = c.closest(".tile");
+        if (tile) fetchTemps(tile.dataset.id, false);
+      });
+    });
+  }
+  // XL: the graph the panel has (nozzle, bed and chamber over the last 30 min). The history is in the app's
+  // memory; nothing is asked of the printer.
+  function tempChart(p) {
+    if (p.cls === "off" || p.cls === "access") return "";
+    return '<div class="t-chart">' + chartHtml(p.id) + "</div>";
   }
 
   // K6: graph of the last 30 min in the panel. The history is in memory on the server
@@ -334,6 +459,7 @@
         hist[id] = h.points || [];
         var slot = openId === id && $drawer.querySelector(".pd-chart-wrap");
         if (slot) slot.innerHTML = chartHtml(id);
+        if (size === "XL" && wallMode === "off" && tiles[id]) update([id]);  // the graph on the XL tile (1.0.15)
       })
       .catch(function () { /* without contact: the graph stays as it was */ });
   }
@@ -416,41 +542,6 @@
     tip.style.top = "-" + (tip.offsetHeight + 4) + "px";
   }
 
-  // K2: label line on L and XL (connection, Wi-Fi, error, maintenance, firmware). The text carries the
-  // meaning; the colour helps.
-  var BADGE_PATHS = {
-    conn: '<path d="M9 15l6-6M8 11l-2 2a3 3 0 0 0 4 4l2-2M16 13l2-2a3 3 0 0 0-4-4l-2 2"/>',
-    wifi: '<path d="M3.5 9.5a12 12 0 0 1 17 0M6.5 12.5a8 8 0 0 1 11 0M9.5 15.5a4 4 0 0 1 5 0"/><circle cx="12" cy="18.5" r="0.8"/>',
-    errors: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
-    maint: '<path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-1-1-3z"/>',
-    fw: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/>'
-  };
-  function badgeRow(p) {
-    if (!p.badges || !p.badges.length) return "";
-    return '<ul class="tbadges">' + p.badges.map(function (b) {
-      return '<li class="tbadge b-' + esc(b.tone) + '"' + (b.title ? ' title="' + esc(b.title) + '"' : "") + '>' +
-        '<svg class="ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-        (BADGE_PATHS[b.kind] || "") + "</svg>" + esc(b.text) + "</li>";
-    }).join("") + "</ul>";
-  }
-
-  // The image of the file being printed comes first on L and XL, with job, progress and time beside it
-  // (operator 2026-11-24). On S and M the content flows as before (.jb has display: contents).
-  var CUBE_SVG = '<svg class="ico" aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>';
-  function jobBlock(p, job, progress, time) {
-    var running = p.cls === "print" || p.cls === "pause" || p.cls === "done" || p.cls === "error";
-    var img = "";
-    var corner = modelVisual(p, size === "XL" ? 32 : 24, "jb-model");
-    if (p.thumb) img = '<span class="jb-img"><img class="thumb" alt="" loading="lazy" src="' + esc(p.thumb) + '">' + corner + "</span>";
-    else if (running && job) img = '<span class="jb-img"><span class="thumb ph" title="' + esc(t("tile.no_thumb")) + '">' + CUBE_SVG + "</span>" + corner + "</span>";
-    else {
-      // No file: the printer itself in the box. Without contact or access: muted, so it does not look ready
-      // (finding 24).
-      var dim = p.cls === "off" || p.cls === "access" || p.cls === "maint" ? " dim" : "";
-      img = '<span class="jb-img">' + modelVisual(p, size === "XL" ? 112 : 72, "thumb model-big" + dim) + "</span>";
-    }
-    return '<div class="jb has-img">' + img + '<div class="jb-info">' + job + progress + time + "</div></div>";
-  }
 
   // Camera (phase 5): hidden until someone asks for it. An icon on the tile opens the image in its own
   // window.
@@ -479,12 +570,11 @@
     var inner = p.photo ? '<img alt="" loading="lazy" src="' + esc(p.photo) + '">' : lineIcon(p, Math.round(size * 0.7), "mm-line");
     return '<span class="mbadge ' + (cls || "") + '" data-px="' + size + '">' + inner + "</span>";
   }
-  // The name line (1.0.14, operator review): a short model label, "P2S" or "C1L", in place of the drawn icon,
-  // on S, M and full screen. The full model name is in its title. On L and XL the model is written out under
-  // the name, so it is not shown twice.
-  function formIcon(p) {
+  // S and full screen (1.0.15): the short model name, "P2S" or "C1L", as small muted text in the top-right
+  // corner, with the full model name in its title. M, L and XL show the printer image there instead.
+  function modelLabel(p) {
     var short = p.model_short || p.model || "";
-    return short ? '<span class="form-ico mlabel" title="' + esc(p.model) + '" aria-hidden="true">' + esc(short) + "</span>" : "";
+    return short ? '<span class="mlabel" title="' + esc(p.model) + '" aria-hidden="true">' + esc(short) + "</span>" : "";
   }
 
   // Projects (docs/features/projects.md): the badge with the project and its progress, what waits to be
@@ -521,7 +611,7 @@
     }
     if (a === "projects_ready") return cbtn("projects_ready", "", t("project.tile.ready_btn"));
     if (a === "try_again") return cbtn("try_again", "", t("project.tile.try_again"));
-    var label = { pause: t("control.action.pause"), resume: t("control.action.resume"), show_cause: t("control.show_cause"),
+    var label = { pause: t("control.action.pause"), resume: t("control.action.resume"), show_cause: t("detail.details"),
       start: t("control.start"), print: t("requests.submit"), door_undo: t("act.undo") }[a];
     var html = '<button type="button" class="btn card-act" data-card-act="' + a + '" data-for="' + esc(p.id) + '">' + esc(label) + "</button>";
     // K10 (operator 2026-11-26): on XL Stop is next to Pause and Resume, always with a confirmation.
@@ -569,7 +659,7 @@
 
   // Even rows: preferably a column count that divides the number (16 → 8×2 or 4×4). "Everything on one
   // screen": each rack gets √(1.5·n) columns with equally wide cards, so the racks can stand side by side.
-  function tileMin() { return wallMode !== "off" ? 150 : ({ S: 128, M: 210, L: 250, XL: 290 }[size] || 210); }
+  function tileMin() { return wallMode !== "off" ? 150 : ({ S: 128, M: 210, L: 250, XL: 440 }[size] || 210); }
   // Rows of racks (optional, Settings › Features): a rack that stands in a row shares the width with its
   // neighbours, so it gets a column count of its own, as in "Everything on one screen".
   function rowOf(rack) { return rows.length && rack && rack.row ? rack.row : ""; }
@@ -979,6 +1069,7 @@
     lastLayout = L.key;
     applyStyles($racks);
     equalize();
+    chartFetch([$racks]);
     document.querySelectorAll("#sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === size)); });
     if (wallMode === "fit") fitToScreen();
     syncSelection();
@@ -1071,7 +1162,7 @@
       applyStyles(fresh);
       changed.push(fresh);
     });
-    if (changed.length) equalizeSome(changed);
+    if (changed.length) { equalizeSome(changed); chartFetch(changed); }
     if (wallMode === "fit" && document.documentElement.scrollHeight > window.innerHeight) fitToScreen();  // finding 41: measure only when something overflows
     if (openId && ids.indexOf(openId) >= 0) refreshDrawer();  // finding 62: only when the printer in the panel has changed
     if (selecting) syncSelection();
@@ -1788,8 +1879,19 @@
       return;
     }
     var tile = e.target.closest(".tile");
+    if (!tile && e.target.closest(".t-foot")) tile = e.target.closest(".tile-wrap").querySelector(".tile");  // review L3
     if (tile) openDrawer(tile.dataset.id);
   });
+  // A plate picture that is gone (the archive prunes old pictures; review L4) is taken away, and the text takes
+  // the full width, as on a tile without a picture. CSP allows no onerror attribute, so one listener catches the
+  // error (it does not bubble, hence capture).
+  $racks.addEventListener("error", function (e) {
+    var img = e.target;
+    if (!img || img.tagName !== "IMG" || !img.parentNode || !img.parentNode.classList.contains("t-thumb")) return;
+    var box = img.parentNode, row = box.closest(".t-job");
+    if (row) row.classList.add("no-thumb");
+    box.remove();
+  }, true);
 
   // Clear the plate (docs/features/projects.md): one tap, no question; Undo for 10 seconds.
   // A printer that stopped during a print (paused, attention, error) asks first, naming the printer and the reason

@@ -10,14 +10,14 @@ A tile (M and larger, not in full screen) shows at most one safe action, the one
 |---|---|---|
 | Printing or preparing | **Pause** | Pause, Cancel print … |
 | Paused by the operator, no error | **Resume** | Resume, Cancel print … |
-| Paused by the printer (error, HMS, filament runout) | **Show cause** | Cause and codes first, Resume …, Cancel print …, Show log |
+| Paused by the printer (error, HMS, filament runout) | **Details** | Cause and codes first, Resume …, Cancel print …, Show log |
 | Idle, with a transferred file waiting for its start | **Start …** | Start … (asks for confirmation) |
 | Idle, nothing waiting, not in maintenance | **Print** (opens the archive for the printer) | Print on this printer |
-| Held by the queue | **Show cause** | Release, Force start … |
-| Error without a print | **Show cause** | Show log |
+| Held by the queue | **Details** | Release, Force start … |
+| Error without a print | **Details** | Show log |
 | Disconnected, stale status, unresolved start | none | Show log, Open the job |
 
-"…" means the action needs a confirmation. The XL tile also has "Cancel print …" at the bottom left, well away from Pause and Resume, always with a confirmation. The label is always "Cancel print", never "Stop" or "Cancel" alone.
+"…" means the action needs a confirmation. **Details** (1.0.15, was "Show cause") only opens the panel; it never resumes. The XL tile also has "Cancel print …" at the bottom left, well away from Pause and Resume, always with a confirmation. The label is always "Cancel print", never "Stop" or "Cancel" alone.
 
 The head of the panel has a gear that opens the printer's settings page (`/admin/printers/<id>/edit`). It is shown to operators and administrators, and not on simulated printers. An operator can change everything on that page, also the address, the serial number and the access code; the values of the secrets are never shown. Adding, deleting and turning off a printer, and accepting a changed certificate, are for administrators.
 
@@ -71,11 +71,29 @@ Off by default: the setting `feature.rows` (see above). With it off, `RackRepo.l
 
 ## The tile's name line
 
-1.0.14 (operator review): a short model label (`model_short` in `app/models.py`: the model name, with the long ones shortened, "C1L" for CORE One L; an unknown long name keeps its first word and number,
+1.0.15 replaced parts of this; see "The tile layout" above. 1.0.14 (operator review): a short model label (`model_short` in `app/models.py`: the model name, with the long ones shortened, "C1L" for CORE One L; an unknown long name keeps its first word and number,
 "Kobra2", and two models in the farm that would share a label get their remaining words too, "Kobra2 Pro" and
 "Kobra2 Max", by `model_labels`) in place of the drawn icon on S, M and full screen, with the full model in its title. M does not write the model again under the name; L and XL write it out and have the model image in the image box. The state dot has the state's name as its title. A connected printer whose status is out of date says "last seen 14:02" (the 24-hour clock; yesterday and older as for a printer without a connection) with an explanation in the title, in place of "out of date", which read like out-of-date firmware. The note under the tiles is removed; Help says what "unknown" and the dimmed values mean.
 
 The last print on an idle tile (L and XL; the operator chose this one of the proposals for the empty space): "Last: <job> · finished 14:02", "stopped …" or "failed …". `EventLog.last_print` keeps, per printer, how the last print ended (FINISHED, FAILED or STOPPED), when, and the job name seen while it ran (Prusa clears the name at the end). A new print clears it. After a restart the result and time come from the log, without the job name, unless a print started after that end. The line shows only while the printer is idle again: while it still says Finished or Stopped, its state line says so. It is left out when nothing is known.
+
+## The tile layout (1.0.15)
+
+The operator chose one layout per size on 2026-12-09, so every size reads in the same order: name and model; state; detail (the job and its progress, the error, or the last print); and the nozzle and loaded filament (`kitLine`) on the bottom line. `tileHTML` in `wall.js` writes only what the size shows; `app.css` places it.
+
+- **The bottom line** (`.t-bar`) lies over the foot of the tile, outside the tile's button: the nozzle and filament to the left (clicks pass through to the tile), then the camera button (`tile-cam`, only for a printer with a camera, on M, L and XL, not in full screen or while selecting) and the main button. It is in the same place on every tile.
+- **S** (also full screen): the short name and dot, the model label (`model_short`) as muted text in the top-right corner, then the bar and "38 %  27 min  19:12". Idle: "Idle" and "Last: <job>".
+- **M**: the printer image (34 px) in the top-right corner, the full name and dot with the model under it, the job, the bar and "38 %  27 min  19:12  93/240". Idle: "Idle", then "Last: <job>".
+- **L**: the header as on M; the plate picture (64 px) beside the job, the bar, the times and "layer 93/240"; the temperatures on one row (each nozzle, bed, chamber, "–" when the printer has none; the tile shows the value now, the target is in the title); the spools; and one muted line from the tile's `badges` (the large badges are gone): "In maintenance" (only when no print runs: during a print the line "Maintenance after this print" says it) and "Last contact: 6 min ago" only when they apply (the contact by the panel's rule: more than 120 seconds without the tile being stale), then the operating hours. Firmware and error codes are in the panel only (the codes also in the error text's title). About 300 px high.
+- **XL**: L's content in two columns (the tile is at least 440 px wide): left the plate picture (80 px) with the job, and the spools; right the temperatures and the graph the panel has (`/api/printers/{id}/temps`, the app's memory, fetched at most every 25 seconds per tile; nothing is asked of the printer). The footer line carries the Wi-Fi symbol, nozzle · filament, then L's muted line. No camera picture on the tile.
+- **The Wi-Fi symbol** (operator 2026-12-09) stands first on the bottom line, at the bottom left, on every size and in full screen. It fills one, two or three arcs for a weak, fair or strong signal (the badge's `level`: 1–3; 0 when unknown, all arcs dimmed), and is struck through in the error colour when the printer has no connection. Its words, "Connected · Wi-Fi strong (-55 dBm)", are in its title and its `aria-label`.
+- **A warning on a tile that goes on** (printing, idle): the printer's warning or error as short yellow text on the detail line, on every size, cut to two lines like the error text, with the codes in its title; the progress stays and so does the "!" by the name.
+- **The bottom line** lets clicks through to the tile (a click there opens the panel), but the parts with a title (the kit, the Wi-Fi symbol, XL's muted line) answer the pointer. Without a plate picture (idle without a last job, an error, a picture the archive has pruned) there is no box: the job or state text takes the full width (operator 2026-12-09, option A). When the loaded filament is unknown the spools line says "Filament unknown".
+- **The error** stands on the tile itself: "Paused: <text>" (the state, then the error's text, or `error 0300-8000` when the app has none), cut to two lines on S and three on the others, with the whole text and the codes in its title and in the panel. It replaces the progress. A pause with a cause the printer reports is shown the same way. The button is **Details**.
+- **Paused by a person:** the dot and the bar in the pause colour, the progress kept, and "Paused" where the end time would be.
+- **Spools** (L and XL): the trays carry `unit` and `slot` (`ams:5` is AMS 2, slot 2). The tile shows the four slots of the AMS in use (or the first), each with its colour and material, the one in use framed and named in its title, "–" for an empty slot, and "+1 AMS" for the others. Without an AMS, or when the external spool is in use, one slot and "External spool".
+- **Narrow tiles** (phone review 2026-12-09: on a phone a rack with two places per level gives tiles of about 160 px): the name is always one line with "…" and the whole name in its title. Each tile is a size container, so a tile narrower than 220 px puts the bottom line on a row of its own above the buttons, keeps the buttons inside the tile, and on L and XL shows a 32 px plate picture beside the job name, the bar and numbers across the tile, the temperatures as a short list and the spools two by two; XL's columns stack below 420 px. This follows the tile's own width, not the screen's, so it also holds for a rack whose levels keep many columns. S is only as tall as its lines.
+- **The picture:** the plate image from the archive or from the printer (`app/thumbs.py`); on an idle printer the last job's picture, when the app still has it (`last_thumb`: the archive's, or the one seen while that job ran, kept in memory). Otherwise a box.
 
 ## A colour per rack or row (optional)
 

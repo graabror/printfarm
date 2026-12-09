@@ -172,7 +172,9 @@
     </div>
   {% else %}
     <div class="rack-grid">
-      {% for r in racks %}{{ rack_card(r, 'plain') }}{% else %}<p class="empty">{{ t('racks.none') }}</p>{% endfor %}
+      {# "No racks yet" only when there is none at all, the simulator's included, as for the New rack menu: with
+         only simulated racks it would contradict "Every printer is in a rack." (home demo, 1.0.14) #}
+      {% for r in racks %}{{ rack_card(r, 'plain') }}{% else %}{% if no_racks_at_all %}<p class="empty">{{ t('racks.none') }}</p>{% endif %}{% endfor %}
     </div>
   {% endif %}
   </div>

@@ -465,16 +465,16 @@ def test_model_mark_size_and_place_per_card_size():
     icon, with the full model in its title; M then does not write the model a second time.
     """
     wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
-    assert '"thumb model-big" + dim' in wall
-    assert '<span class="form-ico mlabel" title="\' + esc(p.model)' in wall and "p.model_short" in wall
+    # 1.0.15 (operator 2026-12-09): S and full screen keep the short label as muted text in the corner; M, L and XL
+    # show the printer image there, 34 px
+    assert '<span class="mlabel" title="\' + esc(p.model)' in wall and "p.model_short" in wall
+    assert '(size === "S" ? modelLabel(p) : modelVisual(p, 34, "t-img"))' in wall
     assert "form-line" not in wall and "form-badge" not in wall
     # "Everything on one screen" (operator 2026-12-07): the equal height in px is not set there, or nothing fits
     assert 'if (wallMode === "fit") max = 0;' in wall
-    assert 'modelVisual(p, size === "XL" ? 32 : 24, "jb-model")' in wall
     css = " ".join(sel + "{" + body for _, sel, body in RULES).replace(" ", "")
-    assert 'body[data-size="S"].tile.mlabel' in css and 'body[data-size="M"].tile.mlabel' in css
-    assert 'body[data-size="M"].tile.name.model' in css
-    assert ".tile.thumb.mbadge.dim{opacity:0.4;filter:grayscale(1);" in css
+    assert ".tile.mlabel{" in css and '.mbadge[data-px="34"]{width:34px;height:34px;' in css
+    assert ".t-thumb.dim{opacity:0.45;" in css
 
 
 def test_review_2026_11_25_accessibility_and_coherence():

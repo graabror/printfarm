@@ -2,6 +2,11 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.15 (2026-12-09)
+
+- **Status tiles, redesigned:** every size now reads in the same order: name and model, state, the job and its progress, and the nozzle and loaded filament on the bottom line, beside the camera button and the main button. An error is written out on the tile, "Paused: AMS slot 2 is empty" (or its code when there is no text), instead of behind a link; the button on such a tile is now **Details**, and it never resumes. A printer paused by a person keeps its bar, in yellow, with "Paused" where the end time would be. S has the model as small text in the corner; M, L and XL have the printer's picture again. L shows the plate picture beside the job, the temperatures on one row, the four spools of the AMS in use, and one small line in place of the large badges (the operating hours, and maintenance and an old last contact when they apply), and is about a third lower. Every size starts its bottom line with a Wi-Fi symbol that shows the signal's strength in one to three arcs, struck through when the printer has no connection. A warning from a printer that goes on printing is written in short yellow text under the job. XL shows the same in two columns with the temperature graph. An idle tile says what it printed last on every size.
+- **Settings › Racks:** on a farm with only simulated racks, the page no longer says "No racks yet" next to "Every printer is in a rack."
+
 ## 1.0.14 (2026-12-09)
 
 - **Full screen fills the screen:** with everything at once, the racks now stand side by side and wrap like text instead of one narrow column, so with many printers the tiles are several times larger (104 printers: from about 3 px text to readable from a distance). A rack with levels keeps its shape; the others get the column count that gives the largest text.
