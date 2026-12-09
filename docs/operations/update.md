@@ -93,3 +93,23 @@ The helper first asks the installed version whether the package is in order (`pr
 **For the developers:** the packages are made with `python3 packaging/release.py bundle dist/<folder>` after the build. For the update channels, attach the `printfarm-update-….tar` files to the GitHub release of the tag `v<version>`, and mark a release candidate or a beta as pre-release. The secret key is in `secrets/release-signing.key` on the development machine, outside Git. Back it up. Without the key, servers can only be updated by hand.
 
 **The first time:** a server running a version from before 0.4.0-beta.1 has neither the update page nor the helper. It is updated by hand once as described above and in [docker.md](docker.md). After that it can be updated from the app.
+
+## Checking a download
+
+Every file on a release page is listed with its SHA-256 checksum in `SHA256SUMS`, and `SHA256SUMS.sig` is the release key's signature over that list (Ed25519, the same key the update files are signed with). The public key is [packaging/printfarm-release-key.pem](../../packaging/printfarm-release-key.pem) in this repository; fetch it from here, not from the release page.
+
+Put the downloaded files, `SHA256SUMS`, `SHA256SUMS.sig` and the key in one folder, and on Linux (OpenSSL 3; on a Mac, the OpenSSL from Homebrew):
+
+```bash
+openssl pkeyutl -verify -pubin -inkey printfarm-release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+```
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+The first says `Signature Verified Successfully`, the second `OK` for each file you have. On a Mac, use `shasum -a 256 --ignore-missing -c SHA256SUMS` for the second.
+
+**The installer also compares itself** with `SHA256SUMS` and `SHA256SUMS.sig` when they lie beside `printfarm-installer.sh`, for example on the USB stick: it checks the signature with OpenSSL 3 and itself against the list, and stops before anything is changed if either does not match. That catches a wrong or damaged download, or a list for another version. It cannot prove that the file is printfarm's, since the key and the check are inside the file being checked: only the manual check above, with the key from the repository, does that. Without the two files, or without OpenSSL 3 on the machine, the installer says so in one line and goes on; its own payload is always checked against the checksums inside it.
+
+For whoever makes the release: `python3 packaging/release.py sign-sums upload/SHA256SUMS` writes `SHA256SUMS.sig` with the release key, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` checks the signature and every file it lists.

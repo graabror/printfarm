@@ -1,4 +1,9 @@
 {
- "version": "1.0.12",
- "fingerprint": "19a5f0cce4ab7168b0de38baad7e66ac16a93fba55d6e41f3326f7be64122cd4"
+ "version": "1.0.13",
+ "fingerprint": "c00575e769e19c0898100d06424df5c23d2ed5fccad0582a3b7eb2cd497260d4",
+ "epoch": 1796804629,
+ "images": {
+  "amd64": "sha256:6423bc069dda23e4e84a4f81f2de0ae1653ecb92c0c6347abda1b63214d64f6a",
+  "arm64": "sha256:d49f5fed2a02b6d221d090d7fef2630d9d12726a8744d54d4fcee5a190af8aa0"
+ }
 }

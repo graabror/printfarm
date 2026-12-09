@@ -458,3 +458,148 @@ document.addEventListener("click", function (e) {
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", showCurrent); else showCurrent();
 })();
+
+// The printfarm machine's clock against this device's. A Raspberry Pi with no network and no clock of its own
+// starts with the last saved time, so logs, jobs, plates and backups get the wrong time. Nothing else breaks:
+// update signatures and the printers' certificates do not use dates (docs/operations/deb.md, "The clock").
+(function () {
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function stamp(d, utc) {
+    return utc ? d.getUTCFullYear() + "-" + two(d.getUTCMonth() + 1) + "-" + two(d.getUTCDate()) + " " + two(d.getUTCHours()) + ":" + two(d.getUTCMinutes()) + ":" + two(d.getUTCSeconds())
+      : d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function check() {
+    var box = document.getElementById("clockWarn");
+    if (!box || !box.dataset.now) return;
+    var server = parseInt(box.dataset.now, 10) * 1000, here = Date.now();
+    if (!(Math.abs(here - server) > 5 * 60 * 1000)) return;
+    try { if (sessionStorage.getItem("pfClockSeen") === "1") return; } catch (e) { /* private mode */ }
+    // Either clock may be the wrong one: say how far apart they are, and what to do if this device is right
+    // (Kvalitet N8). The line itself only for operators and administrators.
+    var ps = box.querySelectorAll("p"), mins = Math.round(Math.abs(here - server) / 60000);
+    var diff = mins < 120 ? box.dataset.lMin.replace("{n}", mins)
+      : mins < 2880 ? box.dataset.lHours.replace("{n}", Math.round(mins / 60)) : box.dataset.lDays.replace("{n}", Math.round(mins / 1440));
+    ps[0].textContent = box.dataset.lText.replace("{diff}", diff).replace("{machine}", stamp(new Date(server), false)).replace("{device}", stamp(new Date(here), false));
+    if (box.dataset.lFix) {
+      var parts = box.dataset.lFix.split("{cmd}"), code = document.createElement("code");
+      code.textContent = "sudo date -u -s '" + stamp(new Date(), true) + "'";
+      ps[1].textContent = "";
+      ps[1].append(parts[0], code, parts.slice(1).join(""));
+    } else {
+      ps[1].hidden = true;
+    }
+    box.hidden = false;
+    box.querySelector("button").addEventListener("click", function () {
+      box.hidden = true;
+      try { sessionStorage.setItem("pfClockSeen", "1"); } catch (e) { /* private mode */ }
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", check); else check();
+})();
+
+// Search above the Settings menu (docs/design/first-run-and-settings.md, 2d): the server finds the pages this
+// person may see whose name or texts hold every word; the hits replace the menu while there is a query.
+(function () {
+  "use strict";
+  var box = document.getElementById("settingsSearch"), q = document.getElementById("settingsQ");
+  if (!box || !q || !window.fetch) return;
+  var hits = document.getElementById("settingsHits"), count = document.getElementById("settingsCount");
+  var nav = box.parentNode, timer = 0, seq = 0;
+  box.hidden = false;
+  function clear() { hits.textContent = ""; count.textContent = ""; nav.classList.remove("searching"); }
+  function show(list, n) {
+    if (n !== seq) return;  // an older answer that came late
+    hits.textContent = "";
+    nav.classList.add("searching");
+    // The number goes to the status line (read out); the list itself is not a live region (Kvalitet, part 1).
+    count.textContent = list.length ? q.getAttribute("data-count").replace("{n}", String(list.length)) : q.getAttribute("data-none");
+    if (!list.length) return;
+    list.forEach(function (h) {
+      var a = document.createElement("a"); a.href = h.href; a.className = "settings-hit";
+      var b = document.createElement("b"); b.textContent = h.title; a.appendChild(b);
+      if (h.group) { var g = document.createElement("span"); g.className = "muted small"; g.textContent = " · " + h.group; a.appendChild(g); }
+      if (h.snippet) { var s = document.createElement("span"); s.className = "muted small hit-snippet"; s.textContent = h.snippet; a.appendChild(s); }
+      hits.appendChild(a);
+    });
+  }
+  q.addEventListener("input", function () {
+    clearTimeout(timer);
+    var v = q.value.trim();
+    if (v.length < 2) { seq++; clear(); return; }
+    timer = setTimeout(function () {
+      var n = ++seq;
+      fetch("/settings/search?q=" + encodeURIComponent(v), { headers: { Accept: "application/json" } })
+        .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+        .then(function (d) { show(d.hits || [], n); })
+        .catch(function () { if (n === seq) clear(); });
+    }, 200);
+  });
+  q.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { q.value = ""; seq++; clear(); }
+    if (e.key === "Enter") { var first = hits.querySelector("a"); if (first) { e.preventDefault(); window.location.href = first.href; } }
+  });
+})();
+
+// "More" in the bar at the bottom of a phone (docs/design/first-run-and-settings.md, 2d): the pages a feature can
+// switch off (Projects, Stock, Statistics) go behind one button, so the bar fits. Without scripts, or on a wide
+// screen, they stand in the bar as before. The sheet follows the button in the page, so Tab and a screen reader
+// reach it next (Kvalitet, part 1, M1); it is fixed above the bar, so the layout does not change.
+(function () {
+  "use strict";
+  var nav = document.querySelector(".top .nav"), btn = document.getElementById("navMore");
+  if (!nav || !btn) return;
+  var opts = nav.querySelectorAll("a.nav-opt");
+  if (!opts.length) return;
+  var sheet = document.createElement("div");
+  sheet.className = "menu-more"; sheet.id = "navSheet"; sheet.hidden = true;
+  var label = btn.textContent.trim(), here = "";
+  opts.forEach(function (a) {
+    var c = a.cloneNode(true); c.classList.remove("nav-opt"); sheet.appendChild(c);
+    if (a.getAttribute("aria-current") === "page") here = a.textContent.trim();
+  });
+  if (here) { btn.setAttribute("aria-current", "page"); btn.setAttribute("aria-label", label + ": " + here); }
+  btn.after(sheet);
+  nav.classList.add("has-more");
+  btn.hidden = false;
+  function close(back) {
+    if (sheet.hidden) return;
+    sheet.hidden = true; btn.setAttribute("aria-expanded", "false");
+    if (back) btn.focus();
+  }
+  btn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (!sheet.hidden) { close(false); return; }
+    sheet.hidden = false; btn.setAttribute("aria-expanded", "true");
+    var first = sheet.querySelector("a"); if (first) first.focus();
+  });
+  document.addEventListener("click", function (e) { if (!sheet.contains(e.target)) close(false); });
+  sheet.addEventListener("focusout", function (e) {
+    if (e.relatedTarget && !sheet.contains(e.relatedTarget) && e.relatedTarget !== btn) close(false);
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(true); });
+  // Wider than a phone: the bar shows the pages again and the sheet must not stay open behind it.
+  var wide = window.matchMedia ? window.matchMedia("(min-width: 701px)") : null;
+  if (wide) {
+    var onWide = function () { if (wide.matches) close(false); };
+    if (wide.addEventListener) wide.addEventListener("change", onWide); else if (wide.addListener) wide.addListener(onWide);
+  }
+})();
+
+// Copy a line to paste in a terminal (Settings › Add-ons): the button names the element that holds the line.
+(function () {
+  "use strict";
+  document.querySelectorAll("button[data-copy]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var el = document.getElementById(b.getAttribute("data-copy"));
+      if (!el) return;
+      var text = el.textContent, label = b.textContent;
+      function done(attr) { b.textContent = b.getAttribute(attr || "data-copied") || label; setTimeout(function () { b.textContent = label; }, attr ? 4000 : 2000); }
+      if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, function () {}); return; }
+      var r = document.createRange(); r.selectNodeContents(el);  // plain HTTP: select it for Ctrl/Cmd+C
+      var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      done(ok ? null : "data-selected");  // otherwise it is selected, and the button says how to copy it
+    });
+  });
+})();

@@ -90,6 +90,11 @@ def test_a_changed_slicer_without_a_new_version_stops_a_release(tmp_path, monkey
         sv.bump(f"{major}.{minor}.{max(patch - 1, 0)}" if patch else "0.0.1", root)
     sv.bump(new, root)
     assert sv.check(root) == (True, f"version {new}, unchanged since it was set")
+    epoch = sv.read(root)["epoch"]
+    import time as _t
+    monkeypatch.setattr(sv.time, "time", lambda: _t.time() + 3600)
+    sv.bump(new, root)  # the same version again keeps its time, so it is the same image (review N3)
+    assert sv.read(root)["epoch"] == epoch
     for c in sv.COMPOSE:  # the compose files name the new version
         assert f"printfarm-slicer:{new}" in (root / c).read_text()
     assert f'__version__ = "{new}"' in (root / sv.INIT).read_text()
@@ -301,7 +306,7 @@ state = json.load(open(os.environ["CRANE_STATE"]))
 cmd, arg = sys.argv[1], sys.argv[2]
 if cmd == "digest":
     if arg in state["configs"]:
-        print("sha256:" + "0" * 64); sys.exit(0)
+        print("sha256:" + "0" * 64); sys.exit(0)  # one digest for every tag that is there
     print("MANIFEST_UNKNOWN: manifest unknown", file=sys.stderr); sys.exit(1)
 if cmd == "config":
     sys.stdout.write(state["configs"][arg]); sys.exit(0)
@@ -342,6 +347,8 @@ def test_publishing_never_overwrites_a_slicer_version_and_moves_latest_only_forw
     folder.mkdir()
     for arch in ("amd64", "arm64"):
         _oci(folder / f"printfarm-slicer-ghcr-{v}-{arch}.tar", f'{{"arch": "{arch}"}}')
+    pins = {a: pub.local_config_digest(folder / f"printfarm-slicer-ghcr-{v}-{a}.tar") for a in ("amd64", "arm64")}
+    monkeypatch.setattr(pub, "_slicer_pins", lambda: pins)  # the built images are the pinned ones
     repo = "ghcr.io/eier/printfarm-slicer"
 
     def run(configs, tags):
@@ -351,9 +358,22 @@ def test_publishing_never_overwrites_a_slicer_version_and_moves_latest_only_forw
     # Not there yet: pushed, and latest moves, past an older version (1.0.2.4 was the last with the app's tag).
     cmds = run({}, ["1.0.2.4", "latest"])
     assert ["tag", f"{repo}:{v}", "latest"] in cmds and sum(c[0] == "push" for c in cmds) == 2
-    # The same image already there: nothing to do.
+    # The same image already there, fully: nothing to do.
     same = {f"{repo}:{v}-amd64": '{"arch": "amd64"}', f"{repo}:{v}-arm64": '{"arch": "arm64"}'}
-    assert run(same, [v, "latest"]) == []
+    done = {**same, f"{repo}:{v}": "{}", f"{repo}:latest": "{}"}
+    assert run(done, [v, "latest"]) == []
+    # A run that stopped after the architecture tags: the shared tag compose.yaml names, and latest, are written
+    # now, without pushing the images again (quality review L2, 2026-12-09).
+    cmds = run(same, [f"{v}-amd64", f"{v}-arm64"])
+    assert [c[0] for c in cmds] == ["index", "tag"] and cmds[0][3] == f"{repo}:{v}"
+    # One that stopped between the architectures: the missing one is pushed, then the shared tag and latest
+    # (quality review L4); an existing one with another image is still refused.
+    cmds = run({f"{repo}:{v}-amd64": '{"arch": "amd64"}'}, [f"{v}-amd64"])
+    assert [c[0] for c in cmds] == ["push", "index", "tag"] and cmds[0][2] == f"{repo}:{v}-arm64"
+    with pytest.raises(SystemExit, match="amd64.*never overwritten"):
+        run({f"{repo}:{v}-amd64": '{"arch": "other"}'}, [f"{v}-amd64"])
+    # One that stopped before latest: only latest.
+    assert run({**same, f"{repo}:{v}": "{}"}, [v]) == [["tag", f"{repo}:{v}", "latest"]]
     # Another image under the same version: refused, with what to do.
     with pytest.raises(SystemExit, match="never overwritten.*slicer_version.py bump"):
         run({**same, f"{repo}:{v}-arm64": '{"arch": "other"}'}, [v])
@@ -366,3 +386,88 @@ def test_publishing_never_overwrites_a_slicer_version_and_moves_latest_only_forw
     state.write_text(json.dumps({"configs": {}, "tags": {}}))
     assert pub.slicer_published("eier", reg) == 1
     assert pub.slicer_published("eier", pub.Registry(tmp_path / "no-crane")) == 2
+
+
+def test_the_offline_steps_in_docker_md_name_the_image_compose_asks_for():
+    """docker.md's steps without internet must give exactly compose.yaml's slicer image: every image name and
+    docker tag there is that name (a farm that loaded the build's file got another name and waited on ghcr.io,
+    2026-12-09)."""
+    import re
+    compose = (ROOT / "packaging" / "docker" / "compose.yaml").read_text(encoding="utf-8")
+    want = re.search(r"image: (ghcr\.io/\S+/printfarm-slicer):(\S+)", compose)
+    doc = (ROOT / "docs" / "operations" / "docker.md").read_text(encoding="utf-8")
+    named = re.findall(r"(ghcr\.io/[\w.-]+/printfarm-slicer):([\w.<>-]+)", doc)
+    assert named and {n for n, _t in named} == {want.group(1)}
+    assert {t for _n, t in named} <= {want.group(2), "<version>"}
+    # The slicer is only on ghcr.io (operator 2026-12-08): the release download has no slicer file, so the ways
+    # without internet never send a farm to one (quality review M2, 2026-12-09).
+    ways = doc.split("**Without internet:**")[1:]
+    assert len(ways) == 2
+    help_text = (ROOT / "app" / "web" / "help" / "user-guide.md").read_text(encoding="utf-8")
+    log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    newest = log[log.index("\n## "):].split("\n## ")[1]
+    for text in [w.split("\n\n")[0] for w in ways] + [help_text, newest]:
+        assert "printfarm-slicer-ghcr-" not in text and "release folder" not in text
+    # The pull names the farm's architecture: an arm64 Mac would otherwise save an arm64 image for an amd64 farm
+    # (quality review L5).
+    for text in [w.split("\n\n")[0] for w in ways] + [help_text, newest]:
+        pulls = re.findall(r"docker pull[^`]*", text)
+        assert pulls and all("--platform linux/amd64" in p for p in pulls) and "linux/arm64" in text
+    # Pull and save, load, check the name, and only then the AppImage.
+    for w in ways:
+        order = [w.index(x) for x in ("docker pull", "docker save", "docker load", "docker image ls", "AppImage")]
+        assert order == sorted(order)
+
+
+
+def test_the_slicer_is_pinned_by_its_image_id_before_the_release(tmp_path, monkeypatch):
+    """Kvalitet L4 and the main thread: slicer_version.py pin locks each architecture's image ID from a local,
+    reproducible build (here a build folder already made); bump keeps it for the same version and content and drops
+    it for a new one; release_check reminds on dev and fails at release time when the version changed."""
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import slicer_version as sv
+    vf = tmp_path / sv.VERSION_FILE
+    vf.parent.mkdir(parents=True)
+    vf.write_text(json.dumps({"version": "1.0.13", "fingerprint": "f", "epoch": 1}))
+    assert not sv.pinned(tmp_path)[0] and "slicer_version.py pin" in sv.pinned(tmp_path)[1]
+    build = tmp_path / "dist" / "printfarm-docker-x"
+    build.mkdir(parents=True)
+    for a in ("amd64", "arm64"):
+        _oci(build / f"printfarm-slicer-ghcr-1.0.13-{a}.tar", f'{{"architecture": "{a}"}}')
+    images = sv.built_images(tmp_path / "dist", "1.0.13")
+    assert images["amd64"] != images["arm64"] and all(v.startswith("sha256:") for v in images.values())
+    sv.pin(images, tmp_path)
+    data = json.loads(vf.read_text())
+    assert sv.pinned(tmp_path)[0] and data["images"] == images and data["fingerprint"] == "f"
+    with pytest.raises(SystemExit):
+        sv.pin({"amd64": "sha256:x", "arm64": images["arm64"]}, tmp_path)
+    with pytest.raises(SystemExit, match="no printfarm-slicer-ghcr-9.9.9-amd64.tar"):
+        sv.built_images(tmp_path / "dist", "9.9.9")
+    import release_check
+    monkeypatch.setattr(sv, "pinned", lambda root: (False, "no image ID"))
+    monkeypatch.setattr(sv, "read", lambda root=None: {"version": "1.0.14"})
+    monkeypatch.setattr(release_check, "git", lambda *a: json.dumps({"version": "1.0.13"}))
+    assert release_check.check_slicer_pinned(False)[0] and "reminder" in release_check.check_slicer_pinned(False)[1]
+    assert not release_check.check_slicer_pinned(True)[0]
+    monkeypatch.setattr(release_check, "git", lambda *a: json.dumps({"version": "1.0.14"}))
+    assert release_check.check_slicer_pinned(True)[0]  # the version on main: a reminder only
+
+
+
+def test_a_new_slicer_version_must_be_released_with_the_same_version(monkeypatch):
+    """Kvalitet L1: slicer <v> is found at tag v<v> (the Docker line reads its pin there), so at release time a
+    slicer version that changed since main must equal the version being released."""
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import release_check
+    import slicer_version as sv
+    monkeypatch.setattr(sv, "read", lambda root=None: {"version": "1.0.14"})
+    monkeypatch.setattr(release_check, "git", lambda *a: json.dumps({"version": "1.0.13"}))
+    monkeypatch.setattr(sv, "pinned", lambda root: (True, "pinned"))
+    monkeypatch.setattr(release_check, "version", lambda: "1.0.15")
+    ok, msg = release_check.check_slicer_pinned(True)
+    assert not ok and "must equal the version it is released with" in msg
+    assert release_check.check_slicer_pinned(False)[0]  # on dev: not a failure
+    monkeypatch.setattr(release_check, "version", lambda: "1.0.14")
+    assert release_check.check_slicer_pinned(True)[0]

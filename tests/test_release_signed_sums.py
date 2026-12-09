@@ -1,0 +1,141 @@
+"""A signed SHA256SUMS on the release (operator 2026-12-09): packaging/release.py signs it
+with the release key, anyone can check it with OpenSSL 3 and packaging/printfarm-release-key.pem, and the
+installer checks it when both files lie beside it."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "packaging"))
+import release  # noqa: E402  packaging/release.py
+
+from app.update_key import PUBLIC_KEY  # noqa: E402
+
+
+def _key():
+    k = Ed25519PrivateKey.generate()
+    pub = k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return k, base64.b64encode(pub).decode()
+
+
+def _sums(folder: Path, files: dict) -> Path:
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    sums = folder / "SHA256SUMS"
+    sums.write_text("".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in files.items()))
+    return sums
+
+
+def test_the_pem_in_the_repository_is_the_release_key():
+    assert (ROOT / "packaging" / "printfarm-release-key.pem").read_text() == release.public_pem(PUBLIC_KEY)
+
+
+def test_sign_and_verify_sums(tmp_path):
+    key, pub = _key()
+    sums = _sums(tmp_path, {"printfarm-installer.sh": b"installer", "Printfarm-guide.pdf": b"guide"})
+    sig = release.sign_sums(sums, key)
+    assert sig.name == "SHA256SUMS.sig" and len(sig.read_bytes()) == 64
+    assert release.verify_sums(sums, pub) == ["printfarm-installer.sh", "Printfarm-guide.pdf"]
+    (tmp_path / "Printfarm-guide.pdf").write_bytes(b"changed")
+    with pytest.raises(SystemExit, match="does not match SHA256SUMS"):
+        release.verify_sums(sums, pub)
+    sums.write_text(sums.read_text() + "0" * 64 + "  extra\n")
+    with pytest.raises(SystemExit, match="signature does not match"):
+        release.verify_sums(sums, pub)
+
+
+def _openssl3():
+    exe = shutil.which("openssl")
+    if not exe:
+        return None
+    out = subprocess.run([exe, "version"], capture_output=True, text=True).stdout
+    return exe if out.startswith("OpenSSL 3") or out.startswith("OpenSSL 4") else None
+
+
+@pytest.mark.skipif(_openssl3() is None, reason="needs OpenSSL 3 (Linux has it; macOS has LibreSSL)")
+def test_openssl_checks_the_signature_as_the_docs_say(tmp_path):
+    key, pub = _key()
+    sums = _sums(tmp_path, {"a": b"a"})
+    release.sign_sums(sums, key)
+    (tmp_path / "key.pem").write_text(release.public_pem(pub))
+    cmd = [_openssl3(), "pkeyutl", "-verify", "-pubin", "-inkey", str(tmp_path / "key.pem"), "-rawin",
+           "-in", str(sums), "-sigfile", str(sums) + ".sig"]
+    assert subprocess.run(cmd, capture_output=True).returncode == 0
+    sums.write_text("changed\n")
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+
+
+def _run_installer(tmp_path: Path, openssl_version: str, openssl_rc: int, list_right: bool) -> subprocess.CompletedProcess:
+    """The installer, check only, as root (a stand-in for id), with SHA256SUMS and .sig beside it and a stand-in
+    for openssl that says which version it is and whether the signature matched."""
+    bin_dir, stick = tmp_path / "bin", tmp_path / "stick"
+    bin_dir.mkdir(parents=True)
+    stick.mkdir(parents=True)
+    (bin_dir / "id").write_text('#!/bin/sh\n[ "$1" = -u ] && echo 0 || /usr/bin/id "$@"\n')
+    (bin_dir / "openssl").write_text(f'#!/bin/sh\n[ "$1" = version ] && echo "{openssl_version}" && exit 0\nexit {openssl_rc}\n')
+    if shutil.which("sha256sum") is None:  # macOS: the installer uses sha256sum, as Linux has
+        (bin_dir / "sha256sum").write_text('#!/bin/sh\nshasum -a 256 "$@"\n')
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    inst = stick / "printfarm-installer.sh"
+    inst.write_text((ROOT / "packaging" / "usb" / "installer.sh").read_text().replace("@VERSION@", "1.0.13"))
+    digest = hashlib.sha256(inst.read_bytes()).hexdigest() if list_right else "0" * 64
+    (stick / "SHA256SUMS").write_text(f"{digest}  printfarm-installer.sh\n")
+    (stick / "SHA256SUMS.sig").write_bytes(b"x" * 64)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PRINTFARM_INSTALL_CHILD": "1"}
+    return subprocess.run(["sh", str(inst), "--check"], env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_the_installer_checks_the_signed_sums_beside_it(tmp_path):
+    r = _run_installer(tmp_path / "ok", "OpenSSL 3.0.13 30 Jan 2024", 0, True)
+    assert "This file matches the signed SHA256SUMS beside it" in r.stdout and "Checking a download" in r.stdout
+    r = _run_installer(tmp_path / "badsig", "OpenSSL 3.0.13 30 Jan 2024", 1, True)
+    assert r.returncode != 0 and "does not match printfarm's release key" in r.stdout
+    assert "Nothing on the machine has been changed." in r.stdout
+    r = _run_installer(tmp_path / "other", "OpenSSL 3.0.13 30 Jan 2024", 0, False)
+    assert r.returncode != 0 and "is not the printfarm-installer.sh that the signed SHA256SUMS" in r.stdout
+    r = _run_installer(tmp_path / "old", "LibreSSL 3.3.6", 1, True)
+    assert "no OpenSSL 3 to check it" in r.stdout and "does not match" not in r.stdout
+
+
+def test_the_installer_says_so_when_the_list_is_not_beside_it(tmp_path):
+    """Kvalitet M1: without SHA256SUMS and .sig the installer says so in one line, as update.md says."""
+    r = _run_installer(tmp_path, "OpenSSL 3.0.13 30 Jan 2024", 0, True)
+    (tmp_path / "stick" / "SHA256SUMS.sig").unlink()
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "PRINTFARM_INSTALL_CHILD": "1"}
+    r = subprocess.run(["sh", str(tmp_path / "stick" / "printfarm-installer.sh"), "--check"], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert "No SHA256SUMS and SHA256SUMS.sig beside the installer" in r.stdout
+    doc = (ROOT / "docs" / "operations" / "update.md").read_text()
+    assert "It cannot prove that the file is printfarm's" in doc and "says so in one line" in doc
+
+
+def test_the_installer_is_built_with_the_release_key():
+    sys.path.insert(0, str(ROOT / "packaging" / "usb"))
+    text = (ROOT / "packaging" / "usb" / "installer.sh").read_text()
+    build = (ROOT / "packaging" / "usb" / "build.py").read_text()
+    assert "RELEASE_KEY='@RELEASE_KEY@'" in text and '"@RELEASE_KEY@"' in build and "printfarm-release-key.pem" in build
+    assert "openssl pkeyutl -verify -pubin" in text and "-rawin" in text
+
+
+
+def test_verify_sums_reads_what_sha256sum_writes_and_fails_on_nothing(tmp_path):
+    key, pub = _key()
+    (tmp_path / "a").write_bytes(b"a")
+    sums = tmp_path / "SHA256SUMS"
+    sums.write_text(f"{hashlib.sha256(b'a').hexdigest()} *a\n\n")  # binary marker and a blank line
+    release.sign_sums(sums, key)
+    assert release.verify_sums(sums, pub) == ["a"]
+    (tmp_path / "a").unlink()
+    with pytest.raises(SystemExit, match="none of the files"):
+        release.verify_sums(sums, pub)

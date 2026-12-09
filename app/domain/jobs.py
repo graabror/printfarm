@@ -1502,6 +1502,27 @@ class JobService:
             self._event(job_id, Msg("job.ev.ended_unknown"))
             self._audit("system", "job_ended", str(job_id), "UNKNOWN")
 
+    def end_finished(self, job_id: int) -> bool:
+        """End a started job as FINISHED when the printer shows a finish but gives no job name (Projects: a stopped
+        print that was resumed and finished, review L5 2026-12-09). True when it was still open."""
+        self._follow.pop(job_id, None)
+        if self.db.execute("UPDATE jobs SET outcome = 'FINISHED', ended_at = ? WHERE id = ? AND outcome IS NULL",
+                           (now_iso(), job_id)).rowcount:
+            self._event(job_id, Msg("job.ev.ended_finished"))
+            self._audit("system", "job_ended", str(job_id), "FINISHED (no job name)")
+            return True
+        return False
+
+    def reopen(self, job_id: int) -> None:
+        """Take back an end that was set by hand (Projects: Undo of a confirmed unseen end): the job is open and
+        followed again."""
+        row = self.db.one("SELECT printer_id, marker, remote_name FROM jobs WHERE id = ? AND state = ?",
+                          (job_id, START_OBSERVED))
+        if row is None:
+            return
+        self.db.execute("UPDATE jobs SET outcome = NULL, ended_at = NULL WHERE id = ?", (job_id,))
+        self._follow[job_id] = _Follow(row["printer_id"], name_marker(row["remote_name"], row["marker"]))
+
     def operator_controlled(self, job_id: int) -> None:
         """The operator has paused or cancelled the job from the app: do not mark it as "stopped right after the
         start".

@@ -16,6 +16,11 @@
     <div class="pop-body menu">
       <label>{{ t('wall.model') }} <select id="model"><option value="">{{ t('wall.all_models') }}</option></select></label>
       <label>{{ t('wall.racks') }} <select id="rackSel"><option value="">{{ t('wall.all_racks') }}</option></select></label>
+      {# #31 (operator 2026-12-09): material and nozzle, from what the printers report #}
+      <label>{{ t('wall.material') }} <select id="matSel"><option value="">{{ t('wall.all_materials') }}</option></select></label>
+      <label>{{ t('wall.nozzle') }} <select id="nozSel" aria-describedby="nozHelp"><option value="">{{ t('wall.all_nozzles') }}</option></select></label>
+      {# Review 2026-12-09: the filter takes either nozzle, while sending a job checks the main nozzle only #}
+      <p class="muted small" id="nozHelp" hidden>{{ t('wall.nozzle_two_help') }}</p>
       <button type="button" class="btn link" id="filterClear">{{ t('wall.filter_clear') }}</button>
     </div>
   </details>
@@ -36,6 +41,18 @@
   {% if can_operate %}<button type="button" class="btn" id="selectBtn" aria-pressed="false">{{ t('wall.sel_start') }}</button>{% endif %}
   <span class="live" id="live" data-state="connecting" role="status">{{ t('wall.connecting') }}</span>
 </div>
+{% if getting_started %}
+{# Getting started (app/web/firstrun_web.py): administrators only, never on full screen; gone when all is done. #}
+<section class="panel getting-started" aria-labelledby="gs-title">
+  <div class="panel-head"><h2 id="gs-title">{{ t('gstart.title') }}</h2>
+    <form method="post" action="/getting-started/hide" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn link">{{ t('gstart.hide') }}</button></form></div>
+  <ol class="getting-started-list">
+    {% for x in getting_started %}<li{% if x.done %} class="done"{% endif %}><span class="mark" aria-hidden="true">{% if x.done %}<svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{% else %}<span class="ring"></span>{% endif %}</span><a href="{{ x.href }}">{{ t('gstart.' ~ x.key) }}</a>{% if x.done %} <span class="visually-hidden">{{ t('gstart.done') }}</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  <p class="muted small">{{ t('gstart.help') }}</p>
+</section>
+{% endif %}
 <h2 class="visually-hidden">{{ t('nav.status') }}</h2>
 {% if HAS_JOBS and feature('projects') %}<section id="projBand" class="proj-band" hidden aria-label="{{ t('project.band.title') }}"></section>{% endif %}
 <div id="racks" aria-live="off"><p class="empty">{{ t('wall.loading') }}</p></div>

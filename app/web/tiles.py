@@ -120,6 +120,16 @@ def _date(iso: str) -> str:
         return iso[:10]
 
 
+def _fold_unique(names) -> List[str]:
+    """Material names once each, case folded ("PLA" and "pla" are one), in the order first seen."""
+    seen: Dict[str, str] = {}
+    for n in names:
+        k = n.strip().lower()
+        if k and k not in seen:
+            seen[k] = n.strip()
+    return list(seen.values())
+
+
 def feeder_text(source: Optional[str], t) -> str:
     if not source:
         return t("ui.unknown")
@@ -324,6 +334,48 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         trays.append({"label": feeder_text(fil.get("source"), t), "type": fil.get("type") or unknown,
                       "color": fil.get("color"), "k": None, "active": True})
 
+    # #29/#30 (operator 2026-12-09): one short line on every card size with the nozzle diameter and the loaded
+    # material, "0.4 · PETG". Several feeders: the one in use, else "AMS" (or the count). Unknown parts are left
+    # out, never "?". #31: the materials and the nozzle are also what the Status filter offers.
+    # Review 2026-12-09: the loaded trays, so the card can say why it matches a material filter (M1), an idle AMS
+    # can list what it holds (M1b), and a Bambu without AMS shows its one loaded spool when none is in use (L1).
+    has_ams = bool(kams and ams_n)
+    loaded_trays = []
+    for x in tray_list or ():
+        m = (x.get("type") or "").strip() if isinstance(x, dict) and isinstance(x.get("type"), str) else ""
+        if m:
+            src = x.get("source") or ""
+            loaded_trays.append({"m": m, "c": x.get("color"), "f": feeder_text(src, t),
+                                 "s": t("tile.kit.ams") if src.startswith("ams") else feeder_text(src, t),
+                                 "ams": src.startswith("ams"), "active": bool(active_src and src == active_src)})
+    use = fil if kf and fil and (fil.get("type") or "").strip() else None
+    if use is None and not has_ams and len(loaded_trays) == 1:
+        one = loaded_trays[0]
+        use = {"type": one["m"], "color": one["c"], "source": None}
+        feeder_line = one["f"]
+    else:
+        feeder_line = feeder_text(use.get("source"), t) if use and use.get("source") else None
+    kit_material = use["type"].strip() if use else None
+    kit_ams = ams_list = None
+    if not kit_material and has_ams:
+        kit_ams = t("tile.kit.ams") if ams_n == 1 else t("tile.kit.ams_n", n=ams_n)
+        names = _fold_unique([x["m"] for x in loaded_trays if x["ams"]])
+        ams_list = t("tile.kit.ams_list", ams=kit_ams, materials=", ".join(names)) if names else None
+    # L2: a printer with two nozzles of different sizes shows both ("0.4/0.6"), and the filter matches either
+    dias = sorted({n["diameter"] for n in (nozzles or ()) if kn and isinstance(n, dict)
+                   and isinstance(n.get("diameter"), (int, float)) and n["diameter"] > 0})
+    if len(dias) > 1:
+        noz_list = [f"{d:g}" for d in dias]
+    elif isinstance(nz, (int, float)) and nz > 0:
+        noz_list = [f"{nz:g}"]
+    else:
+        noz_list = [f"{dias[0]:g}"] if dias else []
+    kit = {"nozzle": "/".join(noz_list) or None, "nozzles": noz_list,
+           "material": kit_material, "color": use.get("color") if use else None,
+           "feeder": feeder_line, "ams": kit_ams, "ams_list": ams_list, "trays": loaded_trays}
+    materials = _fold_unique([x["m"] for x in loaded_trays] + ([kit_material] if kit_material else []))
+    materials.sort(key=str.lower)
+
     # K9: light and speed as the printer reports them
     kl_, lights = val("lights")
     light_on = (lights or {}).get("chamber") if kl_ and isinstance(lights, dict) else None
@@ -421,6 +473,8 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         "badges": badges,
         "fans": fans,
         "trays": trays,
+        "kit": kit,
+        "materials": materials,
         "light_on": light_on,
         "speed": speed_text,
         "speed_level": slv if ksl else None,

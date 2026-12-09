@@ -92,10 +92,22 @@ class LoginLimiter:
             return False
         return True
 
+    MAX_ENTRIES = 5000
+
     def failure(self, username: str, addr: str) -> None:
         key = (username.lower(), addr)
         n, _ = self._state.get(key, (0, 0.0))
         self._state[key] = (n + 1, self.clock())
+        if len(self._state) > self.MAX_ENTRIES:
+            self._prune()
+
+    def _prune(self) -> None:
+        """Bound the memory: forget failures older than the lock-out, then the oldest (security review, part 3)."""
+        now = self.clock()
+        self._state = {k: v for k, v in self._state.items() if now - v[1] <= self.lockout_s}
+        if len(self._state) > self.MAX_ENTRIES:
+            keep = sorted(self._state.items(), key=lambda kv: kv[1][1])[-self.MAX_ENTRIES // 2:]
+            self._state = dict(keep)
 
     def success(self, username: str, addr: str) -> None:
         self._state.pop((username.lower(), addr), None)
@@ -123,6 +135,32 @@ class AuthService:
         )
         # read back: the database may move a new id above every id given before (migration 48)
         return User(self.db.one("SELECT id FROM users WHERE username = ?", (username,))["id"], username, role, True)
+
+    def verify_password(self, username: str, password: str) -> bool:
+        """The user's own password, checked without the login limiter (the caller keeps its own count)."""
+        row = self.db.one("SELECT pw_hash, active FROM users WHERE username = ?", (username,))
+        try:
+            _ph.verify(row["pw_hash"] if row else _DUMMY_HASH, password)
+        except (VerificationError, InvalidHashError):
+            return False
+        return row is not None and bool(row["active"])
+
+    def create_first_admin(self, username: str, password: str) -> User:
+        """The first administrator, only while there is no active one: the check and the insert are one write
+        transaction, so two attempts at the same moment (or `printfarm create-admin` beside the browser) never
+        give two (security review of part 3, nit 2)."""
+        username = validate_username(username)
+        validate_password(password)
+        pw_hash = _ph.hash(password)  # slow: before the transaction
+        with self.db.transaction(immediate=True):
+            if self.db.one("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1")[0]:
+                raise AuthError(Msg("first_admin.err.exists"))
+            if self.db.one("SELECT 1 FROM users WHERE username = ?", (username,)):
+                raise AuthError(Msg("auth.err.exists"))
+            self.db.execute("INSERT INTO users (username, pw_hash, role, active, created_at) VALUES (?,?,?,1,?)",
+                            (username, pw_hash, "admin", now_iso()))
+            uid = self.db.one("SELECT id FROM users WHERE username = ?", (username,))["id"]
+        return User(uid, username, "admin", True)
 
     def set_password(self, username: str, password: str) -> None:
         validate_password(password)

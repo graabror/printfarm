@@ -1,6 +1,7 @@
 """Access control in one place: who is this, from which device, and from which network?
 
-Login is a setting (``PRINTFARM_REQUIRE_LOGIN``):
+Login is a setting: ``PRINTFARM_REQUIRE_LOGIN`` gives the starting value, and once an administrator has chosen under
+Settings › Remote access (or in the setup), that choice is kept in the database and wins (AccessPolicy.mode):
 
 - ``off`` (default): no login on the closed network. All requests get an anonymous user with
   full access. Actions are logged with the device ID and network instead of the user name.
@@ -24,7 +25,8 @@ from app.auth import AuthService, Session, User
 
 DEVICE_COOKIE = "pf_device"
 ANON_ID = 0
-MODES = ("off", "remote", "all")
+MODES = ("off", "remote", "all")  # from the least to the most strict
+LOGIN_MODE_KEY = "access.login_mode"  # the administrator's choice in the app; wins over PRINTFARM_REQUIRE_LOGIN
 
 # Local networks: private address space, loopback and IPv6 ULA/loopback. Can be overridden with
 # PRINTFARM_LOCAL_NETS.
@@ -68,7 +70,13 @@ class AccessPolicy:
                  remote_nets: Optional[Sequence[str]] = None, trusted_proxies: Optional[Sequence[str]] = None,
                  allowed_hosts: Optional[Sequence[str]] = None) -> None:
         self.auth = auth
-        self.mode = normalize_mode(mode)
+        self.mode = mode  # the value from the environment; a choice saved in the app wins (below)
+        self._saved: Optional[str] = None
+        try:
+            row = auth.db.one("SELECT value FROM settings WHERE key = ?", (LOGIN_MODE_KEY,))
+            self._saved = normalize_mode(row["value"]) if row else None
+        except Exception:  # a database without the settings table (old tests) or a damaged value
+            self._saved = None
         self.nets = parse_nets(",".join(local_nets) if local_nets else None)
         # VPN addresses are often in private address space (for example 10.99.0.0/24 for WireGuard). Networks
         # here count as outside even if they are also local (PRINTFARM_REMOTE_NETS).
@@ -156,6 +164,28 @@ class AccessPolicy:
     # --- identitet -----------------------------------------------------------------
     def csrf_for_device(self, device_id: str) -> str:
         return hmac.new(self._csrf_secret, f"device:{device_id}".encode(), hashlib.sha256).hexdigest()
+
+    @property
+    def mode(self) -> str:
+        """Who must log in now: the administrator's choice in the app, else the environment's value."""
+        return self._saved or self.env_mode
+
+    @mode.setter
+    def mode(self, value: str) -> None:
+        self.env_mode = normalize_mode(value)
+
+    @property
+    def mode_from_app(self) -> bool:
+        return self._saved is not None
+
+    def save_mode(self, mode: str, user: str) -> None:
+        from app.auth import now_iso
+        mode = normalize_mode(mode)
+        self.auth.db.execute(
+            "INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+            "updated_by = excluded.updated_by", (LOGIN_MODE_KEY, mode, now_iso(), user))
+        self._saved = mode
 
     def new_device_id(self) -> str:
         return secrets.token_urlsafe(9)

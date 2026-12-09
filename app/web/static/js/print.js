@@ -30,7 +30,7 @@
   }
   if (!dlg) return;
   function esc(v) { var d = document.createElement("div"); d.textContent = v == null ? "" : String(v); return d.innerHTML; }
-  var data = null, mode = "printers", showAll = false, picked = {}, confirmStep = null, confirmKey = null;
+  var data = null, mode = "printers", showAll = false, picked = {}, confirmStep = null, confirmKey = null, anyCount = 1;
   // Multi-filament (docs/features/multi-filament.md): slots the operator has chosen, printer → {filament: slot}
   var chosen = {};
   // Record a timelapse of this send (Bambu). Off each time the dialog opens.
@@ -184,6 +184,9 @@
         (data.rows || []).map(function (w) { return '<option value="row:' + esc(w.id) + '">' + esc(rowTitle(w)) + "</option>"; }).join("") +
         data.racks.map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(r.name) + "</option>"; }).join("") + "</select></label>";
       html += '<p class="note">' + esc(L("any_help")) + "</p>";
+      // Quantity (feedback #32): sent now to that many free printers, one part each; at most the printers that fit
+      html += '<label class="print-count">' + esc(L("count")) + ' <input type="number" inputmode="numeric" data-any-count min="1" max="' +
+        anyMax(true) + '" value="' + (anyCount = Math.min(anyCount, anyMax(true))) + '"></label><p class="note">' + esc(L("count_help")) + "</p>";
     }
     var mats = f[0].materials.length ? f[0].materials : [""];
     // The material choice applies to files with one filament. With several filaments the slot choice does the
@@ -200,13 +203,31 @@
     Array.prototype.forEach.call(body.querySelectorAll("[data-some]"), function (c) { c.indeterminate = true; });
     count();
   }
+  // The racks chosen under "Any free printer": one rack, every rack in a row, or all
+  function anyRacks() {
+    var r = (body.querySelector("[data-any-rack]") || {}).value;
+    if (r && r.indexOf("row:") === 0) {
+      var row = (data.rows || []).filter(function (w) { return "row:" + w.id === r; })[0];
+      return row ? row.racks.slice() : [];
+    }
+    return r ? [r] : [];
+  }
+  // The highest quantity: the printers in the choice that fit the file, free or not (the server says how many went)
+  function anyMax(fresh) {
+    // fresh: while render() builds the HTML, the choices are at their first values (the first model, all racks)
+    var m = (fresh ? "" : (body.querySelector("[data-any-model]") || {}).value) || data.models[0] || "", rs = fresh ? [] : anyRacks();
+    var n = data.printers.filter(function (p) {
+      return p.status !== "other" && (!m || p.model === m) && (!rs.length || rs.indexOf(p.rack_id) >= 0);
+    }).length;
+    return Math.max(1, Math.min(n, data.max_count || 99));  // and never above what the server takes
+  }
   function count() {
-    var n = mode === "any" ? 1 : Object.keys(picked).filter(function (k) { return picked[k]; }).length;
-    send.textContent = mode === "any" ? L("send") : L("send_n", { n: n });
+    var n = mode === "any" ? anyCount : Object.keys(picked).filter(function (k) { return picked[k]; }).length;
+    send.textContent = mode === "any" ? (n > 1 ? L("send_count", { n: n }) : L("send")) : L("send_n", { n: n });
     send.disabled = mode !== "any" && !n;
   }
   function open(ids, printer) {
-    data = null; picked = {}; chosen = {}; timelapse = false; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null;
+    data = null; picked = {}; chosen = {}; timelapse = false; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null; anyCount = 1;
     var seq = ++openSeq;
     err.textContent = "";
     lock(false);  // a send from an earlier opened dialog may have left the buttons disabled
@@ -234,12 +255,8 @@
     if (mode === "any") {
       b.mode = "any";
       b.model = (body.querySelector("[data-any-model]") || {}).value || "";
-      var r = (body.querySelector("[data-any-rack]") || {}).value;
-      if (r && r.indexOf("row:") === 0) {
-        // A row: every rack in it
-        var row = (data.rows || []).filter(function (w) { return "row:" + w.id === r; })[0];
-        b.racks = row ? row.racks.slice() : [];
-      } else b.racks = r ? [r] : [];
+      b.racks = anyRacks();  // a row is sent as every rack in it
+      b.count = anyCount;
     } else {
       b.printers = Object.keys(picked).filter(function (k) { return picked[k]; });
       if (timelapse) b.timelapse = true;
@@ -270,7 +287,8 @@
           // Sent: always say so, also when the dialog has been opened again, so nobody sends the same file
           // twice
           if (current) { lock(false); dlg.close(); }
-          if (window.pfToast) window.pfToast(L("sent", { n: res.j.requests.length }));
+          // Fewer than the quantity: the server's note says how many went and why the others did not
+          if (window.pfToast) window.pfToast(res.j.note || L("sent", { n: res.j.requests.length }));
           if (window.pfActivityNow) window.pfActivityNow();  // follow the send closely (polling 2026-12-01)
           return;
         }
@@ -316,7 +334,24 @@
       confirmStep = null; dlg.querySelector(".print-confirm").hidden = true; body.hidden = false; send.hidden = false; return;
     }
   });
+  // Quantity: kept between 1 and the printers that fit; a new model or rack can lower the highest
+  function syncCount() {
+    var c = body.querySelector("[data-any-count]");
+    if (!c) return;
+    var max = anyMax(), v = parseInt(c.value, 10);
+    anyCount = Math.min(max, Math.max(1, isNaN(v) ? 1 : v));
+    c.max = String(max);
+    if (String(anyCount) !== c.value && c !== document.activeElement) c.value = String(anyCount);
+    count();
+  }
+  dlg.addEventListener("input", function (e) { if (e.target.closest("[data-any-count]")) syncCount(); });
   dlg.addEventListener("change", function (e) {
+    if (e.target.closest("[data-any-count], [data-any-model], [data-any-rack]")) {
+      var c0 = body.querySelector("[data-any-count]");
+      syncCount();
+      if (c0) c0.value = String(anyCount);
+      return;
+    }
     var tl = e.target.closest("input[data-timelapse]");
     if (tl) { timelapse = tl.checked; return; }
     var wa = e.target.closest("input[data-row-all]");

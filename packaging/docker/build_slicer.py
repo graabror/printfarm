@@ -68,7 +68,7 @@ FILES = HERE / "slicer-files"
 REQUIREMENTS = HERE / "slicer-requirements.txt"
 UID = GID = 10001
 NAME = "printfarm-slicer"
-GHCR = "ghcr"            # suffix in the file and tag name for the image without OrcaSlicer
+GHCR = "ghcr"            # in the file name of the image without OrcaSlicer (its tag is compose.yaml's name)
 ORCA_SPEC = "opt/printfarm-slicer/orca.json"
 ORCA_HOME = "/data/orcaslicer-app"
 OPT = "opt/printfarm-slicer"
@@ -77,6 +77,52 @@ PORT = 8091
 TRIPLET = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}
 EXEC_RE = re.compile(rf"^{OPT}/bin/[^/]+$")
 NS = img.NS
+
+
+def ghcr_repo() -> str:
+    """The name the compose files give the slicer image ("ghcr.io/graabror/printfarm-slicer"). The image without
+    OrcaSlicer carries it in the archive, so `docker load` on a farm without internet gives the image compose.yaml
+    asks for (found when a farm moved its slicer, 2026-12-09). Comment lines are skipped; Docker refuses a name
+    with capitals, so such a name stops the build."""
+    for line in (HERE / "compose.yaml").read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        m = re.match(r"\s*image:\s*(ghcr\.io/[^\s:/]+/printfarm-slicer):", line)
+        if m:
+            if m.group(1) != m.group(1).lower():
+                raise SystemExit(f"compose.yaml names the slicer image {m.group(1)}: Docker needs lower case")
+            return m.group(1)
+    raise SystemExit("compose.yaml names no ghcr.io slicer image")
+
+
+def image_ref(tag: str, lean: bool) -> str:
+    """The name and tag the archive carries: compose.yaml's name for a versioned image without OrcaSlicer. The
+    full image (only with --full, not delivered) and a build of changed slicer code ("-unversioned", never
+    published) keep a local name, so they never look like the published image."""
+    if lean and not tag.endswith("-unversioned"):
+        return f"{ghcr_repo()}:{tag}"
+    return f"{NAME}:{tag}-{GHCR}" if lean else f"{NAME}:{tag}"
+
+
+def source_repo() -> str:
+    """The repository the package on ghcr.io belongs to, from compose.yaml's owner (not from this checkout's
+    origin, which may be a private copy): the label is then the same whichever checkout builds the slicer."""
+    owner = ghcr_repo().split("/")[1]
+    return f"https://github.com/{owner}/printfarm"
+
+
+def slicer_identity(sv: Any) -> Tuple[str, str, str, int]:
+    """(tag, build id, revision, epoch) of the slicer image, from packaging/docker/slicer.version alone, so one
+    slicer version is one image whatever commit of the app builds it (quality review, 2026-12-09). Changed slicer
+    code that has no version yet gives "<version>-unversioned" and the fingerprint of the tree as it is."""
+    ok, why = sv.check()
+    data = sv.read()
+    version, epoch = data["version"], int(data.get("epoch") or 0)
+    fp = data["fingerprint"] if ok else sv.fingerprint()
+    tag = version if ok else f"{version}-unversioned"
+    if not ok:
+        print(f"Note: {why}", flush=True)
+    return tag, f"{tag}+{fp[:12]}", f"slicer-{fp}", epoch
 
 
 # --- the lock file ----------------------------------------------------------------------------------------
@@ -603,7 +649,10 @@ def wheels(arch: str, cache: Path, offline: bool, target: Path) -> None:
     plats += ["--platform", f"manylinux2014_{m}"]
     dl = cache / "wheels" / arch
     dl.mkdir(parents=True, exist_ok=True)
-    common = [*plats, "--implementation", "cp", "--python-version", deb.PY, "--only-binary=:all:", "--no-deps"]
+    # --require-hashes: each wheel is locked by sha256 in slicer-requirements.txt, so another file under the same
+    # version (a new build on PyPI, or another wheel in the shared cache) stops the build.
+    common = [*plats, "--implementation", "cp", "--python-version", deb.PY, "--only-binary=:all:", "--no-deps",
+              "--require-hashes"]
     import subprocess
     if not offline:
         subprocess.run([sys.executable, "-m", "pip", "download", "-q", "-d", str(dl), *common, "-r", str(REQUIREMENTS)],
@@ -644,6 +693,27 @@ def fill_template(text: str, values: Dict[str, str]) -> str:
     return text
 
 
+PIP_OWN = {"INSTALLER", "REQUESTED", "RECORD", "direct_url.json"}
+
+
+def service_files() -> List[Tuple[str, bytes]]:
+    """The service's code as it goes into the image: exactly the files the slicer's fingerprint counts
+    (scripts/slicer_version.py, Git-tracked), with LF line endings, so a Windows checkout or a stray file in the
+    folder never gives another image under the same version (quality review, 2026-12-09)."""
+    spec = importlib.util.spec_from_file_location("slicer_version", ROOT / "scripts" / "slicer_version.py")
+    sv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sv)  # type: ignore[union-attr]
+    pkg = "slicer/printfarm_slicer/"
+    counted = {rel for rel, _p in sv._files(ROOT) if rel.startswith(pkg)}
+    here = {f"{pkg}{p.name}" for p in (ROOT / pkg).glob("*.py")}
+    extra = sorted(here - counted)
+    if extra:
+        raise SystemExit("not in Git, so not in the slicer's version: " + ", ".join(extra)
+                         + ". Add them (and bump the slicer version), or remove them.")
+    return [(rel[len(pkg):], (ROOT / rel).read_bytes().replace(b"\r\n", b"\n"))
+            for rel in sorted(counted) if rel.endswith(".py") and "/" not in rel[len(pkg):]]
+
+
 def service_layer(layer: Layer, arch: str, cache: Path, offline: bool, base_layers: List[Path], build_id: str,
                   values: Dict[str, str], src: Path, tmp: Path, py_tar: Optional[Path] = None,
                   site: Optional[Path] = None) -> None:
@@ -665,13 +735,17 @@ def service_layer(layer: Layer, arch: str, cache: Path, offline: bool, base_laye
         site = tmp / "site"
         wheels(arch, cache, offline, site)
     sp = f"{OPT}/python/lib/python{deb.PY}/site-packages"
+    # What pip writes about the install itself depends on the builder's pip, not on the wheels: left out, so one
+    # slicer version is one image whichever pip installs it. Nothing at run time reads them.
+    for f in sorted(site.glob("*.dist-info/*")):
+        if f.name in PIP_OWN:
+            f.unlink()
     for item in sorted(site.iterdir()):
         if item.name != "bin":  # console scripts with the build machine's path; the service is started with -m
             layer.tree(item, f"{sp}/{item.name}")
     layer.file(f"{sp}/printfarm-slicer.pth", f"/{OPT}\n".encode())
-    pkg = ROOT / "slicer" / "printfarm_slicer"
-    for p in sorted(pkg.glob("*.py")):
-        layer.file(f"{OPT}/printfarm_slicer/{p.name}", p.read_bytes())
+    for rel, data in service_files():
+        layer.file(f"{OPT}/printfarm_slicer/{rel}", data)
     layer.file(f"{OPT}/VERSION", f"{build_id}\n".encode())
     layer.file(ORCA_SPEC, (json.dumps(orca_spec(arch), indent=1) + "\n").encode())
     for name in ("orca-slicer", "docker-entrypoint", "docker-healthcheck"):
@@ -738,7 +812,7 @@ def image_config(base_cfg: Dict[str, Any], arch: str, layers: List[Dict[str, Any
                        "org.opencontainers.image.base.digest": lock["base"]["arch"][arch]["manifest"],
                        "no.printfarm.orcaslicer.version": orca["version"],
                        "no.printfarm.orcaslicer.bundled": "no" if lean else "yes",
-                       **({"org.opencontainers.image.source": src} if (src := img.source_url()) else {}),
+                       "org.opencontainers.image.source": source_repo(),
                        "no.printfarm.orcaslicer.appimage.sha256": orca["appimage"][arch]["sha256"],
                        "no.printfarm.orcaslicer.source.sha256": orca["source"]["sha256"]},
         },
@@ -767,11 +841,12 @@ def assemble(arch: str, tag: str, base_cfg: Dict[str, Any], base_layers: List[Pa
     manifest = json.dumps({"schemaVersion": 2, "mediaType": img.MT_MANIFEST,
                            "config": {"mediaType": img.MT_CONFIG, "digest": img._digest(cfg), "size": len(cfg)},
                            "layers": mlayers}, separators=(",", ":")).encode()
-    ref = f"{NAME}:{tag}-{GHCR}" if lean else f"{NAME}:{tag}"
+    ref = image_ref(tag, lean)
+    full_ref = ref if "/" in ref.split(":", 1)[0] else f"docker.io/library/{ref}"
     index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
              "manifests": [{"mediaType": img.MT_MANIFEST, "digest": img._digest(manifest), "size": len(manifest),
                             "platform": img.PLATFORM[arch],
-                            "annotations": {"io.containerd.image.name": f"docker.io/library/{ref}",
+                            "annotations": {"io.containerd.image.name": full_ref,
                                             "org.opencontainers.image.ref.name": ref.split(":", 1)[1]}}]}
     legacy = [{"Config": "blobs/sha256/" + img._digest(cfg)[7:], "RepoTags": [ref],
                "Layers": ["blobs/sha256/" + l["digest"][7:] for l in mlayers]}]
@@ -927,7 +1002,7 @@ def verify(path: Path, arch: str, tag: str, allow_missing: Iterable[str] = (), l
         assert cfg["architecture"] == arch and cfg["os"] == "linux"
         assert len(cfg["rootfs"]["diff_ids"]) == len(manifest["layers"])
         legacy = json.loads(small("manifest.json"))
-        assert legacy[0]["RepoTags"] == [f"{NAME}:{tag}-{GHCR}" if lean else f"{NAME}:{tag}"]
+        assert legacy[0]["RepoTags"] == [image_ref(tag, lean)]
         assert [p.rsplit("/", 1)[1] for p in legacy[0]["Layers"]] == [l["digest"][7:] for l in manifest["layers"]]
         n_base = len(read_lock()["base"]["arch"][arch]["layers"])
         view = FileView()
@@ -1093,20 +1168,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.pin:
         pin(cache)
         return 0
-    count, sha, dirty, epoch = deb.git_info()
+    count, sha, dirty, _epoch = deb.git_info()
     app_version = deb.deb_version(deb.upstream_version(), count, sha, deb.dev_build())
-    app_tag = img.image_tag(app_version) + ("-dirty" if dirty else "")
-    build_id = f"{sha or 'unknown'}{'-dirty' if dirty else ''}"
-    # The slicer has its own version (packaging/docker/slicer.version), and its images are tagged with it. When
-    # the slicer changed since that version was set, the tag says so ("-unversioned"), and publish_ghcr.py refuses it.
+    app_tag = img.image_tag(app_version) + ("-dirty" if dirty else "")  # only the build folder's name
+    # The slicer has its own version (packaging/docker/slicer.version): its tag, build id, revision and time come
+    # from that file alone, never from the app's commit. When the slicer changed since that version was set, the
+    # tag says so ("-unversioned"), and publish_ghcr.py refuses it.
     spec = importlib.util.spec_from_file_location("slicer_version", ROOT / "scripts" / "slicer_version.py")
     sv = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sv)  # type: ignore[union-attr]
-    ok, why = sv.check()
+    tag, build_id, sha, epoch = slicer_identity(sv)
     version = sv.read()["version"]
-    tag = version if ok else f"{version}-unversioned"
-    if not ok:
-        print(f"Note: {why}", flush=True)
     folder = Path(a.out) / f"printfarm-docker-{app_tag}"
     folder.mkdir(parents=True, exist_ok=True)
     for arch in a.arch.split(","):

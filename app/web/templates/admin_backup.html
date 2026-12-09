@@ -10,6 +10,7 @@
 <section class="panel ok-box" role="status">
   <h3>{{ t('backup.staged_title') }}</h3>
   <p>{{ t('backup.staged_auto') if supervised else t('backup.staged_manual') }}</p>
+  <p class="note">{{ t('backup.staged_login') }}</p>
   <p class="muted">{{ t('backup.safety_copy', name=staged) }}</p>
 </section>
 {% endif %}

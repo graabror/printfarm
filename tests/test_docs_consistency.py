@@ -65,8 +65,8 @@ def test_the_configuration_reference_names_no_setting_that_is_gone():
 
 def settings_pages() -> set:
     """The names in the settings menu, as the English app shows them."""
-    tpl = (ROOT / "app" / "web" / "templates" / "settings_base.html").read_text(encoding="utf-8")
-    keys = re.findall(r"<a href=\"[^\"]+\"[^>]*>\{\{ t\('([a-z_.]+)'\) \}\}", tpl)
+    from app.web.settings_menu import GROUPS  # the menu is built from this list
+    keys = [p.title for _, pages in GROUPS for p in pages]
     assert len(keys) >= 15, keys
     return {EN[k] for k in keys}
 
@@ -77,7 +77,7 @@ def test_settings_pages_named_in_the_docs_exist():
     wrong = []
     for doc in CURRENT_DOCS:
         text = doc.read_text(encoding="utf-8")
-        for m in re.finditer(r"(?<!GitHub › )Settings › ([A-Z][A-Za-z ]{1,24})", text):
+        for m in re.finditer(r"(?<!GitHub › )Settings › ([A-Z][A-Za-z -]{1,24})", text):
             if not any(m.group(1).startswith(n) for n in names):
                 wrong.append(f"{doc.relative_to(ROOT)}: Settings › {m.group(1).strip()}")
         for arrow in ("Settings → ", "Settings > ", "Settings -> "):

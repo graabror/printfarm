@@ -29,7 +29,9 @@ from app.backup import SCRYPT, _kdf
 FORMAT = "printfarm-config"
 FORMAT_VERSION = 1
 NOTIFY_PREFIX = "notify."
-SKIP_SETTINGS = ("app.version",)  # applies to this machine, not the setup
+# applies to this machine, not the setup. Who must log in is never taken from a file: an import must not make
+# logging in less strict (security review of the login mode).
+SKIP_SETTINGS = ("app.version", "access.login_mode", "remote_access.forced_off")
 # A person's own notification target is stored by user id, and users get other ids on another machine: it
 # would land on whoever has that id there. Each person sets theirs again after a move.
 SKIP_PREFIXES = ("notify.user.", "sessions.reset.")

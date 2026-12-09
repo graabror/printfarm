@@ -191,12 +191,13 @@ def register(app: FastAPI, *, db: Any, jobs: Any, auth: Any, access: Any, requir
         if plate not in ("0", "1"):
             return PlainTextResponse(f"{kept} {tr.t('slicer_link.err.plate', lang, n=plate[:4])}", status_code=409)
         try:
-            plan = app.state.plan_send({"file_id": fid, "mode": "any", "model": model, "copies": "1"}, user)
-            if not plan["ok"] or plan["blocked"] or any(w["warnings"] for w in plan["ok"]):
-                why = (plan["blocked"][0]["reason"] if plan["blocked"]
-                       else next((w["warnings"][0] for w in plan["ok"] if w["warnings"]), Msg("send.err.none_free")))
-                raise RequestError(why)
-            ids = app.state.do_send(plan, user, source="slicer")
+            async with app.state.send_lock():  # as the print dialog: the pick and the send with nothing between
+                plan = app.state.plan_send({"file_id": fid, "mode": "any", "model": model, "copies": "1"}, user)
+                if not plan["ok"] or plan["blocked"] or any(w["warnings"] for w in plan["ok"]):
+                    why = (plan["blocked"][0]["reason"] if plan["blocked"]
+                           else next((w["warnings"][0] for w in plan["ok"] if w["warnings"]), Msg("send.err.none_free")))
+                    raise RequestError(why)
+                ids = app.state.do_send(plan, user, source="slicer")
         except (RequestError, JobError) as exc:
             return PlainTextResponse(f"{kept} {tr.t('slicer_link.err.not_sent', lang, reason=err_text(exc, lang))}",
                                      status_code=409)

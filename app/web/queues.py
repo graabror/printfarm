@@ -5,6 +5,7 @@ The "Queues" page is replaced by the "Waiting" tab in Jobs. Old links to /queues
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from typing import Any, Callable, Dict, List, Optional
@@ -15,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from app.auth import csrf_ok
 from app.domain import slots as slots_mod
 from app.domain.jobs import JobError, JobService
-from app.domain.requests import RequestError
+from app.domain.requests import MAX_ANY_COUNT, RequestError
 from app.i18n import Msg, Translator
 from app.web.flash import set_flash
 
@@ -100,18 +101,25 @@ def register(
             raise RequestError(Msg("queue.err.copies"))
         material = (data.get("material") or "").strip().upper() or None
         cfgs = jobs.manager.configs
+        asked, fitting = 1, 0
         if data.get("mode") == "any":
-            pid = requests.pick_free(files, model=data.get("model") or None, racks=list(data.get("racks") or []),
-                                     material=material)
-            if pid is None:
+            # Quantity (feedback #32): that many free printers now, one job each; nothing waits for the rest
+            raw = data.get("count")
+            # Not a number (also JSON true/false): refused, not read as 1
+            asked = 1 if raw is None or raw == "" else 0 if isinstance(raw, bool) else _int(raw, 0)
+            if not 1 <= asked <= MAX_ANY_COUNT:
+                raise RequestError(Msg("send.err.count", max=MAX_ANY_COUNT))
+            pids, fitting = requests.pick_free_many(files, asked, model=data.get("model") or None,
+                                                    racks=list(data.get("racks") or []), material=material)
+            if not pids:
                 # Multi-filament (item 5): say which filaments are missing, not only that none is idle
                 fils = ((files[0].get("profile") or {}).get("filaments") or []) if files else []
                 if slots_mod.is_multi((files[0].get("profile") or {}) if files else {}):
                     raise RequestError(Msg("send.err.none_free_slots", filaments=slots_mod.join(
                         [slots_mod.describe(x) for x in fils]).to_json()))
                 raise RequestError(Msg("send.err.none_free"))
-            pids = [pid]
         else:
+            # Chosen printers: one job each, and ``count`` is not read (one send is one job per printer, K4)
             pids = list(dict.fromkeys(p for p in data.get("printers") or [] if p))
             if not pids:
                 raise RequestError(Msg("op.err.no_printers"))
@@ -135,7 +143,15 @@ def register(
             ok.append({"pid": pid, "name": name, "file": fx, "warnings": requests.warnings(pid, fx, material, man),
                        "slots": [r.to_json() for r in rows] if rows else None})
         return {"file": files[0], "files": files, "ok": ok, "blocked": blocked, "material": material,
-                "timelapse": data.get("timelapse") is True}
+                "timelapse": data.get("timelapse") is True, "asked": asked, "fitting": fitting}
+
+    def short_note(plan: Dict[str, Any], sent: int) -> Optional[Msg]:
+        """"Any free printer" with a quantity that found fewer: how many went and why the others did not."""
+        if plan.get("asked", 1) <= 1 or sent >= plan["asked"]:
+            return None
+        fitting = plan.get("fitting", sent)
+        key = "send.some_sent_only" if fitting <= 1 else "send.some_sent_1" if sent == 1 else "send.some_sent"
+        return Msg(key, sent=sent, asked=plan["asked"], fitting=fitting)
 
     # Warnings where the details change by themselves (Bambu turns error codes on and off): only the kind of
     # warning counts in the key
@@ -163,12 +179,27 @@ def register(
                              timelapse=bool(plan.get("timelapse")))
 
     # The same road for a send that comes from OrcaSlicer on a PC (app/web/printhost.py)
-    app.state.plan_send, app.state.do_send = plan_send, do_send
+    # No two sends pick the same printer (docs/features/queue-and-start.md). What guarantees it: one process
+    # (``--workers 1``) with one event loop; plan_send and do_send are plain functions, so nothing else runs
+    # between the pick of a free printer and the send that makes it busy (``requests.send`` writes the open
+    # send at once). The lock below only keeps that true if an ``await`` is ever put between the two: it is
+    # an asyncio.Lock, so it waits without blocking the loop. A second worker or a second app on the same
+    # database would have no such guarantee and could pick the same printer twice.
+    locks: Dict[str, asyncio.Lock] = {}
+
+    def send_lock() -> asyncio.Lock:
+        """Made in the loop that uses it (an asyncio.Lock belongs to one loop; tests start several apps)."""
+        if "send" not in locks:
+            locks["send"] = asyncio.Lock()
+        return locks["send"]
+
+    app.state.plan_send, app.state.do_send, app.state.send_lock = plan_send, do_send, send_lock
 
     def send_data(f: Any) -> Dict[str, Any]:
         return {"file_id": f.get("file_id"), "file_ids": [str(v) for v in f.getlist("file_ids")], "copies": f.get("copies", "1"), "mode": f.get("mode", "printers"),
                 "printers": [str(v) for v in f.getlist("printer_ids")], "model": str(f.get("model", "")),
-                "racks": [str(v) for v in f.getlist("racks")], "material": str(f.get("material", "")) or None}
+                "racks": [str(v) for v in f.getlist("racks")], "material": str(f.get("material", "")) or None,
+                "count": f.get("count", "1")}
 
     @app.post("/requests")
     async def request_create(request: Request) -> Response:
@@ -182,28 +213,31 @@ def register(
         fid = _int(data["file_id"], 0)
         back_url = f"/files/{fid}" if fid else "/files"
         try:
-            plan = plan_send(data, user)
-            if not plan["ok"]:
-                raise RequestError(*[b["reason"] for b in plan["blocked"][:1]] or [Msg("op.err.no_printers")])
-            warn = [w for w in plan["ok"] if w["warnings"]]
-            key = confirm_key(plan)
-            if (warn or plan["blocked"]) and f.get("confirm") != key:
-                fields = [(k, str(v)) for k, v in f.multi_items() if k not in ("csrf", "confirm", "printer_ids", "mode")]
-                fields += [("mode", "printers")] + [("printer_ids", w["pid"]) for w in plan["ok"]]
-                rows = [{"name": w["name"], "warnings": [tr.text(m, lang) for m in w["warnings"]]} for w in warn]
-                return render(request, "send_warning.html", s, rows=rows, file_id=fid, confirm=key,
-                              file_name=plan["file"].get("original_name", ""), fields=fields,
-                              blocked=[{"name": b["name"], "reason": tr.text(b["reason"], lang)} for b in plan["blocked"]],
-                              n_ok=len(plan["ok"]))
-            ids = do_send(plan, user)
+            # The pick and the send with nothing in between (see send_lock above)
+            async with send_lock():
+                plan = plan_send(data, user)
+                if not plan["ok"]:
+                    raise RequestError(*[b["reason"] for b in plan["blocked"][:1]] or [Msg("op.err.no_printers")])
+                warn = [w for w in plan["ok"] if w["warnings"]]
+                key = confirm_key(plan)
+                if (warn or plan["blocked"]) and f.get("confirm") != key:
+                    fields = [(k, str(v)) for k, v in f.multi_items() if k not in ("csrf", "confirm", "printer_ids", "mode")]
+                    fields += [("mode", "printers")] + [("printer_ids", w["pid"]) for w in plan["ok"]]
+                    rows = [{"name": w["name"], "warnings": [tr.text(m, lang) for m in w["warnings"]]} for w in warn]
+                    return render(request, "send_warning.html", s, rows=rows, file_id=fid, confirm=key,
+                                  file_name=plan["file"].get("original_name", ""), fields=fields,
+                                  blocked=[{"name": b["name"], "reason": tr.text(b["reason"], lang)} for b in plan["blocked"]],
+                                  n_ok=len(plan["ok"]))
+                ids = do_send(plan, user)
         except (RequestError, JobError) as exc:
             return set_flash(RedirectResponse(back_url, status_code=303),
                              Msg("flash.request_failed", reason=err_text(exc, lang)))
-        return set_flash(RedirectResponse(WAITING, status_code=303), Msg("flash.request_added", n=len(ids)))
+        return set_flash(RedirectResponse(WAITING, status_code=303),
+                         short_note(plan, len(ids)) or Msg("flash.request_added", n=len(ids)))
 
     @app.post("/api/requests")
     async def api_request_create(request: Request) -> JSONResponse:
-        """For the slicer and other tools: {file_id, printers: [...] | model, racks: [...], confirm}. When a
+        """For the slicer and other tools: {file_id, printers: [...] | model, racks: [...], count, confirm}. When a
         printer is not
                 ready, it answers 409 with the warning and ``confirm_key``. Send the same request again with ``confirm`` equal to that
                 key. If printers, files or warnings have changed in the meantime, a new 409 comes with the new warning.
@@ -221,21 +255,25 @@ def register(
         if not body.get("printers"):
             body["mode"] = "any"
         try:
-            plan = plan_send(body, s.user.username)
-            if not plan["ok"]:
-                raise RequestError(*[b["reason"] for b in plan["blocked"][:1]] or [Msg("op.err.no_printers")])
-            warn = [w for w in plan["ok"] if w["warnings"]]
-            key = confirm_key(plan)
-            if (warn or plan["blocked"]) and body.get("confirm") != key:
-                return JSONResponse({"ok": False, "confirm": True, "confirm_key": key,
-                                     "changed": bool(body.get("confirm")),
-                                     "warnings": {w["pid"]: [tr.text(m, lang) for m in w["warnings"]] for w in warn},
-                                     "blocked": {b["name"]: tr.text(b["reason"], lang) for b in plan["blocked"]}},
-                                    status_code=409)
-            ids = do_send(plan, s.user.username, source="api")
+            # The pick and the send with nothing in between (see send_lock above)
+            async with send_lock():
+                plan = plan_send(body, s.user.username)
+                if not plan["ok"]:
+                    raise RequestError(*[b["reason"] for b in plan["blocked"][:1]] or [Msg("op.err.no_printers")])
+                warn = [w for w in plan["ok"] if w["warnings"]]
+                key = confirm_key(plan)
+                if (warn or plan["blocked"]) and body.get("confirm") != key:
+                    return JSONResponse({"ok": False, "confirm": True, "confirm_key": key,
+                                         "changed": bool(body.get("confirm")),
+                                         "warnings": {w["pid"]: [tr.text(m, lang) for m in w["warnings"]] for w in warn},
+                                         "blocked": {b["name"]: tr.text(b["reason"], lang) for b in plan["blocked"]}},
+                                        status_code=409)
+                ids = do_send(plan, s.user.username, source="api")
         except (RequestError, JobError) as exc:
             return JSONResponse({"ok": False, "message": err_text(exc, lang)}, status_code=409)
-        return JSONResponse({"ok": True, "requests": ids})
+        note = short_note(plan, len(ids))
+        return JSONResponse({"ok": True, "requests": ids, "asked": plan["asked"],
+                             "note": tr.text(note, lang) if note else None})
 
     # --- what the app does in the background (operator 2026-11-28) ------------------------------------------
     def batch_view(b: Dict[str, Any], lang: str, plan: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:

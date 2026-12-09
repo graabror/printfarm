@@ -20,7 +20,7 @@
 
   // --- tilstand ---------------------------------------------------------------
   var racks = [], rows = [], tiles = {}, received = Date.now(), serverSkew = 0;
-  var filter = null, query = "", modelFilter = "";
+  var filter = null, query = "", modelFilter = "", matFilter = "", nozFilter = "";
   var rackFilter = store.get("pf-wall-racks", "");
   var defaultSize = window.matchMedia && window.matchMedia("(max-width: 600px)").matches ? "S" : "M";
   var size = store.get("pf-size", defaultSize);
@@ -100,6 +100,7 @@
   function tileLabel(p, showJob) {
     var d = p.d, parts = [p.name + " (" + p.model + ")", (stateLine(p) || stateText(p)) + (p.d.stage ? ", " + p.d.stage : "")];
     if (p.stale) parts.push(t("tile.stale"));
+    parts.push(kitText(p));
     if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) parts.push(t("tile.contact") + ": " + age(p));
     if (showJob && d.job) parts.push(d.job_full || d.job);
     if (printing(p) && p.progress_value != null) parts.push(d.progress);
@@ -199,6 +200,46 @@
   // B3: "No contact" gets its own icon (broken connection), so it can be told apart from attention at a
   // distance and without colour.
   var OFF_SVG = '<svg class="ico off-ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 15l-2 2a3.5 3.5 0 0 1-5-5l3-3M15 9l2-2a3.5 3.5 0 0 1 5 5l-3 3M8 4v3M4 8h3M16 20v-3M20 16h-3"/></svg> ';
+  // #29/#30 (operator 2026-12-09): one short line under the model on every card size, "0.4 · PETG" with the
+  // colour dot. Several feeders: the one in use, else "AMS" (or the count). Unknown parts are left out. L and
+  // XL add the unit and the feeder, which they showed before in the list below.
+  // Review 2026-12-09 (M1): while a material filter is on and the tray in use is not that material, the card
+  // says why it matches: "0.4 · PLA (AMS)" on S/M, "0.4 · PETG · PLA in AMS 1, slot 2" on L/XL. An idle AMS
+  // lists what it holds on L/XL ("AMS: PLA, PETG"). Material names are compared case folded.
+  function kitMatch(k) {
+    if (!matFilter || (k.material && k.material.toLowerCase() === matFilter)) return null;
+    return (k.trays || []).filter(function (x) { return x.m.toLowerCase() === matFilter; })[0] || null;
+  }
+  function kitDot(c) { return c ? '<i class="kit-dot" data-color="' + esc(c) + '"></i>' : ""; }
+  function kitText(p) {
+    var k = p.kit || {}, parts = [], hit = kitMatch(k);
+    if (k.nozzle) parts.push(t("tile.kit.nozzle", { n: window.pfDec(k.nozzle) }));
+    if (k.material) parts.push(k.material + (k.feeder ? ", " + k.feeder : ""));
+    else if (k.ams) parts.push(k.ams_list || k.ams);
+    if (hit) parts.push(t("tile.kit.match", { material: hit.m, feeder: hit.f }));
+    return parts.join(", ");
+  }
+  function kitLine(p) {
+    var k = p.kit || {}, parts = [], hit = kitMatch(k);
+    if (k.nozzle) parts.push('<span class="kit-noz">' + esc(window.pfDec(k.nozzle)) + '<span class="kit-unit"> mm</span></span>');
+    var mat = "";
+    if (k.material) {
+      mat = kitDot(k.color) + '<span class="kit-mt">' + esc(k.material) + "</span>" +
+        (k.feeder && !hit ? '<span class="kit-feed">· ' + esc(k.feeder) + "</span>" : "");  // room for the match
+    } else if (k.ams) {
+      mat = '<span class="kit-mt kit-s">' + esc(k.ams) + "</span>" +
+        '<span class="kit-mt kit-l">' + esc(k.ams_list || k.ams) + "</span>";
+    }
+    if (hit) {
+      // S/M: the matching tray takes the place of the material; L/XL: it comes after it
+      parts.push((mat ? '<span class="kit-mat kit-l kit-keep">' + mat + "</span>" : "") +
+        '<span class="kit-mat kit-s">' + kitDot(hit.c) + '<span class="kit-mt">' + esc(t("tile.kit.match_short", { material: hit.m, where: hit.s })) + "</span></span>" +
+        '<span class="kit-mat kit-l kit-hit">' + (mat ? '<span class="kit-sep" aria-hidden="true">·</span>' : "") + kitDot(hit.c) +
+        '<span class="kit-mt">' + esc(t("tile.kit.match", { material: hit.m, feeder: hit.f })) + "</span></span>");
+    } else if (mat) parts.push('<span class="kit-mat">' + mat + "</span>");
+    if (!parts.length) return "";
+    return '<span class="kit" title="' + esc(kitText(p)) + '">' + parts.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</span>";
+  }
   function tileHTML(p) {
     var d = p.d;
     // Calm card (operator 2026-11-26): colour only in the dot and the line. The percent is by the line.
@@ -218,13 +259,14 @@
     }
     var err = p.errors && p.errors.length ? '<div class="err">' + esc(p.errors.map(function (e) { return e.text || e.code; }).join("; ")) + "</div>" : "";
     var swatch = p.color ? '<i class="swatch" data-color="' + esc(p.color) + '"></i>' : "";
+    var k = p.kit || {};
     var showJob = p.cls !== "off" && p.cls !== "access" && d.job && !p.no_job && (p.cls !== "idle" || p.state_code === "FINISHED");
     var act = cardAction(p);
     return '<div class="tile-wrap' + (hasCam(p) ? " has-cam" : "") + '"><button type="button" class="tile c-' + p.cls + '" data-id="' + esc(p.id) + '"' + (p.stale ? " data-stale" : "") + (p.attention ? " data-attn" : "") + (act ? " data-has-act" : "") +
       (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
       ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
       '<div class="name">' + formIcon(p) + '<span class="nm"><span class="nm1"><span class="n short">' + esc(label(p)) + '</span><span class="n full">' + esc(p.name) +
-      '</span>' + (warnMark(p) || '<i class="dot"></i>') + '</span><span class="model">' + esc(p.model) + "</span></span></div>" +
+      '</span>' + (warnMark(p) || '<i class="dot"></i>') + '</span><span class="model">' + esc(p.model) + "</span>" + kitLine(p) + "</span></div>" +
       '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(stateLine(p)) + stageSpan(p) +
       (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</div>" +
       (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
@@ -239,8 +281,10 @@
       '<dt class="tt">' + esc(t("tile.nozzle")) + '</dt><dd class="tt">' + esc(d.nozzle_temp) + "</dd>" +
       '<dt class="tt">' + esc(t("tile.bed")) + '</dt><dd class="tt">' + esc(d.bed_temp) + "</dd>" +
       (d.chamber ? '<dt class="tt">' + esc(t("tile.chamber")) + '</dt><dd class="tt">' + esc(d.chamber) + "</dd>" : "") +
-      "<dt>" + esc(t("tile.filament")) + "</dt><dd>" + swatch + esc(d.filament) + "</dd>" +
-      '<dt class="xl">' + esc(t("tile.nozzle_size")) + '</dt><dd class="xl">' + esc(window.pfDec(d.nozzle)) + "</dd>" +
+      // #30: the material and the nozzle are in the line under the model; here only when that line has none of
+      // them (unknown, or nothing loaded), so L and XL show what they showed, once.
+      (k.material || k.ams ? "" : "<dt>" + esc(t("tile.filament")) + "</dt><dd>" + swatch + esc(d.filament) + "</dd>") +
+      (k.nozzle ? "" : '<dt class="xl">' + esc(t("tile.nozzle_size")) + '</dt><dd class="xl">' + esc(window.pfDec(d.nozzle)) + "</dd>") +
       (p.cls === "off" || p.cls === "access" || !(p.stale || p.age_s > 120) ? "" : '<dt class="xl">' + esc(t("tile.contact")) + '</dt><dd class="xl" data-age="' + esc(p.id) + '">' + esc(age(p)) + "</dd>") +  // funn 49
       (p.errors && p.errors.length ? '<dt class="xl">' + esc(t("tile.code")) + '</dt><dd class="xl">' + esc(p.errors.map(function (e) { return e.code; }).join(", ")) + "</dd>" : "") +
       "</dl>" + badgeRow(p) + "</button>" + act + camIcon(p) + "</div>";
@@ -466,9 +510,33 @@
     return html;
   }
 
+  // Review 2026-12-09 (N4): when nothing matches, say which filters are on and offer to clear them, also when a
+  // kept value is one no printer reports any longer.
+  function noMatchHTML() {
+    var on = [];
+    if (filter) on.push(t("cls." + filter));
+    if (modelFilter) on.push(modelFilter);
+    if (rackFilter) {
+      var r = racksById()[rackFilter];
+      on.push(rackFilter.indexOf("row:") === 0 ? rowName(rackFilter.slice(4)) : r ? rackTitle(r) : rackFilter);
+    }
+    if (matFilter) { var o = document.querySelector('#matSel option[value="' + CSS.escape(matFilter) + '"]'); on.push(o ? o.textContent : matFilter); }
+    if (nozFilter) on.push(t("tile.kit.nozzle", { n: window.pfDec(nozFilter) }));
+    if (query) on.push("\u201c" + query + "\u201d");
+    return '<p class="empty">' + esc(on.length ? t("wall.no_match_which", { filters: on.join(", ") }) : t("wall.no_match")) +
+      (on.length ? ' <button type="button" class="btn link" data-clear-all>' + esc(t("wall.filter_clear")) + "</button>" : "") + "</p>";
+  }
+  function clearFilters(all) {
+    modelFilter = ""; rackFilter = ""; matFilter = ""; nozFilter = ""; store.set("pf-wall-racks", "");
+    ["model", "rackSel", "matSel", "nozSel"].forEach(function (id) { document.getElementById(id).value = ""; });
+    if (all) { filter = null; query = ""; document.getElementById("q").value = ""; }
+    filterLabel(); render();
+  }
   function visible(p) {
     if (filter && p.cls !== filter) return false;
     if (modelFilter && p.model !== modelFilter) return false;
+    if (matFilter && !(p.materials || []).some(function (m) { return m.toLowerCase() === matFilter; })) return false;
+    if (nozFilter && ((p.kit || {}).nozzles || []).indexOf(nozFilter) < 0) return false;  // either nozzle (L2)
     var rf = wallMode === "group" || rackFilter ? rackFilter : "";
     if (rf && (rf.indexOf("row:") === 0 ? (racksById()[p.rack] || {}).row !== rf.slice(4) : (p.rack || "") !== rf)) return false;
     if (query) {
@@ -873,7 +941,7 @@
     };
     var html = wallMode === "fit" ? fitGridHTML(L) : rows.length ? rowsHTML() : L.gs.map(rackHTML).join("");
     keepFocus($racks, function () {
-      $racks.innerHTML = html || '<p class="empty">' + esc(Object.keys(tiles).length ? t("wall.no_match") : t("wall.no_printers")) + "</p>";
+      $racks.innerHTML = html || (Object.keys(tiles).length ? noMatchHTML() : '<p class="empty">' + esc(t("wall.no_printers")) + "</p>");
     });
     lastLayout = L.key;
     applyStyles($racks);
@@ -982,12 +1050,36 @@
   }
 
   function fillSelects() {
-    var models = {};
-    Object.keys(tiles).forEach(function (k) { models[tiles[k].model] = 1; });
+    var models = {}, mats = {}, nozs = {}, twoNoz = false;
+    Object.keys(tiles).forEach(function (k) {
+      var p = tiles[k];
+      models[p.model] = 1;
+      // N1: one option per material whatever its case, shown as most printers spell it
+      (p.materials || []).forEach(function (m) {
+        var key = m.toLowerCase();
+        mats[key] = mats[key] || {};
+        mats[key][m] = (mats[key][m] || 0) + 1;
+      });
+      ((p.kit || {}).nozzles || []).forEach(function (n) { nozs[n] = 1; });
+      if (((p.kit || {}).nozzles || []).length > 1) twoNoz = true;
+    });
+    // A chosen value that no printer reports any longer stays in the list, so the filter does not change by itself
+    if (matFilter && !mats[matFilter]) { mats[matFilter] = {}; mats[matFilter][matFilter] = 1; }
+    if (nozFilter) nozs[nozFilter] = 1;
+    document.getElementById("nozHelp").hidden = !twoNoz;  // only when a printer has two nozzle sizes
     var ms = document.getElementById("model"), rs = document.getElementById("rackSel");
     ms.innerHTML = '<option value="">' + esc(t("wall.all_models")) + "</option>" + Object.keys(models).sort().map(function (m) {
       return "<option" + (m === modelFilter ? " selected" : "") + ">" + esc(m) + "</option>";
     }).join("");
+    document.getElementById("matSel").innerHTML = '<option value="">' + esc(t("wall.all_materials")) + "</option>" +
+      Object.keys(mats).sort(function (a, b) { return a.localeCompare(b); }).map(function (m) {
+        var shown = Object.keys(mats[m]).sort(function (a, b) { return mats[m][b] - mats[m][a] || a.localeCompare(b); })[0];
+        return '<option value="' + esc(m) + '"' + (m === matFilter ? " selected" : "") + ">" + esc(shown) + "</option>";
+      }).join("");
+    document.getElementById("nozSel").innerHTML = '<option value="">' + esc(t("wall.all_nozzles")) + "</option>" +
+      Object.keys(nozs).sort(function (a, b) { return parseFloat(a) - parseFloat(b); }).map(function (n) {
+        return '<option value="' + esc(n) + '"' + (n === nozFilter ? " selected" : "") + ">" + esc(window.pfDec(n)) + " mm</option>";
+      }).join("");
     rs.innerHTML = '<option value="">' + esc(t("wall.all_racks")) + "</option>" + rows.map(function (w) {
       return '<option value="row:' + esc(w.id) + '"' + ("row:" + w.id === rackFilter ? " selected" : "") + ">" + esc(rowName(w.id)) + "</option>";
     }).join("") + racks.map(function (r) {
@@ -1006,9 +1098,9 @@
     }).join("");
     filterLabel();
   }
-  // "Filter (2)" when model and rack are chosen
+  // "Filter (2)" when model and rack are chosen (and material and nozzle, #31)
   function filterLabel() {
-    var n = (modelFilter ? 1 : 0) + (rackFilter ? 1 : 0);
+    var n = (modelFilter ? 1 : 0) + (rackFilter ? 1 : 0) + (matFilter ? 1 : 0) + (nozFilter ? 1 : 0);
     document.getElementById("filterLabel").textContent = t("wall.filter") + (n ? " (" + n + ")" : "");
     var b = document.getElementById("filterBtn");
     if (n) b.setAttribute("data-active", ""); else b.removeAttribute("data-active");
@@ -1632,13 +1724,12 @@
   });
   document.getElementById("q").addEventListener("input", function (e) { query = e.target.value.trim(); render(); });
   document.getElementById("model").addEventListener("change", function (e) { modelFilter = e.target.value; filterLabel(); render(); });
+  document.getElementById("matSel").addEventListener("change", function (e) { matFilter = e.target.value; filterLabel(); render(); });
+  document.getElementById("nozSel").addEventListener("change", function (e) { nozFilter = e.target.value; filterLabel(); render(); });
   document.getElementById("rackSel").addEventListener("change", function (e) { rackFilter = e.target.value; store.set("pf-wall-racks", rackFilter); filterLabel(); render(); });
-  document.getElementById("filterClear").addEventListener("click", function () {
-    modelFilter = ""; rackFilter = ""; store.set("pf-wall-racks", "");
-    document.getElementById("model").value = ""; document.getElementById("rackSel").value = "";
-    filterLabel(); render();
-  });
+  document.getElementById("filterClear").addEventListener("click", function () { clearFilters(false); });
   $racks.addEventListener("click", function (e) {
+    if (e.target.closest("[data-clear-all]")) { clearFilters(true); return; }
     var mb = e.target.closest("[data-map]");
     if (mb) { mapAction(mb); return; }
     var mp = e.target.closest(".map-p");
@@ -1674,14 +1765,16 @@
     var verdict = a === "accept" ? "accepted" : a === "reject" ? "rejected" : null;
     if (btn) btn.disabled = true;
     fetch("/api/projects/clear", { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
-      body: JSON.stringify({ printer: id, verdict: verdict, confirm: !!confirmed }) })
+      body: JSON.stringify({ printer: id, verdict: verdict, confirm: confirmed || null }) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return [r.ok, d]; }); })
       .then(function (res) {
         var d = res[1] || {};
-        if (!res[0] && d.confirm && !confirmed && !window.pfConfirm) { say(d.confirm, true); return; }  // never silent
-        if (!res[0] && d.confirm && !confirmed) {
+        // The confirmation names the question it answers (d.kind), so a different question is asked again.
+        var ask = !res[0] && d.confirm && d.kind && confirmed !== d.kind;
+        if (ask && !window.pfConfirm) { say(d.confirm, true); return; }  // never silent
+        if (ask) {
           window.pfConfirm({ text: d.confirm, ok: d.confirm_ok, cancel: t("control.not_now"), danger: true }).then(function (yes) {
-            if (yes) clearPlate(id, a, btn, true);
+            if (yes) clearPlate(id, a, btn, d.kind);
           });
           return;
         }
@@ -1888,6 +1981,8 @@
   }
   // TV view: menu choice. A rack in the menu = "chosen rack" with that rack.
   var $tvPop = document.getElementById("tvPop"), $filterPop = document.getElementById("filterPop");
+  // #31: the materials and nozzles change with live updates, so the lists are built again when the menu opens
+  $filterPop.addEventListener("toggle", function () { if ($filterPop.open) fillSelects(); });
   $tvPop.addEventListener("click", function (e) {
     var b = e.target.closest("[data-wall], [data-wall-rack]");
     if (!b) return;

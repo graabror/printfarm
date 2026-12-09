@@ -88,6 +88,30 @@ The Bambu echo is a receipt, not proof; the effect is read from `gcode_state`. F
 
 "Select" on the wall (operators, not in full screen) gives checkboxes per tile and per rack. The action bar offers Pause, Resume (without confirmation), To maintenance and back, and Release, with counts. `POST /api/printers/bulk` checks each printer on the server, pauses at most eight at a time, reports done, skipped and failed, and writes the audit log. Cancel is never a bulk action.
 
+## Nozzle and material on every tile
+
+Every tile size has one short line under the model (under the name on S) with the nozzle diameter and the loaded
+material, "0.4 · PETG" with the colour dot (operator 2026-12-09, #29/#30). The number uses the language's decimal
+mark. With an AMS it shows the tray in use; with no tray in use it says "AMS", or "2 AMS" with two units, and on L
+and XL what is loaded ("AMS: PLA, PETG"). A Bambu without AMS that has no tray in use (common when idle) shows its
+one loaded spool. A printer with two nozzles of different sizes (H2D, H2C) shows both, "0.4/0.6"; the size per
+nozzle is read from the nozzle each extruder holds (from a recording, not yet confirmed on a printer). A part
+the printer has not reported is left out, never "?", and a tile with neither has no line. A long material name is
+cut with "…"; the whole line is in the tooltip and in the tile's label for a screen reader. L and XL add the unit
+and the feeder ("0.4 mm · PETG · AMS 1, slot 2") and leave out the Filament and Nozzle size rows below, so nothing
+is shown twice; those rows come back when the line has nothing to say.
+
+The **Filter** button on Status (#31) also has **Material** and **Nozzle**, built from what the printers report
+when the menu opens. Material matches a printer that has it in any feeder, not only the one in use, since such a
+printer can take the job without a swap. While a material filter is on, a card whose tray in use is another
+material says which tray matches: "0.4 · PLA (AMS)" on S and M, "0.4 · PETG · PLA in AMS 1, slot 2" on L and XL.
+Material names are compared without regard to case, and the list shows each once, spelled as most printers spell
+it. Nozzle matches either nozzle of a two-nozzle printer, but sending a job still checks the printer's main nozzle
+only (`nozzle_diameter`), so a 0.6 job can be refused by a printer the filter lists for 0.6; the filter menu says so
+under Nozzle when such a printer is in the farm. The button counts every filter that is set, **Clear
+filters** clears them all, and like the model filter they last until the page is reloaded. When nothing matches,
+the wall names the filters that are on, with a button that clears them and the search.
+
 ## What the L and XL tiles show
 
 - The file image on the left (72 px on L, 112 px on XL), also for prints started outside the app: Bambu reads the plate image from the 3mf over FTPS (REST + RETR), Prusa uses `refs.thumbnail`. Fetched once per job into `data/job-thumbs/`.
@@ -98,6 +122,7 @@ The Bambu echo is a receipt, not proof; the effect is read from `gcode_state`. F
 
 ## Verified
 
+- Simulated: the nozzle and material line and the Status filter by material and nozzle (`tests/test_tile_kit.py`).
 - Simulated: actions per state, control with receipt, rejection, no answer and no effect, CANCELLED after FAILED, the PrusaLink job id check, bulk actions (`tests/test_control.py`, `tests/test_cards_k7_k12.py`).
 - Verified on printer: pause, resume and cancel on P2S and CORE One (2026-11-24); pause and resume on selected printers (observed in use); "To maintenance" with a running print (B21). Both are in [checklist.md](../operations/checklist.md).
 - Open: print stage numbers, the file image for outside prints, AMS K values ([roadmap.md](../roadmap.md)).

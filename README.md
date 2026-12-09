@@ -4,7 +4,7 @@
 
 A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
 
-Version 1.0.12. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
+Version 1.0.13. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
 
 > **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
 
@@ -20,11 +20,11 @@ Which printer models are tested, assumed or read-only: [docs/compat-matrix.md](d
 
 ## Install
 
-Three ways. Pick the one that fits the machine, and paste one line.
+Two ways. Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick.
 
-### 1. Linux with internet
+### 1. The printfarm machine has internet
 
-For a PC or a Raspberry Pi 4 or 5 with Ubuntu 24.04 or 26.04, Debian 12 or 13, or Raspberry Pi OS 64-bit. Open Terminal on the machine and paste:
+**A Linux PC or a Raspberry Pi 4 or 5** (Ubuntu 24.04 or 26.04, Debian 12 or 13, Raspberry Pi OS 64-bit). Open Terminal on the machine and paste:
 
 ```bash
 wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh
@@ -32,29 +32,33 @@ wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/la
 
 Step by step, and what to do if it stops: [docs/operations/install-linux.md](docs/operations/install-linux.md).
 
-### 2. Docker Compose
-
-For a machine that has Docker. Linux and Mac, in Terminal:
+**A Mac or a Windows PC** runs printfarm in Docker. With Docker Desktop installed and running, on a Mac in Terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh | sh
 ```
 
-Windows, in PowerShell (not yet tried on a Windows machine):
+On Windows, in PowerShell (not yet tried on a Windows machine):
 
 ```powershell
 irm https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.ps1 | iex
 ```
 
-Step by step, and other ports and folders: [docs/operations/install-docker.md](docs/operations/install-docker.md).
+The same line works on Linux with Docker. Step by step, and other ports and folders: [docs/operations/install-docker.md](docs/operations/install-docker.md).
 
-### 3. USB stick, without internet
+### 2. The printfarm machine has no internet: use a USB stick
 
-For a machine that is not online, with the same systems as in way 1. Download [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) on any machine that is online, copy it to a USB stick, insert the stick in the printfarm machine, open Terminal there and paste:
+For a Linux PC or a Raspberry Pi, with the same systems as above.
+
+1. On any other computer that is online, download the stick maker and double-click it: [for a Mac](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip) (open the zip, then `printfarm-stick.command`) or [for Windows](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip) (open the zip, then `printfarm-stick.cmd`). On Linux: `sh printfarm-stick.sh` from [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh). It fetches what the stick needs from printfarm's release page, checks every file, and writes it to the USB stick.
+2. It asks one thing first. **Simple:** printfarm itself, one file of about 50 MB. **With automatic slicing:** automatic slicing needs Docker, also without a network, so the stick then carries Docker and the slicer too, 1.5 to 3 GB; the tool shows the size before it fetches anything big.
+3. Put the stick in the printfarm machine, open Terminal there and paste:
 
 ```bash
 sudo sh /media/*/*/printfarm-installer.sh
 ```
+
+The installer asks how to install when the stick carries Docker. Without the stick maker, for the simple way only: copy [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) to the top of a USB stick yourself.
 
 Step by step, with a guide to print: [docs/operations/install-usb.md](docs/operations/install-usb.md).
 
@@ -64,8 +68,7 @@ Each way ends by printing the address where printfarm answers, for example `http
 
 - Updates: [docs/operations/update.md](docs/operations/update.md). Changes per version: [CHANGELOG.md](CHANGELOG.md).
 - Every setting: [docs/operations/configuration.md](docs/operations/configuration.md).
-- Day-to-day operation, rolling back and removing: [docs/operations/deb.md](docs/operations/deb.md) for ways 1 and 3, [docs/operations/docker.md](docs/operations/docker.md) for way 2.
-- The `.deb` package by hand, and Docker from files without a network: the same two pages. All files are on the [Releases](https://github.com/graabror/printfarm/releases) page.
+- Day-to-day operation, rolling back and removing: [docs/operations/deb.md](docs/operations/deb.md) without Docker, [docs/operations/docker.md](docs/operations/docker.md) with Docker. Docker from the release's files by hand, and the `.deb` package by hand, are there too. All files are on the [Releases](https://github.com/graabror/printfarm/releases) page.
 
 Login is controlled by `PRINTFARM_REQUIRE_LOGIN`:
 - `off` (default): no login on the closed network. Actions are logged with device and network.

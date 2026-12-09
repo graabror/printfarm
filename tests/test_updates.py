@@ -315,6 +315,15 @@ def test_publish_plan_for_ghcr(tmp_path):
     sv = pub.slicer_version()
     (one / f"printfarm-slicer-ghcr-{sv}-amd64.tar").write_bytes(b"x")
     (one / f"printfarm-slicer-ghcr-{sv}-arm64.tar").write_bytes(b"x")
+    # The built images are the pinned ones (scripts/slicer_version.py pin); another one is refused (L4).
+    pub.local_config_digest = lambda path: "sha256:" + ("a" if path.name.endswith("amd64.tar") else "b") * 64
+    pub._slicer_pins = lambda: {"amd64": "sha256:" + "a" * 64, "arm64": "sha256:" + "c" * 64}
+    with pytest.raises(SystemExit, match=r"arm64\) is not the pinned image"):
+        pub.plan(one, "eier", latest=True)
+    pub._slicer_pins = lambda: {}
+    with pytest.raises(SystemExit, match="has no pinned image ID"):
+        pub.plan(one, "eier", latest=True)
+    pub._slicer_pins = lambda: {"amd64": "sha256:" + "a" * 64, "arm64": "sha256:" + "b" * 64}
     cmds = pub.plan(one, "eier", latest=True)
     assert ["push", str(one / f"printfarm-slicer-ghcr-{sv}-amd64.tar"),
             f"ghcr.io/eier/printfarm-slicer:{sv}-amd64"] in cmds

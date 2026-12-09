@@ -80,7 +80,7 @@ async def test_clearing_a_printer_that_stopped_its_plate_needs_a_confirmation(cl
         assert not _ready(ps, "p1") and ps.plate_of_job(job["id"])["cleared_at"] is None
         assert ps.counts([part])[part]["progress"] == 2
         # Confirmed: Rejected by itself (even when Accepted was tapped), cleared, and ready.
-        r = ps.clear("p1", "accepted", "ola", confirm=True)
+        r = ps.clear("p1", "accepted", "ola", confirm="stopped")
         assert (r["verdict"], r["auto"], r["parts"]) == ("rejected", True, 0)
         pl = ps.plate_of_job(job["id"])
         assert pl["verdict"] == "rejected" and pl["verdict_auto"] and pl["cleared_at"]
@@ -107,7 +107,7 @@ async def test_a_flag_confirmed_during_a_stop_goes_at_the_next_stop(clock, tmp_p
         await _printing_plate(e, ps)
         await _state(e, "p1", PrintState.PAUSED)
         monkeypatch.setattr(P, "UNDO_S", 3600.0)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         assert _ready(ps, "p1")
         ps.tick()
         assert _ready(ps, "p1")  # kept through this stop
@@ -214,6 +214,8 @@ def test_the_web_asks_before_clearing_a_stopped_printer_and_bulk_skips_it(tmp_pa
         assert r.json()["done"] == 0 and "Stopped during a print, not cleared: 1." in msg
         assert "did not apply" not in msg  # counted once (review N1)
         r = c.post("/api/projects/clear", json={"printer": "core", "verdict": "accepted", "confirm": True}, headers=h)
+        assert r.status_code == 409 and r.json()["kind"] == "stopped"  # a bare yes answers no question (review N5)
+        r = c.post("/api/projects/clear", json={"printer": "core", "verdict": "accepted", "confirm": "stopped"}, headers=h)
         assert r.status_code == 200 and r.json()["ok"]
 
 
@@ -229,7 +231,7 @@ async def test_a_confirmed_stop_that_is_resumed_and_finishes_waits_to_be_judged(
         name = e.m.view("p1")["fields"]["job_name"]["value"]
         await _state(e, "p1", PrintState.PAUSED, job_name=name)
         monkeypatch.setattr(P, "UNDO_S", 3600.0)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         assert ps.plate_of_job(job["id"])["cleared_at"]
         await _state(e, "p1", PrintState.PRINTING, job_name=name)
         pl = ps.plate_of_job(job["id"])
@@ -255,7 +257,7 @@ async def test_a_confirmed_stop_without_a_job_name_still_notices_a_print_it_miss
         await _printing_plate(e, ps)
         await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=None)
         monkeypatch.setattr(P, "UNDO_S", 3600.0)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         assert ps.db.one("SELECT ended_job FROM printer_ready WHERE printer_id = 'p1'")["ended_job"] == ""
         await _state(e, "p1", PrintState.FINISHED, errors=[], job_name="something_else_printed")
         assert not _ready(ps, "p1")
@@ -270,7 +272,7 @@ async def test_undo_after_a_confirmed_stop_puts_the_plate_back(clock, tmp_path, 
         name = e.m.view("p1")["fields"]["job_name"]["value"]
         await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=name)
         monkeypatch.setattr(P, "UNDO_S", 3600.0)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         ps.undo("p1", "ola")
         pl = ps.plate_of_job(job["id"])
         assert pl["verdict"] is None and not pl["verdict_auto"] and pl["cleared_at"] is None
@@ -289,7 +291,7 @@ async def test_a_restart_during_the_stop_drops_the_confirmed_flag(clock, tmp_pat
         name = e.m.view("p1")["fields"]["job_name"]["value"]
         await _state(e, "p1", PrintState.PAUSED, job_name=name)
         monkeypatch.setattr(P, "UNDO_S", 3600.0)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         ps._stop_ok.clear()  # what a restart does: the mark is kept in memory only
         ps.tick()
         assert not _ready(ps, "p1")
@@ -303,7 +305,7 @@ async def test_a_prusa_busy_after_a_confirmed_stop_keeps_the_flag(clock, tmp_pat
         await _printing_plate(e, ps)
         await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=None)
         monkeypatch.setattr(P, "UNDO_S", 3600.0)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         await _state(e, "p1", PrintState.BUSY, errors=[], job_name=None)
         assert _ready(ps, "p1")
         await _state(e, "p1", PrintState.IDLE, job_name=None)
@@ -336,7 +338,7 @@ async def test_a_confirmed_stop_whose_resume_was_not_seen_waits_when_it_finishes
         job = await _printing_plate(e, ps)
         name = e.m.view("p1")["fields"]["job_name"]["value"]
         await _state(e, "p1", PrintState.PAUSED, job_name=name)
-        ps.clear("p1", None, "ola", confirm=True)
+        ps.clear("p1", None, "ola", confirm="stopped")
         if restart:
             ps._stop_ok.clear()  # what a restart does
         e.f.controls["p1"].push(state=PrintState.FINISHED, job_name=name)  # the resume is not seen
@@ -354,3 +356,147 @@ async def test_a_confirmed_stop_whose_resume_was_not_seen_waits_when_it_finishes
         assert ps.counts([part])[part]["progress"] == 2
         assert ps.clear("p1", "accepted", "ola")["parts"] == 2
 
+
+
+@anyio
+async def test_a_stopped_print_whose_end_is_not_seen_can_be_cleared_with_a_confirmation(clock, tmp_path, monkeypatch):
+    """Review L4: cleared during the stop, then the printer is idle under the job's own name, so the job never ends.
+    The pull waits, but the person has a way out: "Waiting: the print's end was not seen" and Cleared, confirmed."""
+    async with Farm(clock, tmp_path) as e:
+        ps = e.svc.projects
+        _project(e, target=10)
+        job = await _printing_plate(e, ps)
+        name = e.m.view("p1")["fields"]["job_name"]["value"]
+        await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=name)
+        ps.clear("p1", None, "ola", confirm="stopped")
+        await _state(e, "p1", PrintState.IDLE, errors=[], job_name=name)  # idle, still under its own name
+        e.svc.requests.tick()
+        ps.tick()
+        assert e.svc.get(job["id"])["outcome"] is None and len(_plate_jobs(e, "p1")) == 1
+        assert ps.end_unseen("p1") is not None and ps.tiles["p1"]["stop_unseen"]
+        assert ps.status["p1"].key == "project.st.end_unseen"
+        assert any(m.key == "project.attn.end_unseen" for m in ps.attention())
+        with pytest.raises(NeedsConfirm) as err:
+            ps.clear("p1", None, "ola")
+        assert err.value.msg.key == "project.confirm.end_unseen"
+        ps.clear("p1", None, "ola", confirm="end_unseen")
+        assert e.svc.get(job["id"])["outcome"] == "UNKNOWN"
+        assert ps.plate_of_job(job["id"])["verdict"] == "rejected"
+        await wait_until(lambda: len(_plate_jobs(e, "p1")) == 2, msg="the next plate after the confirmed end")
+
+
+# --- review of the follow-up (2026-12-09): L5, N4, N5 -------------------------------------------------------------
+async def _held_idle_under_own_name(e, ps):
+    """A plate cleared with a confirmation during a stop, then the printer idle under the job's own name."""
+    job = await _printing_plate(e, ps)
+    name = e.m.view("p1")["fields"]["job_name"]["value"]
+    await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=name)
+    ps.clear("p1", None, "ola", confirm="stopped")
+    await _state(e, "p1", PrintState.IDLE, errors=[], job_name=name)
+    return job, name
+
+
+@anyio
+async def test_a_resumed_print_that_finishes_with_no_job_name_is_judged_not_rejected(clock, tmp_path):
+    """L5: the printer shows FINISHED but no name (a CORE One), and no newer print: it was resumed and finished."""
+    async with Farm(clock, tmp_path) as e:
+        ps = e.svc.projects
+        _, part, _ = _project(e, target=10)
+        job = await _printing_plate(e, ps)
+        await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=None)
+        ps.clear("p1", None, "ola", confirm="stopped")
+        await _state(e, "p1", PrintState.FINISHED, errors=[], job_name=None)
+        ps.tick()
+        assert e.svc.get(job["id"])["outcome"] == "FINISHED"
+        assert ps.end_unseen("p1") is None and not _ready(ps, "p1")
+        w = ps.waiting_plate("p1")
+        assert w is not None and not w.auto_rejected
+        e.svc.requests.tick()
+        assert len(_plate_jobs(e, "p1")) == 1
+        assert ps.clear("p1", "accepted", "ola")["parts"] == 2 and ps.counts([part])[part]["good"] == 2
+
+
+@anyio
+async def test_undo_of_a_confirmed_unseen_end_opens_the_job_again(clock, tmp_path, monkeypatch):
+    """N4: Undo puts the job back as it was, so its later end is still followed."""
+    async with Farm(clock, tmp_path) as e:
+        ps = e.svc.projects
+        _project(e, target=10)
+        job, name = await _held_idle_under_own_name(e, ps)
+        monkeypatch.setattr(P, "UNDO_S", 3600.0)
+        ps.clear("p1", None, "ola", confirm="end_unseen")
+        assert e.svc.get(job["id"])["outcome"] == "UNKNOWN"
+        ps.undo("p1", "ola")
+        assert e.svc.get(job["id"])["outcome"] is None and not _ready(ps, "p1")
+        assert ps.end_unseen("p1") is not None  # the way out is offered again
+        await _state(e, "p1", PrintState.FINISHED, job_name=name)
+        await wait_until(lambda: e.svc.get(job["id"])["outcome"] == "FINISHED", msg="followed again")
+
+
+@anyio
+async def test_each_confirmation_answers_only_its_own_question(clock, tmp_path):
+    """N5: "stopped" does not answer "end not seen", nor the other way round."""
+    async with Farm(clock, tmp_path) as e:
+        ps = e.svc.projects
+        _project(e, target=10)
+        await _printing_plate(e, ps)
+        await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT)
+        with pytest.raises(NeedsConfirm) as err:
+            ps.clear("p1", None, "ola", confirm="end_unseen")
+        assert err.value.kind == "stopped"
+        ps.clear("p1", None, "ola", confirm="stopped")
+        name = e.m.view("p1")["fields"]["job_name"]["value"]
+        await _state(e, "p1", PrintState.IDLE, errors=[], job_name=name)
+        assert ps.end_unseen("p1") is not None
+        with pytest.raises(NeedsConfirm) as err:
+            ps.clear("p1", None, "ola", confirm="stopped")
+        assert err.value.kind == "end_unseen"
+
+
+
+# --- review of follow-up 2 (2026-12-09): L6, N7 -------------------------------------------------------------------
+@anyio
+async def test_a_nameless_finish_after_a_stop_asks_to_check_the_parts(clock, tmp_path):
+    """L6: with no job name the finish may be another print's. It stays a plate to judge (safe), marked so that
+    Accepted is chosen after looking at the parts."""
+    async with Farm(clock, tmp_path) as e:
+        ps = e.svc.projects
+        _project(e, target=10)
+        await _printing_plate(e, ps)
+        await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=None)
+        ps.clear("p1", None, "ola", confirm="stopped")
+        await _state(e, "p1", PrintState.FINISHED, errors=[], job_name=None)
+        ps.tick()
+        w = ps.waiting_plate("p1")
+        assert w is not None and w.uncertain and not w.auto_rejected and w.stop_reason is None
+        assert ps.tiles["p1"]["uncertain"] and not ps.tiles["p1"]["clear"]["auto_rejected"]
+        assert [x["uncertain"] for x in ps.waiting_to_be_cleared()] == [True]
+        assert ps.clear("p1", "rejected", "ola")["verdict"] == "rejected"  # both verdicts stay possible
+
+
+@anyio
+async def test_a_held_job_behind_a_newer_one_has_a_way_out(clock, tmp_path):
+    """N7: a held job, a newer started job on the printer, then FINISHED with no name: nothing ends the held job by
+    itself, so "end not seen" is offered, with its own confirmation."""
+    async with Farm(clock, tmp_path) as e:
+        ps = e.svc.projects
+        _project(e, target=10)
+        job = await _printing_plate(e, ps)
+        await _state(e, "p1", PrintState.ATTENTION, errors=RUNOUT, job_name=None)
+        ps.clear("p1", None, "ola", confirm="stopped")
+        row = dict(ps.db.one("SELECT * FROM jobs WHERE id = ?", (job["id"],)))
+        row.pop("id")
+        row.update(marker="pf00000001", outcome=None)
+        cols = ", ".join(row)
+        newer = ps.db.execute(f"INSERT INTO jobs ({cols}) VALUES ({', '.join('?' * len(row))})",
+                              tuple(row.values())).lastrowid
+        assert newer > job["id"]
+        await _state(e, "p1", PrintState.FINISHED, errors=[], job_name=None)
+        ps.tick()
+        assert e.svc.get(job["id"])["outcome"] is None  # not ended by itself
+        assert ps.end_unseen("p1") is not None
+        with pytest.raises(NeedsConfirm) as err:
+            ps.clear("p1", None, "ola", confirm="stopped")
+        assert err.value.kind == "end_unseen"
+        ps.clear("p1", None, "ola", confirm="end_unseen")
+        assert e.svc.get(job["id"])["outcome"] == "UNKNOWN"

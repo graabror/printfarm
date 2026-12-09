@@ -1,6 +1,8 @@
 """Command line for operation.
 
     python -m app.cli create-admin [--username NAME]
+    python -m app.cli has-admin                      # exit 0 if an active administrator exists
+    python -m app.cli setup-code                     # the one-time code for making the first administrator in the browser
     python -m app.cli reset-password --username NAME
     python -m app.cli import-printers secrets/printers.local.json [--password-alt]
     python -m app.cli import-printers printers.xlsx|printers.csv [--dry-run]   (the template from Settings › Printers)
@@ -52,6 +54,9 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("create-admin", help="Create an administrator")
     c.add_argument("--username", default="admin")
+    sub.add_parser("has-admin", help="Exit 0 if there is an active administrator, 1 if not (used by the installers)")
+    sub.add_parser("setup-code", help="Print the one-time code that lets a browser make the first administrator "
+                                      "(only while there is none)")
     r = sub.add_parser("reset-password", help="Set a new password and log out all sessions of the user")
     r.add_argument("--username", required=True)
     i = sub.add_parser("import-printers", help="Register or update printers from a local JSON file (never in Git), "
@@ -110,6 +115,21 @@ def main(argv=None) -> int:
 
     settings = load_settings()
     auth = AuthService(_open_db(settings), settings.session_ttl_s)
+    if args.cmd == "has-admin":
+        n = auth.active_admins()
+        print("yes" if n else "no")
+        return 0 if n else 1
+    if args.cmd == "setup-code":
+        from app import setup_code
+        code = setup_code.current(settings.data_dir, auth.active_admins() == 0)
+        if code is None:
+            print("There is an administrator already: log in with that user. A lost password is reset with "
+                  "\"printfarm reset-password --username NAME\".")
+            return 1
+        print(f"Setup code: {setup_code.show(code)}")
+        print("Open printfarm in a browser, choose \"Log in\", and make the first administrator with this code. "
+              "It works once.")
+        return 0
     try:
         if args.cmd == "create-admin":
             u = auth.create_user(args.username, _password(), "admin")

@@ -1,0 +1,20 @@
+{# Who must log in (app/web/access.py, AccessPolicy.mode): on Settings › Remote access and in the setup, step 2.
+   Needs: login_mode, login_mode_next, csrf, anonymous, has_admin. #}
+<form method="post" action="/admin/login-mode" class="form" aria-labelledby="lm-title">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ login_mode_next }}">
+  <fieldset class="choice">
+    <legend id="lm-title">{{ t('loginmode.title') }}</legend>
+    {% for m in ('off', 'remote', 'all') %}
+    <label class="check"><input type="radio" name="mode" value="{{ m }}" {% if m == login_mode %}checked{% endif %}> <span><b>{{ t('loginmode.' ~ m) }}</b><br><span class="muted small">{{ t('loginmode.' ~ m ~ '_help') }}</span></span></label>
+    {% endfor %}
+  </fieldset>
+  {% if not has_admin %}<p class="note">{{ t('loginmode.needs_admin') }}</p>{% endif %}
+  {% if login_mode != 'off' and not anonymous %}
+  <label>{{ t('loginmode.password') }}
+    <input name="password" type="password" autocomplete="current-password">
+  </label>
+  <p class="muted small">{{ t('loginmode.password_help') }}</p>
+  {% endif %}
+  <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+</form>

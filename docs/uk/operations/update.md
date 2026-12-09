@@ -1,4 +1,4 @@
-<!-- translated from docs/operations/update.md at d43bd7db9f8f -->
+<!-- translated from docs/operations/update.md at caae95203fc3 -->
 # Оновлення й відкат
 
 Що відбувається під час оновлення застосунку та як повернути попередній стан. Команди для `.deb` є в [deb.md](../../operations/deb.md), для Docker — у [docker.md](../../operations/docker.md). Принцип однаковий.
@@ -94,3 +94,23 @@ python -m app.cli export-config printers.json --with-secrets --printers bambu-12
 **Для розробників:** пакети створюються командою `python3 packaging/release.py bundle dist/<folder>` після збирання. Для каналів оновлення додайте файли `printfarm-update-….tar` до випуску GitHub з тегом `v<version>`, а кандидата на випуск чи бета-версію позначте як pre-release. Секретний ключ зберігається в `secrets/release-signing.key` на комп'ютері розробника, поза Git. Створіть його резервну копію. Без ключа сервери можна оновлювати лише вручну.
 
 **Перший раз:** сервер із версією, старішою за 0.4.0-beta.1, не має ані сторінки оновлення, ані програми оновлення. Його один раз оновлюють вручну, як описано вище й у [docker.md](../../operations/docker.md). Після цього можна оновлювати із застосунку.
+
+## Перевірка завантаження
+
+Кожен файл на сторінці випуску записано з його контрольною сумою SHA-256 у `SHA256SUMS`, а `SHA256SUMS.sig` — це підпис ключа випуску над цим списком (Ed25519, той самий ключ, яким підписано файли оновлення). Публічний ключ — [packaging/printfarm-release-key.pem](../../../packaging/printfarm-release-key.pem) у цьому репозиторії; беріть його звідси, а не зі сторінки випуску.
+
+Покладіть завантажені файли, `SHA256SUMS`, `SHA256SUMS.sig` і ключ в одну теку й виконайте на Linux (OpenSSL 3; на Mac — OpenSSL із Homebrew):
+
+```bash
+openssl pkeyutl -verify -pubin -inkey printfarm-release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+```
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+Перша команда каже `Signature Verified Successfully`, друга — `OK` для кожного вашого файлу. На Mac для другої використайте `shasum -a 256 --ignore-missing -c SHA256SUMS`.
+
+**Інсталятор також звіряє себе** з `SHA256SUMS` і `SHA256SUMS.sig`, коли вони лежать поруч із `printfarm-installer.sh`, наприклад на USB-флешці: він перевіряє підпис через OpenSSL 3 і себе за списком та зупиняється, нічого не змінивши, якщо щось не збігається. Так виявляється неправильне чи пошкоджене завантаження або список для іншої версії. Довести, що файл саме від printfarm, він не може, бо ключ і перевірка містяться всередині файлу, який перевіряють: це робить лише ручна перевірка вище з ключем із репозиторію. Без цих двох файлів або без OpenSSL 3 на комп'ютері інсталятор повідомляє про це одним рядком і продовжує; його власний вміст завжди перевіряється за контрольними сумами всередині нього.
+
+Для того, хто робить випуск: `python3 packaging/release.py sign-sums upload/SHA256SUMS` записує `SHA256SUMS.sig` ключем випуску, а `python3 packaging/release.py verify-sums upload/SHA256SUMS` перевіряє підпис і кожен файл у списку.

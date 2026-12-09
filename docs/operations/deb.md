@@ -63,6 +63,8 @@ The command line runs as the user `printfarm`. Create an administrator:
 sudo printfarm create-admin
 ```
 
+Or make it in the browser: `sudo printfarm setup-code` prints a one-time code, and the login page has **Make the first administrator** while there is none.
+
 Take a backup:
 
 ```bash
@@ -74,6 +76,15 @@ Export the setup:
 ```bash
 sudo printfarm export-config /var/lib/printfarm/setup.json --with-secrets
 ```
+
+## The clock
+
+printfarm takes the time from the machine. A Raspberry Pi has no clock of its own: with no network it starts with the time saved at the last shutdown (`fake-hwclock`), or one from long ago, so its clock can be behind by as long as it was off.
+
+- **What stays working:** printing, the printers' connections (a Bambu Lab printer's certificate is checked by its fingerprint, not its dates), update files (their signature has no date) and logging in.
+- **What gets the wrong time:** the log, jobs, plates and statistics, the names of backups, "Last contact" on a tile, and the pace and forecast of a project. When the clock is set later and jumps, logins may end at once, and cleanups that go by age (hidden jobs, feedback) may run early.
+- **How you see it:** every page compares the machine's clock with the device you open it on, and says so when they differ by more than five minutes. Either may be the wrong one; operators and administrators also get the line that sets the machine's clock if the device is right. The installer says so when the clock is before the installer was made.
+- **The fix:** set the time on the machine, for example `sudo date -s '2026-12-09 14:30'` (24-hour clock, the machine's time zone), or `sudo date -u -s '…'` in UTC as the page gives it. A Raspberry Pi 5 has a clock that keeps the time with a small battery on its RTC connector; on a Pi 4 an RTC module does the same. A network with a time server (NTP) sets it by itself.
 
 ## Update
 

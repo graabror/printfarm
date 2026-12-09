@@ -6,41 +6,19 @@
     <h2>{{ t('nav.settings') }}</h2>
     {# Phone: the menu folds to this one line (common.js); without scripts the whole menu shows, as before. #}
     <button type="button" class="btn settings-toggle" id="settingsToggle" aria-expanded="false" aria-label="{{ t('settings.pages') }}" hidden><span></span><span aria-hidden="true">▾</span></button>
-    {# Grouped by what one comes to do (operator 2026-12-08). A heading shows only when a page under it does. #}
-    {% set admin = user.has_role('admin') %}
-    {% set oper = user.has_role('operator') %}
-    {% set fw = oper and feature('firmware') %}
-    {% set slicing = admin and HAS_JOBS and feature('slicing') %}
-    {% set slink = oper and HAS_JOBS and feature('slicer_link') %}
-    <a href="/settings" {% if path == '/settings' %}aria-current="page"{% endif %}>{{ t('settings.general') }}</a>
-    {% if admin or fw %}
-    <p class="settings-group">{{ t('settings.group.farm') }}</p>
-    {% if admin %}<a href="/admin/printers" {% if path.startswith('/admin/printers') %}aria-current="page"{% endif %}>{{ t('nav.printers') }}</a>
-    <a href="/admin/racks" {% if path.startswith('/admin/racks') %}aria-current="page"{% endif %}>{{ t('nav.racks') }}</a>
-    {% if HAS_JOBS %}<a href="/admin/start-rules" {% if path.startswith('/admin/start-rules') %}aria-current="page"{% endif %}>{{ t('nav.start_rules') }}</a>{% endif %}
-    <a href="/admin/hms" {% if path.startswith('/admin/hms') %}aria-current="page"{% endif %}>{{ t('nav.hms') }}</a>
-    {% if feature('power') %}<a href="/admin/power" {% if path.startswith('/admin/power') %}aria-current="page"{% endif %}>{{ t('power.title') }}</a>{% endif %}{% endif %}
-    {% if fw %}<a href="/firmware" {% if path.startswith('/firmware') %}aria-current="page"{% endif %}>{{ t('firmware.title') }}</a>{% endif %}
-    {% endif %}
-    {% if slicing or slink %}
-    <p class="settings-group">{{ t('settings.group.slicing') }}</p>
-    {% if slicing %}<a href="/admin/slicer" {% if path.startswith('/admin/slicer') %}aria-current="page"{% endif %}>{{ t('slicer.title') }}</a>{% endif %}
-    {% if slink %}<a href="/settings/slicer-link" {% if path.startswith('/settings/slicer-link') %}aria-current="page"{% endif %}>{{ t('slicer_link.title') }}</a>{% endif %}
-    {% endif %}
-    {% if admin %}
-    <p class="settings-group">{{ t('settings.group.access') }}</p>
-    <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>{{ t('nav.users') }}</a>
-    <a href="/admin/remote" {% if path.startswith('/admin/remote') %}aria-current="page"{% endif %}>{{ t('remote.title') }}</a>
-    <a href="/admin/notify" {% if path.startswith('/admin/notify') %}aria-current="page"{% endif %}>{{ t('notify.title') }}</a>
-    {% endif %}
-    <p class="settings-group">{{ t('settings.group.system') }}</p>
-    {% if admin %}<a href="/admin/features" {% if path.startswith('/admin/features') %}aria-current="page"{% endif %}>{{ t('features.title') }}</a>
-    <a href="/admin/update" {% if path.startswith('/admin/update') %}aria-current="page"{% endif %}>{{ t('update.title') }}</a>
-    <a href="/admin/backup" {% if path.startswith('/admin/backup') %}aria-current="page"{% endif %}>{{ t('nav.backup') }}</a>
-    <a href="/admin/translations" {% if path.startswith('/admin/translations') %}aria-current="page"{% endif %}>{{ t('nav.texts') }}</a>{% endif %}
-    <a href="/log" {% if path == '/log' %}aria-current="page"{% endif %}>{{ t('log.title') }}</a>
-    {% if oper %}<a href="/feedback" {% if path == '/feedback' %}aria-current="page"{% endif %}>{{ t('feedback.list_title') }}{% if feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>{% endif %}
-    <a href="/about" {% if path == '/about' %}aria-current="page"{% endif %}>{{ t('about.title') }}</a>
+    {# Search over the pages this person may see (app/web/settings_menu.py); the results replace the menu while
+       there is a query. Without scripts the field is hidden and the whole menu shows. #}
+    <div class="settings-search" id="settingsSearch" hidden>
+      <input type="search" id="settingsQ" autocomplete="off" placeholder="{{ t('settings.search') }}" aria-label="{{ t('settings.search') }}" aria-controls="settingsHits"
+        data-none="{{ t('settings.search_none') }}" data-count="{{ t('settings.search_count') }}">
+      <p id="settingsCount" class="muted small settings-count" role="status" aria-live="polite"></p>
+      <div id="settingsHits" class="settings-hits"></div>
+    </div>
+    {# Grouped by what one comes to do (operator 2026-12-09). A heading shows only when a page under it does. #}
+    {% for g in settings_menu(user, path) %}
+    {% if g.title %}<p class="settings-group">{{ t(g.title) }}</p>{% endif %}
+    {% for p in g.pages %}<a href="{{ p.href }}" {% if p.current %}aria-current="page"{% endif %}>{{ t(p.title) }}{% if p.key == 'feedback' and feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>
+    {% endfor %}{% endfor %}
   </nav>
   <div class="settings-main">
     {% block settings %}{% endblock %}

@@ -80,14 +80,16 @@
       busy++;
       var body = { printer: id, verdict: a === "accept" ? "accepted" : a === "reject" ? "rejected" : null };
       var send = function (confirmed) {
-        body.confirm = confirmed;
+        body.confirm = confirmed || null;
         return call("/api/projects/clear", body).then(function (res) {
           var d = res[1] || {};
           // The printer stopped during a print: ask first, naming it and the reason (operator 2026-12-09).
-          if (!res[0] && d.confirm && !confirmed && !window.pfConfirm) return [false, { message: d.confirm }];  // never silent
-          if (!res[0] && d.confirm && !confirmed) {
+          // The confirmation names the question it answers (d.kind), so a different question is asked again.
+          var ask = !res[0] && d.confirm && d.kind && confirmed !== d.kind;
+          if (ask && !window.pfConfirm) return [false, { message: d.confirm }];  // never silent
+          if (ask) {
             return window.pfConfirm({ text: d.confirm, ok: d.confirm_ok, cancel: L("not-now"), danger: true }).then(function (yes) {
-              return yes ? send(true) : null;
+              return yes ? send(d.kind) : null;
             });
           }
           return res;

@@ -163,15 +163,15 @@ def test_no_login_mode_works_end_to_end_and_logs_device(clock, services):
     m, f = make_manager(clock)
     app = create_app(m, services.auth, services.repo, start_manager=False,
                      access=AccessPolicy(services.auth, mode="off"))
-    with TestClient(app) as c:
+    # A device on the local network: with nobody logging in, access from outside is kept off.
+    with TestClient(app, client=("10.0.0.42", 50000)) as c:
         page = c.get("/admin/racks")
         assert page.status_code == 200 and "pf_device=" in page.headers.get("set-cookie", "")
         r = c.post("/admin/racks", data={"name": "RACK_1A", "csrf": csrf_of(page.text)}, follow_redirects=False)
         assert r.status_code == 303
         assert c.post("/admin/racks", data={"name": "RACK_X", "csrf": "feil"}).status_code == 403
     row = services.db.one("SELECT actor, device, origin FROM audit_log WHERE action = 'rack_created'")
-    # The test client has the host name "testclient" (no IP), which counts as outside.
-    assert row["actor"].startswith("device:") and row["device"] and row["origin"] == "remote:testclient"
+    assert row["actor"].startswith("device:") and row["device"] and row["origin"] == "local:10.0.0.42"
 
 
 # --- racks and placement ------------------------------------------------------------

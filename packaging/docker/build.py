@@ -387,6 +387,26 @@ def verify(path: Path, arch: str, tag: str) -> Dict[str, int]:
     return {"elf": elf, "files": len(names), "layers": len(manifest["layers"])}
 
 
+def slicer_txt() -> str:
+    """What printfarm-stick fetches for automatic slicing without internet, and what the installer checks it
+    against: the slicer image on ghcr.io (its own version, slicer.version) and the locked OrcaSlicer AppImage per
+    architecture (slicer.lock). Plain lines, so that sh and PowerShell read it without a JSON tool."""
+    version = json.loads((HERE / "slicer.version").read_text(encoding="utf-8"))["version"]
+    orca = json.loads((HERE / "slicer.lock").read_text(encoding="utf-8"))["orcaslicer"]
+    lines = ["# Automatic slicing without internet: read by printfarm-stick and printfarm-installer.sh.",
+             f"SLICER_IMAGE=ghcr.io/graabror/printfarm-slicer:{version}",
+             f"ORCA_VERSION={orca['version']}",
+             f"ORCA_RELEASE={orca['release']}"]
+    images = json.loads((HERE / "slicer.version").read_text(encoding="utf-8")).get("images") or {}
+    for arch in ("amd64", "arm64"):
+        a = orca["appimage"][arch]
+        lines.append(f"APPIMAGE_{arch}={a['name']} {a['size']} {a['sha256']}")
+        # The slicer image's ID for this processor (scripts/slicer_version.py pin): only that image is taken.
+        if images.get(arch):
+            lines.append(f"SLICER_IMAGE_ID_{arch}={images[arch]}")
+    return "\n".join(lines) + "\n"
+
+
 def bundle_files(folder: Path, tag: str) -> None:
     (folder / "compose.yaml").write_text((HERE / "compose.yaml").read_text(encoding="utf-8").replace("@TAG@", tag),
                                          encoding="utf-8")
@@ -395,6 +415,7 @@ def bundle_files(folder: Path, tag: str) -> None:
     for name in ("printfarm-update", "printfarm-update.path", "printfarm-update.service"):
         shutil.copy2(HERE / ("files" if name == "printfarm-update" else "systemd") / name, folder / name)
     (folder / "printfarm-update").chmod(0o755)
+    (folder / "slicer.txt").write_text(slicer_txt(), encoding="utf-8")
     sums = [f"{deb.sha256(p)}  {p.name}" for p in sorted(folder.iterdir())
             if p.is_file() and p.name != "SHA256SUMS"]
     (folder / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")

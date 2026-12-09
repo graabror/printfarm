@@ -129,6 +129,9 @@ class BambuStatusParser:
         self._active_known = False
         self._fans: Dict[str, int] = {}  # K7: vifte → prosent
         self._tray_k: Dict[str, float] = {}  # K8: kilde → K-verdi
+        # L2: nozzle id → diameter, from device.nozzle (H2C recording). Read only through extruder.info[].hnow, so
+        # the nozzles in an H2C's rack (id 16 and up) are stored but never shown
+        self._noz_dia: Dict[int, float] = {}
 
     def parse(self, msg: Any) -> Optional[StatusDelta]:
         """Returns a delta, or ``None`` for messages without status (echoes, unknown)."""
@@ -368,6 +371,16 @@ class BambuStatusParser:
         Must be confirmed against the screen.
         """
         out: Dict[str, Any] = {}
+        # L2 (review 2026-12-09): the diameter of each nozzle. device.nozzle.info lists the nozzles the printer
+        # knows (on H2C also those in its nozzle rack, id 16 and up); extruder.info[].hnow names the one each
+        # extruder holds (H2C recording 2026-11-23: hnow 0 and 1 → ids 0 and 1). Unconfirmed on a printer.
+        noz = dev.get("nozzle")
+        if isinstance(noz, dict) and isinstance(noz.get("info"), list):
+            for e in noz["info"]:
+                nid = _int(e.get("id")) if isinstance(e, dict) else None
+                dia = _float(e.get("diameter")) if isinstance(e, dict) else None
+                if nid is not None and dia is not None and dia > 0:
+                    self._noz_dia[nid] = dia
         ctc = dev.get("ctc")
         if self._has_chamber and isinstance(ctc, dict) and isinstance(ctc.get("info"), dict):
             raw = _int(ctc["info"].get("temp"))
@@ -385,8 +398,11 @@ class BambuStatusParser:
                     raw, nid = (_int(e.get("temp")), _int(e.get("id"))) if isinstance(e, dict) else (None, None)
                     if raw is None or nid is None or raw < 0:
                         continue
-                    nozzles.append({"id": nid, "temp": float(raw & 0xFFFF), "target": float(raw >> 16),
-                                    "active": nid == active})
+                    n = {"id": nid, "temp": float(raw & 0xFFFF), "target": float(raw >> 16), "active": nid == active}
+                    held = _int(e.get("hnow"))
+                    if held is not None and held in self._noz_dia:
+                        n["diameter"] = self._noz_dia[held]
+                    nozzles.append(n)
                 if nozzles:
                     out["nozzles"] = tuple(sorted(nozzles, key=lambda n: n["id"]))
             for e in ext["info"]:

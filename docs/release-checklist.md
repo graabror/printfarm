@@ -29,7 +29,7 @@ Done in the same commit as the change, not afterwards.
 | A setting (environment variable) is added, removed or gets a new default | `operations/configuration.md`; both `printfarm.env` examples (`packaging/docker/`, `packaging/deb/files/`); `docker.md` or `deb.md` when they show it |
 | The USB installer or the stick tool (a question, a default, a step) | `packaging/usb/guide.html`; `operations/usb.md`; `operations/configuration.md` when a variable changes; both stick tools (`.sh` and `.ps1`) stay alike |
 | `compose.yaml` or an image | `operations/docker.md`; `operations/ghcr.md` when it applies there too |
-| What the slicer image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`) | A new slicer version: `python3 scripts/slicer_version.py bump <version>` (`scripts/release_check.py` fails until it is done); `SLICER_MIN` in `app/domain/slicing.py` when the app needs the new slicer; `CHANGELOG.md` |
+| What the slicer image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`) | A new slicer version: `python3 scripts/slicer_version.py bump <version>` (`scripts/release_check.py` fails until it is done); `SLICER_MIN` in `app/domain/slicing.py` when the app needs the new slicer; the slicer version in the offline steps of `operations/docker.md` and Help (`tests/test_slicer_release.py` says where); `CHANGELOG.md` |
 | A new OrcaSlicer version in `slicer.lock` | The above, and `python3 tests/fixtures/make_orca_names.py <source>/resources/profiles` for the profile check |
 | The update or backup format | `operations/update.md`; `features/updates.md` or `features/operations.md`; the user guide's "Keeping printfarm running" |
 | A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
@@ -112,6 +112,8 @@ Everything above, and:
 - [ ] Walk through every page in the simulator with the user guide next to it, on a PC and on a phone (the design test)
 - [ ] Install from the built packages the way the guides say: the USB stick with the simple way and with Docker, and `docker compose` from the image file. Without a network
 - [ ] Update from the previous public version with the signed package, and restore a backup from it
+- [ ] The release page has the 17 files: `printfarm-installer.sh`, `Printfarm-guide.pdf`, `printfarm-stick.sh`, `printfarm-stick.ps1`, `printfarm-stick-mac.zip`, `printfarm-stick-windows.zip`, `SHA256SUMS`, `SHA256SUMS.sig`, the four `printfarm-update-…` files, the two `.deb` with their `.sha256`, and `printfarm-docker-<version>.tar.gz` (the README and the guide link to the stick zips)
+- [ ] `SHA256SUMS` on the release page is signed: `python3 packaging/release.py sign-sums upload/SHA256SUMS` made `SHA256SUMS.sig`, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` says OK for every file
 - [ ] `compat-matrix.md` and `release-1.0.md` say what is tested on real printers, what is assumed and what is read-only
 - [ ] `THIRD_PARTY.md` matches the locked dependencies and the images; no third-party image is inside our packages
 - [ ] No connection data, addresses of the operator's network or usage data in the repository, the packages or the examples

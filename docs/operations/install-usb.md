@@ -1,59 +1,82 @@
-# Install from a USB stick, without internet
+# Install from a USB stick: the printfarm machine has no internet
 
 **For:** a printfarm machine that is not online, or someone who would rather carry a file than type an address.
 **Systems:** Ubuntu 24.04 or 26.04, Debian 12 or 13, Raspberry Pi OS 64-bit, on a PC or a Raspberry Pi 4 or 5.
-**You need:** a USB stick with 100 MB free, and any PC, Mac or phone that is online to download one file.
+**You need:** a USB stick (100 MB for the simple way; 4 GB or more with automatic slicing), and any computer that is online to make it.
 
-The other ways: [on Linux with internet](install-linux.md) and [with Docker Compose](install-docker.md).
+This is way 2 of two: the printfarm machine has no internet. Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick. If it has: [way 1](install-linux.md) (and [Docker on a Mac or Windows](install-docker.md)).
 
 A guide to print, with pictures of each step: [Printfarm-guide.pdf](https://github.com/graabror/printfarm/releases/latest/download/Printfarm-guide.pdf).
 
-## Do this
+## Simple, or with automatic slicing
 
-1. **On a machine that is online,** download this file: [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) (about 46 MB).
+- **Simple:** printfarm itself, one file of about 50 MB. No automatic slicing.
+- **With automatic slicing:** automatic slicing needs Docker, also without a network. The stick then carries printfarm in Docker, Docker itself and the slicer for the printfarm machine: 1.5 to 3 GB. The stick maker shows the size before it fetches anything big. The installer asks which way when the stick carries Docker.
 
-2. **Copy the file to the USB stick.** Put it straight on the stick, not inside a folder. Eject the stick.
+## Make the stick
 
-3. **Insert the stick in the printfarm machine** and wait about five seconds. Close the window that appears.
+1. **On any computer that is online,** download the stick maker:
+   - Mac: [printfarm-stick-mac.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip). Open it, then double-click `printfarm-stick.command`. The first time macOS says it cannot be opened because it is from an unidentified developer. Then open the Mac's System Settings, under Privacy & Security, and choose **Open Anyway** at the bottom; on macOS 14 and older, right-clicking the file and choosing **Open** also works.
+   - Windows: [printfarm-stick-windows.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip). Right-click it, choose **Extract All**, then double-click `printfarm-stick.cmd` in the folder that opens (double-clicking it inside the zip does not work, and it says so). The first time Windows may say it protected your PC: choose **More info**, then **Run anyway**. On a PC whose PowerShell is locked by the organisation (Group Policy), the tool cannot run there: use another computer.
+   - Linux, or in a terminal: [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh) and `sh printfarm-stick.sh` (on Windows: [printfarm-stick.ps1](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.ps1) and `powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1`).
 
-4. **Open Terminal.** On Ubuntu: hold down `Ctrl` and `Alt` and press `T`. On a Raspberry Pi: click the black icon `>_` at the top of the screen.
+2. **Put a USB stick in that computer, and answer the questions.** The tool lists the USB sticks and other external disks it finds, with their names and sizes, and you choose; with more than one there is no default. It never lists the computer's own disk, never formats, and never deletes anything; a stick that cannot be written to is named and not used. Without a stick it writes to its own folder, and you copy that to a stick afterwards. It asks simple or with automatic slicing, and for slicing which system and processor the printfarm machine has.
 
-5. **Paste or type this line and press Enter.** Type it exactly, with the spaces and the stars:
+3. **It fetches and checks.** Everything comes from printfarm's release page for the tool's own version (and for slicing, Docker's packages from Docker and the slicer from printfarm's image registry). Every file is checked against the release's `SHA256SUMS`, and that list against the release key's signature where the computer can check it (with OpenSSL 3; it says so when it cannot). This is the only step that uses the internet. At the end it reads the stick back, checks it, and says to eject it.
+
+**Without the stick maker, for the simple way:** download [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) and copy it to the top of the USB stick, not inside a folder. Eject the stick.
+
+## Install from the stick
+
+1. **Insert the stick in the printfarm machine** and wait about five seconds. Close the window that appears.
+
+2. **Open Terminal.** On Ubuntu: hold down `Ctrl` and `Alt` and press `T`. On Debian: press the Windows key, type `Terminal` and press Enter. On a Raspberry Pi: click the black icon `>_` at the top of the screen.
+
+3. **Paste or type this line and press Enter.** Type it exactly, with the spaces and the stars:
 
    ```bash
    sudo sh /media/*/*/printfarm-installer.sh
    ```
 
-6. **Type your password if you are asked.** Nothing is shown while you type; that is normal. Press Enter.
+4. **Type your password if you are asked.** Nothing is shown while you type; that is normal. Press Enter.
 
-7. **Answer the question about who must log in.** Enter alone gives the default: login only from outside the local network.
+5. **Answer the question about who must log in.** Enter alone gives the default: login only from outside the local network.
 
 ## When it is done
 
 The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser on a device on the same network and add printers under Settings › Printers. The [user guide](../../app/web/help/user-guide.md) takes it from there.
 
-The same stick updates a machine that already has printfarm: do steps 3 to 6 again with a newer file. It then asks nothing and keeps your settings and data.
+The same stick updates a machine that already has printfarm: make it again with a newer stick maker, and do steps 1 to 4 of "Install from the stick". It then asks nothing and keeps your settings and data.
 
 ## If it does not work
 
 | What you see | Do this |
 |---|---|
-| "No such file or directory" | The machine did not open the stick by itself, which is normal on a machine without a desktop. Use the line below instead. |
+| "No such file or directory" | The machine did not open the stick by itself, which is normal on a machine without a desktop. Use the line for a machine without a desktop below. |
+| "is not in the sudoers file", or "may not run sudo" | The installer then prints the lines below with the file's real path. Debian installed with a root password gives your user no `sudo`. Use this line instead, and type the root password: `su -c "sh /media/*/*/printfarm-installer.sh"` |
+| "Permission denied", or anything else that stops it before it starts | Copy the file to your home folder first and run it from there: `cp /media/*/*/printfarm-installer.sh ~ && sudo sh ~/printfarm-installer.sh` (Debian without `sudo`: `cp /media/*/*/printfarm-installer.sh ~ && su -c "sh $HOME/printfarm-installer.sh"`). |
+| "The program adduser is missing" | A trimmed system may lack it. On a machine with internet, download adduser for this system (`apt download adduser`, or from packages.debian.org or packages.ubuntu.com), put `adduser_<version>_all.deb` next to the installer on the stick, and run the line again: the installer installs it from there. |
+| "The clock on this machine says …" | The machine has the wrong time (a Raspberry Pi with no network). printfarm works, but times are wrong: set the clock as the note says. See [deb.md](deb.md), "The clock". |
+| "More than one installer was found" | Two sticks, or two copies, are in the machine. The installer names the one it uses and its version. Remove the other stick, or use the copy line above. |
 | "Port 8000 is in use" | Another program, or printfarm in Docker, uses the port. Stop it first. |
 | The system is not supported | The installer names the system it found. 32-bit Raspberry Pi OS cannot be used: install the 64-bit version. |
 
-On a machine without a desktop, the stick is usually `/dev/sda1`:
+On a machine without a desktop, this line finds the stick (the first removable partition), opens it and runs the installer:
 
 ```bash
-sudo mount /dev/sda1 /mnt && sudo sh /mnt/printfarm-installer.sh
+sudo mount "$(lsblk -rpno NAME,RM,TYPE | awk '$2==1 && $3=="part" {print $1; exit}')" /mnt && sudo sh /mnt/printfarm-installer.sh; sudo umount /mnt
 ```
 
+If it says "mount: … can't find" or opens the wrong disk, list the disks with `lsblk -o NAME,SIZE,RM,LABEL`, find the line with the stick's size (often `RM` 1), and use its name, for example `sudo mount /dev/sdb1 /mnt && sudo sh /mnt/printfarm-installer.sh; sudo umount /mnt`. `umount` closes the stick, with the installer's log on it, so it can be removed.
+
 The installer writes what it did to `/var/log/printfarm-install.log`, with a copy as `printfarm-install.txt` on the stick.
+
+With `SHA256SUMS` and `SHA256SUMS.sig` from the release page beside it, the installer compares itself with the signed list, which catches a wrong or damaged download. To check that the file is the one printfarm released, use the manual check with the key from the repository: [update.md](update.md), "Checking a download".
 
 ## More that the stick can carry
 
 - **A backup to restore:** put the `.zip` from Settings › Backup next to the installer. A new installation offers to restore it.
-- **printfarm in Docker, also without internet:** put the Docker folder and Docker's own packages on the stick. See [usb.md](usb.md), "The Docker way" and "A stick for a machine without a network".
+- **printfarm in Docker with automatic slicing:** the stick maker's second way, above. What it puts on the stick and what the installer does with it: [usb.md](usb.md), "The Docker way" and "A stick for a machine without a network".
 
 ## Afterwards
 

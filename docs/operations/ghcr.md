@@ -95,6 +95,14 @@ python3 packaging/docker/build_slicer.py --arch amd64,arm64
 
 `publish_ghcr.py` then uploads it with the app. Without a slicer image in the build folder it says so and uploads the app only. Afterwards, `--slicer-published` answers exit 0.
 
+**Before the release, on dev:** lock the slicer image by its ID, and commit `packaging/docker/slicer.version`:
+
+```bash
+python3 scripts/slicer_version.py pin
+```
+
+It builds the slicer for both architectures with `build_slicer.py` into a scratch folder (no Docker; about half a minute once `build/cache/slicer` has its downloads, longer the first time) and writes each one's image ID, the config digest that names every layer's content. One slicer version is one image whatever commit builds it, so the release's own build gives the same IDs, and `publish_ghcr.py` refuses a built image whose ID differs from the pin, or a slicer with no pin: nothing is uploaded then. `--from <folder>` reads a build already made; `--offline` builds from the cache only. The Docker folder's `slicer.txt`, which is in its signed `SHA256SUMS`, carries the IDs, and `printfarm-stick` and the installer take only that image. `scripts/release_check.py` reminds while they are missing, and with `--release` fails when the slicer version changed since `main` without a pin; `bump` to a new version drops them.
+
 A published slicer version is never written again: before the upload `publish_ghcr.py` asks ghcr.io (also in a dry run). The same image there means nothing to do; another image under the same version stops the upload with "set a new one with scripts/slicer_version.py bump". The slicer's `latest` moves only to a version at least as new as every version on ghcr.io. The fingerprint counts only the files Git tracks (outside a Git checkout: the folders without caches and build output, which gives the same for a clean tree).
 
 ### On the machine

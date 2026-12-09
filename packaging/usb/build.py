@@ -12,6 +12,8 @@ The result goes to ``dist/usb-<version>/``:
 | ``Printfarm-guide.html`` | the same guide as a web page |
 | ``printfarm-stick.sh`` | the build tool for a stick with Docker's packages, for macOS and Linux |
 | ``printfarm-stick.ps1`` | the same tool for Windows |
+| ``printfarm-stick-mac.zip`` | the tool with ``printfarm-stick.command``, to double-click in Finder |
+| ``printfarm-stick-windows.zip`` | the tool with ``printfarm-stick.cmd``, to double-click in Explorer |
 | ``SHA256SUMS`` | checksums |
 
 See docs/operations/usb.md.
@@ -21,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import re
 import shutil
 import subprocess
 import sys
@@ -78,16 +81,28 @@ def payload(debs: Dict[str, Path]) -> bytes:
     return buf.getvalue()
 
 
+def docker_slicer_txt() -> str:
+    """slicer.txt of the release's Docker folder (packaging/docker/build.py): the slicer this installer belongs to,
+    for --add slicing."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("docker_build", HERE.parent / "docker" / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod.slicer_txt().strip()
+
+
 def installer(version: str, debs: Dict[str, Path]) -> bytes:
     text = (HERE / "installer.sh").read_text(encoding="utf-8")
-    subs = {"@VERSION@": version}
+    subs = {"@VERSION@": version, "@BUILT@": str(deb_build.git_info()[3]),
+            "@RELEASE_KEY@": (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8").strip(),
+            "@SLICER_TXT@": docker_slicer_txt()}
     for arch in ARCHES:
         subs[f"@DEB_{arch}@"] = debs[arch].name
         subs[f"@SHA_{arch}@"] = sha256(debs[arch])
     for k, v in subs.items():
         assert k in text, k
         text = text.replace(k, v)
-    assert "@" not in "".join(line for line in text.splitlines() if line.startswith(("VERSION=", "DEB_", "SHA_")))
+    assert "@" not in "".join(line for line in text.splitlines() if line.startswith(("VERSION=", "BUILT=", "DEB_", "SHA_", "RELEASE_KEY=")))
     head = text.encode("utf-8")
     assert head.endswith(MARKER), "installer.sh must end with __PAYLOAD_BELOW__"
     return head + payload(debs)
@@ -109,8 +124,54 @@ def pdf(html: Path, out: Path) -> Optional[Path]:
     return None
 
 
-# The build tool for scenario B (docs/design/installer-docker.md, I3b): copied as it is.
+# The stick maker (docs/operations/usb.md): it fetches the files of its own release, so the tag and the release key
+# are filled in here.
 STICK_TOOLS = ("printfarm-stick.sh", "printfarm-stick.ps1")
+
+
+def release_tag(version: str) -> Optional[str]:
+    """The GitHub release a build belongs to, named as the release is tagged: v<upstream version>. "1.0.13.5+gabc"
+    gives v1.0.13 and "0.4.0~beta.10.12+gabc" gives v0.4.0-beta.10 (round 4, L1). A development build ("~dev") is
+    no release and gets no tag: its stick maker fetches nothing and says so."""
+    if "~dev" in version:
+        return None
+    m = re.fullmatch(r"(\d+\.\d+\.\d+)((?:~[A-Za-z]+\.\d+)?)(?:\.\d+)?", version.split("+")[0])
+    return f"v{m.group(1)}{m.group(2).replace('~', '-')}" if m else None
+
+
+# To double-click (operator 2026-12-09): one zip per system, so that one download holds the tool and
+# its starter, and the Mac starter keeps its execute bit (a .command downloaded on its own loses it).
+STICK_ZIPS = {
+    "printfarm-stick-mac.zip": (("printfarm-stick.command", 0o755, None), ("printfarm-stick.sh", 0o755, "printfarm-stick.sh")),
+    "printfarm-stick-windows.zip": (("printfarm-stick.cmd", 0o644, None), ("printfarm-stick.ps1", 0o644, "printfarm-stick.ps1")),
+}
+
+
+# What goes from dist/usb-<version>/ onto the release page (docs/operations/usb.md, "Release"; round 4, M1).
+RELEASE_FILES = ("printfarm-installer.sh", "Printfarm-guide.pdf") + STICK_TOOLS + tuple(STICK_ZIPS)
+
+
+def stick_zip(name: str, version: str, out: Path) -> Path:
+    """The zip for one system: the starter as it is, and the tool with its release filled in."""
+    import zipfile
+    path = out / name
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for member, mode, tool in STICK_ZIPS[name]:
+            data = stick_tool(tool, version).encode("utf-8") if tool else (HERE / member).read_bytes()
+            info = zipfile.ZipInfo(f"printfarm-stick/{member}", date_time=(2026, 1, 1, 0, 0, 0))
+            info.external_attr = (0o100000 | mode) << 16  # a regular file with this mode, as Archive Utility reads it
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, data)
+    return path
+
+
+def stick_tool(name: str, version: str) -> str:
+    text = (HERE / name).read_text(encoding="utf-8")
+    key = (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8").strip()
+    for k, v in (("@RELEASE_TAG@", release_tag(version) or ""), ("@RELEASE_KEY@", key)):
+        assert k in text, (name, k)
+        text = text.replace(k, v)
+    return text
 
 
 def main(argv=None) -> int:
@@ -134,8 +195,10 @@ def main(argv=None) -> int:
     made = pdf(html, out / "Printfarm-guide.pdf")
     tools = []
     for name in STICK_TOOLS:
-        (out / name).write_bytes((HERE / name).read_bytes())
+        (out / name).write_text(stick_tool(name, version), encoding="utf-8")
         tools.append(out / name)
+    for name in STICK_ZIPS:
+        tools.append(stick_zip(name, version, out))
     files = [inst, html] + ([made] if made else []) + tools
     (out / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in files), encoding="utf-8")
     print(f"{inst} ({inst.stat().st_size // 1048576} MB)")

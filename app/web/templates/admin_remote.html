@@ -22,6 +22,11 @@
   {% if mode == 'off' %}<p class="error-text">{{ t('remote.mode_off_warning') }}</p>{% endif %}
 </section>
 
+<section class="panel narrow" id="login-mode">
+  {% with login_mode_next='/admin/remote' %}{% include "_login_mode.html" %}{% endwith %}
+  <p class="muted small">{{ t('loginmode.where_app') if mode_from_app else t('loginmode.where_env') }}</p>
+</section>
+
 <section class="panel" aria-labelledby="rm-log">
   <h3 id="rm-log">{{ t('remote.logins') }}</h3>
   {% if not logins %}<p class="empty">{{ t('remote.no_logins') }}</p>{% else %}

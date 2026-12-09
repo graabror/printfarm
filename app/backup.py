@@ -341,16 +341,62 @@ class Backups:
         return safety
 
 
-def apply_pending(data_dir: Path, db_path: Path, key_file: Path) -> Optional[Dict[str, Any]]:
+LOGIN_MODE_KEY = "access.login_mode"  # app/web/access.py
+_MODES = ("off", "remote", "all")  # from the least to the most strict
+
+
+def _login_mode(db_path: Path) -> Optional[str]:
+    try:
+        con = sqlite3.connect(str(db_path))
+        try:
+            row = con.execute("SELECT value FROM settings WHERE key = ?", (LOGIN_MODE_KEY,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return row[0] if row and row[0] in _MODES else None
+
+
+def _keep_login_mode(db_path: Path, before: Optional[str], env_mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """A restore never makes logging in less strict without anyone noticing (security review of the login mode,
+    LOW): the stricter of the current choice and the backup's is kept. With no choice saved in the app, the
+    current mode is the one from PRINTFARM_REQUIRE_LOGIN (``env_mode``). Returns what happened when the backup's
+    value was not kept, for the log."""
+    restored = _login_mode(db_path)
+    if before is None:
+        if env_mode not in _MODES or restored is None:
+            return None  # nothing saved on either side: the environment's value still applies
+        before = env_mode
+    if restored is not None and _MODES.index(restored) >= _MODES.index(before):
+        return None
+    con = sqlite3.connect(str(db_path))
+    try:
+        con.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                    "updated_by = excluded.updated_by", (LOGIN_MODE_KEY, before, _now(), "restore"))
+        con.commit()
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+    return {"kept": before, "backup": restored or "none"}
+
+
+def apply_pending(data_dir: Path, db_path: Path, key_file: Path,
+                  env_mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Called at start-up before the database is opened. Replaces the data with a checked, unpacked copy."""
     pending = Path(data_dir) / PENDING
     marker = pending / "restore.json"
     if not marker.is_file():
         return None
     info = json.loads(marker.read_text())
+    before = _login_mode(db_path)  # who must log in, as chosen in the app before the restore
     for suffix in ("", "-wal", "-shm"):
         Path(str(db_path) + suffix).unlink(missing_ok=True)
     shutil.move(str(pending / "printfarm.sqlite3"), str(db_path))
+    kept = _keep_login_mode(db_path, before, env_mode)
+    if kept:
+        info["login_mode"] = kept
     for section, folder in (("files", "files"), ("history", "feedback")):
         if section in info.get("sections", []):
             dest = Path(data_dir) / folder

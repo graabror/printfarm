@@ -3,6 +3,7 @@
 #
 #   sudo sh /media/*/*/printfarm-installer.sh          install or update
 #   sudo sh printfarm-installer.sh --check             check only, changes nothing
+#   sudo sh printfarm-installer.sh --add slicing       add automatic slicing to printfarm in Docker (docs/operations/docker.md)
 #   sh printfarm-installer.sh --help
 #
 # The file carries the .deb packages for amd64 (PC) and arm64 (Raspberry Pi 4 and 5) after the line __PAYLOAD_BELOW__.
@@ -13,6 +14,7 @@
 set -u
 
 VERSION="@VERSION@"
+BUILT="@BUILT@"   # when this installer's commit was made (seconds since 1970), filled in by packaging/usb/build.py
 DEB_amd64="@DEB_amd64@"
 SHA_amd64="@SHA_amd64@"
 DEB_arm64="@DEB_arm64@"
@@ -20,12 +22,24 @@ SHA_arm64="@SHA_arm64@"
 LOG=/var/log/printfarm-install.log
 SELF=$0
 MODE=install
+ADD=
+NEXT=
 for a in "$@"; do
+  if [ "$NEXT" = add ]; then ADD=$a; NEXT=; continue; fi
   case "$a" in
     --check) MODE=check ;;
     --help|-h) MODE=help ;;
+    --add) NEXT=add ;;
+    --add=*) ADD=${a#--add=} ;;
   esac
 done
+# The slicer this installer belongs to: its image and pinned image IDs, and the locked OrcaSlicer AppImage
+# (slicer.txt of the release's Docker folder, filled in by packaging/usb/build.py).
+SLICER_TXT='@SLICER_TXT@'
+case "$ADD" in
+  ''|slicing) ;;
+  *) echo "STOP: --add knows one add-on: slicing (got: $ADD)."; exit 1 ;;
+esac
 
 if [ "$MODE" = help ]; then
   cat <<EOF
@@ -33,6 +47,7 @@ printfarm $VERSION: install from a USB stick
 
   sudo sh /media/*/*/printfarm-installer.sh     install or update printfarm
   sudo sh printfarm-installer.sh --check        check the machine only, changes nothing
+  sudo sh printfarm-installer.sh --add slicing  add automatic slicing to printfarm in Docker
 
 Works on Raspberry Pi OS (64-bit), Ubuntu and Debian. The simple way fetches nothing from the network.
 With the folder printfarm-docker-<version> next to this file, printfarm can be installed with Docker instead,
@@ -44,13 +59,44 @@ fi
 
 # --- root, and log to file and screen --------------------------------------------------------------------
 if [ "$(id -u)" != 0 ]; then
+  ABS="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/$(basename "$SELF")"
+  # This user may not use sudo (Debian installed with a root password, for one): say what works instead, with
+  # this file's real path, rather than stopping at sudo's own refusal (found on a real machine, 2026-12-09).
+  no_rights() {
+    echo
+    echo "STOP: $1 Nothing on the machine has been changed."
+    case "$ABS" in
+      *[\'\"\$\\\`]*)
+        # A path with a quote, $, backslash or backtick ("Bob's USB") cannot be pasted safely into su -c: the
+        # lines then use the file name only (Kvalitet L1).
+        case "$ABS" in
+          /media/*|/mnt/*|/run/media/*)
+            echo "    With the root password instead (Debian installed with a root password), copy the file to your"
+            echo "    home folder and run it from there:"
+            echo "      cp /media/*/*/printfarm-installer.sh ~ && su -c \"sh \$HOME/printfarm-installer.sh\"" ;;
+          *)
+            echo "    With the root password instead (Debian installed with a root password): copy the file to your"
+            echo "    home folder by hand, as printfarm-installer.sh, and run:"
+            echo "      su -c \"sh \$HOME/printfarm-installer.sh\"" ;;
+        esac ;;
+      *)
+        echo "    With the root password instead (Debian installed with a root password):"
+        echo "      su -c \"sh '$ABS'\""
+        echo "    If that says Permission denied, copy the file to your home folder first:"
+        echo "      cp '$ABS' ~ && su -c \"sh \$HOME/'$(basename "$SELF")'\"" ;;
+    esac
+    echo "    Or ask someone who may use sudo on this machine to run the installer."
+    exit 1
+  }
   if command -v sudo >/dev/null 2>&1; then
     echo "The installation needs administrator rights. Type your password if you are asked."
     echo "(Nothing is shown while you type the password. That is normal. Press Enter when you are done.)"
+    sudo -v || no_rights "This user may not use sudo, so the installation cannot get administrator rights."
+    # sudo may be allowed for other commands only (Kvalitet L2). With timestamp_timeout=0 sudo may ask once more.
+    sudo -l sh "$SELF" >/dev/null 2>&1 || no_rights "This user may use sudo, but not to run the installer."
     exec sudo sh "$SELF" "$@"
   fi
-  echo "STOP: run it with sudo in front: sudo sh $SELF"
-  exit 1
+  no_rights "The program sudo is not on this machine, so the installation cannot get administrator rights."
 fi
 
 if [ -z "${PRINTFARM_INSTALL_CHILD:-}" ]; then
@@ -64,6 +110,12 @@ if [ -z "${PRINTFARM_INSTALL_CHILD:-}" ]; then
   exit "$rc"
 fi
 
+# Where the copy of the log goes: next to the installer, which is the USB stick only when it runs from one.
+case "$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)" in
+  /media/*|/mnt/*|/run/media/*) LOGCOPY="printfarm-install.txt on the USB stick" ;;
+  *) LOGCOPY="printfarm-install.txt in $(cd "$(dirname "$SELF")" 2>/dev/null && pwd)" ;;
+esac
+
 CHANGED=no
 step() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -74,14 +126,101 @@ fail() {
   if [ "$CHANGED" = no ]; then
     printf '\n    Nothing on the machine has been changed.\n'
   fi
-  printf '    The full log is in %s (and as printfarm-install.txt on the USB stick).\n\n' "$LOG"
+  printf '    The full log is in %s (and as %s).\n\n' "$LOG" "$LOGCOPY"
   exit 1
 }
 
 echo "printfarm $VERSION: install from a USB stick ($(date '+%Y-%m-%d %H:%M'))"
 [ "$MODE" = check ] && echo "Check only (--check): nothing is changed."
 
+# "sudo sh /media/*/*/printfarm-installer.sh" with two sticks (or two copies) runs the first match and passes the
+# others as arguments. Say which one runs, and its version, so an older copy is not installed unnoticed (quality
+# review of the install methods, L2).
+for a in "$@"; do
+  case "$a" in
+    --check|--help|-h|--add|--add=*|slicing) ;;
+    *)
+      if [ -f "$a" ]; then
+        OTHER=$(head -c 4096 "$a" 2>/dev/null | sed -n 's/^VERSION="\(.*\)"$/\1/p' | head -n 1)
+        printf '\n    NOTE: More than one installer was found. Using %s (version %s).\n' "$SELF" "$VERSION"
+        printf '    Not used: %s (version %s). Remove the other stick, or copy the one you want to your home folder\n' "$a" "${OTHER:-unknown}"
+        printf '    and run it from there: cp <file> ~ && sudo sh ~/printfarm-installer.sh\n'
+      else
+        note "Ignored: $a (not an option of the installer)."
+      fi ;;
+  esac
+done
+
+# The release's SHA256SUMS and its signature (SHA256SUMS.sig), when both lie beside this file: the signature is
+# checked with OpenSSL 3, and this file against the list. This catches a wrong or damaged download, or a list for
+# another version. It cannot prove that the file is printfarm's: the key and the check are inside the file being
+# checked. That proof is the manual check with the key from the repository (docs/operations/update.md, "Checking a
+# download"). Without the two files, or without OpenSSL 3, it says so in one line and goes on.
+RELEASE_KEY='@RELEASE_KEY@'  # filled in by packaging/usb/build.py from packaging/printfarm-release-key.pem
+check_release_signature() {
+  D=$(cd "$(dirname "$SELF")" && pwd)
+  if [ ! -f "$D/SHA256SUMS" ] || [ ! -f "$D/SHA256SUMS.sig" ]; then
+    note "No SHA256SUMS and SHA256SUMS.sig beside the installer: the download is not compared with the release's list."
+    return 0
+  fi
+  MAJOR=$(openssl version 2>/dev/null | sed -n 's/^OpenSSL \([0-9][0-9]*\)\..*/\1/p')
+  if [ -z "$MAJOR" ] || [ "$MAJOR" -lt 3 ]; then
+    note "SHA256SUMS.sig is here, but this machine has no OpenSSL 3 to check it. Going on without that check."
+    return 0
+  fi
+  KEYF=$(mktemp)
+  printf '%s\n' "$RELEASE_KEY" > "$KEYF"
+  if ! openssl pkeyutl -verify -pubin -inkey "$KEYF" -rawin -in "$D/SHA256SUMS" -sigfile "$D/SHA256SUMS.sig" >/dev/null 2>&1; then
+    rm -f "$KEYF"
+    fail "The signature on SHA256SUMS beside this file does not match printfarm's release key." \
+      "Download printfarm-installer.sh, SHA256SUMS and SHA256SUMS.sig again from the release page."
+  fi
+  rm -f "$KEYF"
+  WANT=$(awk '$2 == "printfarm-installer.sh" || $2 == "*printfarm-installer.sh" {print $1}' "$D/SHA256SUMS" | head -n 1)
+  if [ -z "$WANT" ]; then
+    note "SHA256SUMS is signed, but does not list printfarm-installer.sh. Going on without that check."
+  elif [ "$(sha256sum "$SELF" | awk '{print $1}')" != "$WANT" ]; then
+    fail "This file is not the printfarm-installer.sh that the signed SHA256SUMS beside it lists." \
+      "Download it again from the release page, or remove SHA256SUMS and SHA256SUMS.sig if they belong to another version."
+  else
+    note "This file matches the signed SHA256SUMS beside it (a wrong or damaged download would not)."
+    note "To check that it is the one printfarm released, see \"Checking a download\" in docs/operations/update.md."
+  fi
+}
+check_release_signature
+
+# A machine whose clock is before this installer was made has the wrong time: a Raspberry Pi has no clock of its
+# own and, with no network, starts with the last saved time (or one from long ago). Nothing in printfarm stops
+# working (update signatures and the printers' certificates do not use dates), but logs, jobs, plates and backups
+# get the wrong time. Said plainly, with the fix; the installation goes on (docs/operations/deb.md, "The clock").
+check_clock() {
+  case "$BUILT" in ''|*[!0-9]*) return 0 ;; esac
+  NOW=$(date +%s)
+  [ "$NOW" -lt $((BUILT - 86400)) ] || return 0
+  printf '\n    NOTE: The clock on this machine says %s, before this installer was made.\n' "$(date '+%Y-%m-%d %H:%M')"
+  printf '    printfarm works, but its logs, jobs and backups will get the wrong time. Set the clock, for example:\n'
+  printf "      sudo date -s 'YYYY-MM-DD HH:MM'   (the time now, on the 24-hour clock)\n"
+  printf '    The page in the browser also says so when the clock is off, with the line to paste.\n'
+}
+check_clock
+
 # --- shared by the simple way and the Docker way ---------------------------------------------------------
+# slicer_is_pinned <archive> <image ID>: whether the OCI archive holds exactly that image, by both of its lists.
+# The JSON is read with sed, which expects the keys as build_slicer.py and printfarm-stick write them. Another
+# key order, or other JSON, makes a field come out empty and the check fail: it fails closed, never open.
+have_compose() { command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; }
+slicer_is_pinned() {
+  blob() { tar -xOf "$1" "blobs/sha256/${2#sha256:}" 2>/dev/null; }
+  [ "sha256:$(blob "$1" "$2" | sha256sum | awk '{print $1}')" = "$2" ] || return 1
+  MD=$(tar -xOf "$1" index.json 2>/dev/null | tr -d ' \n\r\t' | sed -n 's/.*"manifests":\[{[^}]*"digest":"\(sha256:[0-9a-f]*\)".*/\1/p')
+  [ -n "$MD" ] && [ "sha256:$(blob "$1" "$MD" | sha256sum | awk '{print $1}')" = "$MD" ] || return 1
+  M=$(blob "$1" "$MD" | tr -d ' \n\r\t')
+  [ "$(echo "$M" | sed -n 's/.*"config":{[^}]*"digest":"\(sha256:[0-9a-f]*\)".*/\1/p')" = "$2" ] || return 1
+  LAYERS=$(echo "$M" | sed 's/.*"layers":\[\([^]]*\)\].*/\1/' | grep -o 'sha256:[0-9a-f]*' | sed 's/^sha256:/blobs\/sha256\//' | tr '\n' ' ')
+  C=$(tar -xOf "$1" manifest.json 2>/dev/null | tr -d ' \n\r\t')
+  [ "$(echo "$C" | sed -n 's/.*"Config":"\([^"]*\)".*/\1/p')" = "blobs/sha256/${2#sha256:}" ] || return 1
+  [ "$(echo "$C" | sed 's/.*"Layers":\[\([^]]*\)\].*/\1/' | tr -d '"' | tr ',' ' ')" = "${LAYERS% }" ] || return 1
+}
 LOGIN= ADMIN= ADMIN_OK=no RESTORED= HAVE_TTY=no
 ENVFILE=/etc/printfarm/printfarm.env
 ADMIN_CMD="sudo printfarm create-admin"
@@ -124,7 +263,7 @@ ask_login() {
       read -r ADMIN < /dev/tty || ADMIN=
       ADMIN=${ADMIN:-admin}
       case "$ADMIN" in
-        ?|*[!A-Za-z0-9._@-]*) note "Use 2 to 64 letters, digits, dot, dash or underscore, without spaces."; ADMIN= ;;
+        ?|*[!A-Za-z0-9._@-]*) note "Use 2 to 64 letters, digits, dot, dash, underscore or @, without spaces."; ADMIN= ;;
       esac
     done
   fi
@@ -176,7 +315,12 @@ login_result() {
     echo "    Make one in Terminal: $ADMIN_CMD"
   elif [ "$LOGIN" = remote ]; then
     echo "    No administrator was made. To log in from outside, make one: $ADMIN_CMD"
+  elif [ -z "$RESTORED" ]; then
+    echo "    No administrator was made. Settings for the whole farm need one: $ADMIN_CMD"
   fi
+  # Or in the browser, with the one-time setup code (app/setup_code.py): Log in, "Make the first administrator".
+  [ "$ADMIN_OK" = yes ] || [ -n "$RESTORED" ] || \
+    echo "    Or in a browser: Log in, then \"Make the first administrator\" with the code from: ${ADMIN_CMD%create-admin}setup-code"
   echo "    To change who must log in: PRINTFARM_REQUIRE_LOGIN in $ENVFILE"
   echo
 }
@@ -309,6 +453,155 @@ SYSTEMD=no
 [ -d /run/systemd/system ] && SYSTEMD=yes
 [ "$SYSTEMD" = no ] && note "Warning: systemd is not running. printfarm will be installed, but will not start by itself."
 
+# --- 1a. --add slicing: automatic slicing for printfarm in Docker, afterwards (docs/operations/docker.md) -------
+# It takes over the installation as it is: its data, printfarm.env and compose.yaml are kept; only the slicer's
+# address and key, the slicer profile and the folder slicer-data are added. The slicer image is the one this
+# installer pins by its ID: loaded from the USB stick (slicer/, made by printfarm-stick) with nothing fetched, or
+# else pulled from ghcr.io, which the person asks for by running this line. OrcaSlicer comes from the stick
+# (third-party/, checked against slicer.txt), or the slicer fetches it at its first start and checks it against
+# the lock inside the pinned image. Checks come first; a stop says nothing was changed; a second run changes
+# nothing.
+add_slicing() {
+  DDIR=/opt/printfarm-docker
+  HERE=$(cd "$(dirname "$SELF")" && pwd)
+  step "Adding automatic slicing"
+  SIMG=$(printf '%s\n' "$SLICER_TXT" | sed -n 's/^SLICER_IMAGE=//p')
+  SPIN=$(printf '%s\n' "$SLICER_TXT" | sed -n "s/^SLICER_IMAGE_ID_$ARCH=//p")
+  set -- $(printf '%s\n' "$SLICER_TXT" | sed -n "s/^APPIMAGE_$ARCH=//p")
+  APPNAME=${1:-} APPSUM=${3:-}
+  case "$APPNAME" in */*|.*|*..*) fail "This installer names OrcaSlicer oddly ($APPNAME)." ;; esac
+  if [ ! -f "$DDIR/compose.yaml" ]; then
+    if dpkg-query -W -f '${Status}' printfarm 2>/dev/null | grep -q "install ok installed"; then
+      fail "Automatic slicing needs printfarm in Docker, and printfarm here is installed the simple way, without Docker." \
+        "printfarm can be moved to Docker, with its printers, jobs, files and users: make a USB stick with" \
+        "printfarm-stick and choose \"With automatic slicing\", put it in this machine and run the installer from it" \
+        "(sudo sh /media/*/*/printfarm-installer.sh). It asks whether to move printfarm to Docker; answer 2."
+    fi
+    OTHER=$(command -v docker >/dev/null 2>&1 && docker ps -a --filter label=com.docker.compose.project=printfarm \
+              --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1)
+    [ -z "$OTHER" ] || fail "printfarm runs in Docker from $OTHER, installed with the Docker line from ghcr.io." \
+      "Add automatic slicing with that line instead, in that folder's user account:" \
+      "curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh | sh -s -- --add slicing"
+    fail "printfarm is not installed on this machine. Install it first, and choose \"With Docker\"."
+  fi
+  # The slicer that belongs to this installation, kept beside its compose.yaml (since 1.0.13), wins over the one
+  # this installer was built with: then the installer of any later release can add it.
+  if [ -f "$DDIR/slicer.txt" ]; then
+    SLICER_TXT=$(cat "$DDIR/slicer.txt")
+    SIMG=$(printf '%s\n' "$SLICER_TXT" | sed -n 's/^SLICER_IMAGE=//p')
+    SPIN=$(printf '%s\n' "$SLICER_TXT" | sed -n "s/^SLICER_IMAGE_ID_$ARCH=//p")
+    set -- $(printf '%s\n' "$SLICER_TXT" | sed -n "s/^APPIMAGE_$ARCH=//p")
+    APPNAME=${1:-} APPSUM=${3:-}
+    case "$APPNAME" in */*|.*|*..*) fail "$DDIR/slicer.txt names OrcaSlicer oddly ($APPNAME)." ;; esac
+    [ -n "$SIMG" ] && [ -n "$SPIN" ] || fail "$DDIR/slicer.txt pins no slicer image for $ARCH."
+  fi
+  have_compose || fail "Docker with Docker Compose is not available, so the slicer cannot be added." \
+    "printfarm in $DDIR needs it to run: check with: sudo docker compose version"
+  [ -n "$SIMG" ] && [ -n "$SPIN" ] || fail "This installer does not know which slicer image belongs to it (a development build)." \
+    "Use the printfarm-installer.sh of a release."
+  WANT=$(sed -n 's|^ *image: *ghcr\.io/graabror/printfarm-slicer:\([^ #]*\).*|\1|p' "$DDIR/compose.yaml" | head -n 1)
+  [ -n "$WANT" ] || fail "$DDIR/compose.yaml has no slicer from ghcr.io: it was set up before 1.0.12." \
+    "Adding slicing with this line needs printfarm set up with 1.0.13 or later. To add it by hand: docs/operations/docker.md, \"Enable by hand\"."
+  if [ "$WANT" != "${SIMG##*:}" ]; then
+    # Never advice to run an older installer with --add: one from before 1.0.13 does not know it and would install
+    # or update instead (Kvalitet M1). Slicers are pinned since 1.0.13, and slicer <v> comes with release v<v>.
+    if [ "$(printf '%s\n%s\n' "$WANT" 1.0.13 | sort -V | head -n 1)" != 1.0.13 ]; then
+      fail "printfarm in $DDIR names slicer $WANT, from before 1.0.13, which has no pinned image." \
+        "Adding slicing with this line needs printfarm set up with 1.0.13 or later. To add it by hand:" \
+        "docs/operations/docker.md, \"Enable by hand\"."
+    fi
+    fail "printfarm in $DDIR names slicer $WANT; this installer belongs to slicer ${SIMG##*:}." \
+      "Use the installer that belongs to slicer $WANT:" \
+      "wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/download/v$WANT/printfarm-installer.sh && sudo sh printfarm-installer.sh --add slicing"
+  fi
+  ENVFILE=$DDIR/printfarm.env
+  PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' "$DDIR/.env" 2>/dev/null | tail -n 1)
+  HAVE=$(docker image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null || true)
+  note "Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers."
+  ONPROFILE=no
+  case ",$PROFILES," in *,slicer,*) ONPROFILE=yes ;; esac
+  if [ "$HAVE" = "$SPIN" ] && [ "$ONPROFILE" = yes ] && grep -q '^PRINTFARM_SLICER_URL=' "$ENVFILE" 2>/dev/null; then
+    note "Automatic slicing is added already (slicer ${SIMG##*:}). Nothing on the machine has been changed."
+    exit 0
+  fi
+  STAR="$HERE/slicer/printfarm-slicer-${SIMG##*:}-$ARCH.tar"
+  APPFILE=
+  [ -n "$APPNAME" ] && [ -f "$HERE/third-party/$APPNAME" ] && APPFILE="$HERE/third-party/$APPNAME"
+  if [ "$HAVE" = "$SPIN" ]; then
+    FROM=here
+    note "The slicer image is on the machine already."
+  elif [ -f "$STAR" ]; then
+    FROM=stick
+    note "Checking slicer/$(basename "$STAR") on the USB stick (a minute)"
+    slicer_is_pinned "$STAR" "$SPIN" || fail "slicer/$(basename "$STAR") is not the slicer image this installer names ($SPIN)." \
+      "Make the USB stick again with printfarm-stick of this version."
+  else
+    FROM=net
+    note "The slicer image is not on a USB stick here, so it is fetched from ghcr.io (about 230 MB)."
+  fi
+  if [ -n "$APPFILE" ]; then
+    [ "$(sha256sum "$APPFILE" | awk '{print $1}')" = "$APPSUM" ] || fail "third-party/$APPNAME does not match the checksum this installer names." \
+      "Make the USB stick again with printfarm-stick of this version."
+    note "OrcaSlicer is on the USB stick: nothing is fetched for it."
+  else
+    note "OrcaSlicer is fetched by the slicer at its first start, from GitHub (about 200 MB), and checked against its lock."
+  fi
+  if [ "$MODE" = check ]; then
+    step "The check is done"
+    note "Would add automatic slicing to printfarm in $DDIR: the slicer image (from: $FROM), the folder slicer-data,"
+    note "the slicer's address and key in printfarm.env and the slicer profile, then restart printfarm."
+    exit 0
+  fi
+
+  if [ "$FROM" = stick ]; then
+    note "Loading the slicer image (a minute)"
+    ALOG=$(mktemp) || fail "Could not make a temporary file."
+    docker load -i "$STAR" > "$ALOG" 2>&1 || { tail -n 5 "$ALOG"; rm -f "$ALOG"; fail "Could not load the slicer image into Docker."; }
+    rm -f "$ALOG"
+  elif [ "$FROM" = net ]; then
+    note "Fetching $SIMG"
+    docker pull "$SIMG" || fail "Could not fetch the slicer image from ghcr.io. Is this machine online?" \
+      "Without internet: make a USB stick with printfarm-stick, with automatic slicing, and run this line from it."
+  fi
+  if [ "$(docker image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null)" != "$SPIN" ]; then
+    [ "$FROM" = here ] || docker image rm "$SIMG" >/dev/null 2>&1 || true
+    fail "The slicer image is not the one this installer names ($SPIN), so it was removed again."
+  fi
+  CHANGED=yes
+  install -d -o 10001 -g 10001 -m 0750 "$DDIR/slicer-data"
+  [ -z "$APPFILE" ] || install -o 10001 -g 10001 -m 0640 "$APPFILE" "$DDIR/slicer-data/$APPNAME"
+  # The address and the key each on their own: a key set by hand is kept, an address commented out is added (L2).
+  # The files are written whole, so a last line without a line break is never glued to a new one (L3).
+  ENVNEW=$(mktemp) || fail "Could not make a temporary file."
+  { grep -v '^PRINTFARM_SLICER_URL=' "$ENVFILE" || true; } > "$ENVNEW"
+  [ -z "$(tail -c 1 "$ENVNEW")" ] || echo >> "$ENVNEW"
+  echo "PRINTFARM_SLICER_URL=http://slicer:8091" >> "$ENVNEW"
+  if ! grep -q '^PRINTFARM_SLICER_KEY=..' "$ENVFILE"; then
+    # The shared key between the app and the slicer is made here and never shown.
+    grep -v '^PRINTFARM_SLICER_KEY=' "$ENVNEW" > "$ENVNEW.k" || true
+    printf 'PRINTFARM_SLICER_KEY=%s\n' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> "$ENVNEW.k"
+    mv "$ENVNEW.k" "$ENVNEW"
+  fi
+  cat "$ENVNEW" > "$ENVFILE" && rm -f "$ENVNEW"
+  if [ "$ONPROFILE" = no ]; then
+    NEW=${PROFILES:+$PROFILES,}slicer
+    { grep -v '^COMPOSE_PROFILES=' "$DDIR/.env" 2>/dev/null || true; } > "$DDIR/.env.part"
+    [ -z "$(tail -c 1 "$DDIR/.env.part")" ] || echo >> "$DDIR/.env.part"
+    echo "COMPOSE_PROFILES=$NEW" >> "$DDIR/.env.part"
+    mv "$DDIR/.env.part" "$DDIR/.env"
+  fi
+  note "Starting the slicer, and restarting printfarm so that it uses it"
+  ( cd "$DDIR" && docker compose up -d ) || fail "Docker Compose could not start the slicer. See: cd $DDIR && sudo docker compose logs slicer"
+  step "Automatic slicing is added"
+  note "Slicer ${SIMG##*:} (image ${SPIN#sha256:}) in $DDIR, with its data in $DDIR/slicer-data."
+  note "Added: the slicer's address and key in $ENVFILE, and the slicer profile in $DDIR/.env."
+  note "Nothing else was changed: your printers, jobs, files, users and settings are as they were."
+  [ -n "$APPFILE" ] && note "OrcaSlicer was copied from the USB stick." || note "The first start of the slicer fetches OrcaSlicer, which takes a few minutes."
+  note "Settings › Slicing shows when it is ready."
+  exit 0
+}
+[ -z "$ADD" ] || add_slicing
+
 # --- 1b. simple or with Docker (operator 2026-12-06, docs/design/installer-docker.md, I2) ----------------
 # The Docker way needs the folder printfarm-docker-<version> next to this file (docs/operations/docker.md):
 # the images, compose.yaml, printfarm.env, the update helper and SHA256SUMS. Docker itself is used as it is
@@ -319,7 +612,6 @@ HERE=$(cd "$(dirname "$SELF")" && pwd)
 DDIR=/opt/printfarm-docker
 DEB_HERE=no
 dpkg-query -W -f '${Status}' printfarm 2>/dev/null | grep -q "install ok installed" && DEB_HERE=yes
-have_compose() { command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; }
 
 # An installation in Docker is never changed by this file: one this file finished (.installed), one that has a
 # database, or one set up by hand in another folder. An attempt that stopped before printfarm answered has
@@ -358,15 +650,25 @@ if [ "$DEB_HERE" = no ]; then
   fi
 fi
 
-BUNDLE= TAG=
+BUNDLE= TAG= OTHERS=
+# A reused stick may hold the Docker folders of several versions: the newest is used, by version and not by the
+# order of the names ("1.0.9" sorts after "1.0.13"), and the others are named (round 4, L5).
+# The list goes through mktemp, never a name another user could guess (Kvalitet, full pass L1).
+BUNDLES=$(mktemp) || fail "Could not make a temporary file (is /tmp full or read-only?)." "Nothing was changed. Free some space and run the line again."
 for d in "$HERE"/printfarm-docker-*/; do
   [ -f "${d}compose.yaml" ] || continue
   T=$(sed -n 's/^ *image: printfarm:\(.*\)$/\1/p' "${d}compose.yaml" | head -n 1)
   if [ -n "$T" ] && [ -f "${d}printfarm-$T-$ARCH.tar" ] && [ -f "${d}SHA256SUMS" ]; then
-    BUNDLE=${d%/}
-    TAG=$T
+    printf '%s %s\n' "$T" "${d%/}"
   fi
-done
+done | sort -V -k1,1 > "$BUNDLES" 2>/dev/null
+if [ -s "$BUNDLES" ]; then
+  TAG=$(tail -n 1 "$BUNDLES" | cut -d' ' -f1)
+  BUNDLE=$(tail -n 1 "$BUNDLES" | cut -d' ' -f2-)
+  OTHERS=$(sed '$d' "$BUNDLES" | cut -d' ' -f2- | sed 's|.*/||' | tr '\n' ' ')
+fi
+rm -f "$BUNDLES"
+[ -z "$OTHERS" ] || note "Also on the USB stick, not used (older): $OTHERS"
 
 WAY=simple
 if [ "$DEB_HERE" = no ]; then
@@ -701,18 +1003,31 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
 
   [ "$MOVE" = yes ] || ask_login
 
-  # Automatic slicing: the complete slicer image, when it is in the folder (docs/operations/docker.md).
+  # Automatic slicing, with no internet: printfarm's slicer image for this processor (slicer/) and the
+  # OrcaSlicer AppImage it uses (third-party/), both put on the stick by printfarm-stick and named in slicer.txt
+  # in the Docker folder (operator 2026-12-09; docs/operations/usb.md).
   step "Automatic slicing"
-  STAR="printfarm-slicer-$TAG-$ARCH.tar"
   SLICER=${PRINTFARM_INSTALL_SLICER:-}
   case "$SLICER" in
     ''|no|yes) ;;
     *) fail "PRINTFARM_INSTALL_SLICER must be no or yes (got: $SLICER)." ;;
   esac
-  if [ ! -f "$BUNDLE/$STAR" ]; then
-    [ "$SLICER" = yes ] && fail "Automatic slicing was asked for, but $STAR is not in the folder on the USB stick."
+  SIMAGE= STAR= APPNAME= APPSUM=
+  if [ -f "$BUNDLE/slicer.txt" ]; then
+    check_sum slicer.txt
+    SIMAGE=$(sed -n 's/^SLICER_IMAGE=//p' "$BUNDLE/slicer.txt")
+    STAR="$HERE/slicer/printfarm-slicer-${SIMAGE##*:}-$ARCH.tar"
+    set -- $(sed -n "s/^APPIMAGE_$ARCH=//p" "$BUNDLE/slicer.txt")
+    APPNAME=${1:-} APPSUM=${3:-}
+    case "$APPNAME" in */*|.*|*..*) fail "slicer.txt names OrcaSlicer oddly ($APPNAME)." ;; esac
+    SPIN=$(sed -n "s/^SLICER_IMAGE_ID_$ARCH=//p" "$BUNDLE/slicer.txt")
+  fi
+  if [ -z "$SIMAGE" ] || [ ! -f "$STAR" ] || [ -z "$APPNAME" ] || [ ! -f "$HERE/third-party/$APPNAME" ]; then
+    [ "$SLICER" = yes ] && fail "Automatic slicing was asked for, but it is not on the USB stick." \
+      "printfarm-stick puts it there (the folders slicer and third-party)."
     SLICER=no
-    note "Not available: the slicer image ($STAR) is not in the folder on the USB stick."
+    note "Not on the USB stick. printfarm-stick puts it there (the folders slicer and third-party),"
+    note "or it can be added later (docs/operations/docker.md)."
   elif [ -z "$SLICER" ] && [ "$HAVE_TTY" = yes ]; then
     note "printfarm can slice models itself with OrcaSlicer, in a container of its own (about 1.3 GB on the disk)."
     note "1) No."
@@ -731,12 +1046,31 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     SLICER=${SLICER:-no}
   fi
   if [ "$SLICER" = yes ]; then
-    check_sum "$STAR"
-    note "Chosen: automatic slicing is added."
+    # printfarm-stick wrote the image's checksum next to it, and slicer.txt in the Docker folder (itself in that
+    # folder's SHA256SUMS) gives OrcaSlicer's. A file that has changed since is not used.
+    note "Checking the files (a minute)"
+    WANT=$(sed -n 's/^SHA256: \([0-9a-f]\{64\}\) .*/\1/p' "${STAR%.tar}.txt" 2>/dev/null | head -n 1)
+    [ -n "$WANT" ] && [ "$(sha256sum "$STAR" | awk '{print $1}')" = "$WANT" ] \
+      || fail "slicer/$(basename "$STAR") does not match its checksum: the copy is damaged or changed." \
+              "Run printfarm-stick again and copy the folder slicer to the USB stick."
+    # The image must be the one this version names by its ID (slicer.txt is in the folder's SHA256SUMS), not only
+    # match the text file the stick tool wrote beside it: the config blob must hash to the ID, and both the OCI index's
+    # manifest and the classic manifest.json (which Docker's classic store loads from) must name that config and the
+    # same layers. Docker then checks every layer against the config's diff IDs (Kvalitet L4 and round 3, L1).
+    if [ -n "$SPIN" ]; then
+      slicer_is_pinned "$STAR" "$SPIN" \
+        || fail "slicer/$(basename "$STAR") is not the slicer image this printfarm names ($SPIN)." \
+                "Run printfarm-stick again with the Docker folder of this version, and copy the folder slicer to the USB stick."
+    else
+      note "slicer.txt locks no image (a development build): the image is checked against the stick's own note only."
+    fi
+    [ "$(sha256sum "$HERE/third-party/$APPNAME" | awk '{print $1}')" = "$APPSUM" ] \
+      || fail "third-party/$APPNAME does not match the checksum in slicer.txt: the copy is damaged or changed." \
+              "Run printfarm-stick again and copy the folder third-party to the USB stick."
+    note "Chosen: automatic slicing is added, from the USB stick. Nothing is fetched."
   else
     note "Chosen: no automatic slicing. It can be added later (docs/operations/docker.md)."
   fi
-  note "The smaller slicer image cannot be chosen from this file yet."
 
   # The full OrcaSlicer in the browser (docs/design/orca-gui.md, B4). It runs behind a gate that follows
   # printfarm's login, never on its own. The image is not ours: it comes from the USB stick, where the build
@@ -847,6 +1181,9 @@ EOF
     cp "$BUNDLE/$f" "$DDIR/$f"
   done
   chmod 0755 "$DDIR/printfarm-update"
+  # Which slicer belongs to this compose.yaml, pinned by its ID: --add slicing reads it, with any later installer.
+  # The update helper never changes the slicer line in compose.yaml, so this stays true after updates.
+  [ ! -f "$BUNDLE/slicer.txt" ] || cp "$BUNDLE/slicer.txt" "$DDIR/slicer.txt"
   if [ "$MOVE" = yes ]; then
     # The choices of the installation that is moved: who must log in, the networks and the proxy, and a slicer
     # service elsewhere. Where the data is and which ports are used is decided by compose.yaml in Docker.
@@ -886,6 +1223,8 @@ EOF
   PROFILES=
   if [ "$SLICER" = yes ]; then
     install -d -o 10001 -g 10001 -m 0750 "$DDIR/slicer-data"
+    # The slicer unpacks OrcaSlicer from this file at its first start, after it has checked it (slicer/install.py).
+    install -o 10001 -g 10001 -m 0640 "$HERE/third-party/$APPNAME" "$DDIR/slicer-data/$APPNAME"
     # The shared key between the app and the slicer is made here and never shown.
     KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
     sed -i '/^PRINTFARM_SLICER_\(URL\|KEY\)=/d' "$ENVFILE"
@@ -928,7 +1267,7 @@ EOF
   fi
   if [ "$SLICER" = yes ]; then
     note "Loading the slicer image (several minutes)"
-    if ! docker load -i "$BUNDLE/$STAR" > "$DTMP/load.log" 2>&1; then
+    if ! docker load -i "$STAR" > "$DTMP/load.log" 2>&1; then
       tail -n 10 "$DTMP/load.log"
       fail "Could not load the slicer image into Docker."
     fi
@@ -1084,7 +1423,7 @@ print(n('printers'), n('jobs'))" ) 2>/dev/null | tr -d '\r' | tail -n 1)
     ( cd "$DDIR" && docker compose logs --tail 20 printfarm ) 2>/dev/null | sed 's/^/    /'
     [ "$MOVE" = yes ] && give_up "The new printfarm in Docker does not answer. See the messages above."
     fail "printfarm is installed, but does not answer." "Restart the machine and try the address again." \
-         "If it still does not work: send the file printfarm-install.txt on the USB stick to whoever is helping you."
+         "If it still does not work: send the file $LOGCOPY to whoever is helping you."
   fi
   note "printfarm answers."
   date '+%Y-%m-%d %H:%M' > "$DDIR/.installed"
@@ -1190,8 +1529,72 @@ if [ -n "$NEED_LIBC" ] && ! dpkg --compare-versions "$HAVE_LIBC" ge "$NEED_LIBC"
   fail "The operating system is too old (libc6 $HAVE_LIBC, needs $NEED_LIBC)." \
        "Use Ubuntu 24.04 or 26.04, Debian 12 or 13, or Raspberry Pi OS (64-bit) bookworm or newer."
 fi
+# adduser is on every system the installer supports, but a trimmed one may lack it, and a machine that is never
+# online cannot fetch it. Its package (one small file for every processor) can lie beside the installer on the
+# stick; it is installed from there with dpkg, which fetches nothing.
 if ! command -v adduser >/dev/null 2>&1; then
-  fail "The program adduser is missing on the machine." "Install it with: sudo apt install adduser (needs the network), and try again."
+  ADDUSER_DEB=
+  for f in "$(dirname "$SELF")"/adduser_*_all.deb; do
+    [ -f "$f" ] || continue
+    # Only adduser's own package for every processor, named as Debian names it (Kvalitet L7).
+    [ "$(dpkg-deb -f "$f" Package 2>/dev/null)" = adduser ] && [ "$(dpkg-deb -f "$f" Architecture 2>/dev/null)" = all ] \
+      && [ "$(basename "$f")" = "adduser_$(dpkg-deb -f "$f" Version 2>/dev/null | sed 's/^[0-9]*://')_all.deb" ] && ADDUSER_DEB=$f
+  done
+  if [ -z "$ADDUSER_DEB" ]; then
+    fail "The program adduser is missing on the machine. printfarm needs it to make its own user." \
+         "On a machine with internet: sudo apt install adduser" \
+         "Without internet: on any machine with internet, download adduser for this system (Debian or Ubuntu," \
+         "the same version) from packages.debian.org or packages.ubuntu.com, or with: apt download adduser" \
+         "Put the file (adduser_<version>_all.deb) next to printfarm-installer.sh on the USB stick, and run the line again."
+  fi
+  # It is installed as root, so it must be the package the system's own package lists name. apt checked those lists'
+  # signatures against the system's key when it fetched them (Kvalitet L7).
+  ASUM=$(sha256sum "$ADDUSER_DEB" | awk '{print $1}')
+  AVER=$(dpkg-deb -f "$ADDUSER_DEB" Version)
+  LISTED=no
+  APT_LISTS=/var/lib/apt/lists
+  if ls "$APT_LISTS"/*_Packages >/dev/null 2>&1; then
+    if awk -v v="$AVER" -v h="$ASUM" '/^Package:/ {p = $2} /^Version:/ {ver = $2} /^SHA256:/ {if (p == "adduser" && ver == v && $2 == h) f = 1}
+                                     END {exit f ? 0 : 1}' "$APT_LISTS"/*_Packages; then
+      LISTED=yes
+      note "$(basename "$ADDUSER_DEB") matches this system's package list."
+    else
+      # Which version fits, so the right one can be fetched (Kvalitet round 3, L2)
+      FITS=$(awk '/^Package:/ {p = $2} /^Version:/ {if (p == "adduser") print $2}' "$APT_LISTS"/*_Packages | sort -u | tr '\n' ' ')
+      fail "$(basename "$ADDUSER_DEB") is not the adduser this system's package lists name (version $AVER, checksum $ASUM)." \
+           "This system's lists name adduser ${FITS:-in no version}. Download that version: packages.debian.org or" \
+           "snapshot.debian.org (Debian, Raspberry Pi OS), launchpad.net/ubuntu/+source/adduser (Ubuntu)," \
+           "put it next to the installer, and run the line again."
+    fi
+  fi
+  if [ "$LISTED" = no ]; then
+    note "This system has no package lists to check $(basename "$ADDUSER_DEB") against."
+    note "Its SHA256 is: $ASUM"
+    note "Compare it with the one on packages.debian.org or packages.ubuntu.com for that version."
+    if [ -n "${PRINTFARM_INSTALL_ADDUSER_SHA256:-}" ]; then
+      [ "$PRINTFARM_INSTALL_ADDUSER_SHA256" = "$ASUM" ] || fail "PRINTFARM_INSTALL_ADDUSER_SHA256 does not match $(basename "$ADDUSER_DEB")."
+    elif [ "$MODE" = check ]; then
+      note "Would ask whether to install it, showing this checksum."
+    elif [ "$HAVE_TTY" = yes ]; then
+      printf '    Install it? Type y and press Enter if the checksum is the right one (Enter alone gives no): '
+      read -r ANSWER < /dev/tty || ANSWER=
+      case "$ANSWER" in y|Y|yes) ;; *) fail "adduser was not installed, so printfarm was not either." ;; esac
+    else
+      fail "Cannot ask (no keyboard), and $(basename "$ADDUSER_DEB") cannot be checked here." \
+           "Give its SHA256 in PRINTFARM_INSTALL_ADDUSER_SHA256 to install it without a keyboard."
+    fi
+  fi
+  if [ "$MODE" = check ]; then
+    note "Would install adduser from $(basename "$ADDUSER_DEB") next to the installer."
+  else
+    note "adduser is missing: installing it from $(basename "$ADDUSER_DEB") next to the installer."
+    CHANGED=yes
+    if ! dpkg -i "$ADDUSER_DEB" > "$TMP/adduser.log" 2>&1 || ! command -v adduser >/dev/null 2>&1; then
+      tail -n 15 "$TMP/adduser.log" | sed 's/^/    /'
+      fail "Could not install $(basename "$ADDUSER_DEB"). The lines above say why." \
+           "It may be for another system version: download the one for this system and run the line again."
+    fi
+  fi
 fi
 NEED_KB=$(( $(dpkg-deb -f "$TMP/$DEB" Installed-Size) + 300000 ))
 FREE_KB=$(df -Pk /opt 2>/dev/null | awk 'NR == 2 {print $4}')
@@ -1344,7 +1747,7 @@ wait_up() {
   if [ "$OK" = no ]; then
     journalctl -u printfarm -n 20 --no-pager 2>/dev/null | sed 's/^/    /'
     fail "printfarm is installed, but does not answer." "Restart the machine and try the address again." \
-         "If it still does not work: send the file printfarm-install.txt on the USB stick to whoever is helping you."
+         "If it still does not work: send the file $LOGCOPY to whoever is helping you."
   fi
 }
 wait_up

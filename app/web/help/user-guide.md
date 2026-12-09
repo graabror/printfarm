@@ -6,7 +6,7 @@ Words the app uses in a particular way, such as *send*, *transfer* and *hold*, a
 
 | You want to | Read |
 |---|---|
-| Install printfarm | One line per way: [on Linux with internet](../../../docs/operations/install-linux.md), [with Docker Compose](../../../docs/operations/install-docker.md) or [from a USB stick](../../../docs/operations/install-usb.md) |
+| Install printfarm | Two ways, chosen by the printfarm machine (the computer that will run printfarm): it has internet ([Linux](../../../docs/operations/install-linux.md), or [Docker on a Mac or Windows](../../../docs/operations/install-docker.md)), or it has none: [a USB stick](../../../docs/operations/install-usb.md), made by the stick maker on any other computer that is online. Automatic slicing needs Docker, also without a network |
 | Use the app | this guide |
 | Change how the program runs (ports, login, proxy, slicer) | [operations/configuration.md](../../../docs/operations/configuration.md) |
 | Know exactly how a function behaves | the documents in [features/](../../../docs/features/) |
@@ -31,9 +31,11 @@ The menu has eight entries, and a ninth, **Projects**, when it is switched on:
 | **Help** | This guide, inside the app. It needs no internet, and it opens at the part about the page you are on |
 | **Settings** | Everything you set up once |
 
+On a phone the menu is a bar at the bottom of the screen. Projects, Stock and Statistics are under **More** there, so the bar fits.
+
 ### Who can do what
 
-Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. When nobody logs in, every device on the network works as an operator.
+Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. When nobody logs in, every device on the network works as an operator. An administrator can change it under **Settings › Remote access**; making it less strict asks for your password again. **Nobody** cannot be chosen while access from outside is on, and access from outside cannot be turned on while nobody logs in: together they would let anyone on the internet in. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
 
 | Role | Can |
 |---|---|
@@ -53,11 +55,21 @@ sudo printfarm reset-password --username admin
 
 Both ask for the new password, which must have at least 10 characters. With Docker, the same commands are run in the folder with `compose.yaml` as `docker compose exec printfarm printfarm create-admin`.
 
+Or make the first administrator in the browser: while there is none, the login page has **Make the first administrator**. It asks for a setup code, which only the printfarm machine knows; get it there with
+
+```bash
+sudo printfarm setup-code
+```
+
+(with Docker: `docker compose exec printfarm printfarm setup-code` in the folder with `compose.yaml`). The code works once, and is gone as soon as there is an administrator.
+
 ### Language and theme
 
 **Settings › General** has the language (English, Norwegian or Ukrainian) and a light or dark theme. Both are saved on the device you are using, so the TV on the wall and your phone can differ.
 
 Where people read different languages, an administrator can put a language switch at the top of every page: under **Language** on the same page, tick the languages under **Language switch on every page** and save. The page then says that the switch is on and which languages it offers. Everyone then changes language with one click, on their own device. It is off until two or more languages are ticked.
+
+**Setup.** The first time an administrator opens a new farm, printfarm opens **Setup**: five short steps for the language, the farm's name, who must log in, the first printers and which parts of the app to use. Every step has **Skip**, and **Skip the setup** leaves everything as it is; the defaults work. Open it again at any time under **Settings › Setup**. Until the first things are done (a printer, racks, a print and who must log in), Status shows **Getting started** to administrators, with a link to each; it ticks them off by itself, never shows on full screen, and **Hide** takes it away for the whole farm.
 
 ## 2. Add the printers
 
@@ -76,9 +88,11 @@ Access codes and passwords are stored encrypted and are never shown again.
 
 **Many printers at once:** press **Import from file** on the same page. Download the template (Excel or CSV), fill in one printer per row and upload it. Every row is shown as New, Update, Unchanged or Error before anything is saved; **Save** saves the rows without errors. A printer that is already here is updated, and an empty cell keeps what it has. The link **Printers already in printfarm (.xlsx)** (or CSV) gives the template filled with your printers, for changing many at once. Delete the file when you are done: it holds the access codes.
 
-**A printer you no longer use:** press **Archive**. The app stops connecting to it and it leaves Status, but its jobs and statistics are kept. Archived printers are in their own part at the bottom of the page; **Restore** brings one back. **Delete** removes it for good, with its access code.
+**Working with several printers:** tick them in the list (**Select all** takes the printers the search and filters show), and choose what to do in the bar above the list: **Archive**, **Move** to a rack, **Export chosen** or **Delete**. On a phone the bar sits at the bottom of the screen while something is ticked, with the rest behind **Actions**. Search by name; **Filter** narrows the list by brand and model, rack or row (or "Not in a rack") and state (connected, not connected, needs a look because of a changed certificate or a wrong access code, archived), and shows how many filters are on. **Sort** orders the list by name, rack and position, model or last contact. **Details** on a row shows the address, the masked serial number, whether the access code is stored, the certificate and the firmware; **Edit** changes the printer.
 
-**Moving printers to another farm:** tick them on the same page, give a passphrase and press **Export chosen**. The file has their addresses and access codes. On the other farm, import it under **Settings › Backup**. Until you archive them here, both farms connect to them and can send them jobs: archive them as soon as they have moved.
+**A printer you no longer use:** tick it and press **Archive**. The app stops connecting to it and it leaves Status, but its jobs and statistics are kept. Archived printers are in their own part at the bottom of the page; tick one there and press **Restore** to bring it back. **Delete** removes printers for good, with their access codes: it first shows how many and which, and deletes only when you confirm. A printer that is printing is marked: its print goes on, but printfarm no longer follows it. Past jobs stay in the job history.
+
+**Moving printers to another farm:** tick them on the same page, press **Export chosen**, give a passphrase and press **Export chosen** again. The file has their addresses and access codes. On the other farm, import it under **Settings › Backup**. Until you archive them here, both farms connect to them and can send them jobs: archive them as soon as they have moved.
 
 Tick **Read-only** for a printer the app should watch but never send anything to. Some models are always read-only until they have been tested; the page lists them, and [compat-matrix.md](../../../docs/compat-matrix.md) has the details.
 
@@ -127,7 +141,8 @@ Click a tile to open the printer: temperatures, material, the job, error texts a
 
 Useful on this page:
 
-- **Filter** and the search field narrow the page down to a model, a rack or a name.
+- **Filter** and the search field narrow the page down to a model, a rack, a material, a nozzle or a name.
+- Each tile shows the nozzle and the loaded material under the model, for example "0.4 · PETG"; with an AMS the tray in use, or "AMS" when none is.
 - **Select** lets you tick several printers and pause, resume, release or set them to maintenance together.
 - **Full screen** fills a screen on the wall: everything at once, one rack at a time, or a map of the room. What does not fill the screen stands in the middle of it.
 - **Tile size** goes from S to XL.
@@ -163,7 +178,7 @@ The other way: **Open in OrcaSlicer** on a file's page opens that file in OrcaSl
 
 1. Tick the file and choose **Print**.
 2. Choose where it goes:
-   - **Any free printer**: the app picks the first idle printer the file fits.
+   - **Any free printer**: the app picks the first idle printer the file fits. Set **Quantity** to print more than one: the app sends one part each to that many free printers now, and says how many went if fewer were free. Nothing waits for the rest.
    - **Specific printers**: tick one or more. Each gets its own copy. The box beside a rack's name ticks every printer in that rack that can take the job now.
 3. Press **Print**.
 
@@ -187,7 +202,7 @@ It is off until you turn it on: for a whole printer type under **Settings › St
 
 When automatic slicing is set up, the app can slice a model (STL or a 3MF project) for the printer it is going to, and "Slice for …" makes a version for another model or nozzle. The slice form has the same **Print quality** and **Adjust**; with nothing chosen, each model uses its default from Settings › Slicing. Without it, slice the file yourself and upload the result. See [features/slicing.md](../../../docs/features/slicing.md).
 
-When Settings › Slicing says the slicer is too old (a farm set up with Docker before 1.0.12), Standard still slices, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail until the slicer is moved. In `compose.yaml`, change the slicer's line `image: printfarm-slicer:<version>` to `image: ghcr.io/graabror/printfarm-slicer:1.0.12` and remove `pull_policy: never` under it. Then, with internet: `docker compose --profile slicer pull` and `docker compose --profile slicer up -d`. Without internet: on a machine that has it, `docker pull ghcr.io/graabror/printfarm-slicer:1.0.12` and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.12`; on the farm, `docker load -i printfarm-slicer.tar`, put the OrcaSlicer AppImage named in `slicer.lock` in `./slicer-data`, and start the slicer as above. The update itself never changes the slicer.
+When Settings › Slicing says the slicer is too old (a farm set up with Docker before 1.0.12), Standard still slices, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail until the slicer is moved. In `compose.yaml`, change the slicer's line `image: printfarm-slicer:<version>` to `image: ghcr.io/graabror/printfarm-slicer:1.0.13` and remove `pull_policy: never` under it. Then, with internet: `docker compose --profile slicer pull` and `docker compose --profile slicer up -d`. Without internet (the release download has no slicer file): `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (`linux/arm64` for an arm64 farm such as a Raspberry Pi: the farm's architecture, not that machine's) and `docker save` on a machine with internet, and `docker load` on the farm; then put the OrcaSlicer AppImage named in `slicer.lock` in `./slicer-data`, and start the slicer as above. The update itself never changes the slicer.
 
 Every place in the app that takes a file also takes files dragged onto it.
 
@@ -266,13 +281,14 @@ The app does not push plates to the printers. A printer pulls the next plate whe
 
 ## 9. Keeping printfarm running
 
-These are for the administrator. Each is one page under Settings, where the pages stand in groups: **Farm** (printers, racks, start rules, error codes, power, firmware), **Slicing**, **Access** (users, remote access, notifications) and **System** (features, update, backup, texts, log, feedback, about). **General**, at the top, is for the device you are using.
+These are for the administrator. Each is one page under Settings, where the pages stand in groups by what you come to do: **Printers and racks** (printers, racks, error codes, firmware, power), **Printing** (start rules, slicing, slicer link), **People and access** (users, remote access, notifications), **Add-ons and features** (features, add-ons) and **Running the farm** (update, backup, texts, log, feedback, about). **General**, at the top, is for the device you are using. To find a setting by name, type a word in **Search settings** above the menu: it lists the pages that have it.
 
 | Page | What you do there |
 |---|---|
 | **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails |
 | **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. See [operations/update.md](../../../docs/operations/update.md) |
 | **Features** | Parts of the app you can switch on or off, listed below |
+| **Add-ons** | What can be installed beside printfarm (automatic slicing, the full OrcaSlicer in the browser): what it gives, its size, what is fetched and from where, and whether it is installed. To add one, it gives the line to paste in a terminal on the printfarm machine, or the way with a USB stick; the app itself installs nothing |
 | **Start rules** | How many printers may start or heat up at the same time, for the whole farm and per rack. Use it when many printers share a power circuit. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
 | **Notifications** | Messages inside the local network when a print finishes or a printer needs attention |
 | **Users** | People and their roles: add, change the role, disable or delete someone, and set a new password for someone who has forgotten theirs |

@@ -140,39 +140,57 @@ def _version(t: str) -> Optional[tuple]:
     return tuple(int(x) for x in t.split(".")) if re.fullmatch(r"\d+(\.\d+){1,3}", t) else None
 
 
+def _slicer_pins() -> Dict[str, str]:
+    """The pinned image IDs per architecture (packaging/docker/slicer.version, "images")."""
+    data = json.loads((Path(__file__).resolve().parents[1] / "packaging" / "docker" / "slicer.version").read_text(encoding="utf-8"))
+    return dict(data.get("images") or {})
+
+
 def slicer_steps(repo: str, version: str, arches: Dict[str, Path], latest: bool,
                  registry: Optional[Registry]) -> List[List[str]]:
     """The crane commands for the slicer. A version already on ghcr.io is never written again (quality review
-    L2): the same image is nothing to do, another image under the same version is refused. ``latest`` moves only
-    to a version at least as new as every version there. Without ``registry`` (the plan alone) nothing is asked."""
-    if registry is not None:
-        refs = {arch: f"{repo}:{version}-{arch}" if len(arches) > 1 else f"{repo}:{version}" for arch in arches}
-        if any(registry.digest(ref) for ref in refs.values()):
-            if all(registry.digest(refs[a]) and registry.config_digest(refs[a]) == local_config_digest(p)
-                   for a, p in arches.items()):
-                print(f"printfarm-slicer {version} is on {REGISTRY} already, the same image: not uploaded again.")
-                return []
-            raise SystemExit(f"printfarm-slicer {version} is on {REGISTRY} already, with another image. A published "
-                             "version is never overwritten: set a new one with scripts/slicer_version.py bump "
-                             "<version>, and build the slicer again.")
+    L2): the same image is not pushed again, another image under the same version is refused. What a stopped run
+    left out is finished: the shared tag ``:<version>`` when only the architecture tags got there, and ``latest``
+    (2026-12-09). ``latest`` moves only to a version at least as new as every version there. Without ``registry``
+    (the plan alone) nothing is asked."""
+    multi = len(arches) > 1
+    refs = {arch: f"{repo}:{version}-{arch}" if multi else f"{repo}:{version}" for arch in arches}
+    # The built image must be the one slicer.version pins (scripts/slicer_version.py pin, done on dev before the
+    # release): that is the proof the build is reproducible, and what printfarm-stick and the installer accept.
+    pins = _slicer_pins()
+    for arch, path in sorted(arches.items()):
+        built = local_config_digest(path)
+        if not pins.get(arch):
+            raise SystemExit(f"printfarm-slicer {version} ({arch}) has no pinned image ID in packaging/docker/slicer.version: "
+                             "run python3 scripts/slicer_version.py pin on dev, commit, and build again. Nothing was uploaded.")
+        if built != pins[arch]:
+            raise SystemExit(f"The built printfarm-slicer {version} ({arch}) is not the pinned image (built {built}, pinned "
+                             f"{pins[arch]}): the build is not reproducible, or the pin belongs to another version. "
+                             "Nothing was uploaded.")
     cmds: List[List[str]] = []
-    if len(arches) == 1:
-        [(arch, path)] = arches.items()
-        cmds.append(["push", str(path), f"{repo}:{version}"])
-    else:
-        for arch, path in sorted(arches.items()):
-            cmds.append(["push", str(path), f"{repo}:{version}-{arch}"])
+    there = {a: registry.digest(refs[a]) if registry is not None else None for a in arches}
+    pushed = any(there.values())
+    for arch, path in sorted(arches.items()):
+        if not there[arch]:
+            cmds.append(["push", str(path), refs[arch]])  # also an architecture a stopped run did not reach
+        elif registry is not None and registry.config_digest(refs[arch]) != local_config_digest(path):
+            raise SystemExit(f"printfarm-slicer {version} ({arch}) is on {REGISTRY} already, with another image. A "
+                             "published version is never overwritten: set a new one with scripts/slicer_version.py "
+                             "bump <version>, and build the slicer again.")
+    if pushed and not cmds:
+        print(f"printfarm-slicer {version} is on {REGISTRY} already, the same image: not uploaded again.")
+    if multi and (not pushed or registry is None or registry.digest(f"{repo}:{version}") is None):
         index = ["index", "append", "-t", f"{repo}:{version}"]
         for arch in sorted(arches):
-            index += ["-m", f"{repo}:{version}-{arch}"]
+            index += ["-m", refs[arch]]
         cmds.append(index)
     if latest:
         newest = max((v for v in map(_version, registry.tags(repo) if registry else []) if v), default=None)
-        if newest is None or _version(version) >= newest:
-            cmds.append(["tag", f"{repo}:{version}", "latest"])
-        else:
+        if newest is not None and _version(version) < newest:
             print(f"printfarm-slicer {version} is older than {'.'.join(map(str, newest))} on {REGISTRY}: "
                   "\"latest\" stays where it is.")
+        elif cmds or registry is None or registry.digest(f"{repo}:latest") != registry.digest(f"{repo}:{version}"):
+            cmds.append(["tag", f"{repo}:{version}", "latest"])
     return cmds
 
 

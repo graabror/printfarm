@@ -74,6 +74,12 @@ def layer_msg(exc: "quality.LayerError") -> Msg:
     return Msg("quality.err.layer", lo=f"{exc.limits[0]:g}", hi=f"{exc.limits[1]:g}")
 
 
+def _uncertain(row: Any) -> bool:
+    """A plate whose stopped print ended with a finish but no job name: maybe another print (review L6)."""
+    sr = row["stop_reason"]
+    return bool(sr and not (row["verdict_auto"] and row["verdict"] == "rejected") and '"project.stop.finish_unseen"' in sr)
+
+
 class ProjectError(Exception):
     def __init__(self, msg: Msg) -> None:
         self.msg = msg
@@ -81,8 +87,13 @@ class ProjectError(Exception):
 
 
 class NeedsConfirm(ProjectError):
-    """The printer stopped during a print (paused, attention, error): clearing it needs an explicit confirmation
-    (operator 2026-12-09). ``msg`` is the question to ask."""
+    """The printer stopped during a print (paused, attention, error), or the end of such a print was not seen:
+    clearing it needs an explicit confirmation of that one question (operator 2026-12-09). ``msg`` is the question,
+    ``kind`` ("stopped" or "end_unseen") what the confirmation must name."""
+
+    def __init__(self, msg: Msg, kind: str) -> None:
+        super().__init__(msg)
+        self.kind = kind
 
 
 class NeedsOrder(ProjectError):
@@ -141,6 +152,7 @@ class Plate:
     auto_rejected: bool
     ended_at: Optional[str]
     stop_reason: Optional[str] = None  # a Msg as JSON: the printer stopped the print (operator 2026-12-09)
+    uncertain: bool = False  # finished with no job name after a stop: check the parts before Accepted (review L6)
 
 
 class ProjectService:
@@ -1259,7 +1271,8 @@ class ProjectService:
         return Plate(r["job_id"], r["part_id"], r["part"], r["project_id"], r["project"], r["parts_per_plate"],
                      r["outcome"], bool(r["verdict_auto"] and r["verdict"] == "rejected"), r["ended_at"] or r["job_ended"],
                      # Only a stop that ended the print is shown; one that was resumed and finished is judged as usual.
-                     r["stop_reason"] if r["verdict_auto"] and r["verdict"] == "rejected" else None)
+                     r["stop_reason"] if r["verdict_auto"] and r["verdict"] == "rejected" else None,
+                     _uncertain(r))
 
     def halted(self, pid: str) -> Optional[Msg]:
         """Why the printer is stopped now (paused, attention or error), or None. The printer's own message first,
@@ -1278,6 +1291,33 @@ class ProjectService:
         if errs:
             return Msg("project.stop.code", code=errs[0].code)
         return Msg(f"state.{sv}")
+
+    def _held_plate(self, pid: str) -> Optional[Dict[str, Any]]:
+        """A plate cleared with a confirmation during a stop whose job has not ended: the pull waits for that end."""
+        r = self.db.one("SELECT pp.*, pt.name AS part, pt.project_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                        "JOIN project_parts pt ON pt.id = pp.part_id WHERE pp.printer_id = ? AND pp.stopped_at IS NOT NULL "
+                        "AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' AND pp.verdict_auto = 1 "
+                        "AND j.outcome IS NULL AND j.state = 'START_OBSERVED' ORDER BY pp.job_id DESC LIMIT 1", (pid,))
+        return dict(r) if r else None
+
+    def end_unseen(self, pid: str) -> Optional[Dict[str, Any]]:
+        """The way out of that wait (review L4, 2026-12-09): the printer is back, neither printing nor stopped, but
+        the held plate's job never ended (an idle printer that still shows the job's name). The person confirms the
+        print is over and the plate empty; until then nothing is pulled."""
+        plate = self._held_plate(pid)
+        if plate is None or self.halted(pid) is not None:
+            return None
+        snap = self.jobs.manager.snapshot(pid)
+        st = snap.get("state")
+        if snap.connection.value != "CONNECTED" or not st.known:
+            return None
+        sv = getattr(st.value, "value", st.value)
+        if sv in STARTED_STATES + (PrintState.BUSY.value,):
+            return None
+        if sv == PrintState.FINISHED.value and not self.db.one(
+                "SELECT 1 FROM jobs WHERE printer_id = ? AND id > ? AND state = 'START_OBSERVED'", (pid, plate["job_id"])):
+            return None  # a resume that finished; _sync makes it a plate to judge (review L5)
+        return plate  # FINISHED after a newer job too: nothing ends the held job by itself (review N7)
 
     def stopped_plate(self, pid: str) -> Optional[Dict[str, Any]]:
         """The plate whose print is still running on the printer (started, not ended, not cleared)."""
@@ -1305,6 +1345,7 @@ class ProjectService:
                         "part": r["part"], "project": r["project"], "project_id": r["project_id"], "parts_per_plate": r["parts_per_plate"],
                         "ended_at": r["ended_at"] or r["job_ended"],
                         "stop_reason": r["stop_reason"] if r["verdict_auto"] and r["verdict"] == "rejected" else None,
+                        "uncertain": _uncertain(r),
                         "auto_rejected": bool(r["verdict_auto"] and r["verdict"] == "rejected")})
         return out
 
@@ -1384,14 +1425,15 @@ class ProjectService:
             return None
         return _job_key(name.value)
 
-    def clear(self, pid: str, verdict: Optional[str], user: str, *, confirm: bool = False) -> Dict[str, Any]:
+    def clear(self, pid: str, verdict: Optional[str], user: str, *, confirm: Optional[str] = None) -> Dict[str, Any]:
         """Clear the plate on the printer: the verdict (Accepted / Rejected), the release, and the ready flag.
 
         ``verdict`` None: "Ready for projects" (a printer with no plate to judge). Returns what was done:
         {"printer", "verdict": accepted|rejected|None, "auto": bool, "parts": n}.
 
-        A printer that is stopped (paused, attention, error; operator 2026-12-09) is cleared only with ``confirm``;
-        without it NeedsConfirm is raised and nothing changes. A confirmed clear makes a plate still running on it
+        A printer that is stopped (paused, attention, error; operator 2026-12-09) is cleared only with ``confirm``
+        set to the question that was asked ("stopped" or "end_unseen"); otherwise NeedsConfirm is raised and nothing
+        changes, so a confirmation given to one question never answers the other (review N5). A confirmed clear makes a plate still running on it
         Rejected by itself (it can be corrected on the job page), and its ready flag survives this stop only.
         """
         if not self.enabled():
@@ -1401,9 +1443,18 @@ class ProjectService:
         if pid not in self.jobs.manager.configs:
             raise ProjectError(Msg("job.err.printer_missing"))
         halt = self.halted(pid)
-        if halt is not None and not confirm:
+        if halt is not None and confirm != "stopped":
             raise NeedsConfirm(Msg("project.confirm.stopped", printer=self.jobs.manager.configs[pid].name,
-                                   reason=halt.to_json()))
+                                   reason=halt.to_json()), "stopped")
+        unseen = self.end_unseen(pid) if halt is None else None
+        if unseen is not None:
+            if confirm != "end_unseen":
+                raise NeedsConfirm(Msg("project.confirm.end_unseen", printer=self.jobs.manager.configs[pid].name),
+                                   "end_unseen")
+            # The person says the plate is empty: the job ends as unknown, the plate stays Rejected by the stop.
+            # Undo opens the job again (review N4).
+            self.jobs._end_unknown(unseen["job_id"])
+            self.jobs._event(unseen["job_id"], Msg("job.ev.end_confirmed", user=user))
         plate = self.waiting_plate(pid)
         live = self.stopped_plate(pid) if halt is not None and plate is None else None
         undo: Dict[str, Any] = {"pid": pid, "job_id": None, "locked": None, "released": None}
@@ -1445,7 +1496,7 @@ class ProjectService:
             undo["job_id"] = plate.job_id
             result.update(verdict=final, parts=plate.parts_per_plate if final == "accepted" else 0)
             self.jobs._event(plate.job_id, Msg("job.ev.plate_cleared", user=user, verdict=Msg(f"project.verdict.{final}").to_json()))
-        elif not self.can_ready(pid):
+        elif unseen is None and not self.can_ready(pid):  # a confirmed unseen end is itself what was cleared
             raise ProjectError(Msg("project.err.nothing_to_clear"))
         last = self.jobs.last_start_attempt(pid)
         if last is not None:  # Undo puts back what was there: nothing, or the door's release
@@ -1472,6 +1523,8 @@ class ProjectService:
             self._stop_ok.discard(pid)
         self.db.execute("INSERT OR REPLACE INTO printer_ready (printer_id, since, by, undo_until, after_job, ended_job) "
                         "VALUES (?,?,?,?,?,?)", (pid, now, user, until, top, ended))
+        if unseen is not None:
+            undo["reopen"] = unseen["job_id"]
         self._undo[pid] = undo
         self.jobs._audit(user, "plate_cleared", pid, f"{result['verdict'] or 'ready'} job {undo['job_id'] or '-'}")
         if plate is not None or live is not None:
@@ -1510,6 +1563,9 @@ class ProjectService:
                 ", ".join(h), ", ".join("?" * len(h))), tuple(h.values()))
         for jid in u.get("upload_failed") or []:
             self.db.execute("UPDATE jobs SET released_by = NULL WHERE id = ?", (jid,))
+        if u.get("reopen"):  # the confirmed unseen end is taken back: the job is open again (review N4)
+            self.jobs.reopen(u["reopen"])
+            self.jobs._event(u["reopen"], Msg("job.ev.end_confirm_undone", user=user))
         self._undo.pop(pid, None)
         plate = self.plate_of_job(u["job_id"]) if u.get("job_id") else None
         if plate is not None:
@@ -1615,6 +1671,32 @@ class ProjectService:
             self._stop_ok.discard(pid)
             self._undo.pop(pid, None)
             self.jobs._event(r["job_id"], Msg("job.ev.plate_resumed"))
+        # A held plate (cleared during a stop, job not ended) on a printer that now shows FINISHED with no job name,
+        # or with the job's own name, and no newer print: it was resumed and finished. The job ends FINISHED, and
+        # the loop below makes the plate one to judge (review L5), instead of "end not seen" and Rejected parts.
+        for r in self.db.all("SELECT pp.job_id, pp.printer_id, j.remote_name FROM project_plates pp JOIN jobs j "
+                             "ON j.id = pp.job_id WHERE pp.stopped_at IS NOT NULL AND pp.cleared_at IS NOT NULL "
+                             "AND pp.cleared_by <> 'system' AND pp.verdict_auto = 1 AND j.outcome IS NULL "
+                             "AND j.state = 'START_OBSERVED'"):
+            pid = r["printer_id"]
+            if pid not in m.configs:
+                continue
+            snap = m.snapshot(pid)
+            st, name = snap.get("state"), snap.get("job_name")
+            if snap.connection.value != "CONNECTED" or not st.known \
+                    or getattr(st.value, "value", st.value) != PrintState.FINISHED.value:
+                continue
+            if name.known and name.value and _job_key(name.value) != _job_key(r["remote_name"]):
+                continue  # another print finished: not ours
+            if self.db.one("SELECT 1 FROM jobs WHERE printer_id = ? AND id > ? AND state = 'START_OBSERVED'",
+                           (pid, r["job_id"])):
+                continue
+            if not (name.known and name.value):
+                # No name: it may also be another print that finished unseen. Still a plate to judge (safe), but
+                # marked, so Accepted is a choice made after looking at the parts (review L6).
+                self.db.execute("UPDATE project_plates SET stop_reason = ? WHERE job_id = ?",
+                                (Msg("project.stop.finish_unseen").to_json(), r["job_id"]))
+            self.jobs.end_finished(r["job_id"])
         # The same when the app did not see the resume, only the end: a confirmed-stop plate whose job FINISHED was
         # resumed after all (no contact, the app down, or a restart). It waits to be judged, and the ready flag goes,
         # so nothing is pulled onto the finished print (review M1b). The knowledge is in the plate row
@@ -1805,10 +1887,8 @@ class ProjectService:
                 continue
             # A plate cleared during a stop whose job has not ended yet: wait for its end, which may be a finish the
             # app did not see the resume of (review M1b). At most a round's delay after an abort.
-            if self.db.one("SELECT 1 FROM project_plates pp JOIN jobs j ON j.id = pp.job_id WHERE pp.printer_id = ? "
-                           "AND pp.stopped_at IS NOT NULL AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' "
-                           "AND pp.verdict_auto = 1 AND j.outcome IS NULL AND j.state = 'START_OBSERVED'", (pid,)):
-                status[pid] = Msg("project.st.plate_waiting")
+            if self._held_plate(pid) is not None:
+                status[pid] = Msg("project.st.end_unseen")
                 continue
             ps = reqs.printer_state(pid)
             if not ps.ok:
@@ -1919,6 +1999,10 @@ class ProjectService:
                              "pt.id = pp.part_id JOIN projects p ON p.id = pt.project_id WHERE pp.cleared_at IS NULL "
                              "AND j.outcome IS NULL AND j.state = 'START_OBSERVED' ORDER BY pp.job_id"):
             running[r["printer_id"]] = dict(r)
+        held_ids = {r["printer_id"] for r in self.db.all(
+            "SELECT pp.printer_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id WHERE pp.stopped_at IS NOT NULL "
+            "AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' AND pp.verdict_auto = 1 AND j.outcome IS NULL "
+            "AND j.state = 'START_OBSERVED'")}
         for pid in cfgs:
             projects = self.projects_for(pid, held, pool, ordered)
             plate = self.waiting_plate(pid)
@@ -1938,11 +2022,17 @@ class ProjectService:
                 if plate.stop_reason:
                     t["clear"]["stopped"] = True
                     t["stop"] = Msg.parse(plate.stop_reason)
+                elif plate.uncertain:
+                    t["uncertain"] = True
             elif halt is not None:
                 lp = running[pid]
                 t["clear"] = {"part": lp["part"], "parts": lp["parts_per_plate"], "auto_rejected": True,
                               "project": lp["project"], "stopped": True, "running": True}
                 t["stop"] = halt
+            elif pid in held_ids and (un := self.end_unseen(pid)) is not None:
+                t["clear"] = {"part": un["part"], "parts": un["parts_per_plate"], "auto_rejected": True,
+                              "project": None, "stopped": True, "running": True}
+                t["stop_unseen"] = True
             elif pid in ready:
                 t["ready"] = True
             elif projects and self.can_ready(pid):
@@ -1989,7 +2079,7 @@ class ProjectService:
                 "forecast": self.forecast(project_id) if p["state"] in ("active", "paused") else None}
 
     # The order of the rows in "Printers in the project": what needs a person first, then printing, then the rest.
-    ROW_ORDER = ("stopped", "to_clear", "cannot", "blocked", "printing", "busy", "ready", "idle", "off")
+    ROW_ORDER = ("stopped", "unseen", "to_clear", "cannot", "blocked", "printing", "busy", "ready", "idle", "off")
 
     def printer_rows(self, project_id: int) -> List[Dict[str, Any]]:
         """One row per printer working for the project, for the Overview tab (operator 2026-12-08).
@@ -2042,7 +2132,11 @@ class ProjectService:
             if w is not None:
                 row.update(state="to_clear", part=w["part"], parts_per_plate=w["parts_per_plate"], since=w["ended_at"],
                            auto_rejected=w["auto_rejected"], stop=Msg.parse(w["stop_reason"]) if w["stop_reason"] else None,
+                           uncertain=w["uncertain"],
                            other_project=w["project"] if w["project_id"] != project_id else None)
+            elif (un := self.end_unseen(pid)) is not None and pid in mine:
+                row.update(state="unseen", part=un["part"], file=un["file_name"], parts_per_plate=un["parts_per_plate"],
+                           auto_rejected=True)
             elif halt is not None:
                 # The printer stopped this plate's print (operator 2026-12-09): "Stopped: <reason>" and Cleared,
                 # which asks for a confirmation.
@@ -2309,6 +2403,12 @@ class ProjectService:
             out.append((Msg("project.attn.no_verdict", project=r["name"], n=r["n"]),
                         f"/projects/{r['id']}?tab=plates&verdict=no_verdict"))
         cfgs = self.jobs.manager.configs
+        for r in self.db.all("SELECT DISTINCT pp.printer_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                             "WHERE pp.stopped_at IS NOT NULL AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' "
+                             "AND pp.verdict_auto = 1 AND j.outcome IS NULL AND j.state = 'START_OBSERVED'"):
+            pid = r["printer_id"]
+            if pid in cfgs and self.end_unseen(pid) is not None:
+                out.append((Msg("project.attn.end_unseen", printer=cfgs[pid].name), "/?printer=" + quote(pid, safe="")))
         for pid, why in self.status.items():
             if pid in cfgs and why.key in ("project.st.filament", "project.st.no_file", "project.st.no_part"):
                 out.append((Msg("project.attn.cannot_start", printer=cfgs[pid].name, reason=why.to_json()),

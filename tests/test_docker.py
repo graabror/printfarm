@@ -150,7 +150,15 @@ def test_compose_and_env(tmp_path):
         "- ./orca-gui-data:/config", "- ./orca-exchange:/config/printfarm", f"- ./data/files:{STORE}:ro"]
     sums = (folder / "SHA256SUMS").read_text().splitlines()
     assert sorted(l.split("  ")[1] for l in sums) == ["compose.ghcr.yaml", "compose.yaml", "printfarm-update", "printfarm-update.path",
-                                                       "printfarm-update.service", "printfarm-x-amd64.tar", "printfarm.env"]
+                                                       "printfarm-update.service", "printfarm-x-amd64.tar", "printfarm.env",
+                                                       "slicer.txt"]
+    # slicer.txt names the slicer image compose.yaml asks for, and the locked AppImages (printfarm-stick reads it)
+    txt = (folder / "slicer.txt").read_text()
+    image = re.search(r"^SLICER_IMAGE=(.+)$", txt, re.M).group(1)
+    assert f"image: {image}\n" in compose
+    lock = json.loads((DOCKER / "slicer.lock").read_text())["orcaslicer"]["appimage"]
+    for arch in ("amd64", "arm64"):
+        assert f"APPIMAGE_{arch}={lock[arch]['name']} {lock[arch]['size']} {lock[arch]['sha256']}\n" in txt
     assert (folder / "printfarm-update").stat().st_mode & 0o111  # the helper is executable
     env = (DOCKER / "printfarm.env").read_text()
     known = set(re.findall(r"PRINTFARM_[A-Z_]+", "".join(p.read_text() for p in (ROOT / "app").rglob("*.py"))))

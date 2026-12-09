@@ -1,4 +1,5 @@
 {% extends "settings_base.html" %}
+{% from "_cert_accept.html" import cert_accept with context %}
 {% block title %}{{ t('printer.edit_title') if editing else t('printer.new_title') }} · {{ t('app.title') }}{% endblock %}
 {% block settings %}
 <section class="panel narrow">
@@ -10,6 +11,16 @@
   </div>
   {% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if editing and vendor == 'bambu' %}
+  {# The certificate state, and the way to accept a new one, also here where Attention leads (operator 2026-12-09) #}
+  <div class="cert-state{% if cert_changed %} warn{% endif %}" id="cert">
+    <p>{{ t('printers.cert') }}: <span class="mono">{{ (cert_fp or t('printers.cert_first'))[:23] }}{% if cert_fp %}…{% endif %}</span>{% if cert_changed %} · <strong>{{ t('attn.conn_cert_mismatch') }}</strong>{% endif %}</p>
+    {% if cert_changed %}
+    <p class="note">{{ t('printers.cert_changed') }}</p>
+    {{ cert_accept(pid, 'edit', primary=True) }}
+    {% endif %}
+  </div>
+  {% endif %}
   <form method="post" action="{{ '/admin/printers/' ~ printer.id if editing else '/admin/printers' }}" class="form" autocomplete="off">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="vendor" value="{{ vendor }}">

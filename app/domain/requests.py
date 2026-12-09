@@ -43,6 +43,7 @@ PENDING_STATES = tuple(x for x in LIVE_STATES if x != "START_OBSERVED")  # sent,
 OPEN_SQL = "cancelled_at IS NULL AND closed_at IS NULL"  # the index print_requests_open (migration 37)
 BACKOFF_MIN = (1.0, 5.0, 15.0)  # pause before the next attempt on the same printer after 1, 2 and 3 errors
 MAX_COPIES = 1  # one job per printer (K4)
+MAX_ANY_COUNT = 99  # the highest quantity for "Any free printer"; also capped by the printers that fit
 # The warning before sending (K1): the printer is free enough to get the job, but something suggests it is not
 # ready.
 WARN_KEYS = ("send.warn.errors", "send.warn.finished", "send.warn.finished_unnamed", "send.warn.stopped", "send.warn.fit", "send.warn.material",
@@ -811,17 +812,34 @@ class PrintRequests:
         """"Any free printer that fits" (K2): the first printer that is free now, fits the file and has no
         warning. ``f`` can be one file or a list of alternatives (docs/features/queue-and-start.md).
         """
+        picked, _ = self.pick_free_many(f, 1, model=model, racks=racks, material=material)
+        return picked[0] if picked else None
+
+    def pick_free_many(self, f: Any, n: int, *, model: Optional[str] = None, racks: Optional[List[str]] = None,
+                       material: Optional[str] = None) -> Tuple[List[str], int]:
+        """Up to ``n`` different printers for "Any free printer" with a quantity (feedback #32): each one free
+        now, fitting the file and without a warning, in the order of rack and position. Also returns how many
+        printers in the choice (model, racks) fit the file at all, so the answer can say why fewer went.
+        A printer is free only while it has no open send (``waiting_on``), so the pick and the send that writes
+        that send must follow each other with nothing in between: see "No two sends pick the same printer" in
+        docs/features/queue-and-start.md.
+        """
         files = f if isinstance(f, list) else [f]
         cfgs = self.jobs.manager.configs
         racks = [r for r in (racks or []) if r]
         pids = [p for p, c in cfgs.items() if (not model or c.model == model) and (not racks or c.rack_id in racks)]
+        out: List[str] = []
+        fitting = 0
         for pid in self._printer_order(pids):
             one = self.best_file(pid, files)
-            if one is None or self.send_blocker(pid, one) is not None or self.waiting_on([pid]):
+            if one is None:
+                continue
+            fitting += 1
+            if len(out) >= n or self.send_blocker(pid, one) is not None or self.waiting_on([pid]):
                 continue
             if self.printer_state(pid, ignore_holds=True).ok and not self.warnings(pid, one, material):
-                return pid
-        return None
+                out.append(pid)
+        return out, fitting
 
     def best_file(self, pid: str, files: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """Alternatives (docs/features/queue-and-start.md): the file that fits the printer best. First one that fits fully, then

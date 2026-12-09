@@ -362,6 +362,9 @@ def fake(tmp_path, monkeypatch):
         lockfile.write_text(json.dumps(lock))
         monkeypatch.setattr(bs, "LOCK", lockfile)
         site = _site(w, machine)
+        (site / "demo-1.0.dist-info").mkdir(exist_ok=True)  # what pip writes about the install itself
+        for n in ("METADATA", "INSTALLER", "RECORD", "REQUESTED"):
+            (site / "demo-1.0.dist-info" / n).write_text(n)
         for mod in ("uvicorn", "multipart"):
             (site / mod).mkdir()
             (site / mod / "__init__.py").write_text("")
@@ -440,7 +443,9 @@ def test_ghcr_image_has_same_layers_without_orcaslicer(fake):
     assert lean.name == f"printfarm-slicer-ghcr-{TAG}-amd64.tar"
     _f, _i, fcfg, _fl = _image(full)
     files, index, cfg, layers = _image(lean)
-    assert json.loads(files["manifest.json"])[0]["RepoTags"] == [f"printfarm-slicer:{TAG}-ghcr"]
+    # The name compose.yaml asks for, so `docker load` on a farm without internet is all it takes (2026-12-09).
+    assert json.loads(files["manifest.json"])[0]["RepoTags"] == [f"{bs.ghcr_repo()}:{TAG}"]
+    assert index["manifests"][0]["annotations"]["io.containerd.image.name"] == f"{bs.ghcr_repo()}:{TAG}"
     assert cfg["rootfs"]["diff_ids"] == fcfg["rootfs"]["diff_ids"][:2] + fcfg["rootfs"]["diff_ids"][3:]
     env = dict(e.split("=", 1) for e in cfg["config"]["Env"])
     assert env["PRINTFARM_SLICER_ORCA_SPEC"] == "/opt/printfarm-slicer/orca.json"
@@ -463,6 +468,107 @@ def test_a_release_builds_only_the_image_without_orcaslicer(fake):
     assert none is None and lean.name == f"printfarm-slicer-ghcr-{TAG}-amd64.tar"
     assert not list(lean.parent.glob(f"printfarm-slicer-{TAG}-*.tar"))
     assert _image(lean)[2]["rootfs"]["diff_ids"] == _image(lean_beside)[2]["rootfs"]["diff_ids"]
+
+
+def test_the_archive_loads_as_the_image_compose_asks_for(fake, monkeypatch):
+    """docker load of the archive gives exactly compose.yaml's slicer image (name and the slicer version the
+    release tags it with), and the name is only a label: config and manifest, which are what ghcr.io gets, are
+    the same with another name."""
+    v = json.loads((DOCKER / "slicer.version").read_text())["version"]
+    compose = (DOCKER / "compose.yaml").read_text()
+    assert f"image: {bs.image_ref(v, lean=True)}\n" in compose
+    _none, lean = fake(full=False)
+    files, index, cfg, _l = _image(lean)
+    src = bs.source_repo()  # the package's repository label stays; only the name in the archive changes
+    monkeypatch.setattr(bs, "source_repo", lambda: src)
+    monkeypatch.setattr(bs, "ghcr_repo", lambda: "ghcr.io/someone/printfarm-slicer")
+    _none, other = fake(full=False)
+    ofiles, oindex, ocfg, _l = _image(other)
+    assert index["manifests"][0]["digest"] == oindex["manifests"][0]["digest"] and cfg == ocfg
+    assert json.loads(ofiles["manifest.json"])[0]["RepoTags"] == [f"ghcr.io/someone/printfarm-slicer:{TAG}"]
+
+
+def test_one_slicer_version_is_one_image_whichever_commit_builds_it(tmp_path, monkeypatch):
+    """The image's tag, build id, revision and time come from slicer.version alone, never from the app's commit
+    (quality review 2026-12-09): main() hands build() the same values when it runs on two different commits."""
+    seen = []
+    (tmp_path / "x").write_bytes(b"x")
+    monkeypatch.setattr(bs, "has_zstd", lambda: True)
+    monkeypatch.setattr(bs, "fetch", lambda *a, **k: tmp_path / "src.tar.gz")
+    monkeypatch.setattr(bs.shutil, "copy2", lambda *a, **k: None)
+    monkeypatch.setattr(bs.img, "bundle_files", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "build", lambda arch, cache, folder, offline, tag, version, build_id, revision, epoch, **k:
+                        seen.append((tag, version, build_id, revision, epoch, folder.name)) or (None, tmp_path / "x"))
+    for sha, when in (("aaaaaaa", 1_800_000_000), ("bbbbbbb", 1_900_000_000)):
+        monkeypatch.setattr(bs.deb, "git_info", lambda sha=sha, when=when: (7, sha, False, when))
+        assert bs.main(["--arch", "amd64", "--offline", "--out", str(tmp_path / "out")]) == 0
+    (a, b) = seen
+    assert a[:5] == b[:5] and a[5] != b[5]  # only the app's build folder differs
+    data = json.loads((DOCKER / "slicer.version").read_text())
+    assert a[:5] == (data["version"], data["version"], f"{data['version']}+{data['fingerprint'][:12]}",
+                     f"slicer-{data['fingerprint']}", data["epoch"])
+    assert bs.source_repo() == "https://github.com/" + bs.ghcr_repo().split("/")[1] + "/printfarm"
+
+
+def test_the_compose_name_is_read_safely(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "HERE", tmp_path)
+    c = tmp_path / "compose.yaml"
+    c.write_text("  # image: ghcr.io/other/printfarm-slicer:9\n  slicer:\n    image: ghcr.io/owner/printfarm-slicer:1.0.13\n")
+    assert bs.ghcr_repo() == "ghcr.io/owner/printfarm-slicer"  # the comment line is not read
+    c.write_text("  slicer:\n    image: ghcr.io/Owner/printfarm-slicer:1.0.13\n")
+    with pytest.raises(SystemExit, match="lower case"):
+        bs.ghcr_repo()
+    c.write_text("  # image: ghcr.io/owner/printfarm-slicer:1.0.13\n")
+    with pytest.raises(SystemExit, match="names no ghcr.io slicer image"):
+        bs.ghcr_repo()
+
+
+def test_an_unversioned_build_never_carries_the_published_name():
+    assert bs.image_ref("1.0.13-unversioned", lean=True) == "printfarm-slicer:1.0.13-unversioned-ghcr"
+    assert bs.image_ref("1.0.13", lean=False) == "printfarm-slicer:1.0.13"
+
+
+def test_wheels_are_locked_by_hash_and_pip_must_check_them(monkeypatch, tmp_path):
+    """Every wheel in slicer-requirements.txt has its sha256 (amd64 and arm64), and pip is told to require them, so
+    another file under the same version stops the build (quality review L3, 2026-12-09)."""
+    text = (DOCKER / "slicer-requirements.txt").read_text()
+    blocks = re.split(r"\n(?=[A-Za-z])", "\n".join(l for l in text.splitlines() if not l.startswith("#")).strip())
+    assert blocks and all(re.search(r"--hash=sha256:[0-9a-f]{64}", b) for b in blocks), blocks
+    core = next(b for b in blocks if b.startswith("pydantic_core=="))
+    assert len(re.findall("--hash=", core)) == 2  # its own wheel for each architecture
+    runs = []
+    monkeypatch.setattr("subprocess.run", lambda cmd, **k: runs.append(cmd))
+    bs.wheels("amd64", tmp_path, False, tmp_path / "site")
+    assert len(runs) == 2 and all("--require-hashes" in cmd for cmd in runs)
+
+
+def test_what_pip_writes_about_itself_stays_out_of_the_image(fake):
+    _none, lean = fake(full=False)
+    names = [m.name for l in _image(lean)[3] for m in l.getmembers()]
+    assert any(n.endswith("demo-1.0.dist-info/METADATA") for n in names)
+    assert not any(n.endswith(("dist-info/INSTALLER", "dist-info/RECORD", "dist-info/REQUESTED")) for n in names)
+
+
+def test_the_service_code_is_exactly_what_the_version_counts(tmp_path, monkeypatch):
+    """Only Git-tracked service files go in, with LF line endings; an untracked .py stops the build."""
+    import shutil
+    import subprocess
+    root = tmp_path / "repo"
+    shutil.copytree(ROOT / "slicer", root / "slicer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (root / "scripts").mkdir()
+    shutil.copy2(ROOT / "scripts" / "slicer_version.py", root / "scripts")
+    pkg = root / "slicer" / "printfarm_slicer"
+    (pkg / "jobs.py").write_bytes((pkg / "jobs.py").read_bytes().replace(b"\n", b"\r\n"))
+    git = ["git", "-C", str(root), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    monkeypatch.setattr(bs, "ROOT", root)
+    files = dict(bs.service_files())
+    assert "jobs.py" in files and b"\r\n" not in files["jobs.py"]
+    assert sorted(files) == sorted(p.name for p in (ROOT / "slicer" / "printfarm_slicer").glob("*.py"))
+    (pkg / "extra.py").write_text("x = 1\n")
+    with pytest.raises(SystemExit, match="not in Git.*extra.py"):
+        bs.service_files()
 
 
 def test_missing_library_stops_build(fake):
@@ -506,8 +612,8 @@ def test_lock_pins_everything():
 
 def test_slicer_requirements_match_app_pins():
     def pins(p):
-        return {l.split("==")[0].lower().replace("-", "_"): l.split("==")[1] for l in p.read_text().splitlines()
-                if "==" in l and not l.startswith("#")}
+        return {l.split("==")[0].lower().replace("-", "_"): l.split("==")[1].split()[0]
+                for l in p.read_text().splitlines() if "==" in l and not l.startswith("#")}
     app, slicer = pins(ROOT / "requirements.txt"), pins(DOCKER / "slicer-requirements.txt")
     assert slicer and all(app.get(k) == v for k, v in slicer.items()), set(slicer.items()) - set(app.items())
     imports = " ".join(p.read_text() for p in (ROOT / "slicer" / "printfarm_slicer").glob("*.py"))

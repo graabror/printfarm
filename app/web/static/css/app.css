@@ -66,6 +66,8 @@ code, .mono { font-family: var(--mono); font-size: 0.85em; }
 .nav a { padding: 6px 10px; border-radius: var(--r-ctrl); color: var(--ink); text-decoration: none; }
 .nav a:hover { background: var(--hover); }
 .nav a[aria-current="page"] { background: var(--ink); color: var(--bg); }
+.nav-more { display: none; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; border-radius: var(--r-ctrl); }
+.menu-more { display: none; }
 .topmenu { display: contents; }
 .menu-btn, .tools-btn, .btn.menu-btn, .btn.tools-btn { display: none; }
 .prefs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -321,6 +323,13 @@ body[data-wall] .map-wrap { margin-inline: auto; }
     border-top: 1px solid var(--line);
     padding: 4px max(4px, env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(4px, env(safe-area-inset-left, 0px)); }
   .nav::-webkit-scrollbar { display: none; }
+  /* "More": the pages a feature can switch off go behind one button (common.js), so the bar fits. */
+  .nav.has-more .nav-opt { display: none; }
+  .nav.has-more .nav-more:not([hidden]) { flex: 1 0 auto; display: inline-flex; justify-content: center; align-items: center; min-height: 44px; padding: 6px 4px; }
+  .nav-more[aria-current="page"] { background: var(--ink); color: var(--bg); }
+  .menu-more:not([hidden]) { position: fixed; left: 0; right: 0; bottom: calc(53px + env(safe-area-inset-bottom, 0px)); z-index: 16; display: grid; gap: 2px; padding: 8px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -6px 16px color-mix(in srgb, var(--ink) 15%, transparent); }
+  .nav .menu-more a { display: flex; justify-content: flex-start; align-items: center; min-height: 44px; padding: 6px 12px; color: var(--ink); text-decoration: none; border-radius: var(--r-ctrl); }
+  .nav .menu-more a[aria-current="page"] { background: var(--ink); color: var(--bg); }
   .nav a { flex: 1 0 auto; display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding: 6px 4px; font-size: var(--fs-base); text-align: center; }
   body { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
   .tools-btn, .btn.tools-btn { display: inline-flex; }
@@ -393,6 +402,15 @@ body[data-wall] .map-wrap { margin-inline: auto; }
 .settings-nav a:hover { background: var(--hover); }
 .settings-nav a[aria-current="page"] { background: var(--hover); color: var(--accent); font-weight: 600; }
 .settings-nav .settings-toggle { display: none; }
+/* Search above the Settings menu (common.js); the hits stand in for the menu while there is a query. */
+.settings-search { margin: 0 0 6px; }
+.settings-search input { width: 100%; box-sizing: border-box; }
+.settings-nav.searching > a, .settings-nav.searching > .settings-group { display: none; }
+.settings-hits { display: grid; gap: 2px; }
+.settings-hits:empty, .settings-count:empty { display: none; }
+.settings-count { margin: 0 0 4px; }
+.settings-nav .settings-hit { display: block; }
+.settings-hit .hit-snippet { display: block; font-weight: 400; }
 /* A page in parts: a part's heading, with air above it (operator 2026-12-08) */
 .panel h4 { margin: 18px 0 6px; }
 .panel > .actions:last-child { margin-top: 18px; }
@@ -790,6 +808,27 @@ body[data-selecting] main { padding-bottom: 120px; }
 .tile .name .dot { flex: none; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--s); margin: 0; }
 .tile .name .model { margin: 0; font: 400 0.8em var(--sans); color: var(--muted); }
 body:not([data-size="S"]) .tile .name .model { display: block; }
+/* #29/#30: nozzle and loaded material, one line under the model on every size ("0.4 · PETG" with the colour
+   dot). A long material name is cut with an ellipsis; L and XL add the unit and the feeder. */
+.tile .name .kit { display: flex; align-items: center; min-width: 0; font: 400 0.8em var(--sans); color: var(--muted);
+  white-space: nowrap; overflow: hidden; }
+.tile .kit-noz, .tile .kit-sep { flex: none; font-variant-numeric: tabular-nums; }
+.tile .kit-sep { margin: 0 0.35em; }  /* a flex item loses its own leading and trailing spaces */
+.tile .kit-mat { display: inline-flex; align-items: center; min-width: 0; }
+.tile .kit-mt { flex: 0 1 auto; min-width: 2em; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+.tile .kit-feed { flex: 0 2 auto; min-width: 0; margin-left: 0.35em; overflow: hidden; text-overflow: ellipsis; }
+.tile .kit-dot { flex: none; width: 0.7em; height: 0.7em; border-radius: 50%; margin-right: 0.3em; border: 1px solid var(--line); }
+.tile .kit-unit, .tile .kit-feed { display: none; }
+body[data-size="L"] .tile .kit-unit, body[data-size="XL"] .tile .kit-unit { display: inline; }
+body[data-size="L"] .tile .kit-feed, body[data-size="XL"] .tile .kit-feed { display: block; }
+/* Review 2026-12-09: a short form for S/M and a long one for L/XL (the AMS list, the tray that matches a filter) */
+.tile .kit .kit-l { display: none; }
+body[data-size="L"] .tile .kit .kit-l, body[data-size="XL"] .tile .kit .kit-l { display: inline-flex; }
+body[data-size="L"] .tile .kit .kit-s, body[data-size="XL"] .tile .kit .kit-s { display: none; }
+.tile .kit .kit-mt.kit-l { display: none; }
+.tile .kit .kit-keep { flex: none; }  /* the material in use stays whole; the matching tray is cut first */
+.tile .kit .kit-keep .kit-mt { max-width: 8em; }
+body[data-size="L"] .tile .kit .kit-mt.kit-l, body[data-size="XL"] .tile .kit .kit-mt.kit-l { display: block; }
 .tile .state { font-weight: 500; }
 .tile.c-print:not([data-stale]) .state { display: none; }
 .tile .prog { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6em; }
@@ -912,6 +951,7 @@ body[data-wall] .act-stack { display: none; }
 .print-card .chip.off { background: var(--hover); color: var(--muted); }
 .print-opts summary { cursor: pointer; min-height: 32px; }
 .print-mat { display: flex !important; align-items: center; gap: 8px; flex-wrap: wrap; }
+.print-count input { width: 6em; min-height: 44px; }
 .print-err { margin: 0 20px; }
 .print-err:empty { display: none; }
 .print-dlg .print-foot { padding: 12px 20px 16px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; }
@@ -1361,3 +1401,86 @@ dialog.pick::backdrop { background: var(--scrim); }
   .proj-new > .o-prio { order: 1; }
   .proj-new > .o-after { order: 2; }
 }
+
+/* A printer's certificate on its settings page; a changed one stands out as a warning (operator 2026-12-09) */
+.cert-state { margin: 8px 0 14px; }
+.cert-state p { margin: 0 0 6px; }
+.cert-state.warn { padding: 10px 12px; border-radius: var(--r-ctrl); background: var(--pause-bg); }
+.cert-state.warn .note { color: var(--ink); }
+
+/* Settings › Printers: compact rows with one shared selection (feedback #33) */
+.plist { list-style: none; margin: 0; padding: 0; }
+.plist-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.plist-filter[hidden] { display: none; }
+.plist-filter input[type="search"] { flex: 1 1 220px; min-width: 0; }
+.plist-sort { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-s); }
+.plist-sort select { min-width: 0; }
+.prow[hidden], .archived-printers[hidden] { display: none; }
+.prow { display: grid; grid-template-columns: 32px minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(0, 1.2fr) auto;
+  gap: 4px 12px; align-items: center; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+.prow.selected { box-shadow: inset 3px 0 0 var(--accent); }
+.prow .pick-hit { display: flex; align-items: center; justify-content: center; min-height: 32px; }
+.prow .printer-pick { width: 18px; height: 18px; }
+.prow-acts { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.prow-more { grid-column: 2 / -1; }
+.prow-more summary { cursor: pointer; color: var(--muted); font-size: var(--fs-s); width: max-content; }
+.prow-more .kv { margin: 6px 0 2px; }
+.bulk-move { display: inline-flex; gap: 6px; align-items: center; }
+.bulk-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; position: sticky; top: 0; z-index: 2; }
+.bulk-row .bulk-bar { flex: 1 1 auto; margin: 0; position: static; }
+.bulk-bar.js:not(.has-selection) { display: none; }
+.bulk-acts { display: contents; }
+.bulk-menu-btn, .btn.bulk-menu-btn { display: none; }
+.bulk-bar #bulkRestore[hidden] { display: none; }
+@media (max-width: 700px) {
+  /* The bar above the tab bar, only with something ticked; the rest of the actions behind "Actions". */
+  .bulk-row { position: static; }
+  .bulk-bar.js { position: fixed; top: auto; left: 8px; right: 8px; bottom: calc(60px + env(safe-area-inset-bottom, 0px)); z-index: 16;
+    flex-wrap: nowrap; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+  .bulk-bar.js .selcount { flex: 1 1 auto; }
+  .bulk-bar.js .bulk-menu-btn { display: inline-flex; }
+  .bulk-bar.js #selClear { display: none; }
+  .bulk-bar.js .bulk-acts { display: none; position: absolute; left: 0; bottom: calc(100% + 6px); flex-direction: column;
+    align-items: stretch; gap: 6px; min-width: 240px; padding: 10px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--r-ctrl); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+  .bulk-bar.js.menu-open .bulk-acts { display: flex; }
+  .bulk-bar.js .bulk-move select { flex: 1 1 auto; min-width: 0; }
+  body:has(.bulk-bar.js.has-selection) { padding-bottom: calc(130px + env(safe-area-inset-bottom, 0px)); }
+}
+.export-box { margin-bottom: 12px; }
+.export-box summary { cursor: pointer; }
+@media (max-width: 700px) {
+  .prow { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .prow-model, .prow-rack, .prow-conn { grid-column: 2 / 3; }
+  .prow-acts { grid-column: 3; grid-row: 1; }
+  .prow-more { grid-column: 2 / -1; }
+}
+
+/* The machine's clock differs from this device's (common.js): a warning, not an error */
+.clock-warn { margin: 8px auto; max-width: 1100px; padding: 10px 14px; border-radius: var(--r-surface); background: var(--pause-bg); color: var(--ink); }
+.clock-warn p { margin: 0 0 6px; }
+.clock-fix code { overflow-wrap: anywhere; }
+
+/* The setup (firstrun.html, docs/design/first-run-and-settings.md 2a) */
+.firstrun { max-width: 680px; margin: 0 auto; }
+.firstrun-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 14px; }
+.firstrun-steps a { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); color: var(--muted); text-decoration: none; font-size: var(--fs-s); }
+.firstrun-steps li[aria-current="step"] a { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 600; }
+.firstrun-big { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.firstrun-big .btn { justify-content: center; min-height: 56px; text-align: center; }
+fieldset.choice { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+fieldset.choice legend { font-weight: 600; margin-bottom: 6px; }
+fieldset.choice label.check { align-items: flex-start; }
+/* Getting started on Status (index.html): never on full screen */
+.getting-started-list { list-style: none; padding: 0; margin: 0 0 6px; display: grid; gap: 4px; }
+.getting-started-list li { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.getting-started-list .mark { width: 1.2em; display: inline-flex; justify-content: center; color: var(--muted); }
+.getting-started-list .ring { width: 10px; height: 10px; border: 1.5px solid currentColor; border-radius: 50%; }
+.getting-started-list li.done .mark { color: var(--accent); }
+.getting-started-list li.done a { color: var(--muted); }
+body[data-wall] .getting-started, html[data-wall-start] .getting-started { display: none; }
+
+.firstrun form fieldset { margin-top: 14px; }
+/* Settings › Add-ons: a line to paste in a terminal */
+.addon .cmd { display: flex; gap: 8px; align-items: stretch; margin: 6px 0; }
+.addon .cmd code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; background: var(--hover); border-radius: var(--r-ctrl); font-size: var(--fs-s); }

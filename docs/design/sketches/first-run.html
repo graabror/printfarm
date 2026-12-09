@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sketch: first run and Settings</title>
+<!-- A sketch, not the app. It borrows the app's stylesheet from a simulator on port 8020
+     (printfarm-sim-clean in .claude/launch.json); docs/design/first-run-and-settings.md part 5. -->
+<link rel="stylesheet" href="http://127.0.0.1:8020/static/css/app.css">
+<style>
+  .sk-screen { display: none; }
+  .sk-screen.on { display: block; }
+  .sk-banner { font-size: 12px; padding: 4px 10px; background: #8a5a00; color: #fff; text-align: center; }
+  .wiz { max-width: 640px; margin: 0 auto; }
+  .wiz-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 14px; flex-wrap: wrap; }
+  .wiz-steps li { font-size: var(--fs-s); color: var(--muted); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-ctrl); }
+  .wiz-steps li[aria-current="step"] { color: var(--bg); background: var(--ink); border-color: var(--ink); font-weight: 600; }
+  .wiz-steps li.done { color: var(--accent); }
+  .choice { display: grid; gap: 8px; }
+  .choice label { display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); cursor: pointer; }
+  .choice label:has(input:checked) { border-color: var(--accent); }
+  .choice small { grid-column: 2; color: var(--muted); }
+  .big3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .big3 .btn { justify-content: center; min-height: 64px; }
+  .checklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .checklist li { display: flex; gap: 8px; align-items: center; }
+  .checklist .mark { width: 20px; text-align: center; }
+  .checklist li.done a { color: var(--muted); text-decoration: line-through; }
+  .addon { display: grid; gap: 6px; }
+  .addon dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: var(--fs-s); }
+  .addon dt { color: var(--muted); }
+  .cmd { display: flex; gap: 8px; align-items: stretch; }
+  .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 8px; background: var(--hover); border-radius: var(--r-ctrl); font-size: var(--fs-s); }
+  .state-ok { color: var(--accent); font-weight: 600; }
+  .state-no { color: var(--muted); font-weight: 600; }
+  .sk-search { width: 100%; box-sizing: border-box; margin: 0 0 8px; }
+  .sk-hit { font-size: var(--fs-s); }
+  .nav-more { display: none; }
+  label.check small { display: block; margin-left: 28px; }
+  main { padding: 12px 16px 72px; }
+  .more-sheet { position: fixed; left: 0; right: 0; bottom: 52px; z-index: 16; background: var(--panel); border-top: 1px solid var(--line); padding: 8px; display: grid; gap: 4px; }
+  .more-sheet a { padding: 12px; color: var(--ink); text-decoration: none; border-radius: var(--r-ctrl); }
+  @media (max-width: 700px) {
+    .nav .nav-opt { display: none; }
+    .nav .nav-more { display: inline-flex; }
+  }
+</style>
+</head>
+<body>
+<p class="sk-banner">Sketch for 1.0.14 — not the app. Links jump between screens.</p>
+<header class="top">
+  <h1 class="brand"><a href="#status">Farm one · printfarm</a></h1>
+  <button type="button" class="btn menu-btn" id="menuBtn" aria-expanded="false" aria-controls="topmenu">Menu</button>
+  <div class="topmenu" id="topmenu">
+    <nav class="nav" aria-label="Main">
+      <a href="#status" data-nav="status">Status</a>
+      <a href="#status">Attention</a>
+      <a href="#status">Files</a>
+      <a href="#status">Jobs</a>
+      <a href="#status" class="nav-opt">Projects</a>
+      <a href="#status" class="nav-opt">Stock</a>
+      <a href="#status" class="nav-opt">Statistics</a>
+      <a href="#more" class="nav-more" id="moreBtn" aria-expanded="false">More</a>
+    </nav>
+    <a class="nav-help" href="#status"><span>Help</span></a>
+    <a class="nav-settings" href="#settings" data-nav="settings"><span>Settings</span></a>
+  </div>
+</header>
+<div class="more-sheet" id="moreSheet" hidden>
+  <a href="#status">Projects</a><a href="#status">Stock</a><a href="#status">Statistics</a>
+</div>
+
+<main id="main">
+
+<!-- ============ Status, empty, with Getting started (2b) ============ -->
+<section class="sk-screen" id="s-status">
+  <section class="panel" aria-labelledby="gs-title">
+    <div class="panel-head"><h2 id="gs-title">Getting started</h2><button type="button" class="btn link" onclick="this.closest('.panel').hidden=true">Hide</button></div>
+    <ol class="checklist">
+      <li><span class="mark" aria-hidden="true">○</span><a href="#wiz-3">Add a printer</a></li>
+      <li><span class="mark" aria-hidden="true">○</span><a href="#status">Put the printers in racks</a></li>
+      <li><span class="mark" aria-hidden="true">○</span><a href="#status">Print a file</a></li>
+      <li class="done"><span class="mark" aria-label="Done">✓</span><a href="#wiz-2">Choose who must log in</a></li>
+    </ol>
+    <p class="note">Only administrators see this. It goes away when all four are done.</p>
+  </section>
+  <p class="empty">No printers are registered.</p>
+  <div class="actions"><a class="btn primary" href="#wiz-3">Add printers</a> <a class="btn" href="#wiz-1">Open the setup</a></div>
+</section>
+
+<!-- ============ Wizard (2a) ============ -->
+<section class="sk-screen wiz" id="s-wiz">
+  <h2>Set up printfarm</h2>
+  <ol class="wiz-steps" id="wizSteps">
+    <li data-s="1">1 Welcome</li><li data-s="2">2 Access</li><li data-s="3">3 Printers</li><li data-s="4">4 How you work</li><li data-s="5">5 Done</li>
+  </ol>
+
+  <div class="panel" data-step="1">
+    <h3>Welcome</h3>
+    <p class="note">Everything here can be changed later under Settings. Skip what you are unsure of: the defaults work.</p>
+    <h4>Language on this device</h4>
+    <div class="seg" role="group" aria-label="Language"><button type="button" aria-pressed="true">English</button><button type="button">Norsk</button><button type="button">Українська</button></div>
+    <h4>Language switch on every page</h4>
+    <label class="check"><input type="checkbox"> Norwegian</label> <label class="check"><input type="checkbox"> Ukrainian</label>
+    <p class="note">For a floor where people read different languages.</p>
+    <label>Name of the farm (optional)<input type="text" value="Farm one" maxlength="40"></label>
+    <p class="note">Shown in the title and on full screen.</p>
+  </div>
+
+  <div class="panel" data-step="2">
+    <h3>Who must log in</h3>
+    <p class="note">Chosen when printfarm was installed: <b>only from outside the local network</b>.</p>
+    <div class="choice">
+      <label><input type="radio" name="acc"> Nobody <small>Every device on the network works as an operator. For a closed workshop.</small></label>
+      <label><input type="radio" name="acc" checked> Only from outside <small>People on the local network go straight in; over VPN or the internet they log in.</small></label>
+      <label><input type="radio" name="acc"> Everyone <small>Every person logs in, also on the floor.</small></label>
+    </div>
+    <p class="note">Making it less strict asks for your password again.</p>
+    <h4>People</h4>
+    <p>1 administrator: <b>admin</b> (you). <a href="#settings">Add people</a></p>
+  </div>
+
+  <div class="panel" data-step="3">
+    <h3>Add your printers</h3>
+    <div class="big3">
+      <a class="btn" href="#wiz-3">Search the network</a>
+      <a class="btn" href="#wiz-3">Add by hand</a>
+      <a class="btn" href="#wiz-3">Import from file</a>
+    </div>
+    <p class="note">Each opens the page under Settings › Printers and comes back here. Bambu Lab needs LAN mode and the access code; Prusa needs PrusaLink.</p>
+    <h4>Added</h4>
+    <p class="empty">None yet.</p>
+  </div>
+
+  <div class="panel" data-step="4">
+    <h3>How you work</h3>
+    <p class="note">Each answer switches a part of the app on or off. Off only hides it.</p>
+    <label class="check"><input type="checkbox"> Do you print orders with a number of parts? <small class="muted">Projects</small></label>
+    <label class="check"><input type="checkbox" checked> Keep track of filament and spare parts? <small class="muted">Stock</small></label>
+    <label class="check"><input type="checkbox" checked> See how much the farm prints? <small class="muted">Statistics</small></label>
+    <label class="check"><input type="checkbox"> Do racks stand in rows? <small class="muted">Rows of racks</small></label>
+    <label class="check"><input type="checkbox"> Send files from OrcaSlicer on a PC? <small class="muted">Slicer link</small></label>
+    <label class="check"><input type="checkbox"> Power relays or firmware files? <small class="muted">Power, Firmware</small></label>
+    <h4>Slicing in the app</h4>
+    <p><span class="state-no">Not installed.</span> printfarm can slice models itself with an add-on. <a href="#addons">Add-ons</a></p>
+  </div>
+
+  <div class="panel" data-step="5">
+    <h3>Ready</h3>
+    <ul>
+      <li>Language: English · Farm: Farm one</li>
+      <li>Login: only from outside</li>
+      <li>Printers: 0 — <a href="#wiz-3">add</a></li>
+      <li>Switched on: Stock, Statistics</li>
+    </ul>
+    <h4>Next</h4>
+    <ol class="steps"><li>Put a file in the archive under Files, and press Print.</li><li>On a TV: open Status and choose Full screen.</li><li>The guide is under Help, on every page.</li></ol>
+    <p class="note">Run this again under Settings › Running the farm › Setup.</p>
+  </div>
+
+  <div class="actions">
+    <a class="btn" id="wizBack" href="#">Back</a>
+    <a class="btn link" href="#status">Skip all</a>
+    <a class="btn push-end" id="wizSkip" href="#">Skip</a>
+    <a class="btn primary" id="wizNext" href="#">Next</a>
+  </div>
+</section>
+
+<!-- ============ Settings with the new groups (2d), search and Add-ons (2c) ============ -->
+<section class="sk-screen" id="s-settings">
+<div class="settings-layout">
+  <nav class="settings-nav" aria-label="Settings">
+    <h2>Settings</h2>
+    <input class="sk-search" type="search" placeholder="Search settings" id="skSearch" aria-label="Search settings">
+    <div id="skHits" class="sk-hit"></div>
+    <a href="#settings" data-p="general">General</a>
+    <p class="settings-group">Printers and racks</p>
+    <a href="#settings">Printers</a><a href="#settings">Racks</a><a href="#settings">Bambu error codes</a><a href="#settings">Firmware</a><a href="#settings">Power</a>
+    <p class="settings-group">Printing</p>
+    <a href="#settings">Start rules</a><a href="#settings">Slicing</a><a href="#settings">Slicer link</a>
+    <p class="settings-group">People and access</p>
+    <a href="#settings">Users</a><a href="#settings">Remote access</a><a href="#settings">Notifications</a>
+    <p class="settings-group">Add-ons and features</p>
+    <a href="#settings">Features</a><a href="#addons" data-p="addons">Add-ons</a>
+    <p class="settings-group">Running the farm</p>
+    <a href="#wiz-1">Setup</a><a href="#settings">Update</a><a href="#settings">Backup</a><a href="#settings">Texts</a><a href="#settings">Log</a><a href="#settings">Feedback</a><a href="#settings">About</a>
+  </nav>
+  <div class="settings-main">
+    <div id="p-general">
+      <h2>General</h2>
+      <p class="note">This device and your account: language, theme, start page and full screen. (As today.)</p>
+    </div>
+    <div id="p-addons" hidden>
+      <h2>Add-ons</h2>
+      <p class="note">Parts that are installed beside printfarm on the printfarm machine. The app never installs anything itself and fetches nothing: you run one line on the machine.</p>
+
+      <section class="panel addon" aria-labelledby="ad-slice">
+        <div class="panel-head"><h3 id="ad-slice">Automatic slicing</h3><span class="state-no">Not installed</span></div>
+        <p>printfarm slices 3MF and STL models itself with OrcaSlicer, for each printer model and nozzle.</p>
+        <dl><dt>Size</dt><dd>about 1.3 GB on the disk</dd><dt>Fetched</dt><dd>the slicer image from ghcr.io, and OrcaSlicer 2.5.2 from its GitHub release (checked against a checksum)</dd><dt>Needs</dt><dd>printfarm installed with Docker</dd></dl>
+        <div class="seg" role="group" aria-label="This machine"><button type="button" aria-pressed="true" data-way="on">Online</button><button type="button" data-way="off">Without internet</button></div>
+        <div data-way-body="on">
+          <p>Open a terminal on the printfarm machine and paste:</p>
+          <div class="cmd"><code>sudo sh printfarm-installer.sh --add slicing</code><button type="button" class="btn">Copy</button></div>
+          <p class="note">Run it in the folder with compose.yaml. printfarm restarts once; prints go on.</p>
+        </div>
+        <div data-way-body="off" hidden>
+          <ol class="steps"><li>On a PC with internet, fill a USB stick with printfarm-stick and answer yes to slicing.</li><li>Put the stick in the printfarm machine.</li><li>Run <code>sudo sh printfarm-installer.sh --add slicing</code> from the stick. Nothing is fetched.</li></ol>
+        </div>
+      </section>
+
+      <section class="panel addon" aria-labelledby="ad-orca">
+        <div class="panel-head"><h3 id="ad-orca">The full OrcaSlicer in the browser</h3><span class="state-ok">Installed · answers</span></div>
+        <p>OrcaSlicer itself behind printfarm's login, to fix a model by hand when automatic slicing fails.</p>
+        <dl><dt>Size</dt><dd>about 5 GB on the disk, 1.3 GB to fetch</dd><dt>Fetched</dt><dd>LinuxServer.io's image from lscr.io, or the USB stick</dd><dt>Not part of printfarm</dt><dd>third-party program, its own licence</dd></dl>
+        <p class="note">To remove it: <code>sudo sh printfarm-installer.sh --remove orcaslicer</code></p>
+      </section>
+    </div>
+  </div>
+</div>
+</section>
+
+</main>
+
+<script>
+(function () {
+  var stepEls = document.querySelectorAll('[data-step]');
+  function show() {
+    var h = location.hash.slice(1) || 'status';
+    var wiz = /^wiz-(\d)$/.exec(h);
+    var screen = wiz ? 'wiz' : (h === 'addons' ? 'settings' : h);
+    if (h === 'more') { toggleMore(); return; }
+    document.querySelectorAll('.sk-screen').forEach(function (s) { s.classList.toggle('on', s.id === 's-' + screen); });
+    if (!document.querySelector('.sk-screen.on')) document.getElementById('s-status').classList.add('on');
+    document.querySelectorAll('[data-nav]').forEach(function (a) {
+      if (a.dataset.nav === (screen === 'wiz' ? 'settings' : screen)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    if (wiz) {
+      var n = +wiz[1];
+      stepEls.forEach(function (p) { p.hidden = +p.dataset.step !== n; });
+      document.querySelectorAll('#wizSteps li').forEach(function (li) {
+        var s = +li.dataset.s; li.classList.toggle('done', s < n);
+        if (s === n) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+      });
+      document.getElementById('wizBack').href = n > 1 ? '#wiz-' + (n - 1) : '#status';
+      document.getElementById('wizNext').href = n < 5 ? '#wiz-' + (n + 1) : '#status';
+      document.getElementById('wizNext').textContent = n < 5 ? 'Next' : 'Open Status';
+      document.getElementById('wizSkip').href = n < 5 ? '#wiz-' + (n + 1) : '#status';
+      document.getElementById('wizSkip').hidden = n === 5;
+    }
+    var addons = h === 'addons';
+    document.getElementById('p-addons').hidden = !addons;
+    document.getElementById('p-general').hidden = addons;
+    document.querySelectorAll('.settings-nav a').forEach(function (a) {
+      var cur = (addons && a.dataset.p === 'addons') || (!addons && a.dataset.p === 'general');
+      if (cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    document.getElementById('moreSheet').hidden = true;
+    window.scrollTo(0, 0);
+  }
+  function toggleMore() {
+    var s = document.getElementById('moreSheet'); s.hidden = !s.hidden;
+    document.getElementById('moreBtn').setAttribute('aria-expanded', String(!s.hidden));
+    history.replaceState(null, '', '#' + (document.querySelector('.sk-screen.on') || {id: 's-status'}).id.slice(2));
+  }
+  document.querySelectorAll('[data-way]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('[data-way]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      document.querySelectorAll('[data-way-body]').forEach(function (d) { d.hidden = d.dataset.wayBody !== b.dataset.way; });
+    });
+  });
+  var words = {'login': 'Remote access › Who must log in', 'port': 'Not in the app: configuration.md', 'theme': 'General › Theme',
+    'slic': 'Printing › Slicing; Add-ons › Automatic slicing', 'backup': 'Running the farm › Backup', 'relay': 'Printers and racks › Power',
+    'language': 'General › Language', 'ntfy': 'People and access › Notifications', 'row': 'Features › Rows of racks; Printers and racks › Racks'};
+  document.getElementById('skSearch').addEventListener('input', function (e) {
+    var q = e.target.value.toLowerCase().trim(), out = [];
+    if (q.length > 1) Object.keys(words).forEach(function (k) { if (k.indexOf(q) === 0 || q.indexOf(k) === 0) out.push(words[k]); });
+    document.getElementById('skHits').textContent = q.length > 1 ? (out.join(' · ') || 'Nothing found') : '';
+  });
+  var mb = document.getElementById('menuBtn'), tm = document.getElementById('topmenu');
+  mb.addEventListener('click', function () { tm.classList.toggle('open'); mb.setAttribute('aria-expanded', String(tm.classList.contains('open'))); });
+  window.addEventListener('hashchange', show);
+  show();
+})();
+</script>
+</body>
+</html>

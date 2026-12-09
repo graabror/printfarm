@@ -76,6 +76,8 @@ In both cases operators get the button "Open OrcaSlicer" at the top of the Files
 
 ## Setup
 
+- **Settings › Add-ons** says whether the slicer is installed and answers, and gives the line that adds it for the way this printfarm was installed (`app/install_track.py`): the installer's `--add slicing` for Docker, or how to move to Docker for the simple way. The app runs nothing itself.
+
 - The app: `PRINTFARM_SLICER_URL` and `PRINTFARM_SLICER_KEY`.
 - The service: `PRINTFARM_SLICER_BIN`, `PRINTFARM_SLICER_PROFILES`, `PRINTFARM_SLICER_KEY`, and optionally `PRINTFARM_SLICER_USER_PROFILES`, `PRINTFARM_SLICER_DATADIR` and `PRINTFARM_SLICER_XVFB=1`.
 - If the service is not set up or is down, the "Slice" buttons are gone and Settings says why.

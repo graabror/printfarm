@@ -21,7 +21,7 @@ Log in at <http://127.0.0.1:8000>. Under **Users** you can create more users:
 | Role | Access |
 |---|---|
 | Viewer | See status |
-| Operator | In addition send files to printers, cancel sends, control prints and keep the stock |
+| Operator | In addition send files to printers, cancel sends, control prints, keep the stock, change a printer's settings and accept its changed certificate |
 | Administrator | In addition register printers and users |
 
 If you have forgotten the password:
@@ -58,9 +58,11 @@ PRINTFARM_SIM_FLEET= ./scripts/start-sim.sh
    - Read the **access code** (Access Code, 8 characters).
 3. Read the **serial number** under **Settings → Device**. The app uses it for the MQTT topics `device/<serial number>/report` and `.../request`.
 4. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Bambu Lab. Fill in the name, model P1S, IP address, serial number and access code.
-5. On the first connection the app stores the printer's TLS certificate, or more precisely its SHA-256 fingerprint. The fingerprint is shown under Printers.
+5. On the first connection the app stores the printer's TLS certificate, or more precisely its SHA-256 fingerprint. The fingerprint is shown under Printers and on the printer's settings page.
    - If the certificate changes later, the app shows **Certificate changed** and does not connect.
-   - Only if you know the cause, for example a firmware update or a reset, press **Accept new certificate**.
+   - Only if you know the cause, for example a firmware update, a reset or a new board, press **Accept new certificate**
+     (an operator or an administrator; it asks once more, and the log says who). The button is under Attention and on
+     the printer's settings page, and for an administrator also in the printers list.
 
 6. **The feeder for PETG** is the external spool by default. If PETG is in the AMS, choose the slot under **Printers → Edit**. The app asks the printer to use exactly this feeder.
 

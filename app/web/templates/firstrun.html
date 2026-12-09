@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}{{ t('firstrun.title') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+{# The setup (app/web/firstrun_web.py). Skip on every step; nothing here is needed for the app to work. #}
+<div class="firstrun">
+  <h2>{{ t('firstrun.title') }}</h2>
+  <ol class="firstrun-steps" aria-label="{{ t('firstrun.steps') }}">
+    {% for i in range(1, steps + 1) %}
+    <li {% if i == step %}aria-current="step"{% endif %}><a href="/setup?step={{ i }}">{{ i }} {{ t(step_titles[i - 1]) }}</a></li>
+    {% endfor %}
+  </ol>
+
+  {% if step == 1 %}
+  <section class="panel" aria-labelledby="fr-1">
+    <h3 id="fr-1">{{ t('firstrun.welcome') }}</h3>
+    <p class="note">{{ t('firstrun.welcome_help') }}</p>
+    <h4>{{ t('pref.lang_device') }}</h4>
+    <div class="seg" role="group" aria-label="{{ t('pref.language') }}">
+      {% for code, name in langs.items() %}<a href="/lang/{{ code }}?next=/setup?step=1" lang="{{ code }}" hreflang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+    </div>
+    <form method="post" action="/setup/1" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset>
+        <legend>{{ t('pref.switch_title') }}</legend>
+        <p class="note">{{ t('pref.switch_help') }}</p>
+        {% for code, name in langs.items() %}<label class="check"><input type="checkbox" name="langs" value="{{ code }}" {% if code in switch %}checked{% endif %}> {{ name }}</label>
+        {% endfor %}
+      </fieldset>
+      <label>{{ t('firstrun.farm_name') }}
+        <input name="farm_name" value="{{ farm_name }}" maxlength="40" autocomplete="organization">
+      </label>
+      <p class="muted small">{{ t('firstrun.farm_name_help') }}</p>
+      <div class="actions"><button type="submit" class="btn primary">{{ t('firstrun.save_next') }}</button>
+        <a class="btn push-end" href="/setup?step=2">{{ t('firstrun.skip') }}</a></div>
+    </form>
+  </section>
+
+  {% elif step == 2 %}
+  <section class="panel" aria-labelledby="fr-2">
+    <h3 id="fr-2">{{ t('firstrun.access') }}</h3>
+    <p class="note">{{ t('firstrun.access_help') }}</p>
+    {% include "_login_mode.html" %}
+    <h4>{{ t('firstrun.people') }}</h4>
+    <p>{{ t('firstrun.admins', n=admins) }} <a href="/admin/users">{{ t('firstrun.add_people') }}</a></p>
+    <div class="actions"><a class="btn primary push-end" href="/setup?step=3">{{ t('firstrun.next') }}</a></div>
+  </section>
+
+  {% elif step == 3 %}
+  <section class="panel" aria-labelledby="fr-3">
+    <h3 id="fr-3">{{ t('firstrun.printers') }}</h3>
+    <p class="note">{{ t('firstrun.printers_help') }}</p>
+    <div class="firstrun-big">
+      <a class="btn" href="/admin/printers/setup">{{ t('setupfile.title') }}</a>
+      <a class="btn" href="/admin/printers/new">{{ t('firstrun.by_hand') }}</a>
+      <a class="btn" href="/admin/printers/import">{{ t('firstrun.import') }}</a>
+    </div>
+    <p class="muted small">{{ t('firstrun.printers_back') }}</p>
+    <h4>{{ t('firstrun.added', n=printer_count) }}</h4>
+    {% if printers %}<p>{{ printers | join(', ') }}{% if printer_count > printers | length %} …{% endif %}</p>
+    {% else %}<p class="empty">{{ t('firstrun.none_yet') }}</p>{% endif %}
+    <div class="actions"><a class="btn primary push-end" href="/setup?step=4">{{ t('firstrun.next') }}</a></div>
+  </section>
+
+  {% elif step == 4 %}
+  <section class="panel" aria-labelledby="fr-4">
+    <h3 id="fr-4">{{ t('firstrun.work') }}</h3>
+    <p class="note">{{ t('firstrun.work_help') }}</p>
+    <form method="post" action="/setup/4" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% for q, on in questions %}
+      <label class="check"><input type="checkbox" name="{{ q }}" value="1" {% if on %}checked{% endif %}> <span>{{ t('firstrun.q.' ~ q) }} <span class="muted small">· {{ t('features.' ~ q) }}</span></span></label>
+      {% endfor %}
+      {% if has_jobs %}
+      <h4>{{ t('firstrun.slicing') }}</h4>
+      <p class="muted small">{{ t('firstrun.slicing_help') }} <a href="/admin/addons">{{ t('addons.title') }}</a></p>
+      {% endif %}
+      <div class="actions"><button type="submit" class="btn primary">{{ t('firstrun.save_next') }}</button>
+        <a class="btn push-end" href="/setup?step=5">{{ t('firstrun.skip') }}</a></div>
+    </form>
+  </section>
+
+  {% else %}
+  <section class="panel" aria-labelledby="fr-5">
+    <h3 id="fr-5">{{ t('firstrun.ready') }}</h3>
+    <ul>
+      <li>{{ t('firstrun.sum_farm', name=farm_name or t('app.title')) }}</li>
+      <li>{{ t('firstrun.sum_login', mode=t('loginmode.' ~ login_mode)) }}</li>
+      <li>{{ t('firstrun.added', n=printer_count) }}</li>
+      {% set on = [] %}{% for q, v in questions %}{% if v %}{% set _ = on.append(t('features.' ~ q)) %}{% endif %}{% endfor %}
+      <li>{{ t('firstrun.sum_features', list=on | join(', ') if on else '–') }}</li>
+    </ul>
+    <h4>{{ t('firstrun.next_steps') }}</h4>
+    <ol class="steps">
+      <li>{{ t('firstrun.tip_print') }}</li>
+      <li>{{ t('firstrun.tip_wall') }}</li>
+      <li>{{ t('firstrun.tip_help') }}</li>
+    </ol>
+    <p class="muted small">{{ t('firstrun.again') }}</p>
+    <form method="post" action="/setup/finish" class="actions">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="how" value="done">
+      <button type="submit" class="btn primary push-end">{{ t('firstrun.open_status') }}</button>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if step < steps %}
+  <form method="post" action="/setup/finish" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="how" value="skip">
+    {% if step > 1 %}<a class="btn" href="/setup?step={{ step - 1 }}">{{ t('firstrun.back') }}</a>{% endif %}
+    <button type="submit" class="btn link">{{ t('firstrun.skip_all') }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

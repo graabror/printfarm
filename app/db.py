@@ -886,10 +886,11 @@ class Database:
             self._conn.executemany(sql, (tuple(r) for r in rows))
 
     @contextmanager
-    def transaction(self):
-        """All or nothing, and one write to disk (for example an import of thousands of rows)."""
+    def transaction(self, immediate: bool = False):
+        """All or nothing, and one write to disk (for example an import of thousands of rows). `immediate` takes
+        the write lock at once, so a check made inside holds until the commit, also against another process."""
         with self._lock:
-            self._conn.execute("BEGIN")
+            self._conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
             try:
                 yield self
             except BaseException:

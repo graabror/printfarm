@@ -773,11 +773,12 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         pid = str(body.get("printer", ""))
         verdict = body.get("verdict")
         try:
+            c = body.get("confirm")
             r = ps.clear(pid, verdict if verdict in ("accepted", "rejected") else None, s.user.username,
-                         confirm=body.get("confirm") is True)
+                         confirm=c if c in ("stopped", "end_unseen") else None)
         except NeedsConfirm as exc:
-            # The printer stopped during a print: the page asks, and sends again with "confirm": true.
-            return JSONResponse({"ok": False, "confirm": tr.text(exc.msg, lang),
+            # The page asks this one question, and sends again with "confirm": <kind> (review N5).
+            return JSONResponse({"ok": False, "confirm": tr.text(exc.msg, lang), "kind": exc.kind,
                                  "confirm_ok": tr.t("project.confirm.ok", lang)}, status_code=409)
         except ProjectError as exc:
             return JSONResponse({"ok": False, "message": tr.text(exc.msg, lang)}, status_code=409)

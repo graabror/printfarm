@@ -1,0 +1,191 @@
+"""The setup code: the first administrator made in the browser with a code from the machine (app/setup_code.py,
+docs/design/first-run-and-settings.md 2a)."""
+from __future__ import annotations
+
+import os
+import re
+import stat
+
+from fastapi.testclient import TestClient
+
+from app import setup_code
+from app.adapters.registry import AdapterFactory
+from app.auth import AuthService
+from app.db import Database
+from app.domain.manager import StatusManager
+from app.printers import PrinterRepo
+from app.web.app import create_app
+
+
+def test_the_code_is_made_once_kept_private_and_removed_when_not_needed(tmp_path):
+    code = setup_code.current(tmp_path, True)
+    assert code and len(code) == setup_code.LENGTH and set(code) <= set(setup_code.ALPHABET)
+    assert setup_code.current(tmp_path, True) == code  # the same until it is used
+    assert stat.S_IMODE(os.stat(setup_code.path(tmp_path)).st_mode) == 0o600
+    assert setup_code.matches(tmp_path, setup_code.show(code).lower())  # dashes and case do not matter
+    assert setup_code.show(code).count("-") == 2
+    other = code[:-1] + ("Y" if code[-1] == "X" else "X")
+    assert not setup_code.matches(tmp_path, "") and not setup_code.matches(tmp_path, other)
+    assert setup_code.current(tmp_path, False) is None and not setup_code.path(tmp_path).exists()
+    assert not setup_code.matches(tmp_path, code)  # no file, no code
+
+
+def test_the_command_prints_the_code_only_while_there_is_no_administrator(tmp_path, monkeypatch, capsys):
+    from app import cli
+    monkeypatch.setenv("PRINTFARM_DATA_DIR", str(tmp_path))
+    assert cli.main(["setup-code"]) == 0
+    out = capsys.readouterr().out
+    code = setup_code.current(tmp_path, True)
+    assert setup_code.show(code) in out and "works once" in out
+    db = Database(str(tmp_path / "printfarm.sqlite3"))
+    AuthService(db).create_user("boss", "a-long-password", "admin")
+    assert cli.main(["setup-code"]) == 1
+    assert "administrator already" in capsys.readouterr().out and not setup_code.path(tmp_path).exists()
+
+
+def test_claims_left_by_a_crash_are_cleaned_up(tmp_path):
+    """Security final check, nit 1."""
+    code = setup_code.current(tmp_path, True)
+    assert setup_code.claim(tmp_path, code) not in (None, setup_code.BUSY)  # then the app stops
+    assert list(tmp_path.glob("setup-code.claim-*"))
+    assert setup_code.current(tmp_path, True) != code and not list(tmp_path.glob("setup-code.claim-*"))
+    setup_code.claim(tmp_path, setup_code.current(tmp_path, True))
+    setup_code.remove(tmp_path)
+    assert not list(tmp_path.glob("setup-code*"))
+
+
+def test_a_damaged_file_gives_a_new_code(tmp_path):
+    setup_code.path(tmp_path).write_text("short\n")
+    code = setup_code.current(tmp_path, True)
+    assert code and len(code) == setup_code.LENGTH
+
+
+def _app(tmp_path):
+    db = Database(str(tmp_path / "db.sqlite3"))  # the data folder is the database's folder
+    auth, repo = AuthService(db), PrinterRepo(db, None)
+    return auth, TestClient(create_app(StatusManager([], AdapterFactory(repo)), auth, repo, start_manager=False))
+
+
+def _csrf(page: str) -> str:
+    return re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+
+
+def test_the_first_administrator_is_made_in_the_browser_with_the_code_and_only_then(tmp_path):
+    auth, c = _app(tmp_path)
+    with c:
+        page = c.get("/login").text
+        assert 'action="/login/first-admin"' in page and "printfarm setup-code" in page
+        code = setup_code.current(tmp_path, True)
+        form = {"csrf": _csrf(page), "code": "WRONG-CODE-1234", "username": "boss", "password": "a-long-password",
+                "password2": "a-long-password"}
+        r = c.post("/login/first-admin", data=form)
+        assert r.status_code == 401 and not auth.has_users()
+        page = r.text
+        form.update(csrf=_csrf(page), code=setup_code.show(code), password2="another-password")
+        r = c.post("/login/first-admin", data=form)
+        assert r.status_code == 400 and not auth.has_users()  # the passwords differ
+        form.update(csrf=_csrf(r.text), password2="a-long-password")
+        r = c.post("/login/first-admin", data=form, follow_redirects=False)
+        assert r.status_code == 303 and auth.active_admins() == 1
+        assert not setup_code.path(tmp_path).exists()  # used once
+        assert c.get("/admin/users").status_code == 200  # logged in as the new administrator
+        c.cookies.clear()
+        page = c.get("/login").text
+        assert 'action="/login/first-admin"' not in page
+        r = c.post("/login/first-admin", data={**form, "csrf": _csrf(page), "username": "second"})
+        assert r.status_code == 403 and auth.active_admins() == 1
+
+
+def test_guessing_the_code_is_slowed_down(tmp_path):
+    auth, c = _app(tmp_path)
+    with c:
+        setup_code.current(tmp_path, True)
+        page = c.get("/login").text
+        statuses = []
+        for _ in range(7):
+            r = c.post("/login/first-admin", data={"csrf": _csrf(page), "code": "AAAA-AAAA-AAAA", "username": "x1",
+                                                    "password": "a-long-password", "password2": "a-long-password"})
+            statuses.append(r.status_code)
+            page = r.text
+        assert statuses[-1] == 429 and not auth.has_users()
+
+
+def test_two_attempts_at_once_never_give_two_administrators(tmp_path):
+    """Security review of part 3, nit 2: the code is claimed by a rename, and the check and the insert are one
+    write transaction."""
+    from app.auth import AuthError
+    code = setup_code.current(tmp_path, True)
+    first = setup_code.claim(tmp_path, code)
+    assert first is not None and not setup_code.path(tmp_path).exists()
+    assert setup_code.claim(tmp_path, code) == setup_code.BUSY  # the second finds no code, and is no wrong try
+    assert setup_code.claim(tmp_path, "AAAA-AAAA-AAAA") is None
+    db = Database(str(tmp_path / "db.sqlite3"))
+    auth = AuthService(db)
+    auth.create_first_admin("boss", "a-long-password")
+    try:
+        auth.create_first_admin("other", "a-long-password")  # e.g. printfarm create-admin at the same moment
+    except AuthError as exc:
+        assert exc.msg.key == "first_admin.err.exists"
+    else:
+        raise AssertionError("a second first administrator was made")
+    assert auth.active_admins() == 1
+    # a wrong code is put back at once
+    code = setup_code.current(tmp_path, True)
+    assert setup_code.claim(tmp_path, "AAAA-AAAA-AAAA") is None and setup_code.matches(tmp_path, code)
+
+
+def test_many_wrong_codes_in_all_pause_new_tries_and_the_log_has_one_line_per_address(tmp_path):
+    """Security review of part 3, nits 1 and 3; quality review: the code is not changed, so nobody on the network
+    can keep changing it while the person at the machine types it. New tries wait instead."""
+    auth, c = _app(tmp_path)
+    with c:
+        code = setup_code.current(tmp_path, True)
+        page = c.get("/login").text
+        auth.limiter.max_failures = 10_000  # this test is about the cap for all addresses, not the one per address
+        for _ in range(50):
+            r = c.post("/login/first-admin", data={"csrf": _csrf(page), "code": "AAAA-AAAA-AAAA", "username": "x1",
+                                                    "password": "a-long-password", "password2": "a-long-password"})
+            page = r.text
+        assert "Run the line on the printfarm machine again" in page
+        assert setup_code.matches(tmp_path, code)  # the same code
+        for _ in range(5):  # while paused, wrong codes are not counted and do not keep the pause going
+            r = c.post("/login/first-admin", data={"csrf": _csrf(page), "code": "AAAA-AAAA-AAAA", "username": "x1",
+                                                    "password": "a-long-password", "password2": "a-long-password"})
+            page = r.text
+            assert r.status_code == 429 and "printfarm create-admin" in r.text
+        lines = auth.db.all("SELECT detail FROM audit_log WHERE action = 'setup_code_failed'")
+        assert len(lines) == 1
+        assert len(auth.db.all("SELECT 1 FROM audit_log WHERE action = 'setup_code_paused'")) == 1
+        # and the right code still goes through (security final check, LOW)
+        r = c.post("/login/first-admin", data={"csrf": _csrf(page), "code": code, "username": "boss",
+                                                "password": "a-long-password", "password2": "a-long-password"},
+                   follow_redirects=False)
+        assert r.status_code == 303 and auth.active_admins() == 1
+
+
+def test_the_login_limiter_forgets_old_failures():
+    from app.auth import LoginLimiter
+    t = [0.0]
+    lim = LoginLimiter(clock=lambda: t[0])
+    lim.MAX_ENTRIES = 100
+    for i in range(150):
+        lim.failure("x", f"10.0.{i // 250}.{i % 250}")
+        t[0] += 1.0
+    assert len(lim._state) <= 100
+
+
+def test_the_login_page_shows_the_line_for_how_printfarm_was_installed(tmp_path):
+    from app import install_track
+    assert install_track.track({"PRINTFARM_UPDATE_MODE": "pull"}) == "ghcr"
+    assert install_track.track({"PRINTFARM_SUPERVISED": "1"}, tmp_path / "none") == "deb"
+    (tmp_path / ".dockerenv").write_text("")
+    assert install_track.track({}, tmp_path / ".dockerenv") == "docker"
+    assert install_track.track({}, tmp_path / "none") == "dev"
+    lines = install_track.setup_code_lines("docker")
+    assert lines[0]["line"].startswith("cd /opt/printfarm-docker && sudo docker compose exec")
+    assert {l["label"] for l in lines} == {"install.way.deb", "install.way.docker", "install.way.ghcr",
+                                           "install.way.ghcr_win"}
+    _, c = _app(tmp_path)
+    with c:
+        page = c.get("/login").text
+        assert "sudo printfarm setup-code" in page and "Installed another way?" in page

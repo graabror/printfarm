@@ -56,9 +56,10 @@ from app.camera import CameraService
 from app.temp_history import TempHistory
 from app.web.model_icons import model_mark
 from app.thumbs import JobThumbs
-from app.web.access import DEVICE_COOKIE, AccessPolicy, remote_access_on, set_remote_access
+from app.web.access import DEVICE_COOKIE, MODES, AccessPolicy, remote_access_on, set_remote_access
 from app.web.flash import COOKIE as FLASH_COOKIE, read_flash, set_flash
-from app.web import notify_web
+from app import install_track, setup_code
+from app.web import addons_web, firstrun_web, notify_web, settings_menu
 from app.web.tiles import feeder_text, fmt_duration, signature
 from app import build_id
 from app.backup import BackupError, Backups
@@ -84,6 +85,7 @@ USERS_ERRORS = ("users.err.last_admin_keep", "users.err.last_admin", "users.err.
 SESSION_COOKIE = "pf_session"
 LOGIN_CSRF_COOKIE = "pf_login_csrf"
 LANG_COOKIE = "pf_lang"
+SETUP_CODE_USER = "\x00setup-code"  # the login limiter's name for guesses at the setup code (no user can have it)
 LANG_SWITCH_KEY = "ui.lang_switch"
 UPDATE_CHANNEL_KEY = "update.channel"
 UPDATE_FEED_KEY = "update.feed"
@@ -155,6 +157,14 @@ def create_app(
     APP_VERSION = build_id()
     feedback_dir = (Path(db.path).parent if db.path != ":memory:" else Path(tempfile.mkdtemp())) / "feedback"
     feedback = FeedbackStore(db, feedback_dir)
+    data_root = feedback_dir.parent  # the data folder: the setup code lives here (app/setup_code.py)
+    farm = {"name": firstrun_web.setting(db, firstrun_web.FARM_NAME_KEY)}  # the farm's name, from the setup
+
+    def printer_total() -> int:
+        """Every printer, archived ones too (Kvalitet, part 4, L1)."""
+        return max(len(repo.list()) if repo is not None else 0, len(manager.configs))  # simulated ones too
+
+    firstrun_web.mark_existing(db, printer_total())
     camera = CameraService(manager)
     job_thumbs = JobThumbs(manager, feedback_dir.parent / "job-thumbs", on_ready=manager.republish)
     temp_history = TempHistory(manager)  # K6: the last 30 min in memory, for the graph in the panel
@@ -356,7 +366,32 @@ def create_app(
                                                                 "X-Content-Type-Options": "nosniff"})
 
     # --- remote access (phase 5): central on/off switch for requests from outside ------------------
-    remote_state = {"on": remote_access_on(db)}
+    remote_state = {"on": False, "forced_off": False}
+    REMOTE_FORCED_KEY = "remote_access.forced_off"  # kept, so Attention still says why after the next restart
+
+    def set_forced_off(on: bool) -> None:
+        if on:
+            db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, '1', ?, 'system') "
+                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                       (REMOTE_FORCED_KEY, now_iso()))
+        else:
+            db.execute("DELETE FROM settings WHERE key = ?", (REMOTE_FORCED_KEY,))
+        remote_state["forced_off"] = on
+
+    def sync_remote_state() -> None:
+        """Reads Remote access from the database: at start-up and after an import of the setup.
+        Never "nobody logs in" together with access from outside: that would give the internet an administrator
+        without a password (security review of the login mode, MEDIUM). Finding both (the value in printfarm.env,
+        a restore, an import) keeps access from outside off and says so in the log and on Attention."""
+        remote_state["on"] = remote_access_on(db)
+        remote_state["forced_off"] = db.one("SELECT 1 FROM settings WHERE key = ?", (REMOTE_FORCED_KEY,)) is not None
+        if access.mode == "off" and remote_state["on"]:
+            set_remote_access(db, False, "system")
+            remote_state["on"] = False
+            set_forced_off(True)
+            eventlog.add("warning", "app", Msg("log.ev.remote_forced_off"))
+
+    sync_remote_state()
 
     @app.middleware("http")
     async def remote_gate(request: Request, call_next: Any) -> Any:
@@ -512,6 +547,10 @@ def create_app(
             "feedback_new": feedback.counts()["new"] if s and s.user.has_role("operator") else 0,
             "feedback_on": feedback.enabled(),
             "feature": features.on,
+            "farm_name": farm["name"],
+            # The Settings menu for this person (app/web/settings_menu.py).
+            "settings_menu": lambda u, path: settings_menu.menu(u, features.on, jobs is not None, path),
+            "server_now": int(time.time()),  # the machine's clock, for the check against the browser's
             "lang_switch": lang_switch(),
             "flash": flash_ctx(request, lang),
             "here": here_of(request),
@@ -564,7 +603,106 @@ def create_app(
         if auth.session(request.cookies.get(SESSION_COOKIE)):
             return RedirectResponse("/", status_code=303)
         token = secrets.token_urlsafe(24)
-        resp = render(request, "login.html", None, login_csrf=token, has_users=auth.has_users(), error=None)
+        resp = render(request, "login.html", None, login_csrf=token, first_admin=first_admin_needed(), error=None,
+                      code_lines=install_track.setup_code_lines(install_track.track()))
+        resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
+        return resp
+
+    def first_admin_needed() -> bool:
+        """True while the farm has no active administrator. The setup code is then made in the data folder, for
+        `printfarm setup-code` to print; once there is one, the code is removed."""
+        needed = auth.active_admins() == 0
+        try:
+            setup_code.current(data_root, needed)
+        except OSError:  # a read-only data folder: the form still shows, and the CLI way still works
+            pass
+        return needed
+
+    # Wrong setup codes: a cap for all addresses together, besides the login limiter per address, and one line in the
+    # log per address per window rather than one per try (security review of part 3, nits 1 and 3). At the cap new
+    # tries wait SETUP_LOCK_S; the code itself stays, so nobody on the network can keep changing it while the
+    # person at the machine types it (quality review).
+    SETUP_TRIES_MAX = 50
+    SETUP_LOCK_S = 900.0
+    SETUP_LOG_WINDOW_S = 600.0
+    setup_tries: Dict[str, Any] = {"n": 0, "logged": {}, "until": 0.0}
+
+    def setup_locked() -> bool:
+        if setup_tries["until"] and time.monotonic() >= setup_tries["until"]:
+            setup_tries.update(n=0, until=0.0)
+        return bool(setup_tries["until"])
+
+    def setup_failed(ip: str) -> None:
+        auth.limiter.failure(SETUP_CODE_USER, ip)
+        setup_tries["n"] += 1
+        now = time.monotonic()
+        logged = setup_tries["logged"]
+        if now - logged.get(ip, -SETUP_LOG_WINDOW_S - 1) > SETUP_LOG_WINDOW_S:
+            if len(logged) > 1000:
+                logged.clear()
+            logged[ip] = now
+            auth.audit(None, "setup_code_failed", detail=ip)
+            eventlog.add("warning", "app", Msg("log.ev.setup_code_failed", ip=ip))
+        if setup_tries["n"] >= SETUP_TRIES_MAX and not setup_tries["until"]:
+            setup_tries["until"] = now + SETUP_LOCK_S
+            auth.audit(None, "setup_code_paused", detail=str(SETUP_TRIES_MAX))
+            eventlog.add("warning", "app", Msg("log.ev.setup_code_paused", n=SETUP_TRIES_MAX,
+                                               minutes=int(SETUP_LOCK_S // 60)))
+
+    @app.post("/login/first-admin", response_class=HTMLResponse)
+    async def first_admin(request: Request) -> Response:
+        """The first administrator, made in the browser with the setup code from the printfarm machine
+        (docs/design/first-run-and-settings.md, 2a). Only while there is no active administrator."""
+        form = await request.form()
+        cookie_token = request.cookies.get(LOGIN_CSRF_COOKIE, "")
+        lang = lang_of(request)
+        ip = access.client_ip(request)
+        username = str(form.get("username", "")).strip()[:64]
+        password, password2 = str(form.get("password", "")), str(form.get("password2", ""))
+        error, status = None, 200
+        if not cookie_token or not csrf_ok(cookie_token, str(form.get("csrf", ""))):
+            error, status = tr.t("login.err.expired", lang), 400
+        elif auth.active_admins() > 0:
+            error, status = tr.t("first_admin.err.exists", lang), 403
+        elif auth.limiter.blocked(SETUP_CODE_USER, ip):
+            error, status = tr.t("auth.err.locked", lang), 429
+        elif password != password2:
+            error, status = tr.t("first_admin.err.repeat", lang), 400
+        else:
+            # While new tries wait, the code is still checked: the right one goes through, and a wrong one is not
+            # counted, so nobody on the network can keep the pause going (security final check, LOW).
+            paused = setup_locked()
+            claimed = setup_code.claim(data_root, str(form.get("code", ""))[:40])
+            if claimed == setup_code.BUSY:
+                error, status = tr.t("first_admin.err.busy", lang), 409
+            elif claimed is None and paused:
+                error, status = tr.t("first_admin.err.paused", lang, minutes=int(SETUP_LOCK_S // 60)), 429
+            elif claimed is None:
+                setup_failed(ip)
+                error, status = tr.t("first_admin.err.code", lang), 401
+            else:
+                try:
+                    user = auth.create_first_admin(username, password)
+                except AuthError as exc:
+                    setup_code.restore(claimed)
+                    error = err_text(exc, lang)
+                    status = 403 if exc.msg.key == "first_admin.err.exists" else 400
+                else:
+                    claimed.unlink(missing_ok=True)
+                    auth.limiter.success(SETUP_CODE_USER, ip)
+                    setup_tries["n"] = 0
+                    auth.audit(user.username, "user_created", user.username, "admin (setup code)")
+                    eventlog.add("info", "app", Msg("log.ev.first_admin", user=user.username, ip=ip))
+                    session_token = auth.start_session(user)
+                    resp = RedirectResponse("/", status_code=303)
+                    resp.set_cookie(SESSION_COOKIE, session_token, httponly=True, samesite="strict",
+                                    secure=cookie_secure, max_age=auth.session_ttl_s)
+                    resp.delete_cookie(LOGIN_CSRF_COOKIE)
+                    return resp
+        token = secrets.token_urlsafe(24)
+        resp = render(request, "login.html", None, status_code=status, login_csrf=token,
+                      first_admin=first_admin_needed(), error=None, fa_error=error, fa_username=username,
+                      code_lines=install_track.setup_code_lines(install_track.track()))
         resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
         return resp
 
@@ -599,7 +737,8 @@ def create_app(
                 resp.delete_cookie(LOGIN_CSRF_COOKIE)
                 return resp
         resp = render(request, "login.html", None, status_code=status, login_csrf=token,
-                      has_users=auth.has_users(), error=error, username=username)
+                      first_admin=first_admin_needed(), error=error, username=username,
+                      code_lines=install_track.setup_code_lines(install_track.track()))
         resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
         return resp
 
@@ -690,6 +829,10 @@ def create_app(
                                  if b.get("project") else tr.t("project.badge_pool", lang))
         if pt.get("why") is not None:
             out["why"] = tr.text(pt["why"], lang)
+        if pt.get("uncertain") and pt.get("clear"):  # finished, but maybe another print (review L6, 2026-12-09)
+            out["stop_text"] = tr.t("project.tile.finish_unseen", lang, part=pt["clear"]["part"])
+        if pt.get("stop_unseen"):  # the stopped print's end was not seen (review L4, 2026-12-09)
+            out["stop_text"] = tr.t("project.tile.end_unseen", lang)
         if pt.get("stop") is not None:  # the printer stopped the print (operator 2026-12-09)
             out["stop_text"] = tr.t("project.tile.stopped", lang, reason=tr.text(pt["stop"], lang))
         return out
@@ -764,11 +907,15 @@ def create_app(
         return tr.bundle(lang, JS_I18N_PREFIXES)
 
     @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> HTMLResponse:
+    async def index(request: Request) -> Response:
         s = require(request)
+        if firstrun_web.should_open(db, s.user, printer_total()):
+            return RedirectResponse("/setup", status_code=303)  # a new farm: the setup, once
         lang = lang_of(request)
-        return render(request, "index.html", s, bundle=i18n_bundle(lang),
-                      can_operate=s.user.has_role("operator"), can_admin=s.user.has_role("admin"))
+        can_admin = s.user.has_role("admin")
+        start = firstrun_web.checklist(db, manager.configs, jobs is not None) if can_admin else None
+        return render(request, "index.html", s, bundle=i18n_bundle(lang), getting_started=start,
+                      can_operate=s.user.has_role("operator"), can_admin=can_admin)
 
     @app.get("/api/wall")
     async def api_wall(request: Request) -> JSONResponse:
@@ -1180,6 +1327,7 @@ def create_app(
         sync_placements()
         tr.reload_overrides()
         hms.reload()
+        sync_remote_state()  # an import may change Remote access
         if jobs is not None:
             from app.domain.scheduler import load_rules
             jobs.scheduler.rules = load_rules(db)
@@ -1303,9 +1451,13 @@ def create_app(
             project_lines = [{"text": tr.text(Msg(m.key, **{k: (dec_text(v, lang) if k == "types" else v)
                                                              for k, v in m.params.items()}), lang), "href": href}
                              for m, href in jobs.projects.attention_items()]
+        app_lines = []  # about the app itself, not a printer
+        if remote_state["forced_off"] and access.mode == "off" and s.user.has_role("admin"):  # gone once someone logs in
+            app_lines.append({"text": tr.t("attention.remote_forced_off", lang), "href": "/admin/remote"})
         return render(request, "attention.html", s, groups=list(groups.items()), total=len(tiles),  # the same number as the badge in the menu (design review L8)
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
-                      cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines)
+                      cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines,
+                      app_lines=app_lines)
 
     # --- power relays (P4b, administrator only) ---------------------------------------------
     async def relay_rows() -> List[Dict[str, Any]]:
@@ -1426,7 +1578,8 @@ def create_app(
         return render(request, "admin_remote.html", s, remote_on=remote_state["on"], mode=access.mode,
                       local_nets=[str(n) for n in access.nets], remote_nets=[str(n) for n in access.remote_nets],
                       trust_forwarded=access.trust_forwarded, logins=logins,
-                      here_remote=bool(ident and ident.remote), here_ip=access.client_ip(request))
+                      here_remote=bool(ident and ident.remote), here_ip=access.client_ip(request),
+                      has_admin=auth.active_admins() > 0, mode_from_app=access.mode_from_app)
 
     @app.get("/admin/remote", response_class=HTMLResponse)
     async def admin_remote(request: Request) -> HTMLResponse:
@@ -1437,12 +1590,59 @@ def create_app(
         s = require(request, "admin")
         f = await form_with_csrf(request, s)
         on = f.get("on") == "1"
+        if on and access.mode == "off":  # never with "nobody logs in" (see remote_state above)
+            return set_flash(RedirectResponse("/admin/remote", status_code=303), Msg("flash.remote_login_off"))
         set_remote_access(db, on, s.user.username)
+        set_forced_off(False)  # someone has handled it
         remote_state["on"] = on
         audit(request, s, "remote_access", None, "on" if on else "off")
         eventlog.add("warning" if not on else "info", "app",
                      Msg("log.ev.remote_on" if on else "log.ev.remote_off", user=s.user.username))
         return set_flash(RedirectResponse("/admin/remote", status_code=303), Msg("flash.saved"))
+
+    LOGIN_MODE_NEXT = ("/admin/remote", "/setup?step=2")
+    LOGIN_MODE_LIMIT = "\x00login-mode:"  # the limiter's name for password tries in this form
+
+    @app.post("/admin/login-mode")
+    async def admin_login_mode(request: Request) -> Response:
+        """Who must log in, chosen in the app (docs/design/first-run-and-settings.md, 2a). A stricter choice needs an
+        administrator who can log in afterwards; a less strict one needs the person's own password again."""
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        nxt = str(f.get("next", ""))
+        nxt = nxt if nxt in LOGIN_MODE_NEXT else "/admin/remote"
+        back = RedirectResponse(nxt, status_code=303)
+        new = str(f.get("mode", ""))
+        if new not in MODES:
+            return set_flash(back, Msg("flash.loginmode_choose"))
+        old = access.mode
+        if new == old:
+            return set_flash(back, Msg("flash.saved"))
+        ident = getattr(request.state, "ident", None)
+        if new == "off" and remote_state["on"]:  # never with access from outside (see remote_state above)
+            return set_flash(back, Msg("flash.loginmode_remote_on"))
+        if MODES.index(new) > MODES.index(old):
+            if auth.active_admins() == 0:
+                return set_flash(back, Msg("flash.loginmode_no_admin"))
+        else:
+            if ident is None or ident.anonymous:
+                return set_flash(back, Msg("flash.loginmode_password"))
+            # Its own counter, so wrong passwords here never lock the person's normal login (security review, nit).
+            ip = access.client_ip(request)
+            key = LOGIN_MODE_LIMIT + s.user.username
+            if auth.limiter.blocked(key, ip):
+                return set_flash(back, Msg("flash.loginmode_locked"))
+            if not auth.verify_password(s.user.username, str(f.get("password", ""))):
+                auth.limiter.failure(key, ip)
+                return set_flash(back, Msg("flash.loginmode_password"))
+            auth.limiter.success(key, ip)
+        access.save_mode(new, s.user.username)
+        if new != "off":
+            set_forced_off(False)  # someone chose who logs in: the Attention entry has done its job
+        audit(request, s, "login_mode", None, f"{old} -> {new}")
+        eventlog.add("warning" if MODES.index(new) < MODES.index(old) else "info", "app",
+                     Msg("log.ev.login_mode", user=s.user.username, old=old, new=new))
+        return set_flash(back, Msg("flash.saved"))
 
     @app.post("/api/printers/{pid}/maintenance")
     async def printer_maintenance(request: Request, pid: str) -> JSONResponse:
@@ -1686,11 +1886,20 @@ def create_app(
     def printer_rows(lang: str) -> List[Dict[str, Any]]:
         if repo is None:
             return []
-        rack_names = {r.id: r.name for r in racks.list()}
+        rack_list = racks.list()
+        rack_names = {r.id: r.name for r in rack_list}
+        rack_rows = {r.id: r.row_id for r in rack_list}
+        rack_order = {r.id: i for i, r in enumerate(rack_list)}
+        seen = repo.seen_all()
         t = lambda k, **p: tr.t(k, lang, **p)  # noqa: E731
         rows = []
         for r in repo.list():
             view = manager.view(r["id"]) if r["id"] in manager.configs else None
+            last = view.get("last_seen_ts") if view else None
+            if last is None and r["id"] in seen:
+                last = seen[r["id"]].timestamp()
+            conn = view["connection"] if view else ""
+            rid = r.get("rack_id")
             rows.append({
                 **r,
                 "serial_masked": mask_serial(r["serial"] or ""),
@@ -1698,7 +1907,13 @@ def create_app(
                 "feeder_label": feeder_text(r.get("feeder") or DEFAULT_FEEDER[r["vendor"]], t),
                 "firmware": repo.firmware_history(r["id"]),
                 "live": build_tile(view, tr, lang) if view else None,
-                "rack_name": rack_names.get(r.get("rack_id")),
+                "rack_name": rack_names.get(rid),
+                "row_id": rack_rows.get(rid),
+                # For the sort and the filter on the page (printers.js): rack order, level, place; then the state.
+                "rack_sort": "%04d.%03d.%03d" % (rack_order.get(rid, 9999), r.get("level") or 0, r.get("position") or 999),
+                "seen_ts": int(last) if last else 0,
+                "state": ("archived" if not r["enabled"] else "ok" if conn == "CONNECTED"
+                          else "look" if conn in ("CERT_MISMATCH", "AUTH_FAILED") else "off"),
             })
         return rows
 
@@ -1759,11 +1974,14 @@ def create_app(
                                 if serial_odd(str(printer.get("vendor") or ""), s) else None)}
 
     def printers_page(request: Request, s: Session, *, error: Optional[str] = None, status_code: int = 200,
-                      chosen: Optional[List[str]] = None) -> HTMLResponse:
+                      chosen: Optional[List[str]] = None, confirm_delete: Optional[List[Dict[str, Any]]] = None,
+                      export_open: bool = False, delete_key: str = "") -> HTMLResponse:
         rows = printer_rows(lang_of(request))
         return render(request, "admin_printers.html", s, printers=[r for r in rows if r["enabled"]],
                       archived=[r for r in rows if not r["enabled"]], error=error, status_code=status_code,
-                      chosen=set(chosen or ()))
+                      chosen=set(chosen or ()), confirm_delete=confirm_delete or [], export_open=export_open, delete_key=delete_key,
+                      racks=[k for k in racks.list() if not k.simulated],
+                      rack_rows=racks.rows() if racks.rows_on() else [])
 
     @app.get("/admin/printers", response_class=HTMLResponse)
     async def admin_printers(request: Request) -> HTMLResponse:
@@ -1778,6 +1996,9 @@ def create_app(
         r = require_repo()
         form = await form_with_csrf(request, s)
         chosen = [str(v) for v in (await request.form()).getlist("pid")]  # several boxes: not in the dict
+        return await export_chosen(request, s, r, form, chosen)
+
+    async def export_chosen(request: Request, s: Session, r: Any, form: Dict[str, str], chosen: List[str]) -> Response:
         p1, p2 = form.get("passphrase", ""), form.get("passphrase2", "")
         err = None
         if not chosen:
@@ -1791,12 +2012,112 @@ def create_app(
                 err = exc.key
         if err is not None:
             # The ticks stay, so a mistyped passphrase does not mean finding every printer again.
-            return printers_page(request, s, error=tr.t(err, lang_of(request)), status_code=400, chosen=chosen)
+            return printers_page(request, s, error=tr.t(err, lang_of(request)), status_code=400, chosen=chosen,
+                                 export_open=True)
         audit(request, s, "printers_exported", None,
               f"{len(data['printers'])} printers" + (", secrets" if p1 else ""))
         name = "printfarm-printers-" + datetime.now().strftime("%Y%m%d-%H%M") + ".json"
         return Response(json.dumps(data, ensure_ascii=False, indent=1), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    # The delete step on Settings › Printers: the confirmation page gets a one-time key bound to this session and
+    # to exactly the printers it showed. delete_confirmed spends the key; without it nothing is deleted.
+    pending_deletes: Dict[str, Dict[str, Any]] = {}
+    DELETE_TTL_S = 10 * 60
+    PRINTING_STATES = ("PRINTING", "PREPARING", "PAUSED")
+
+    def printer_busy(pid: str) -> bool:
+        if pid not in manager.configs:
+            return False
+        f = manager.view(pid)["fields"]["state"]
+        return bool(f["known"]) and f["value"] in PRINTING_STATES
+
+    def prune_deletes() -> None:
+        now = time.monotonic()
+        for k in [k for k, v in pending_deletes.items() if v["until"] < now]:
+            pending_deletes.pop(k, None)
+
+    def confirm_delete_page(request: Request, s: Session, r: Any, ids: List[str], *,
+                            error: Optional[str] = None) -> HTMLResponse:
+        """The delete confirmation with a new one-time key for exactly these printers."""
+        prune_deletes()
+        for k in [k for k, v in pending_deletes.items() if v["session"] == s.token_hash]:
+            pending_deletes.pop(k, None)  # one confirmation at a time per session
+        shown = [{"id": pid, "name": r.get(pid)["name"], "printing": printer_busy(pid)} for pid in ids]
+        key = secrets.token_hex(16)
+        pending_deletes[key] = {"session": s.token_hash, "ids": list(ids), "until": time.monotonic() + DELETE_TTL_S,
+                                "printing": {p["id"] for p in shown if p["printing"]}}
+        return printers_page(request, s, chosen=ids, confirm_delete=shown, delete_key=key, error=error,
+                             status_code=409 if error else 200)
+
+    @app.post("/admin/printers/bulk")
+    async def bulk_printers(request: Request) -> Response:
+        """Settings › Printers: one selection for archive, restore, move to a rack, export and delete (feedback #33).
+
+        Delete is two steps: the first shows how many and which and gives a one-time key; the second
+        (``delete_confirmed``) deletes only the printers the key was given for. Nothing is deleted on the first
+        post, nor on a second one without the key."""
+        s = require(request, "admin")
+        r = require_repo()
+        form = await form_with_csrf(request, s)
+        multi = await request.form()
+        action = form.get("action", "")
+        chosen = [str(v) for v in multi.getlist("pid") if r.get(str(v)) is not None]
+        lang = lang_of(request)
+        if action == "export":
+            return await export_chosen(request, s, r, form, chosen)
+        if action == "delete_confirmed":
+            prune_deletes()
+            item = pending_deletes.pop(form.get("delete_key", ""), None)
+            if item is None or item["session"] != s.token_hash:
+                return printers_page(request, s, error=tr.t("printers.delete_expired", lang), status_code=400)
+            ids = [pid for pid in item["ids"] if r.get(pid) is not None]
+            # A printer that started printing after the confirmation was shown: nothing is deleted; the
+            # confirmation comes again with the mark and a new key.
+            if any(printer_busy(pid) and pid not in item["printing"] for pid in ids):
+                return confirm_delete_page(request, s, r, ids, error=tr.t("printers.delete_now_printing", lang))
+            for pid in ids:
+                r.delete(pid)
+                audit(request, s, "printer_deleted", pid)
+                if pid in manager.configs:
+                    await manager.remove(pid)
+            return set_flash(RedirectResponse("/admin/printers", status_code=303),
+                             Msg("flash.printers_deleted", n=len(ids)))
+        if not chosen:
+            return printers_page(request, s, error=tr.t("printers.pick_none", lang), status_code=400)
+        if action == "delete":
+            return confirm_delete_page(request, s, r, chosen)
+        if action in ("archive", "restore"):
+            on = action == "restore"
+            for pid in chosen:
+                if bool(r.get(pid)["enabled"]) != on:
+                    r.set_enabled(pid, on)
+                    audit(request, s, "printer_restored" if on else "printer_archived", pid)
+                    await apply_to_manager(pid)
+            return RedirectResponse("/admin/printers", status_code=303)
+        if action == "move":
+            rack_id = form.get("rack_id") or None
+            # The rack is checked before any printer is moved; should one placement still fail, the placements
+            # are synced anyway, so Status never shows a half-done move out of step with the database.
+            if rack_id and (rack_id.startswith("sim:") or racks.get(rack_id) is None):
+                return printers_page(request, s, error=tr.t("rack.err.not_found", lang), status_code=400,
+                                     chosen=chosen)
+            moved = 0
+            try:
+                for pid in chosen:
+                    row = r.get(pid)
+                    if rack_id != row.get("rack_id"):
+                        racks.place(pid, rack_id, None, row.get("short_name"), None)
+                        audit(request, s, "printer_placed", pid, f"{rack_id or '-'}:-:-")
+                    moved += 1
+            except RackError as exc:
+                why = err_text(exc, lang)
+                msg = tr.t("printers.move_partial", lang, k=moved, n=len(chosen), why=why) if moved else why
+                return printers_page(request, s, error=msg, status_code=400, chosen=chosen)
+            finally:
+                sync_placements()
+            return RedirectResponse("/admin/printers", status_code=303)
+        return printers_page(request, s, error=tr.t("printers.unknown_action", lang), status_code=400)
 
     # --- bulk import of printers from a template (app/printer_import.py) ------------------------------
     # The checked file waits here between the check and the save: in memory only, with the access codes and
@@ -2302,16 +2623,21 @@ def create_app(
             raise ValidationError(Msg("printer.err.base_hours"))
         return round(v, 1)
 
+    def cert_ctx(pid: str) -> Dict[str, Any]:
+        """A printer's stored certificate, and whether the printer now shows another one."""
+        changed = pid in manager.configs and manager.view(pid)["connection"] == Connection.CERT_MISMATCH.value
+        return {"pid": pid, "cert_fp": require_repo().fingerprint(pid), "cert_changed": changed}
+
     @app.get("/admin/printers/{pid}/edit", response_class=HTMLResponse)
     async def edit_printer(request: Request, pid: str) -> HTMLResponse:
-        # Operators may change a printer's settings too (operator 2026-12-07). Adding, deleting, turning off
-        # and accepting a new certificate stay with the administrator.
+        # Operators may change a printer's settings too (operator 2026-12-07), and accept a new certificate
+        # (2026-12-09). Adding, deleting and turning off stay with the administrator.
         s = require(request, "operator")
         row = require_repo().get(pid)
         if row is None:
             return HTMLResponse("Not found", status_code=404)
         return render(request, "printer_form.html", s, vendor=row["vendor"], models=MODELS[row["vendor"]],
-                      editing=True, error=None, hours_info=hours.get(pid), **form_ctx(row))
+                      editing=True, error=None, hours_info=hours.get(pid), **form_ctx(row), **cert_ctx(pid))
 
     @app.post("/admin/printers/{pid}", response_class=HTMLResponse)
     async def update_printer(request: Request, pid: str) -> Response:
@@ -2346,35 +2672,13 @@ def create_app(
             return RedirectResponse(f"/admin/printers/{pid}/edit", status_code=303)  # saved; the page shows the warning
         return RedirectResponse("/admin/printers" if s.user.has_role("admin") else "/", status_code=303)
 
-    @app.post("/admin/printers/{pid}/delete")
-    async def delete_printer(request: Request, pid: str) -> Response:
-        s = require(request, "admin")
-        r = require_repo()
-        await form_with_csrf(request, s)
-        r.delete(pid)
-        audit(request, s, "printer_deleted", pid)
-        if pid in manager.configs:
-            await manager.remove(pid)
-        return RedirectResponse("/admin/printers", status_code=303)
-
-    @app.post("/admin/printers/{pid}/toggle")
-    async def toggle_printer(request: Request, pid: str) -> Response:
-        s = require(request, "admin")
-        r = require_repo()
-        await form_with_csrf(request, s)
-        row = r.get(pid)
-        if row is None:
-            return HTMLResponse("Not found", status_code=404)
-        r.set_enabled(pid, not row["enabled"])
-        audit(request, s, "printer_archived" if row["enabled"] else "printer_restored", pid)
-        await apply_to_manager(pid)
-        return RedirectResponse("/admin/printers", status_code=303)
-
     @app.post("/admin/printers/{pid}/accept-cert")
     async def accept_cert(request: Request, pid: str) -> Response:
-        s = require(request, "admin")
+        # Operators may accept a changed certificate too (operator 2026-12-09): they stand by the printers. The
+        # confirmation and the audit line (who) stay.
+        s = require(request, "operator")
         r = require_repo()
-        await form_with_csrf(request, s)
+        data = await form_with_csrf(request, s)
         # Only on an actual mismatch: otherwise a mis-click would turn off the certificate check until the
         # next connection.
         if pid not in manager.configs or manager.view(pid)["connection"] != Connection.CERT_MISMATCH.value:
@@ -2383,7 +2687,11 @@ def create_app(
         r.set_fingerprint(pid, None)  # a new certificate is stored at the next connection
         audit(request, s, "printer_cert_reset", pid, f"previous: {old}")
         await apply_to_manager(pid)
-        return RedirectResponse("/admin/printers", status_code=303)
+        # Back to where the button was pressed: Attention, the printer's settings, or the printers list
+        back = {"attention": "/attention", "edit": f"/admin/printers/{quote(pid, safe='')}/edit"}.get(
+            data.get("back", ""), "/admin/printers")
+        return set_flash(RedirectResponse(back, status_code=303),
+                         Msg("flash.cert_accepted", name=manager.configs[pid].name))
 
     # --- administrasjon: reoler -----------------------------------------------
     def rack_page(request: Request, s: Session, error: Optional[str] = None, status_code: int = 200) -> HTMLResponse:
@@ -2431,6 +2739,27 @@ def create_app(
         nf = None if (ident is not None and ident.anonymous) else \
             notify_web.form_ctx(notifier, str(s.user.id), tr, lang_of(request))
         return render(request, "settings.html", s, racks=[r.to_dict() for r in racks.list()], nf=nf)
+
+    search_index: Dict[str, Any] = {}  # language -> (texts version, texts, settings_menu index)
+
+    @app.get("/settings/search")
+    async def settings_search(request: Request, q: str = "") -> JSONResponse:
+        """The search box above the Settings menu: the pages this person may see whose name or texts hold every
+        word of the query, in the person's language."""
+        s = require(request)
+        lang = lang_of(request)
+        cached = search_index.get(lang)
+        if cached is None or cached[0] != tr.version:  # built once per language, again when a text changes
+            texts = tr.bundle(lang)
+            cached = search_index[lang] = (tr.version, texts, settings_menu.build_index(texts))
+        hits = settings_menu.search(q[:80], cached[1], s.user, features.on, jobs is not None, index=cached[2])
+        return JSONResponse({"hits": hits})
+
+    addons_web.register(app, jobs=jobs, require=require, render=render, features=features)
+    firstrun_web.register(app, db=db, require=require, render=render, features=features, auth=auth, access=access,
+                          printers=lambda: sorted(c.name for c in manager.configs.values()),
+                          lang_switch=lang_switch, lang_switch_key=LANG_SWITCH_KEY, form_with_csrf=form_with_csrf,
+                          audit=audit, farm=farm, has_jobs=jobs is not None)
 
     # --- projects (docs/features/projects.md) ------------------------------------------------------------------
     if jobs is not None:

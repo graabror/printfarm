@@ -87,6 +87,8 @@ The command line runs in the container. Create an administrator:
 docker compose exec printfarm printfarm create-admin
 ```
 
+Or make it in the browser: `docker compose exec printfarm printfarm setup-code` prints a one-time code, and the login page has **Make the first administrator** while there is none.
+
 Take a backup (ends up in `./data/backups`):
 
 ```bash
@@ -157,7 +159,21 @@ The slicer is OrcaSlicer 2.5.2 (AGPL-3.0) run by a small service of ours, in its
 
 The slicer has **its own version**, not the app's (`packaging/docker/slicer.version`), and a new one is published only when the slicer has changed. The compose files name that version. Since 1.0.12 the image is published on ghcr.io only, and only the smaller edition without OrcaSlicer inside: the slicer fetches OrcaSlicer from OrcaSlicer's own releases the first time it starts ([ghcr.md](ghcr.md), "The slicer"). The full image with OrcaSlicer inside is no longer part of a release; it can still be built with `build_slicer.py --full`.
 
-### Enable
+### Add it with one line
+
+Automatic slicing can be added afterwards to printfarm in Docker, with one line in a terminal on the printfarm machine. It keeps the installation's data and settings, adds only the slicer's address and key (`printfarm.env`), the slicer profile (`.env`) and the folder `slicer-data`, and restarts printfarm. The slicer image must be the one printfarm pins by its image ID (`packaging/docker/slicer.version`); another one is removed again. Every stop says nothing was changed, and a second run changes nothing.
+
+| How printfarm was installed | The line |
+|---|---|
+| With Docker from the USB stick or the installer (`/opt/printfarm-docker`) | `wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh --add slicing`. Since 1.0.13 the installation keeps the pin of its slicer beside its `compose.yaml` (`slicer.txt`), so the installer of any later release adds the slicer that belongs there. The installer of exactly that slicer's version works too: `https://github.com/graabror/printfarm/releases/download/v<slicer version>/printfarm-installer.sh`. A slicer from before 1.0.13 has no pin, and this line cannot add it ("Enable by hand" below). From a USB stick made by `printfarm-stick` with automatic slicing (`sudo sh /media/*/*/printfarm-installer.sh --add slicing`) nothing is fetched: the image and OrcaSlicer come from the stick. Otherwise the image is fetched from ghcr.io |
+| With the Docker line from ghcr.io (`~/printfarm`) | `curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh \| sh -s -- --add slicing`. In PowerShell, first `$env:PRINTFARM_ADD = "slicing"` on a line of its own, then the usual `irm … \| iex` line |
+| The simple way, without Docker (`.deb`) | Automatic slicing needs Docker. The installer says so, and how to move printfarm to Docker with its printers, jobs, files and users: a USB stick made by `printfarm-stick` with automatic slicing, and the installer run from it |
+
+The ghcr.io line reads the pin from the tag of the slicer version its `compose.yaml` names, never from `main`; updates never change that line. If that slicer is from before 1.0.13 it says that adding slicing needs a newer printfarm first, which is an update, and names a `PRINTFARM_TAG` hold. printfarm restarts for about a minute; prints in progress carry on at the printers.
+
+Without the stick, OrcaSlicer is fetched by the slicer at its first start, from OrcaSlicer's GitHub release, and checked against the lock inside the pinned image. `--check` with the installer says what it would do and changes nothing.
+
+### Enable by hand
 
 1. Fetch the image (needs the network once):
 
@@ -165,7 +181,7 @@ The slicer has **its own version**, not the app's (`packaging/docker/slicer.vers
    docker compose --profile slicer pull
    ```
 
-   **A farm without internet:** fetch the image on a machine that has it (`docker pull ghcr.io/graabror/printfarm-slicer:<version>` and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:<version>`), and `docker load -i printfarm-slicer.tar` on the farm's machine. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches.
+   **Without internet:** the release download has no slicer file; the slicer is only on ghcr.io. The easiest way is the USB stick: `printfarm-stick` puts the slicer and OrcaSlicer for the farm's processor on it, and the installer's Docker way adds them ([usb.md](usb.md)). By hand, on a machine that has internet, run `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (pick the farm's architecture, not that machine's: `linux/arm64` for an arm64 farm such as a Raspberry Pi; an image for the wrong one fails on the farm with "exec format error") and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.13`, copy the file, and run `docker load -i printfarm-slicer.tar` on the farm. `docker image ls ghcr.io/graabror/printfarm-slicer` must then list `1.0.13`, the version `compose.yaml` names; otherwise the slicer tries to fetch it from ghcr.io and waits. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches.
 
 2. Create the data folder. The slicer also runs as uid 10001:
 
@@ -192,14 +208,14 @@ Without a key the slicer refuses to start, and the log says what is missing (`do
 
 A farm set up before 1.0.12 names its own slicer image in `compose.yaml` (`image: printfarm-slicer:<version>` with `pull_policy: never`), loaded from a file that came with the release. Releases no longer have that file, and an update changes only the app's line: the old slicer keeps running. It slices with Standard, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail with "The slicing service is too old", and Settings › Slicing says so. The update helper says it too, in the update's status. Move it once:
 
-1. In `compose.yaml`, under `slicer:`, change the image line to `image: ghcr.io/graabror/printfarm-slicer:1.0.12` (the version in `packaging/docker/slicer.version` of the printfarm you run) and replace `pull_policy: never` with `pull_policy: missing`.
+1. In `compose.yaml`, under `slicer:`, change the image line to `image: ghcr.io/graabror/printfarm-slicer:1.0.13` (the version the `compose.yaml` of the printfarm you run names; 1.0.13 for printfarm 1.0.13) and replace `pull_policy: never` with `pull_policy: missing`.
 2. **With internet:**
 
    ```bash
    docker compose --profile slicer pull
    ```
 
-   **Without internet:** on a machine that has internet, `docker pull ghcr.io/graabror/printfarm-slicer:1.0.12` and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.12`. Copy the file, run `docker load -i printfarm-slicer.tar` on the farm, and put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/`. The old image had OrcaSlicer inside; the new one takes it from there.
+   **Without internet:** the release download has no slicer file; the slicer is only on ghcr.io. The easiest way is the USB stick: `printfarm-stick` puts the slicer and OrcaSlicer for the farm's processor on it, and the installer's Docker way adds them ([usb.md](usb.md)). By hand, on a machine that has internet, run `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (pick the farm's architecture, not that machine's: `linux/arm64` for an arm64 farm such as a Raspberry Pi; an image for the wrong one fails on the farm with "exec format error") and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.13`, copy the file, and run `docker load -i printfarm-slicer.tar` on the farm. `docker image ls ghcr.io/graabror/printfarm-slicer` must then list `1.0.13`, the version `compose.yaml` names; otherwise the slicer tries to fetch it from ghcr.io and waits. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches. The old image had OrcaSlicer inside; the new one takes it from there.
 3. Start it: `docker compose --profile slicer up -d`. Settings › Slicing then shows the new version and no warning.
 
 The old image can be removed afterwards: `docker image rm printfarm-slicer:<old version>`. A plain `docker compose up -d` without the slicer profile, and the update helper, never fetch the slicer: only `--profile slicer` (or `COMPOSE_PROFILES=slicer`) does.
@@ -349,7 +365,7 @@ python3 scripts/publish_ghcr.py --slicer-published
 python3 packaging/docker/build_slicer.py --arch amd64,arm64
 ```
 
-The images are tagged with the slicer's version, `printfarm-slicer-ghcr-<slicer version>-<arch>.tar`. When the slicer changed since that version was set, the tag ends in `-unversioned`, and `publish_ghcr.py` refuses it. `--full` also builds the full image with OrcaSlicer inside, which is not part of a release.
+The images are tagged with the slicer's version, `printfarm-slicer-ghcr-<slicer version>-<arch>.tar`, on the machine that builds: they go to ghcr.io, not into the release download. One slicer version is one image whichever commit or machine builds it: its build id, revision and time come from `slicer.version`, the wheels are locked by sha256 in `slicer-requirements.txt` (pip refuses another file), what pip writes about the install itself is left out, the service's code is exactly the Git-tracked files the version counts (an untracked `.py` in `slicer/printfarm_slicer` stops the build) with LF line endings, and a second `bump` of the same version keeps its time. When the slicer changed since that version was set, the tag ends in `-unversioned`, and `publish_ghcr.py` refuses it. `--full` also builds the full image with OrcaSlicer inside, which is not part of a release.
 
 **A change to the slicer needs a new version.** `scripts/slicer_version.py` keeps a fingerprint of what the image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`, `squashfs.py` and `elfinfo.py`; the OrcaSlicer program, its source and so the profiles are locked in `slicer.lock`). `scripts/release_check.py` fails with "the slicer changed since version … without a new version" until it is bumped:
 

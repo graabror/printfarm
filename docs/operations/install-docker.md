@@ -4,6 +4,8 @@
 **You need:** Docker with Docker Compose 2.24 or newer, and internet while the image is fetched (about 60 MB).
 **Time:** about one minute.
 
+This is part of way 1: the printfarm machine has internet. Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick. It is the way for a Mac or a Windows PC as the printfarm machine, and for Linux with Docker. A Linux PC or Raspberry Pi without Docker uses [the one wget line](install-linux.md); a printfarm machine with no internet, [way 2 with a USB stick](install-usb.md).
+
 The other ways: [on Linux with internet](install-linux.md) and [from a USB stick, without internet](install-usb.md).
 
 Pick your system and paste the one line. Every system gets the same result: a folder `printfarm` in your home folder, and printfarm on port 8000.
@@ -50,10 +52,13 @@ Open the address in a browser and add printers under Settings › Printers. The 
 
 - Checks that Docker answers and that Docker Compose is new enough.
 - Makes the folder `printfarm` in your home folder, with `compose.yaml`, `printfarm.env` (settings) and `data` (everything printfarm stores).
+- On a new install, asks who must log in, with the same choices and default as the Linux installer: 1) nobody, 2) only from outside the local network (Enter alone), 3) everyone. Unless nobody must log in, it asks for a user name for the first administrator (letters, digits, `.`, `-`, `_` and `@`); Enter alone skips it, and the end says how to make one later.
 - Fetches the image `ghcr.io/graabror/printfarm` and starts it. The image is public: there is nothing to log in to.
-- Waits until printfarm answers, and prints the address.
+- Waits until printfarm answers, makes the administrator (you choose the password, nothing is shown while you type), and prints the address and who must log in.
 
-It asks nothing, and it never changes files that are already in the folder. It stops without doing anything if the folder holds a printfarm installed from files, or if Docker already runs a printfarm from another folder.
+Without a keyboard, for example when the line runs from a script, it takes the default (only from outside) and says so; make the administrator afterwards with `docker compose exec printfarm printfarm create-admin` in the folder. On Docker Desktop (Mac and Windows) every device may look like part of the local network, so choose 3 if printfarm can be reached from outside your network.
+
+An update asks nothing, and the line never changes files that are already in the folder. If login is on and printfarm has no administrator yet (one was skipped, or a first run stopped half-way, for example because the port was in use), each run asks for one again (Enter skips it) and says who must log in. It stops without doing anything if the folder holds a printfarm installed from files, or if Docker already runs a printfarm from another folder.
 
 ## Update
 
@@ -74,6 +79,16 @@ In PowerShell, on a line of its own first: `$env:PRINTFARM_HOST_PORT = "8080"`.
 | `PRINTFARM_HOST_PORT` | the port on this machine | `8000` |
 | `PRINTFARM_DIR` | the folder | `printfarm` in your home folder |
 | `PRINTFARM_TAG` | a specific version | the newest |
+| `PRINTFARM_INSTALL_LOGIN` | who must log in on a new install without a keyboard: `off`, `remote` or `all` | `remote` |
+| `PRINTFARM_INSTALL_ADMIN` | the first administrator's user name, without a keyboard (letters, digits, `.`, `-`, `_` and `@`) | none |
+
+The administrator's password can come from `PRINTFARM_ADMIN_PASSWORD` too, for a script. Do not type it in front of the line: it would land in the shell's history. Read it first, without showing it, and then paste the line:
+
+```bash
+read -rs PRINTFARM_ADMIN_PASSWORD && export PRINTFARM_ADMIN_PASSWORD
+```
+
+With `sudo docker` it is passed on to Docker by name; it is never written to a file.
 
 ## If it does not work
 

@@ -1,4 +1,6 @@
 {% extends "settings_base.html" %}
+{% from "_cert_accept.html" import cert_accept with context %}
+{% from "_icons.html" import icon %}
 {% block head %}<script src="/static/js/printers.js" defer></script>{% endblock %}
 {% block title %}{{ t('printers.title') }} · {{ t('app.title') }}{% endblock %}
 {% block settings %}
@@ -12,74 +14,168 @@
   </div>
   <p class="note">{{ t('setupfile.hint') }} <a href="/admin/printers/setup">{{ t('setupfile.link') }}</a></p>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  {% macro printer_table(rows) %}
-  <div class="table-wrap">
-  <table class="table">
-    <thead><tr>
-      <th scope="col"><span class="visually-hidden">{{ t('printers.col_pick') }}</span></th>
-      <th>{{ t('printers.col_name') }}</th><th>{{ t('printers.col_model') }}</th><th>{{ t('printers.col_place') }}</th>
-      <th>{{ t('printers.col_status') }}</th><th>{{ t('printers.col_feeder') }}</th><th>{{ t('printers.col_details') }}</th><th scope="col"><span class="visually-hidden">{{ t('ui.actions') }}</span></th>
-    </tr></thead>
-    <tbody>
+
+  {# One shared selection for every action on several printers (feedback #33): archive, restore, move to a rack,
+     export and delete. The rows stand outside the form (a row's certificate button is a form of its own), so
+     the boxes join it with form="bulkPrinters". #}
+  {% macro printer_rows(rows) %}
+  <ul class="plist">
     {% for p in rows %}
-    <tr>
-      <td class="pick"><input type="checkbox" name="pid" value="{{ p.id }}" form="export-printers" aria-label="{{ t('printers.pick', name=p.name) }}"{% if p.id in chosen %} checked{% endif %}></td>
-      <td><b>{{ p.name }}</b>{% if p.short_name %} <span class="muted">({{ p.short_name }})</span>{% endif %}
-        {% if p.read_only or read_only_model(p.model) %}<br><span class="chip busy">{{ t('printer.read_only') }}</span>{% endif %}</td>
-      <td>{{ t('vendor.' ~ p.vendor) }} {{ p.model }}<br><span class="muted">{{ p.host }}{% if p.serial %} · SN {{ p.serial_masked }}{% endif %}</span></td>
-      <td>{% if p.rack_name %}{{ p.rack_name }}{% if p.level %} · {{ t('detail.level', n=p.level) }}{% endif %}{% if p.position %} · {{ t('detail.pos', n=p.position) }}{% endif %}{% else %}<span class="muted">{{ t('wall.unassigned') }}</span>{% endif %}</td>
-      <td>{% if p.live %}{{ p.live.d.connection }} · {{ p.live.d.freshness }}{% else %}–{% endif %}</td>
-      <td>{{ p.feeder_label }}</td>
-      <td class="small">
-        {{ t('printers.secret') }}: {{ t('printers.secret_stored') if p.has_secret else t('printers.secret_missing') }}<br>
-        {% if p.vendor == 'bambu' %}{{ t('printers.cert') }}: <span class="mono">{{ (p.cert_fingerprint or t('printers.cert_first'))[:23] }}{% if p.cert_fingerprint %}…{% endif %}</span><br>{% endif %}
-        {{ t('printers.firmware') }}: {% if p.firmware %}{{ p.firmware[0].firmware }}{% else %}{{ t('ui.unknown') }}{% endif %}
-      </td>
-      <td>
-        <div class="actions">
-          <a class="btn" href="/admin/printers/{{ p.id }}/edit">{{ t('act.edit') }}</a>
-          <form method="post" action="/admin/printers/{{ p.id }}/toggle" class="inline">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn">{{ t('printers.archive') if p.enabled else t('printers.restore') }}</button>
-          </form>
-          {% if p.vendor == 'bambu' and p.live and p.live.conn == 'CERT_MISMATCH' %}
-          <form method="post" action="/admin/printers/{{ p.id }}/accept-cert" class="inline" data-confirm="{{ t('printers.accept_cert_confirm') }}">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn">{{ t('printers.accept_cert') }}</button>
-          </form>
-          {% endif %}
-          <form method="post" action="/admin/printers/{{ p.id }}/delete" class="inline" data-confirm="{{ t('printers.delete_confirm', name=p.name) }}">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn danger">{{ t('act.delete') }}</button>
-          </form>
-        </div>
-      </td>
-    </tr>
+    {% set conn = p.live.conn if p.live else '' %}
+    <li class="prow" data-name="{{ (p.name ~ ' ' ~ (p.short_name or '') ~ ' ' ~ p.model ~ ' ' ~ (p.rack_name or '')) | lower }}"
+        data-sname="{{ p.name | lower }}" data-vendor="{{ p.vendor }}" data-model="{{ p.model }}"
+        data-rack="{{ p.rack_id or '-' }}" data-row="{{ p.row_id or '' }}" data-state="{{ p.state }}"
+        data-rack-sort="{{ p.rack_sort }}" data-seen="{{ p.seen_ts }}">
+      <label class="pick-hit"><input type="checkbox" name="pid" value="{{ p.id }}" form="bulkPrinters" class="printer-pick"{% if not p.enabled %} data-archived="1"{% endif %}
+        aria-label="{{ t('printers.pick', name=p.name) }}"{% if p.id in chosen %} checked{% endif %}></label>
+      <div class="prow-name"><b>{{ p.name }}</b>{% if p.short_name %} <span class="muted">({{ p.short_name }})</span>{% endif %}
+        {% if p.read_only or read_only_model(p.model) %} <span class="chip busy">{{ t('printer.read_only') }}</span>{% endif %}</div>
+      <div class="prow-model muted">{{ t('vendor.' ~ p.vendor) }} {{ p.model }}</div>
+      <div class="prow-rack">{% if p.rack_name %}{{ p.rack_name }}{% if p.level %} · {{ t('detail.level', n=p.level) }}{% endif %}{% if p.position %} · {{ t('detail.pos', n=p.position) }}{% endif %}{% else %}<span class="muted">{{ t('wall.unassigned') }}</span>{% endif %}</div>
+      <div class="prow-conn">{% if p.live %}<span class="chip{% if conn == 'CONNECTED' %} ok{% elif conn in ('CERT_MISMATCH', 'AUTH_FAILED') %} busy{% endif %}">{{ p.live.d.connection }}</span>{% else %}<span class="muted">–</span>{% endif %}</div>
+      <div class="prow-acts">
+        {% if p.vendor == 'bambu' and conn == 'CERT_MISMATCH' %}{{ cert_accept(p.id, 'list', primary=True) }}{% endif %}
+        <a class="btn" href="/admin/printers/{{ p.id }}/edit" aria-label="{{ t('printers.edit_named', name=p.name) }}">{{ t('act.edit') }}</a>
+      </div>
+      <details class="prow-more">
+        <summary aria-label="{{ t('printers.details_named', name=p.name) }}">{{ t('printers.col_details') }}</summary>
+        <dl class="kv small">
+          <dt>{{ t('printers.address') }}</dt><dd>{{ p.host }}{% if p.serial %} · SN {{ p.serial_masked }}{% endif %}</dd>
+          <dt>{{ t('printers.secret') }}</dt><dd>{{ t('printers.secret_stored') if p.has_secret else t('printers.secret_missing') }}</dd>
+          {% if p.vendor == 'bambu' %}<dt>{{ t('printers.cert') }}</dt><dd class="mono">{{ (p.cert_fingerprint or t('printers.cert_first'))[:23] }}{% if p.cert_fingerprint %}…{% endif %}</dd>{% endif %}
+          <dt>{{ t('printers.firmware') }}</dt><dd>{% if p.firmware %}{{ p.firmware[0].firmware }}{% else %}{{ t('ui.unknown') }}{% endif %}</dd>
+          <dt>{{ t('printers.col_feeder') }}</dt><dd>{{ p.feeder_label }}</dd>
+          {% if p.live %}<dt>{{ t('printers.col_status') }}</dt><dd>{{ p.live.d.connection }} · {{ p.live.d.freshness }}</dd>{% endif %}
+        </dl>
+      </details>
+    </li>
     {% endfor %}
-    </tbody>
-  </table>
-  </div>
+  </ul>
   {% endmacro %}
+
   {% if not printers and not archived %}<p class="empty">{{ t('printers.none') }}</p>{% else %}
-  {% if printers %}{{ printer_table(printers) }}{% else %}<p class="empty">{{ t('printers.all_archived') }}</p>{% endif %}
+  {% set all_rows = printers + archived %}
+  {# Search, one Filter button with the number of active filters (as on Status) and the sort (operator
+     2026-12-09). They work in the browser; without scripts every printer is shown in the server's order. #}
+  {% set vendors = all_rows | map(attribute='vendor') | unique | sort %}
+  <div class="plist-filter" hidden>
+    <input type="search" id="pSearch" placeholder="{{ t('printers.search') }}" aria-label="{{ t('printers.search') }}">
+    <details class="pop" id="filterPop">
+      <summary class="btn" id="filterBtn">{{ icon('filter') }} <span id="filterLabel" data-l="{{ t('wall.filter') }}">{{ t('wall.filter') }}</span></summary>
+      <div class="pop-body menu">
+        <label>{{ t('printers.filter_model') }}
+          <select id="pModel">
+            <option value="">{{ t('printers.all_models') }}</option>
+            {% for v in vendors %}
+            <optgroup label="{{ t('vendor.' ~ v) }}">
+              <option value="v:{{ v }}">{{ t('printers.all_of', brand=t('vendor.' ~ v)) }}</option>
+              {% for m in all_rows | selectattr('vendor', 'equalto', v) | map(attribute='model') | unique | sort %}<option value="m:{{ v }}:{{ m }}">{{ m }}</option>{% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+        </label>
+        <label>{{ t('printers.filter_rack') }}
+          <select id="pRack">
+            <option value="">{{ t('printers.all_racks') }}</option>
+            {% for row in rack_rows %}
+            <optgroup label="{{ row.name }}">
+              <option value="row:{{ row.id }}">{{ t('printers.row_all', name=row.name) }}</option>
+              {% for r in racks if r.row_id == row.id %}<option value="r:{{ r.id }}">{{ r.name }}</option>{% endfor %}
+            </optgroup>
+            {% endfor %}
+            {% for r in racks if not rack_rows or not r.row_id %}<option value="r:{{ r.id }}">{{ r.name }}</option>{% endfor %}
+            <option value="-">{{ t('wall.unassigned') }}</option>
+          </select>
+        </label>
+        <label>{{ t('printers.filter_state') }}
+          <select id="pState">
+            <option value="">{{ t('printers.state_any') }}</option>
+            <option value="ok">{{ t('printers.state_ok') }}</option>
+            <option value="off">{{ t('printers.state_off') }}</option>
+            <option value="look">{{ t('printers.state_look') }}</option>
+            {% if archived %}<option value="archived">{{ t('printers.state_archived') }}</option>{% endif %}
+          </select>
+        </label>
+        <button type="button" class="btn link" id="filterClear">{{ t('wall.filter_clear') }}</button>
+      </div>
+    </details>
+    <label class="plist-sort">{{ t('printers.sort') }}
+      <select id="pSort">
+        <option value="name">{{ t('printers.sort_name') }}</option>
+        <option value="rack">{{ t('printers.sort_rack') }}</option>
+        <option value="model">{{ t('printers.sort_model') }}</option>
+        <option value="seen">{{ t('printers.sort_seen') }}</option>
+      </select>
+    </label>
+    <span class="muted" id="pShown" role="status" data-template="{{ t('printers.shown', n='§', total='¤') }}"></span>
+  </div>
+
+  {% if confirm_delete %}
+  {# The strong confirmation: how many, and which. A form of its own with no field to type in, so Enter
+     anywhere else on the page can never confirm a delete; the one-time key binds it to these printers. #}
+  <form method="post" action="/admin/printers/bulk" class="warn-note" role="alert" id="deleteConfirm">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="delete_key" value="{{ delete_key }}">
+    <p><b>{{ t('printers.delete_many_confirm', n=confirm_delete | length) }}</b></p>
+    <ul>{% for p in confirm_delete %}<li>{{ p.name }}{% if p.printing %} <span class="chip busy">{{ t('printers.printing_now') }}</span>{% endif %}</li>{% endfor %}</ul>
+    {% if confirm_delete | selectattr('printing') | list %}<p>{{ t('printers.printing_help') }}</p>{% endif %}
+    <p>{{ t('printers.delete_many_help') }}</p>
+    <div class="actions">
+      <button type="submit" class="btn danger" name="action" value="delete_confirmed">{{ t('printers.delete_many_go', n=confirm_delete | length) }}</button>
+      <a class="btn" href="/admin/printers">{{ t('act.cancel') }}</a>
+    </div>
+  </form>
+  {% endif %}
+
+  <form method="post" action="/admin/printers/bulk" id="bulkPrinters" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {# Enter in a passphrase field submits the form with its first submit button: this one, so it exports and
+       never archives. Rendered (not display: none) so the browser uses it, but not shown or reached by Tab. #}
+    <button type="submit" name="action" value="export" class="visually-hidden" tabindex="-1" aria-hidden="true">{{ t('printers.export') }}</button>
+    {# Desktop: the bar stands above the list. Phone (with scripts): a fixed bar above the tab bar, shown only when
+       something is ticked, with the count, "Actions" and Delete (operator 2026-12-09). #}
+    <div class="bulk-row">
+      <label class="check bulk-all"><input type="checkbox" id="selectAll"> {{ t('files.select_all') }}</label>
+      <div class="bulk-bar{% if chosen %} has-selection{% endif %}" id="bulkBar">
+        <span class="selcount" id="selCount" role="status" data-template="{{ t('files.selected', n='§') }}">{% if chosen %}{{ t('files.selected', n=chosen | length) }}{% endif %}</span>
+        <button type="button" class="btn bulk-menu-btn" id="bulkMenuBtn" aria-expanded="false" aria-controls="bulkActs">{{ t('printers.actions') }} <span aria-hidden="true">▾</span></button>
+        <div class="bulk-acts" id="bulkActs">
+          <button type="submit" class="btn" name="action" value="archive" data-needs-selection-show>{{ t('printers.archive') }}</button>
+          {# Only when an archived printer is ticked (with scripts); without them whenever there are archived printers. #}
+          {% if archived %}<button type="submit" class="btn" name="action" value="restore" id="bulkRestore" data-needs-selection-show>{{ t('printers.restore') }}</button>{% endif %}
+          <span class="bulk-move" data-needs-selection-show>
+            <select name="rack_id" aria-label="{{ t('printers.move_to') }}">
+              <option value="">{{ t('wall.unassigned') }}</option>
+              {% for r in racks %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn" name="action" value="move">{{ t('printers.move') }}</button>
+          </span>
+          <button type="button" class="btn" id="exportOpen" data-needs-selection-show aria-controls="exportBox">{{ t('printers.export') }}</button>
+        </div>
+        <button type="submit" class="btn danger" name="action" value="delete" data-needs-selection-show>{{ t('act.delete') }}</button>
+        <button type="button" class="btn link" id="selClear" data-needs-selection-show>{{ t('files.clear_selection') }}</button>
+      </div>
+    </div>
+    <details class="export-box" id="exportBox"{% if export_open %} open{% endif %}>
+      <summary>{{ t('printers.export_head') }}</summary>
+      <p class="muted">{{ t('printers.export_help') }}</p>
+      <p class="warn-note">{{ t('printers.export_stays') }}</p>
+      <label>{{ t('backup.passphrase') }} <input type="password" name="passphrase" minlength="10" autocomplete="new-password"></label>
+      <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
+      <div class="actions"><button type="submit" class="btn primary" name="action" value="export">{{ t('printers.export') }}</button></div>
+    </details>
+  </form>
+
+  {% if printers %}{{ printer_rows(printers) }}{% else %}<p class="empty">{{ t('printers.all_archived') }}</p>{% endif %}
+  <p class="empty" id="pNoMatch" hidden>{{ t('printers.no_match') }}</p>
   {% if archived %}
-  {# Open when an archived printer is ticked, so nothing that goes into the export is out of sight. #}
+  {# Shown apart, and open when an archived printer is ticked, so nothing chosen is out of sight. #}
   <details class="archived-printers"{% if archived | selectattr('id', 'in', chosen) | list %} open{% endif %}>
     <summary>{{ t('printers.archived', n=archived | length) }}</summary>
     <p class="muted">{{ t('printers.archived_help') }}</p>
-    {{ printer_table(archived) }}
+    {{ printer_rows(archived) }}
   </details>
   {% endif %}
-  <h3 class="export-head">{{ t('printers.export_head') }}</h3>
-  <form method="post" action="/admin/printers/export" id="export-printers" class="form">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p class="muted">{{ t('printers.export_help') }}</p>
-    <p class="warn-note">{{ t('printers.export_stays') }}</p>
-    <label>{{ t('backup.passphrase') }} <input type="password" name="passphrase" minlength="10" autocomplete="new-password"></label>
-    <label>{{ t('backup.passphrase2') }} <input type="password" name="passphrase2" minlength="10" autocomplete="new-password"></label>
-    <div class="actions"><button type="submit" class="btn primary">{{ t('printers.export') }}</button>
-      <span class="muted" id="exportCount" aria-live="polite" data-l="{{ t('printers.export_count') }}">{{ t('printers.export_count', n=chosen | length) }}</span></div>
-  </form>
   {% endif %}
 </section>
 {% endblock %}

@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile
 from app.web.flash import set_flash
 from app.auth import csrf_ok
 from app.domain.archive import TIME_SPANS, ArchiveError
+from app.domain.requests import MAX_ANY_COUNT
 from app.domain.jobs import CANCELLABLE as J_CANCELLABLE, QUEUEABLE as J_QUEUEABLE, JobError, JobService, feeder_msg, startable_feeder
 from app.web.jobs import TRANSIENT as J_TRANSIENT
 from app.files.profile import OK
@@ -774,6 +775,8 @@ def register(
                        "thumb": file_view(f, lang)["thumb"]} for f in files],
             "printers": printers, "models": sorted(models), "racks": [{"id": r[0], "name": r[1]} for r in racks],
             "materials": mats, "csrf": s.csrf,
+            # The highest quantity for "Any free printer" the server takes (the dialog also caps by printers that fit)
+            "max_count": MAX_ANY_COUNT,
             # The wall's order of racks, for the rack headings in the dialog; and whether the choice to record
             # a timelapse has anything to act on (Bambu only).
             "rack_order": reqs.rack_order(),

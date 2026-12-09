@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_cert_accept.html" import cert_accept with context %}
 {% macro ctrl_form(p, a) %}
         <form method="post" action="/attention/control" class="inline{% if a == 'stop' %} danger-split{% endif %}"
               {% if p.control_confirm[a] %}data-confirm="{% if a == 'stop' %}{{ t('control.confirm_stop', name=p.name, job=p.d.job, progress=p.d.progress) }}{% if not p.app_job %} {{ t('control.not_app_job') }}{% endif %}{% else %}{{ t('control.confirm_resume', name=p.name, cause=p.errors | map(attribute='text') | select | join('; ') or p.errors | map(attribute='code') | join(', ')) }}{% endif %}"
@@ -16,7 +17,7 @@
 {% block body_attrs %}data-attn-sig="{{ sig }}" data-attn-changed="{{ t('attention.changed') }}"{% endblock %}
 {% block main %}
 <h2 id="attn-title">{{ t('attention.title') }}{% if total %} <span class="muted tnum">({{ t('attention.total_printers', n=total) }})</span>{% endif %}</h2>
-{% if not total and not plates and not project_lines %}
+{% if not total and not plates and not project_lines and not app_lines %}
 <section class="panel attn-clear" role="status">
   <p><i class="dot ok"></i>{{ t('wall.all_clear') }}</p>
 </section>
@@ -41,7 +42,7 @@
         {% if can_operate %}<input type="checkbox" data-plate-pick value="{{ pl.printer_id }}" aria-label="{{ pl.printer }}">{% endif %}
         <span class="attn-name">{{ pl.printer }}</span>
         <span class="muted">{% if pl.rack and rack_names.get(pl.rack) %}{{ rack_names[pl.rack] }} · {% endif %}{{ pl.project }} · {{ pl.part }}</span>
-        <span class="attn-state">{% if pl.stop_reason %}{{ t('project.tile.stopped', reason=m(pl.stop_reason | msg)) }}{% elif pl.auto_rejected %}{{ t('project.tile.failed', part=pl.part) }}{% else %}{{ t('project.tile.to_clear', part=pl.part, n=pl.parts_per_plate) }}{% endif %}</span>
+        <span class="attn-state">{% if pl.stop_reason %}{{ t('project.tile.stopped', reason=m(pl.stop_reason | msg)) }}{% elif pl.uncertain %}{{ t('project.tile.finish_unseen', part=pl.part) }}{% elif pl.auto_rejected %}{{ t('project.tile.failed', part=pl.part) }}{% else %}{{ t('project.tile.to_clear', part=pl.part, n=pl.parts_per_plate) }}{% endif %}</span>
       </div>
       {% if can_operate %}
       <div class="actions">
@@ -57,6 +58,12 @@
     </li>
     {% endfor %}
   </ul>
+</section>
+{% endif %}
+{% if app_lines %}
+<section class="panel attn-group" aria-labelledby="attn-app">
+  <h3 id="attn-app">{{ t('attention.app_title') }}</h3>
+  <ul class="attn-why">{% for line in app_lines %}<li><a href="{{ line.href }}">{{ line.text }}</a></li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% if project_lines %}
@@ -100,7 +107,13 @@
         </form>
         {% endif %}
         {% if p.job_id %}<a class="btn" href="/jobs/{{ p.job_id }}">{{ t('attention.open_job') }}</a>{% endif %}
-        {% if p.cls == 'access' and not p.simulated and user.has_role('admin') %}
+        {% if p.cls == 'access' and not p.simulated and p.conn == 'CERT_MISMATCH' %}
+        {# A changed certificate is accepted right here, with the same warning and confirmation as on Settings ›
+           Printers; it was only there before, and could not be found from here (operator 2026-12-09). #}
+        <p class="note cert-note">{{ t('printers.cert_changed') }}{% if not user.has_role('operator') %} {{ t('printers.cert_operator_only') }}{% endif %}</p>
+        {% if user.has_role('operator') %}{{ cert_accept(p.id, 'attention', primary=True) }}
+        <a class="btn" href="/admin/printers/{{ p.id | urlencode }}/edit">{{ t('attention.fix_printer') }}</a>{% endif %}
+        {% elif p.cls == 'access' and not p.simulated and user.has_role('admin') %}
         <a class="btn primary" href="/admin/printers/{{ p.id | urlencode }}/edit">{{ t('attention.fix_access' if p.conn == 'AUTH_FAILED' else 'attention.fix_printer') }}</a>
         {% endif %}
         <a class="btn" href="/log?printer={{ p.id | urlencode }}">{{ t('act.show_log') }}</a>

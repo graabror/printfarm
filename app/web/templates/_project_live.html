@@ -32,7 +32,7 @@
     <li data-printer-id="{{ w.printer_id }}">
       {% if can_edit %}<input type="checkbox" data-plate-pick value="{{ w.printer_id }}" aria-label="{{ w.printer }}">{% endif %}
       <span class="proj-wname"><strong>{{ w.printer }}</strong>{% if w.rack_name %} <span class="muted">· {{ w.rack_name }}</span>{% endif %}</span>
-      <span class="proj-wwhat">{% if w.stop_reason %}{{ t('project.tile.stopped', reason=m(w.stop_reason | msg)) }} · {{ w.part }}{% elif w.auto_rejected %}{{ t('project.tile.failed', part=w.part) }}{% else %}{{ t('project.prn.part_n', part=w.part, n=w.parts_per_plate) }}{% endif %}</span>
+      <span class="proj-wwhat">{% if w.stop_reason %}{{ t('project.tile.stopped', reason=m(w.stop_reason | msg)) }} · {{ w.part }}{% elif w.uncertain %}{{ t('project.tile.finish_unseen', part=w.part) }}{% elif w.auto_rejected %}{{ t('project.tile.failed', part=w.part) }}{% else %}{{ t('project.prn.part_n', part=w.part, n=w.parts_per_plate) }}{% endif %}</span>
       <span class="muted tnum proj-wwait">{% if w.waited_s is not none %}{{ t('project.prn.waited', d=dur(w.waited_s) if w.waited_s >= 60 else t('project.prn.under_min')) }}{% endif %}</span>
       {% if can_edit %}
       <span class="proj-actions proj-wbtn">
@@ -60,7 +60,8 @@
         <span class="muted">{% if r.rack %}{{ r.rack }} · {% endif %}{{ t('project.prn.reserved') if r.reserved else t('project.prn.pool') }}</span></span>
       <span class="proj-pstate">
         {%- if r.state == 'stopped' -%}{{ t('project.tile.stopped', reason=m(r.stop)) }}
-        {%- elif r.state == 'to_clear' -%}{% if r.stop %}{{ t('project.tile.stopped', reason=m(r.stop)) }}{% else %}{{ t('project.attn.waiting') }}{% endif %}{% if r.other_project %} <span class="muted">({{ r.other_project }})</span>{% endif %}
+        {%- elif r.state == 'unseen' -%}{{ t('project.tile.end_unseen') }}
+        {%- elif r.state == 'to_clear' -%}{% if r.stop %}{{ t('project.tile.stopped', reason=m(r.stop)) }}{% elif r.uncertain %}{{ t('project.tile.finish_unseen', part=r.part) }}{% else %}{{ t('project.attn.waiting') }}{% endif %}{% if r.other_project %} <span class="muted">({{ r.other_project }})</span>{% endif %}
         {%- elif r.state == 'cannot' -%}{{ t('project.prn.cannot', reason=m(r.why)) }}
         {%- elif r.state == 'blocked' -%}{{ t('project.prn.blocked', part=r.blocked[0].part) }}
         {%- elif r.state == 'off' -%}{{ t('cls.maint') if r.why == 'maintenance' else t('project.prn.no_contact') }}
@@ -71,7 +72,7 @@
       </span>
       <span class="proj-pwhat muted">{% if r.part %}{{ t('project.prn.part_n', part=r.part, n=r.parts_per_plate) }}{% endif %}{% if r.file %}{% if r.part %} · {% endif %}<span class="proj-pfile">{{ r.file }}</span>{% endif %}</span>
       <span class="proj-pend">
-        {% if r.state in ('to_clear', 'stopped') and can_edit %}
+        {% if r.state in ('to_clear', 'stopped', 'unseen') and can_edit %}
         <span class="proj-actions">
           {% if r.auto_rejected %}
           <button type="button" class="btn" data-plate-one="cleared" data-for="{{ r.id }}" aria-label="{{ t('project.tile.cleared') }}: {{ r.name }}">{{ t('project.tile.cleared') }}</button>

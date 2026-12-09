@@ -1,0 +1,52 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('addons.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+{# Add-ons (app/web/addons_web.py). The app shows the line; a person runs it on the printfarm machine. #}
+<h2>{{ t('addons.title') }}</h2>
+<p class="note">{{ t('addons.help') }}</p>
+
+<section class="panel addon" aria-labelledby="ad-slice">
+  <div class="panel-head"><h3 id="ad-slice">{{ t('addons.slicing') }}</h3>
+    {% if slicer.state == 'ok' %}<span class="chip ok">{{ t('addons.state.ok') }}{% if slicer.version %} · {{ slicer.version }}{% endif %}</span>
+    {% elif slicer.state == 'down' %}<span class="chip bad">{{ t('addons.state.down') }}</span>
+    {% else %}<span class="chip">{{ t('addons.state.none') }}</span>{% endif %}</div>
+  <p>{{ t('addons.slicing_what') }}</p>
+  <dl class="kv">
+    <dt>{{ t('addons.size') }}</dt><dd>{{ t('addons.slicing_size') }}</dd>
+    <dt>{{ t('addons.fetched') }}</dt><dd>{{ t('addons.slicing_fetched') }}</dd>
+  </dl>
+  {% if slicer.state == 'ok' and not slicing_on %}<p class="note">{{ t('addons.switched_off') }} <a href="/admin/features">{{ t('features.title') }}</a></p>{% endif %}
+  {% if slicer.state == 'down' %}<p class="note">{{ t('addons.down_help') }}</p>{% endif %}
+  {% if slicer.state != 'ok' %}
+  {% set a = add_slicing %}
+  {% if not a.dev %}<p class="note">{{ t('addons.restart') }}</p>{% endif %}
+  {% if a.needs_docker %}
+  <p>{{ t('addons.needs_docker') }}</p>
+  <p class="muted small">{{ t(a.offline) }}</p>
+  {% elif a.dev %}
+  <p class="muted small">{{ t('addons.dev') }}</p>
+  {% else %}
+  <h4>{{ t('addons.online') }}</h4>
+  <p class="muted small">{{ t('addons.online_help') }}</p>
+  {% for line in a.online %}<div class="cmd"><code id="addSlice{{ loop.index }}">{{ line }}</code><button type="button" class="btn" data-copy="addSlice{{ loop.index }}" data-copied="{{ t('addons.copied') }}" data-selected="{{ t('addons.selected') }}">{{ t('addons.copy') }}</button></div>{% endfor %}
+  {% if a.online_note %}<p class="muted small">{{ t(a.online_note) }}</p>{% endif %}
+  {% if a.online_win %}<p class="muted small">{{ t('addons.windows') }}</p>
+  {% for line in a.online_win %}<div class="cmd"><code id="addSliceWin{{ loop.index }}">{{ line }}</code><button type="button" class="btn" data-copy="addSliceWin{{ loop.index }}" data-copied="{{ t('addons.copied') }}" data-selected="{{ t('addons.selected') }}">{{ t('addons.copy') }}</button></div>{% endfor %}{% endif %}
+  <h4>{{ t('addons.offline') }}</h4>
+  <p class="muted small">{{ t(a.offline) }}</p>
+  {% if a.offline_line %}<div class="cmd"><code id="addSliceUsb">{{ a.offline_line }}</code><button type="button" class="btn" data-copy="addSliceUsb" data-copied="{{ t('addons.copied') }}" data-selected="{{ t('addons.selected') }}">{{ t('addons.copy') }}</button></div>{% endif %}
+  {% endif %}
+  {% endif %}
+</section>
+
+<section class="panel addon" aria-labelledby="ad-orca">
+  <div class="panel-head"><h3 id="ad-orca">{{ t('addons.orca') }}</h3>
+    {% if orca_on %}<span class="chip ok">{{ t('addons.state.set_up') }}</span>{% else %}<span class="chip">{{ t('addons.state.none') }}</span>{% endif %}</div>
+  <p>{{ t('addons.orca_what') }}</p>
+  <dl class="kv">
+    <dt>{{ t('addons.size') }}</dt><dd>{{ t('addons.orca_size') }}</dd>
+    <dt>{{ t('addons.fetched') }}</dt><dd>{{ t('addons.orca_fetched') }}</dd>
+  </dl>
+  {% if not orca_on %}<p class="muted small">{{ t('addons.needs_docker') if way == 'deb' else t('addons.orca_how') }}</p>{% endif %}
+</section>
+{% endblock %}

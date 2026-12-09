@@ -1,4 +1,4 @@
-<!-- translated from docs/features/slicing.md at d43bd7db9f8f -->
+<!-- translated from docs/features/slicing.md at caae95203fc3 -->
 # Автоматичне нарізання
 
 Адміністратор може вимкнути нарізання в Налаштування › Функції ([tiles-and-control.md](tiles-and-control.md)). Типово його ввімкнено.
@@ -76,6 +76,8 @@ browser → printfarm (the app) ──HTTP──▶ printfarm-slicer (separate s
 В обох випадках оператори отримують кнопку «Відкрити OrcaSlicer» вгорі сторінки «Файли» й на невдалому завданні нарізання. Вона відкриває нову вкладку. Якщо не налаштовано жодного способу, невдале завдання показує підказку, що це можливо.
 
 ## Налаштування
+
+- **Налаштування › Доповнення** показує, чи встановлено слайсер і чи він відповідає, і дає рядок, що додає його для способу, яким установлено цей printfarm (`app/install_track.py`): `--add slicing` інсталятора для Docker або як перейти на Docker для простого способу. Сам застосунок нічого не запускає.
 
 - Застосунок: `PRINTFARM_SLICER_URL` і `PRINTFARM_SLICER_KEY`.
 - Служба: `PRINTFARM_SLICER_BIN`, `PRINTFARM_SLICER_PROFILES`, `PRINTFARM_SLICER_KEY` і необов'язково `PRINTFARM_SLICER_USER_PROFILES`, `PRINTFARM_SLICER_DATADIR` і `PRINTFARM_SLICER_XVFB=1`.

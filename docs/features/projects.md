@@ -187,8 +187,7 @@ as a filament runout, or **error**), a part of the print may still be on the bed
 - **A stop takes the ready flag.** A flag set before the stop goes, at every round and after a restart, so nothing
   is pulled when the printer is idle again.
 - **Clearing a stopped printer asks first.** **Cleared**, **Accepted**, **Rejected** and **Ready for projects**, on
-  the tile, the Overview and Attention, ask "<printer> stopped during a print: <reason>. Has the print been aborted
-  and the plate emptied?". Without the confirmation nothing changes: the server refuses a clear without it
+  the tile, the Overview and Attention, ask "<printer> stopped during a print: <reason>. Is the plate empty?". Without the confirmation nothing changes: the server refuses a clear without it
   (`"confirm": true` on `POST /api/projects/clear`). Several at once (Select, Attention) skips such printers and says
   how many; they are cleared one by one.
 - **A confirmed clear** makes the plate **Rejected** by itself, whichever button was used, clears it and sets the
@@ -201,6 +200,16 @@ as a filament runout, or **error**), a part of the print may still be on the bed
   The same happens when the app sees only the end, a finish of that job, without the resume (no contact, the app
   down or restarted): what the plate needs is kept in the database. Until the stopped job has ended, nothing is
   pulled to the printer.
+- **The end not seen:** a printer that comes back idle while it still shows the stopped print's name never ends
+  that job for the app. Its tile, the Overview and Attention then say **Waiting: the print's end was not seen**,
+  with **Cleared**. That asks whether the plate is empty; confirmed, the job ends as unknown, the plate stays
+  Rejected, and the printer takes the next plate. **Undo** opens the job again. A printer that shows a finish with
+  no job name (a CORE One) and no newer print has finished the resumed print: the job ends as finished and the
+  plate waits for **Accepted** or **Rejected**, marked **Check the parts**, since without a name it may also have
+  been another print. With a newer print on the printer, nothing ends the stopped job by itself, so **Waiting: the
+  print's end was not seen** is offered there too.
+- Each confirmation answers only its own question ("stopped", or "the end was not seen"): the server asks again
+  when the printer has changed between the question and the answer.
 - **A stopped print that ends without finishing** (aborted on the screen, or idle without a finish seen) is
   **Rejected** by itself, like a failed print, even when nobody tapped anything during the stop. A stopped print that
   is resumed and finishes is judged as usual, with **Accepted** or **Rejected**.
@@ -315,6 +324,11 @@ Operators and administrators create and manage projects and clear plates. Viewer
 progress.
 
 ## Limitations
+
+- **A resume and finish the app did not see, then acknowledged on the printer without a job name.** After a
+  confirmed stop, if the app sees neither the resume nor the finish, and the printer is acknowledged back to idle
+  under no job name, this looks the same as an abort: the plate stays Rejected and the printer takes the next plate.
+  Look at the plate when the app has been without contact during a stop.
 
 - **A printer that gives no job name after a confirmed stop** (a CORE One). If it prints again, the app cannot tell
   a resume of the stopped print from a new print started on its screen, and takes it for a resume: the stopped plate

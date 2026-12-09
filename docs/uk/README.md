@@ -1,9 +1,9 @@
-<!-- translated from README.md at 57b49de278bb -->
+<!-- translated from README.md at caae95203fc3 -->
 # printfarm
 
 Локальний вебзастосунок для ферми принтерів Bambu Lab і Prusa. Він безпосередньо зв'язується з принтерами в локальній мережі: з Bambu Lab — через локальні інтерфейси (Developer Mode), з Prusa — через PrusaLink. Хмарний обліковий запис та інтернет не потрібні: запуск, вхід і все, що завантажує браузер, надходить із комп'ютера самої ферми.
 
-Версія 1.0.12 розробляється; найновіший випуск — 1.0.11. Завантажте його з [Releases](https://github.com/graabror/printfarm/releases). Що ще не перевірено на справжніх пристроях, описано в [docs/release-1.0.md](../release-1.0.md). Типова мова застосунку — англійська; норвезьку й українську можна обрати окремо на кожному пристрої.
+Версія 1.0.13 розробляється; найновіший випуск — 1.0.12. Завантажте його з [Releases](https://github.com/graabror/printfarm/releases). Що ще не перевірено на справжніх пристроях, описано в [docs/release-1.0.md](../release-1.0.md). Типова мова застосунку — англійська; норвезьку й українську можна обрати окремо на кожному пристрої.
 
 > **Безпека.** 3D-принтер, що друкує без нагляду, створює ризик пожежі. printfarm не є засобом безпеки: він показує дані принтерів і може помилятися чи запізнюватися. Дотримуйтеся інструкцій виробника принтера й установіть виявлення диму там, де стоять принтери. Програма надається без жодних гарантій.
 
@@ -19,11 +19,11 @@
 
 ## Встановлення
 
-Три способи. Оберіть відповідний до комп'ютера й вставте один рядок.
+Два способи. Обирайте за комп'ютером printfarm, тобто комп'ютером, на якому працюватиме printfarm: чи є в нього інтернет? Не за комп'ютером, на якому ви це читаєте, і не за тим, що готує USB-флешку.
 
-### 1. Linux з інтернетом
+### 1. Комп'ютер printfarm має інтернет
 
-Для ПК або Raspberry Pi 4 чи 5 з Ubuntu 24.04 або 26.04, Debian 12 або 13 чи Raspberry Pi OS 64-bit. Відкрийте Terminal на комп'ютері й вставте:
+**ПК з Linux або Raspberry Pi 4 чи 5** (Ubuntu 24.04 або 26.04, Debian 12 або 13, Raspberry Pi OS 64-bit). Відкрийте Terminal на комп'ютері й вставте:
 
 ```bash
 wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh
@@ -31,9 +31,7 @@ wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/la
 
 Покроково й що робити в разі зупинки: [docs/operations/install-linux.md](operations/install-linux.md).
 
-### 2. Docker Compose
-
-Для комп'ютера з Docker. На Linux і Mac у Terminal:
+**Mac або ПК з Windows** запускає printfarm у Docker. Коли Docker Desktop установлено й запущено, на Mac у Terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh | sh
@@ -45,15 +43,21 @@ curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/d
 irm https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.ps1 | iex
 ```
 
-Покроково, а також інші порти й теки: [docs/operations/install-docker.md](operations/install-docker.md).
+Той самий рядок працює на Linux з Docker. Покроково, а також інші порти й теки: [docs/operations/install-docker.md](operations/install-docker.md).
 
-### 3. USB-флешка, без інтернету
+### 2. Комп'ютер printfarm не має інтернету: скористайтеся USB-флешкою
 
-Для комп'ютера без інтернету з тими самими системами, що й у способі 1. Завантажте [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) на будь-якому комп'ютері з інтернетом, скопіюйте на USB-флешку, вставте її в комп'ютер printfarm, відкрийте там Terminal і вставте:
+Для ПК з Linux або Raspberry Pi з тими самими системами, що й вище.
+
+1. На будь-якому іншому комп'ютері з інтернетом завантажте програму для флешки й двічі клацніть її: [для Mac](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip) (відкрийте zip, потім `printfarm-stick.command`) або [для Windows](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip) (відкрийте zip, потім `printfarm-stick.cmd`). На Linux: `sh printfarm-stick.sh` з [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh). Вона завантажує потрібне для флешки зі сторінки випуску printfarm, перевіряє кожен файл і записує все на USB-флешку.
+2. Спершу вона питає одне. **Простий:** сам printfarm, один файл близько 50 МБ. **З автоматичним нарізанням:** автоматичному нарізанню потрібен Docker, також без мережі, тому флешка тоді містить ще Docker і слайсер, від 1,5 до 3 ГБ; програма показує розмір, перш ніж завантажувати щось велике.
+3. Вставте флешку в комп'ютер printfarm, відкрийте там Terminal і вставте:
 
 ```bash
 sudo sh /media/*/*/printfarm-installer.sh
 ```
+
+Коли на флешці є Docker, інсталятор питає, як установлювати. Без програми для флешки, лише для простого способу: самі скопіюйте [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) безпосередньо на USB-флешку.
 
 Покроково, з пам'яткою для друку: [docs/operations/install-usb.md](operations/install-usb.md).
 
@@ -63,8 +67,7 @@ sudo sh /media/*/*/printfarm-installer.sh
 
 - Оновлення: [docs/operations/update.md](operations/update.md). Зміни за версіями: [CHANGELOG.md](../../CHANGELOG.md).
 - Усі налаштування: [docs/operations/configuration.md](../operations/configuration.md).
-- Щоденна робота, відкат і видалення: [docs/operations/deb.md](../operations/deb.md) для способів 1 і 3, [docs/operations/docker.md](../operations/docker.md) для способу 2.
-- Ручне встановлення пакета `.deb` і Docker із файлів без мережі: ті самі дві сторінки. Усі файли є на сторінці [Releases](https://github.com/graabror/printfarm/releases).
+- Щоденна робота, відкат і видалення: [docs/operations/deb.md](../operations/deb.md) без Docker, [docs/operations/docker.md](../operations/docker.md) з Docker. Там само описано ручне встановлення Docker із файлів випуску й пакета `.deb`. Усі файли є на сторінці [Releases](https://github.com/graabror/printfarm/releases).
 
 Вхід визначає `PRINTFARM_REQUIRE_LOGIN`:
 - `off` (типово): без входу в закритій мережі. Дії записуються із пристроєм і мережею.

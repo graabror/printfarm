@@ -10,20 +10,45 @@
 # signature on the list before it installs anything.
 #
 # It can also fetch the full OrcaSlicer for the browser (the image lscr.io/linuxserver/orcaslicer) straight
-# from its registry, without Docker, into the folder third-party (step I3c). That part needs tar, which
-# comes with Windows 10 and later.
+# from its registry, without Docker, into the folder third-party (step I3c). And, for automatic slicing with
+# no internet, printfarm's slicer image for the farm's processor from ghcr.io into slicer, and the OrcaSlicer
+# AppImage it uses, locked in slicer.txt, into third-party. The images need tar, which comes with Windows 10
+# and later. "-Help" says what it does.
 #
 # Written for the PowerShell that comes with Windows (5.1) and for PowerShell 7.
 # Without a keyboard: -System (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all),
-# -Arch (amd64, arm64 or both), -Orca (no or yes, default no) and -Yes.
+# -Arch (amd64, arm64 or both), -Orca (no or yes, default no), -Slicer (yes or no, default yes) and -Yes.
 # Keep it in step with printfarm-stick.sh.
 param(
   [string]$System = $env:PRINTFARM_STICK_SYSTEM,
   [string]$Arch = $env:PRINTFARM_STICK_ARCH,
   [string]$Orca = $env:PRINTFARM_STICK_ORCA,
-  [switch]$Yes
+  [string]$Slicer = $env:PRINTFARM_STICK_SLICER,
+  [string]$Way = $env:PRINTFARM_STICK_WAY,
+  [string]$Dest = $env:PRINTFARM_STICK_DEST,
+  [switch]$Yes,
+  [switch]$Help
 )
 $ErrorActionPreference = 'Stop'
+if ($Help) {
+  @(
+    'printfarm-stick: makes a USB stick for a printfarm machine that has no internet, for printfarm in Docker.',
+    '',
+    '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1',
+    '',
+    'Run it on a Windows PC that is online, in a folder that holds printfarm-installer.sh and the folder',
+    'printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks which system and',
+    'processor the printfarm machine has, and fetches, checked against their checksums:',
+    '  docker\        Docker''s own packages for that system (and iptables and nftables for Debian)',
+    '  slicer\        printfarm''s slicer for automatic slicing, from ghcr.io (asked, default yes)',
+    '  third-party\   the OrcaSlicer it uses, from GitHub, and the full OrcaSlicer for the browser (asked, default no)',
+    'Making the stick is the only step that uses the internet. It says how large the stick must be; copy',
+    'everything in the folder to it. The simple installation needs none of this: printfarm-installer.sh alone.',
+    '',
+    'Without a keyboard: -System, -Arch, -Slicer (yes or no), -Orca (no or yes) and -Yes.'
+  ) | ForEach-Object { Write-Host $_ }
+  exit 0
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Net.Http
 
@@ -40,6 +65,9 @@ $OrcaImage = 'lscr.io/linuxserver/orcaslicer:latest'
 $OrcaRepo = 'linuxserver/orcaslicer'
 $OrcaTag = 'latest'
 $Registry = 'https://lscr.io'
+# Automatic slicing without internet: printfarm's slicer image from ghcr.io and the OrcaSlicer AppImage it uses,
+# both named in slicer.txt in the Docker folder (operator 2026-12-09).
+$SRegistry = 'https://ghcr.io'
 $Accept = @(
   'application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
   'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json')
@@ -52,12 +80,13 @@ function Fail([string[]]$Lines) {
   exit 1
 }
 function Sha([string]$Path) { return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLower() }
-function Ask([int]$Highest, [int]$Default) {
+function Ask([int]$Highest, [int]$Default, [int]$Lowest = 1) {
+  # A $Default of -1: no default, a number must be typed
   while ($true) {
-    $a = Read-Host "    Type the number and press Enter (Enter alone gives $Default)"
-    if (-not $a) { return $Default }
+    $a = if ($Default -ge 0) { Read-Host "    Type the number and press Enter (Enter alone gives $Default)" } else { Read-Host '    Type the number and press Enter' }
+    if (-not $a -and $Default -ge 0) { return $Default }
     $n = 0
-    if ([int]::TryParse($a, [ref]$n) -and $n -ge 1 -and $n -le $Highest) { return $n }
+    if ([int]::TryParse($a, [ref]$n) -and $n -ge $Lowest -and $n -le $Highest) { return $n }
     Note "Type a number from 1 to $Highest."
   }
 }
@@ -129,22 +158,209 @@ function Newer([string]$A, [string]$B) {
   return $false
 }
 
-$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Out = Join-Path $Here 'docker'
-$Tp = Join-Path $Here 'third-party'
+$ToolDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+# The release this copy belongs to, and its key, filled in by packaging/usb/build.py. The tool fetches that
+# release's files, never "latest", so the stick holds the version the tool came with.
+$ReleaseTag = '@RELEASE_TAG@'
+$ReleaseKey = @'
+@RELEASE_KEY@
+'@
+$Release = if ($env:PRINTFARM_STICK_RELEASE) { $env:PRINTFARM_STICK_RELEASE } else { "https://github.com/graabror/printfarm/releases/download/$ReleaseTag" }
 $Tty = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+function FreeMb([string]$Path) { return [int]((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $Path).Path))).AvailableFreeSpace / 1MB) }
 
 Step 'printfarm-stick: a USB stick for a printfarm machine without a network'
-Note "Folder: $Here"
-if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-installer.sh'))) {
-  Fail 'printfarm-installer.sh is not in this folder.', 'Download it, put this file in the same folder, and run it again.'
+Note 'This tool fetches from the internet, on this computer and only now: printfarm''s files from its release'
+Note 'page on GitHub, and for the Docker way Docker''s packages and the slicer. The printfarm machine needs none.'
+Note 'This is for a printfarm machine (the computer that will run printfarm) with no internet. If it has internet,'
+Note 'install there with one line instead: see Install in printfarm''s README.'
+
+# --- where to write: a USB stick, or a folder (never a disk that is not removable) ------------------------------
+$SystemDrive = ($env:SystemDrive + '\').ToUpper()
+if ($null -ne $env:PRINTFARM_STICK_VOLUMES) {
+  $Found = @($env:PRINTFARM_STICK_VOLUMES -split "`n" | Where-Object { $_ } | ForEach-Object { New-Object PSObject -Property @{ Path = $_; Label = (Split-Path -Leaf $_); Gb = 0 } })
+} else {
+  # Removable volumes with a drive letter, never the system's own drive (round 4, L2)
+  $Found = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -eq 'Removable' -and $_.DriveLetter } |
+    ForEach-Object { New-Object PSObject -Property @{ Path = "$($_.DriveLetter):\"; Label = $_.FileSystemLabel; Gb = [Math]::Round($_.Size / 1GB, 1) } } |
+    Where-Object { $_.Path.ToUpper() -ne $SystemDrive })
 }
-$Bundle = Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' |
-  Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SHA256SUMS') } | Select-Object -Last 1
+function Writable([string]$Path) {
+  try { $t = Join-Path $Path ('.printfarm-write-test-' + [Guid]::NewGuid().ToString('N')); [IO.File]::WriteAllText($t, 'x'); Remove-Item -LiteralPath $t -Force; return $true }
+  catch { return $false }
+}
+$Vols = @()
+foreach ($v in $Found) {
+  if (Writable $v.Path) { $Vols += $v }
+  else { Note "Found $($v.Label) at $($v.Path), but it is read-only or locked and cannot be used." }  # round 4, N4
+}
+if (-not $Dest) {
+  if ($Vols.Count -eq 0) {
+    $Dest = $ToolDir
+    Note "No USB stick found. The files go to this folder: $Dest"
+    Note 'Copy everything in it to a USB stick afterwards.'
+  } elseif ($Tty) {
+    Step 'Which USB stick?'
+    for ($i = 0; $i -lt $Vols.Count; $i++) { Note "$($i + 1)) $($Vols[$i].Label), $($Vols[$i].Gb) GB, $(FreeMb $Vols[$i].Path) MB free: $($Vols[$i].Path)" }
+    Note "0) None: write to this folder ($ToolDir) and copy it myself"
+    # No default when there is more than one
+    if ($Vols.Count -eq 1) { $n = Ask 1 1 0 } else { $n = Ask $Vols.Count -1 0 }
+    $Dest = if ($n -eq 0) { $ToolDir } else { $Vols[$n - 1].Path }
+  } elseif ($Vols.Count -eq 1) {
+    $Dest = $Vols[0].Path
+  } else {
+    Fail 'More than one USB stick is in, and nobody is at the keyboard. Set -Dest to the one to use.'
+  }
+}
+if (-not (Test-Path -LiteralPath $Dest -PathType Container)) { Fail "Cannot write to $Dest." }
+$Here = (Resolve-Path -LiteralPath $Dest).Path
+$Out = Join-Path $Here 'docker'
+$Tp = Join-Path $Here 'third-party'
+$Sl = Join-Path $Here 'slicer'
+Note "Writing to: $Here ($(FreeMb $Here) MB free). Nothing there is deleted, and nothing is formatted."
+
+# --- the way: one file, or Docker with automatic slicing -------------------------------------------------------
+if (-not $Way -and (Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' -ErrorAction SilentlyContinue)) { $Way = 'docker' }
+if (-not $Way) {
+  if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Way (simple or docker) is not given.' }
+  Step 'Simple, or with automatic slicing?'
+  Note '1) Simple: printfarm itself, one file of about 50 MB. No automatic slicing.'
+  Note '2) With automatic slicing: printfarm in Docker, Docker itself and the slicer for the printfarm machine.'
+  Note '   Automatic slicing needs Docker, also without a network. Plan on 1.5 to 3 GB; the size is shown before'
+  Note '   anything big is fetched.'
+  $Way = @('simple', 'docker')[(Ask 2 1) - 1]
+}
+if (@('simple', 'docker') -notcontains $Way) { Fail "-Way must be simple or docker (got: $Way)." }
+# The simple way needs about 50 MB; the Docker way's need is counted and checked before anything big is fetched.
+if ($Way -eq 'simple' -and (FreeMb $Here) -lt 60) { Fail "There is too little free space on $Here (the simple way needs about 60 MB)." }
+
+# --- printfarm's own files, from the release of this tool's version --------------------------------------------
+$Sums = Join-Path $Here 'SHA256SUMS'
+$ThisBundle = $null
+function Listed([string]$Name) {
+  if (-not (Test-Path -LiteralPath $Sums)) { return '' }
+  foreach ($l in [IO.File]::ReadAllLines($Sums)) {
+    $parts = $l -split '\s+', 2
+    if ($parts.Count -eq 2 -and ($parts[1] -eq $Name -or $parts[1] -eq "*$Name")) { return $parts[0] }
+  }
+  return ''
+}
+function ReleaseFile([string]$Name) {
+  # A name from SHA256SUMS is only ever a plain file name here (round 4, L4).
+  if (-not $Name -or $Name -match '[/\\]|^\.|\.\.') { Fail "The release's SHA256SUMS names a file oddly: $Name" }
+  $want = Listed $Name
+  if (-not $want) { Fail "The release's SHA256SUMS does not list $Name." }
+  $f = Join-Path $Here $Name
+  if ((Test-Path -LiteralPath $f) -and (Sha $f) -eq $want) { Note "already here and checked: $Name"; return }
+  Note "fetching $Name"
+  if (-not (Fetch "$Release/$Name" "$f.part")) { Fail "Could not fetch $Name from $Release.", 'Is this computer online? Run this again: what is fetched is kept.' }
+  if ((Sha "$f.part") -ne $want) { Remove-Item -LiteralPath "$f.part" -Force; Fail "$Name does not match the release's SHA256SUMS. Run this again." }
+  Move-Item -LiteralPath "$f.part" -Destination $f -Force
+}
+if ($ReleaseTag -and $ReleaseTag -notmatch '@') {  # not a development build or a copy from the repository
+  Step "Fetching printfarm $ReleaseTag from its release page"
+  $tmpSums = Join-Path ([IO.Path]::GetTempPath()) ('printfarm-sums.' + [Guid]::NewGuid().ToString('N'))
+  if (-not (Fetch "$Release/SHA256SUMS" $tmpSums)) { Fail "Could not fetch SHA256SUMS from $Release.", 'Is this computer online?' }
+  # A release without a signature answers 404; any other failure is said as such, not as "no signature" (N1).
+  $hasSig = $false
+  try {
+    $res = $client.GetAsync("$Release/SHA256SUMS.sig").GetAwaiter().GetResult()
+    if ($res.IsSuccessStatusCode) { [IO.File]::WriteAllBytes("$tmpSums.sig", $res.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()); $hasSig = $true }
+    elseif ([int]$res.StatusCode -ne 404) { Fail "Could not fetch SHA256SUMS.sig from $Release ($([int]$res.StatusCode)).", 'Is this computer online? Run this again.' }
+    $res.Dispose()
+  } catch { Fail "Could not fetch SHA256SUMS.sig from $Release.", 'Is this computer online? Run this again.' }
+  # The release key's signature over the list, where this computer can check it (OpenSSL 3).
+  $ossl = Get-Command openssl -ErrorAction SilentlyContinue
+  $osslMajor = 0
+  if ($ossl) { $v = (& openssl version 2>$null); if ($v -match '^OpenSSL (\d+)\.') { $osslMajor = [int]$Matches[1] } }
+  if (-not $hasSig) {
+    Note 'The release has no SHA256SUMS.sig: the files are checked against SHA256SUMS only.'
+  } elseif ($osslMajor -ge 3) {
+    WriteText "$tmpSums.pem" ($ReleaseKey.Trim() + "`n")
+    & openssl pkeyutl -verify -pubin -inkey "$tmpSums.pem" -rawin -in $tmpSums -sigfile "$tmpSums.sig" *> $null
+    if ($LASTEXITCODE -ne 0) { Fail 'The signature on the release''s SHA256SUMS does not match printfarm''s release key. Nothing was written.' }
+    Note 'SHA256SUMS: the release key''s signature matches.'
+  } else {
+    Note 'This computer has no OpenSSL 3, so the signature on SHA256SUMS is not checked here. Every file is still'
+    Note 'checked against SHA256SUMS (from GitHub over HTTPS), and the installer checks it again on the printfarm machine.'
+  }
+  Copy-Item -LiteralPath $tmpSums -Destination $Sums -Force
+  # A signature from an earlier release must not stay beside the new list: the installer would stop on it (L6).
+  if ($hasSig) { Copy-Item -LiteralPath "$tmpSums.sig" -Destination (Join-Path $Here 'SHA256SUMS.sig') -Force }
+  elseif (Test-Path -LiteralPath (Join-Path $Here 'SHA256SUMS.sig')) {
+    Remove-Item -LiteralPath (Join-Path $Here 'SHA256SUMS.sig') -Force
+    Note 'Removed SHA256SUMS.sig from an earlier release: it does not belong to the new SHA256SUMS.'
+  }
+  Remove-Item -Path "$tmpSums*" -Force -ErrorAction SilentlyContinue
+  ReleaseFile 'printfarm-installer.sh'
+  if ($Way -eq 'docker') {
+    $tgz = ''
+    foreach ($l in [IO.File]::ReadAllLines($Sums)) { if ($l -match '\s\*?(printfarm-docker-[A-Za-z0-9.+_-]*\.tar\.gz)$') { $tgz = $Matches[1]; break } }
+    if (-not $tgz) { Fail 'The release''s SHA256SUMS lists no printfarm-docker-<version>.tar.gz.' }
+    $unpacked = Join-Path $Here ($tgz -replace '\.tar\.gz$', '')
+    # Unpacked and complete already (checked against the folder's own SHA256SUMS): the archive is not needed.
+    $complete = Test-Path -LiteralPath (Join-Path $unpacked 'SHA256SUMS')
+    if ($complete) {
+      foreach ($l in [IO.File]::ReadAllLines((Join-Path $unpacked 'SHA256SUMS'))) {
+        $parts = $l -split '\s+', 2
+        if ($parts.Count -ne 2) { continue }
+        $f = Join-Path $unpacked ($parts[1] -replace '^\*', '')
+        if (-not (Test-Path -LiteralPath $f) -or (Sha $f) -ne $parts[0]) { $complete = $false; break }
+      }
+    }
+    if ($complete) { Note "already here and checked: $($tgz -replace '\.tar\.gz$', '')" }
+    else {
+      ReleaseFile $tgz
+      Note "unpacking $tgz"
+      & tar -xzf (Join-Path $Here $tgz) -C $Here
+      if ($LASTEXITCODE -ne 0) { Fail "Could not unpack $tgz." }
+    }
+    # The archive is not used on the machine: it goes once the folder is unpacked (round 4, N2).
+    Remove-Item -LiteralPath (Join-Path $Here $tgz) -Force -ErrorAction SilentlyContinue
+    $ThisBundle = $unpacked
+  }
+} else {
+  Note 'This copy of printfarm-stick is not from a release, so it fetches no printfarm files: it uses the ones here.'
+  if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-installer.sh'))) {
+    Fail "printfarm-installer.sh is not in $Here.", 'Use printfarm-stick from a release, or put the file there yourself, and run it again.'
+  }
+}
+
+if ($Way -eq 'simple') {
+  Step 'Checking what was written'
+  $want = Listed 'printfarm-installer.sh'
+  if ($want) {
+    if ((Sha (Join-Path $Here 'printfarm-installer.sh')) -ne $want) { Fail "printfarm-installer.sh on $Here does not match SHA256SUMS when read back. Use another USB stick." }
+    Note 'printfarm-installer.sh: read back and checked.'
+  }
+  Step 'Done'
+  Note "$Here has printfarm-installer.sh and SHA256SUMS."
+  if ($Here -eq $ToolDir) { Note 'Copy them to the top of a USB stick, not inside a folder.' }
+  Note 'Eject the USB stick before you remove it (Safely Remove Hardware). On the printfarm machine, open Terminal and paste:'
+  Note '    sudo sh /media/*/*/printfarm-installer.sh'
+  $client.Dispose()
+  exit 0
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-installer.sh'))) { Fail "printfarm-installer.sh is not in $Here." }
+# The folder of this release; for a copy from the repository the newest by version (round 4, L5).
+$all = @(Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' |
+  Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SHA256SUMS') })
+if ($ThisBundle) { $Bundle = $all | Where-Object { $_.FullName -eq $ThisBundle } | Select-Object -First 1 }
+else {
+  $Bundle = $all | Sort-Object { $v = [regex]::Match($_.Name, '\d+(\.\d+)+').Value; if ($v) { [version]$v } else { [version]'0.0' } } | Select-Object -Last 1
+}
+# Folders of other versions go to old/ (never deleted), so that nothing picks them by mistake (round 4, L5)
+foreach ($d in $all) {
+  if (-not $Bundle -or $d.FullName -eq $Bundle.FullName) { continue }
+  $old = Join-Path $Here 'old'
+  [void][IO.Directory]::CreateDirectory($old)
+  try { Move-Item -LiteralPath $d.FullName -Destination $old; Note "Moved a Docker folder from another version to old/: $($d.Name)" }
+  catch { Note "Also on the USB stick, not used by this version: $($d.Name)" }
+}
 if (-not $Bundle) {
-  Fail 'The folder printfarm-docker-<version> is not in this folder.',
-    'Docker is only needed for printfarm in Docker. Download that folder too, put it here, and run this again.',
-    'For the simple installation, copy printfarm-installer.sh to the USB stick as it is: it needs nothing more.'
+  Fail "The folder printfarm-docker-<version> is not in $Here.",
+    'Use printfarm-stick from a release, which fetches it, or unpack printfarm-docker-<version>.tar.gz there.'
 }
 Note "Found printfarm-installer.sh and $($Bundle.Name)."
 
@@ -202,6 +418,41 @@ if (-not $Orca -and $Tty) {
 }
 if (-not $Orca) { $Orca = 'no' }
 if (@('no', 'yes') -notcontains $Orca) { Fail "-Orca must be no or yes (got: $Orca)." }
+
+$SlicerTxt = Join-Path $Bundle.FullName 'slicer.txt'
+if (Test-Path -LiteralPath $SlicerTxt) {
+  # slicer.txt says which slicer to fetch: it must be the one the folder's SHA256SUMS lists (Kvalitet round 3).
+  $line = [IO.File]::ReadAllLines((Join-Path $Bundle.FullName 'SHA256SUMS')) | Where-Object { $_ -match '\s\*?slicer\.txt$' } | Select-Object -First 1
+  if ($line -and (Sha $SlicerTxt) -ne ($line -split '\s+')[0]) { Fail "slicer.txt in $($Bundle.Name) does not match the folder's SHA256SUMS. Unpack the Docker folder again." }
+}
+$SlicerImage = ''; $SlicerVersion = ''; $OrcaVersion = ''; $OrcaRelease = ''; $AppImages = @{}; $SlicerPins = @{}
+if (Test-Path -LiteralPath $SlicerTxt) {
+  foreach ($line in [IO.File]::ReadAllLines($SlicerTxt)) {
+    if ($line -match '^SLICER_IMAGE=(.+)$') { $SlicerImage = $Matches[1] }
+    elseif ($line -match '^ORCA_VERSION=(.+)$') { $OrcaVersion = $Matches[1] }
+    elseif ($line -match '^ORCA_RELEASE=(.+)$') { $OrcaRelease = $Matches[1] }
+    elseif ($line -match '^SLICER_IMAGE_ID_(amd64|arm64)=(sha256:[0-9a-f]{64})$') { $SlicerPins[$Matches[1]] = $Matches[2] }
+    elseif ($line -match '^APPIMAGE_(amd64|arm64)=(\S+) (\d+) ([0-9a-f]{64})$') {
+      if ($Matches[2] -match '[/\\]|^\.|\.\.') { Fail "slicer.txt names OrcaSlicer for $($Matches[1]) oddly ($($Matches[2]))." }
+      $AppImages[$Matches[1]] = New-Object PSObject -Property @{ Name = $Matches[2]; Size = [long]$Matches[3]; Sum = $Matches[4] }
+    }
+  }
+  $SlicerVersion = ($SlicerImage -split ':')[-1]
+} else {
+  # A Docker folder from before 1.0.13 does not say which slicer belongs to it.
+  if ($Slicer -eq 'yes') { Fail "$($Bundle.Name) has no slicer.txt, so automatic slicing cannot be brought.", 'Download the Docker folder of 1.0.13 or newer.' }
+  $Slicer = 'no'
+}
+if (-not $Slicer -and $Tty) {
+  Step 'Bring automatic slicing?'
+  Note "printfarm's slicer ($SlicerImage, from ghcr.io) and OrcaSlicer $OrcaVersion (from GitHub), about"
+  Note '400 MB for each processor. With them the installer can add automatic slicing with no internet.'
+  Note '1) Yes'
+  Note '2) No'
+  $Slicer = @('yes', 'no')[(Ask 2 1) - 1]
+}
+if (-not $Slicer) { $Slicer = 'yes' }
+if (@('no', 'yes') -notcontains $Slicer) { Fail "-Slicer must be no or yes (got: $Slicer)." }
 
 $Work = Join-Path ([IO.Path]::GetTempPath()) ('printfarm-stick.' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($Work)
@@ -292,48 +543,85 @@ try {
     }
   }
 
-  # The full OrcaSlicer: read from the registry what the image for each processor is made of (I3a).
-  $OrcaTodo = @()
-  $orcaMb = 0
-  $RBase = "$Registry/v2/$OrcaRepo"
-  if ($Orca -eq 'yes') {
-    Step "Reading what the full OrcaSlicer is made of, from $($Registry -replace '^https://', '')"
+  # ImgPlan: read from the registry what the image for each processor is made of, without Docker (I3a). An image
+  # already fetched, with the same manifest, is kept (<base>-<arch>.tar and .txt). Returns what is left to fetch.
+  function ImgPlan([string]$Key, [string]$Reg, [string]$Repo, [string]$Tag, [string]$Name, [string]$Base) {
+    $rbase = "$Reg/v2/$Repo"
+    $script:Token = $null
     # The registry says where to ask for a token in the WWW-Authenticate header of a 401. No account is needed.
     $first = $null
-    try { $first = RegSend "$RBase/manifests/$OrcaTag" $true } catch { Fail "Could not reach $($Registry -replace '^https://', '')." }
+    try { $first = RegSend "$rbase/manifests/$Tag" $true } catch { Fail "Could not reach $($Reg -replace '^https://', '')." }
     if ([int]$first.StatusCode -eq 401) {
       $challenge = ($first.Headers.WwwAuthenticate | ForEach-Object { $_.ToString() }) -join ', '
       if ($challenge -notmatch 'realm="([^"]*)"') { Fail 'The registry asked for a login this tool does not know.' }
       $realm = $Matches[1]
       $service = ''
       if ($challenge -match 'service="([^"]*)"') { $service = $Matches[1] }
-      $answer = RegSend "${realm}?service=${service}&scope=repository:${OrcaRepo}:pull" $false
+      $answer = RegSend "${realm}?service=${service}&scope=repository:${Repo}:pull" $false
       if (-not $answer.IsSuccessStatusCode) { Fail "Could not get a token from $realm." }
       $script:Token = ($answer.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).token
       if (-not $script:Token) { Fail "The answer from $realm had no token." }
     }
     $first.Dispose()
-    $topPath = Join-Path $Work 'orca.top'
-    if (-not (RegSave "$RBase/manifests/$OrcaTag" $topPath $true)) { Fail "Could not read $OrcaImage." }
+    $topPath = Join-Path $Work "$Key.top"
+    if (-not (RegSave "$rbase/manifests/$Tag" $topPath $true)) { Fail "Could not read $Name." }
     $top = [IO.File]::ReadAllText($topPath) | ConvertFrom-Json
+    $todo = @()
     foreach ($a in $Archs) {
       $entry = @($top.manifests | Where-Object { $_.platform.os -eq 'linux' -and $_.platform.architecture -eq $a })[0]
-      if (-not $entry) { Fail "$OrcaImage has no image for $a." }
-      $mPath = Join-Path $Work "orca.$a.manifest"
-      if (-not (RegSave "$RBase/manifests/$($entry.digest)" $mPath $true)) { Fail "Could not read the image for $a." }
+      if (-not $entry) { Fail "$Name has no image for $a." }
+      $mPath = Join-Path $Work "$Key.$a.manifest"
+      if (-not (RegSave "$rbase/manifests/$($entry.digest)" $mPath $true)) { Fail "Could not read the image for $a." }
       if (('sha256:' + (Sha $mPath)) -ne $entry.digest) { Fail "The description of the image for $a does not match its checksum." }
       $m = [IO.File]::ReadAllText($mPath) | ConvertFrom-Json
       $layers = @($m.layers)
       if (-not $m.config.digest -or $layers.Count -eq 0) { Fail "Could not read the parts of the image for $a." }
       $mb = [Math]::Floor((([long]$m.config.size) + ($layers | Measure-Object -Property size -Sum).Sum) / 1MB)
-      $tar = Join-Path $Tp "orcaslicer-$a.tar"
-      $txt = Join-Path $Tp "orcaslicer-$a.txt"
+      $tar = "$Base-$a.tar"
+      $txt = "$Base-$a.txt"
       if ((Test-Path -LiteralPath $tar) -and (Test-Path -LiteralPath $txt) -and ([IO.File]::ReadAllLines($txt) -contains "Manifest: $($entry.digest)")) {
         Note "${a}: already here, and still the newest ($mb MB)"
       } else {
         Note "${a}: $($layers.Count) layers, $mb MB"
-        $orcaMb += $mb
-        $OrcaTodo += New-Object PSObject -Property @{ Arch = $a; Digest = $entry.digest; Path = $mPath; Manifest = $m; Layers = $layers }
+        $todo += New-Object PSObject -Property @{ Arch = $a; Digest = $entry.digest; Path = $mPath; Manifest = $m; Layers = $layers;
+                                                  Mb = $mb; RBase = $rbase; Token = $script:Token; Name = $Name; Tag = $Tag; Base = $Base }
+      }
+    }
+    return ,$todo
+  }
+
+  $OrcaTodo = @()
+  $orcaMb = 0
+  if ($Orca -eq 'yes') {
+    Step "Reading what the full OrcaSlicer is made of, from $($Registry -replace '^https://', '')"
+    $OrcaTodo = ImgPlan 'orca' $Registry $OrcaRepo $OrcaTag $OrcaImage (Join-Path $Tp 'orcaslicer')
+    $orcaMb = ($OrcaTodo | Measure-Object -Property Mb -Sum).Sum
+    if (-not $orcaMb) { $orcaMb = 0 }
+  }
+  $SlicerTodo = @()
+  $AppTodo = @()
+  $slicerMb = 0
+  if ($Slicer -eq 'yes') {
+    Step "Reading what the slicer is made of, from $($SRegistry -replace '^https://', '')"
+    $sref = $SlicerImage -replace '^ghcr\.io/', ''
+    $SlicerTodo = ImgPlan 'slicer' $SRegistry ($sref -replace ':[^:]*$', '') $SlicerVersion $SlicerImage (Join-Path $Sl "printfarm-slicer-$SlicerVersion")
+    $slicerMb = ($SlicerTodo | Measure-Object -Property Mb -Sum).Sum
+    if (-not $slicerMb) { $slicerMb = 0 }
+    foreach ($a in $Archs) {
+      # Only the image this version of printfarm names by its ID (slicer.txt, in the folder's SHA256SUMS).
+      $found = ([IO.File]::ReadAllText((Join-Path $Work "slicer.$a.manifest")) | ConvertFrom-Json).config.digest
+      if ($SlicerPins[$a]) {
+        if ($found -ne $SlicerPins[$a]) { Fail "The slicer image for $a on ghcr.io is not the one this printfarm names.", "Expected the image $($SlicerPins[$a]), found $found. Nothing was fetched." }
+      } else { Note "slicer.txt locks no image for $a (a development build): the image is taken as ghcr.io gives it." }
+      $ai = $AppImages[$a]
+      if (-not $ai) { Fail "slicer.txt in $($Bundle.Name) has no OrcaSlicer for $a." }
+      $f = Join-Path $Tp $ai.Name
+      if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -eq $ai.Size -and (Sha $f) -eq $ai.Sum) {
+        Note "OrcaSlicer $OrcaVersion for ${a}: already here"
+      } else {
+        Note "OrcaSlicer $OrcaVersion for ${a}: $([Math]::Floor($ai.Size / 1MB)) MB"
+        $AppTodo += $a
+        $slicerMb += [Math]::Floor($ai.Size / 1MB)
       }
     }
   }
@@ -343,8 +631,10 @@ try {
   Step 'What will be fetched'
   Note "$($Plan.Count) files, $totalMb MB in all, to the folder docker in $Here."
   if ($OrcaTodo.Count -gt 0) { Note "The full OrcaSlicer, $orcaMb MB, to the folder third-party. It needs twice that while it is put together." }
+  if ($slicerMb -gt 0) { Note "Automatic slicing, $slicerMb MB, to the folders slicer and third-party." }
   Note "Free space there: $freeMb MB."
-  if ($freeMb -le $totalMb + $orcaMb * 2 + 10) { Fail 'There is too little free space in this folder.' }
+  if ($freeMb -le $totalMb + $orcaMb * 2 + $slicerMb * 2 + 10) { Fail 'There is too little free space in this folder.' }
+  Note 'This is the only step that uses the internet. The printfarm machine needs none.' 
   if (-not $Yes -and -not $env:PRINTFARM_STICK_YES) {
     if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Yes is not given.' }
     [void](Read-Host '    Press Enter to fetch, or Ctrl+C to stop')
@@ -402,14 +692,14 @@ try {
   $lines += $Plan | ForEach-Object { if ($_.Kind -eq 'system') { "$($_.Set)/$($_.Arch)/system/$($_.Name)  sha256:$($_.Sum)" } else { "$($_.Set)/$($_.Arch)/$($_.Name)  sha256:$($_.Sum)" } }
   [IO.File]::WriteAllText((Join-Path $Out 'SOURCE.txt'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
 
-  # --- the full OrcaSlicer -----------------------------------------------------------------------------------
+  # --- the images ------------------------------------------------------------------------------------------------
   # Every part is checked against its digest and kept between runs, so a run that is cut off goes on where
   # it stopped. The file is an OCI image layout with a manifest.json beside it, as plain ustar: that is what
   # `docker load` takes both with and without the containerd image store (I3a).
-  foreach ($o in $OrcaTodo) {
+  function ImgFetch($o) {
     $a = $o.Arch
-    Step "Fetching the full OrcaSlicer for $a"
-    $parts = Join-Path $Tp "orcaslicer-$a.parts"
+    $script:Token = $o.Token
+    $parts = "$($o.Base)-$a.parts"
     $blobs = Join-Path (Join-Path $parts 'blobs') 'sha256'
     [void][IO.Directory]::CreateDirectory($blobs)
     $config = $o.Manifest.config.digest
@@ -422,8 +712,8 @@ try {
         Note "$i/$($o.Layers.Count)  already here"
       } else {
         Note "$i/$($o.Layers.Count)  $([Math]::Floor([long]$b.size / 1MB)) MB"
-        if (-not (RegSave "$RBase/blobs/$($b.digest)" "$file.part" $false)) { Fail 'Could not fetch a part of OrcaSlicer. Run this again: what is fetched is kept.' }
-        if (('sha256:' + (Sha "$file.part")) -ne $b.digest) { Fail 'A part of OrcaSlicer does not match its checksum. Run this again.' }
+        if (-not (RegSave "$($o.RBase)/blobs/$($b.digest)" "$file.part" $false)) { Fail "Could not fetch a part of $($o.Name). Run this again: what is fetched is kept." }
+        if (('sha256:' + (Sha "$file.part")) -ne $b.digest) { Fail "A part of $($o.Name) does not match its checksum. Run this again." }
         Move-Item -LiteralPath "$file.part" -Destination $file -Force
       }
       $i++
@@ -435,14 +725,23 @@ try {
     if (-not $mediaType) { $mediaType = 'application/vnd.oci.image.manifest.v1+json' }
     # The JSON is written by hand so that both tools give the same bytes.
     WriteText (Join-Path $parts 'oci-layout') '{"imageLayoutVersion":"1.0.0"}'
-    WriteText (Join-Path $parts 'index.json') ('{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"' + $mediaType + '","digest":"' + $o.Digest + '","size":' + (Get-Item -LiteralPath $o.Path).Length + ',"annotations":{"io.containerd.image.name":"' + $OrcaImage + '","org.opencontainers.image.ref.name":"' + $OrcaTag + '"},"platform":{"architecture":"' + $a + '","os":"linux"}}]}')
+    WriteText (Join-Path $parts 'index.json') ('{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"' + $mediaType + '","digest":"' + $o.Digest + '","size":' + (Get-Item -LiteralPath $o.Path).Length + ',"annotations":{"io.containerd.image.name":"' + $o.Name + '","org.opencontainers.image.ref.name":"' + $o.Tag + '"},"platform":{"architecture":"' + $a + '","os":"linux"}}]}')
     $list = ($o.Layers | ForEach-Object { '"blobs/sha256/' + $_.digest.Substring(7) + '"' }) -join ','
-    WriteText (Join-Path $parts 'manifest.json') ('[{"Config":"blobs/sha256/' + $config.Substring(7) + '","RepoTags":["' + $OrcaImage + '"],"Layers":[' + $list + ']}]')
+    WriteText (Join-Path $parts 'manifest.json') ('[{"Config":"blobs/sha256/' + $config.Substring(7) + '","RepoTags":["' + $o.Name + '"],"Layers":[' + $list + ']}]')
     Note 'Putting the file together'
-    $tar = Join-Path $Tp "orcaslicer-$a.tar"
+    $tar = "$($o.Base)-$a.tar"
     & tar --format=ustar -cf "$tar.part" -C $parts oci-layout index.json blobs manifest.json
-    if ($LASTEXITCODE -ne 0) { Fail 'Could not write the file for OrcaSlicer.' }
+    if ($LASTEXITCODE -ne 0) { Fail "Could not write the file for $($o.Name)." }
     Move-Item -LiteralPath "$tar.part" -Destination $tar -Force
+    Remove-Item -LiteralPath $parts -Recurse -Force
+    return $tar
+  }
+
+  foreach ($o in $OrcaTodo) {
+    $a = $o.Arch
+    Step "Fetching the full OrcaSlicer for $a"
+    [void][IO.Directory]::CreateDirectory($Tp)
+    $tar = ImgFetch $o
     WriteText (Join-Path $Tp "orcaslicer-$a.txt") ((@(
       'The full OrcaSlicer for the browser, fetched by printfarm-stick',
       "Image: $OrcaImage",
@@ -454,14 +753,74 @@ try {
       '',
       "The image is LinuxServer.io's (its packaging is GPL-3.0) with OrcaSlicer (AGPL-3.0) inside.",
       'It is their file, fetched by you from its source. printfarm does not distribute it.') -join "`n") + "`n")
-    Remove-Item -LiteralPath $parts -Recurse -Force
     Note "Done: third-party/orcaslicer-$a.tar ($([Math]::Floor((Get-Item -LiteralPath $tar).Length / 1MB)) MB)"
   }
 
+  # --- automatic slicing ------------------------------------------------------------------------------------------
+  foreach ($o in $SlicerTodo) {
+    $a = $o.Arch
+    Step "Fetching printfarm's slicer for $a"
+    [void][IO.Directory]::CreateDirectory($Sl)
+    $tar = ImgFetch $o
+    $n = "printfarm-slicer-$SlicerVersion-$a.tar"
+    WriteText (Join-Path $Sl "printfarm-slicer-$SlicerVersion-$a.txt") ((@(
+      "printfarm's slicer for automatic slicing, fetched by printfarm-stick",
+      "Image: $SlicerImage",
+      "Manifest: $($o.Digest)",
+      "Processor: $a",
+      "Fetched: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm')) UTC, from $($SRegistry -replace '^https://', '')",
+      "SHA256: $(Sha $tar)  $n",
+      "The installer loads it when automatic slicing is chosen: docker load -i $n") -join "`n") + "`n")
+    Note "Done: slicer/$n ($([Math]::Floor((Get-Item -LiteralPath $tar).Length / 1MB)) MB)"
+  }
+  foreach ($a in $AppTodo) {
+    $ai = $AppImages[$a]
+    Step "Fetching OrcaSlicer $OrcaVersion for $a ($([Math]::Floor($ai.Size / 1MB)) MB)"
+    [void][IO.Directory]::CreateDirectory($Tp)
+    $f = Join-Path $Tp $ai.Name
+    if (-not (Fetch "$OrcaRelease$($ai.Name)" "$f.part")) { Fail "Could not fetch $($ai.Name). Run this again." }
+    if ((Get-Item -LiteralPath "$f.part").Length -ne $ai.Size -or (Sha "$f.part") -ne $ai.Sum) {
+      Remove-Item -LiteralPath "$f.part" -Force
+      Fail "$($ai.Name) does not match the checksum in slicer.txt. Run this again."
+    }
+    Move-Item -LiteralPath "$f.part" -Destination $f -Force
+    WriteText (Join-Path $Tp "OrcaSlicer-$a.txt") ((@(
+      "OrcaSlicer $OrcaVersion, the official AppImage, fetched by printfarm-stick from $OrcaRelease",
+      "SHA256: $($ai.Sum)  $($ai.Name)",
+      'OrcaSlicer is AGPL-3.0. The installer puts it in the slicer''s data folder, which unpacks it unchanged.',
+      'It is OrcaSlicer''s own file, fetched by you from its source. printfarm does not distribute it.') -join "`n") + "`n")
+  }
+
+  Step 'Checking what was written'
+  # Every file read back from where it was written, against its checksum: a stick that loses data is found here.
+  $want = Listed 'printfarm-installer.sh'
+  if ($want -and (Sha (Join-Path $Here 'printfarm-installer.sh')) -ne $want) { Fail 'printfarm-installer.sh does not match SHA256SUMS when read back. Use another USB stick.' }
+  foreach ($l in [IO.File]::ReadAllLines((Join-Path $Bundle.FullName 'SHA256SUMS'))) {
+    $parts = $l -split '\s+', 2
+    if ($parts.Count -ne 2) { continue }
+    if ((Sha (Join-Path $Bundle.FullName ($parts[1] -replace '^\*', ''))) -ne $parts[0]) { Fail "$($Bundle.Name) does not match its SHA256SUMS when read back. Use another USB stick." }
+  }
+  foreach ($t in @(Get-ChildItem -Path (Join-Path $Sl 'printfarm-slicer-*.tar'), (Join-Path $Tp 'orcaslicer-*.tar') -ErrorAction SilentlyContinue)) {
+    $txt = [IO.Path]::ChangeExtension($t.FullName, '.txt')
+    $line = [IO.File]::ReadAllLines($txt) | Where-Object { $_ -like 'SHA256: *' } | Select-Object -First 1
+    if ((Sha $t.FullName) -ne ($line -split ' ')[1]) { Fail "$($t.Name) does not match its checksum when read back." }
+  }
+  Note 'Read back and checked.'
   Step 'Done'
-  Note 'Copy everything in this folder to the USB stick:'
-  if (Test-Path -LiteralPath $Tp) { Note "    printfarm-installer.sh, $($Bundle.Name), docker and third-party" }
-  else { Note "    printfarm-installer.sh, $($Bundle.Name) and docker" }
+  $stickBytes = (Get-Item -LiteralPath (Join-Path $Here 'printfarm-installer.sh')).Length
+  foreach ($d in @($Bundle.FullName, $Out, $Tp, $Sl)) {
+    if (Test-Path -LiteralPath $d) { $stickBytes += (Get-ChildItem -LiteralPath $d -Recurse -File | Measure-Object -Property Length -Sum).Sum }
+  }
+  Note "The USB stick needs $([Math]::Floor($stickBytes / 1MB) + 1) MB."
+  if ($Here -eq $ToolDir) {
+    Note 'Copy everything in this folder to the top of a USB stick:'
+    $what = "printfarm-installer.sh, $($Bundle.Name), docker"
+    if (Test-Path -LiteralPath $Sl) { $what += ', slicer' }
+    if (Test-Path -LiteralPath $Tp) { $what += ', third-party' }
+    Note "    $what"
+  } else {
+    Note "Everything is on $Here. Eject the USB stick before you remove it (Safely Remove Hardware)."
+  }
   Note 'On the printfarm machine, run printfarm-installer.sh as the guide says and choose "With Docker".'
   Note "The installer checks Docker's signature, and that the machine has what Docker needs, before it installs."
 } finally {

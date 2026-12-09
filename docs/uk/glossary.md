@@ -1,4 +1,4 @@
-<!-- translated from docs/glossary.md at d508cadec065 -->
+<!-- translated from docs/glossary.md at caae95203fc3 -->
 # Глосарій
 
 Англійські терміни застосунку (`app/web/i18n/en.json`) з українськими відповідниками й норвезькими термінами з `nb.json`. Документація, інсталятор, командний рядок і журнал уживають ті самі слова. Якщо терміна немає, використайте відповідник із `en.json` і додайте його сюди.
@@ -9,6 +9,7 @@
 |---|---|---|
 | принтерна ферма, ферма (print farm, farm) | printfarm, farm | Назва продукту завжди **printfarm** (малими літерами) |
 | принтер (printer) | skriver | Принтер ніколи не називають «машиною»; англійське «machine» означає комп'ютер, на якому працює printfarm |
+| комп'ютер printfarm (printfarm machine, the machine) | printfarm-maskinen, maskinen | Комп'ютер, на якому працює printfarm. Фахівці можуть казати **хост** (host). Спосіб установлення визначає те, чи має інтернет саме він, а не комп'ютер, на якому ви читаєте, чи той, що готує USB-флешку |
 | модель принтера, модель (printer model, model) | skrivermodell, modell | |
 | код моделі (model key) | modellnøkkel | Код у нарізаному файлі, що позначає модель принтера (`C12`, `COREONE`, `XLP2T` …) |
 | стелаж (rack) | reol | Стелажі групують принтери на стіні статусів |
@@ -37,7 +38,7 @@
 |---|---|---|
 | архів файлів, архів (file archive, archive) | filarkiv, arkiv | **Файли** у меню |
 | нарізаний файл (sliced file) | slicet fil | |
-| якість друку: Стандарт, Дрібні деталі, Міцний, Швидкий (print quality: Standard, Fine detail, Strong, Fast) | utskriftskvalitet: Standard, Fine detaljer, Sterk, Rask | Вибір за метою, що підбирає власний профіль процесу кожного типу принтера ([features/slicing.md](../features/slicing.md), «Print quality») |
+| якість друку: Стандарт, Дрібні деталі, Міцний, Швидкий (print quality: Standard, Fine detail, Strong, Fast) | utskriftskvalitet: Standard, Fine detaljer, Sterk, Rask | Вибір за метою, що підбирає власний профіль процесу кожного типу принтера ([features/slicing.md](features/slicing.md), «Print quality») |
 | Налаштувати (Adjust) | Juster | Власні висота шару, стінки, заповнення, підтримки й облямівка користувача поверх якості друку |
 | Додатково, точний профіль (Advanced, exact profile) | Avansert (eksakt profil) | Точний профіль процесу для одного типу принтера, поверх якості друку |
 | нарізати, слайсер, служба слайсера (slice, slicer, slicer service) | slice, slicer, slicertjenesten | |
@@ -80,6 +81,9 @@
 | адміністратор, адміністрування (administrator, administration) | administrator, administrasjon | |
 | налаштування (settings) | innstillinger | **Налаштування** у меню |
 | резервна копія (backup) | sikkerhetskopi | |
+| початкове налаштування (setup) | oppsett | П'ять кроків, які можна пропустити, на новій фермі, **Налаштування › Початкове налаштування**. Не файл налаштувань для принтера (`setupfile.*`) і не «Move the setup to another farm» у резервній копії |
+| код налаштування (setup code) | oppsettskode | Одноразовий код від `printfarm setup-code`, з яким браузер може створити першого адміністратора |
+| доповнення (add-on) | tillegg | Щось, установлене поруч із printfarm на його комп'ютері (автоматичне нарізання, повний OrcaSlicer), **Налаштування › Доповнення**. Не функція, яку вмикають чи вимикають у застосунку |
 | відновлення, повернути (restore) | gjenoppretting, ta inn | |
 | парольна фраза (passphrase) | passordfrase | Захищає ключ у резервній копії |
 | код доступу (access code) | tilgangskode | Bambu Lab |

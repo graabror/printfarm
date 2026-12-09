@@ -179,7 +179,8 @@ def test_two_radii():
 
 def test_shadow_only_on_layers():
     """Shadow only on layers that lie over something else (panel, menu, message), not on cards and tiles."""
-    layers = (".drawer", ".toast", ".menu", ".sheet", "dialog", ".selbar")  # .selbar: handlingslinjen for valgte (steg 5b)
+    layers = (".drawer", ".toast", ".menu", ".sheet", "dialog", ".selbar",  # .selbar: handlingslinjen for valgte (steg 5b)
+              ".bulk-bar.js")  # Settings › Printers on a phone: the fixed bar and its Actions menu over the list
     for media, sel, body in RULES:
         v = _decls(body).get("box-shadow")
         if not v or v == "none" or "inset" in v or v.startswith("0 0 0 "):
@@ -567,6 +568,7 @@ BROWSER_ONLY = [
      "the live lists keep updating after a clear moves the focus"),
     ("static/js/common.js", 'nav.querySelector(\'a[aria-current="page"]\')', "the phone tab bar shows the page you are on"),
     ("static/js/project_picker.js", "window.pfDec(p.file_why)", "printer types in the picker in the language's decimal sign"),
+    ("static/js/common.js", "Math.abs(here - server) > 5 * 60 * 1000", "a clock that differs from the device's is said, with the fix"),
 ]
 
 

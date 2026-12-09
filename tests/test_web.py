@@ -240,3 +240,31 @@ def test_b5_b6_words_and_one_way_to_a_new_job(clock, services):
         item = attn.split('data-printer-id="core"')[1].split("</li>\n    {% ")[0].split('class="actions"')[0]
         assert item.count("Pålogging avvist") == 1  # the state; the reason is in the group's heading
 
+
+
+
+def test_every_page_carries_the_machines_clock_for_the_check_against_the_browsers(tmp_path):
+    """A Raspberry Pi with no network may have the wrong time; the page compares it with the device's clock."""
+    import re
+    import time
+    from fastapi.testclient import TestClient
+
+    from app.adapters.registry import AdapterFactory
+    from app.domain.manager import StatusManager
+    from app.web.app import create_app
+    from tests.conftest import Services, login
+
+    svc = Services(str(tmp_path / "db.sqlite3"))
+    c = TestClient(create_app(StatusManager([], AdapterFactory(svc.repo)), svc.auth, svc.repo, start_manager=False))
+    with c:
+        login(c)
+        page = c.get("/").text
+        now = int(re.search(r'id="clockWarn" hidden role="status" data-now="(\d+)"', page).group(1))
+        assert abs(now - time.time()) < 30
+        assert "{machine}" in page and "{device}" in page and "{diff}" in page
+        assert "{cmd}" in page  # the admin sees the line that sets it; a viewer does not (Kvalitet N8)
+        c.post("/logout", data={"csrf": re.search(r'name="csrf" value="([^"]+)"', page).group(1)})
+        from tests.conftest import VIEWER_PW
+        login(c, "leser", VIEWER_PW)
+        page = c.get("/").text
+        assert 'id="clockWarn"' in page and "{cmd}" not in page

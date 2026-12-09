@@ -131,11 +131,14 @@ def test_delete_and_toggle_update_manager(setup):
         c.post("/admin/printers", data={**PRUSA, "csrf": csrf_of(c.get("/").text)})
         (row,) = svc.repo.list()
         pid = row["id"]
-        c.post(f"/admin/printers/{pid}/toggle", data={"csrf": csrf_of(c.get("/").text)})
+        csrf = csrf_of(c.get("/").text)
+        c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "archive", "pid": pid})
         assert pid not in manager.configs
-        c.post(f"/admin/printers/{pid}/toggle", data={"csrf": csrf_of(c.get("/").text)})
+        c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "restore", "pid": pid})
         assert pid in manager.configs
-        c.post(f"/admin/printers/{pid}/delete", data={"csrf": csrf_of(c.get("/").text)})
+        page = c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "delete", "pid": pid}).text
+        key = re.search(r'name="delete_key" value="([0-9a-f]+)"', page).group(1)
+        c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "delete_confirmed", "delete_key": key})
         assert pid not in manager.configs and svc.repo.list() == []
         assert not svc.repo.has_secret(pid)
 
@@ -249,6 +252,66 @@ def test_accept_cert_shown_and_resets_on_mismatch(setup):
     assert svc.repo.fingerprint(pid) is None
 
 
+def test_a_changed_certificate_is_accepted_from_attention_and_the_printers_settings(setup):
+    """Attention led to the printer's settings, where a changed certificate could not be accepted (operator
+    2026-12-09). Now the same button, warning and confirmation are under Attention and on the settings page, it comes
+    back to where it was pressed. An operator may accept it too; a viewer sees who can."""
+    from app.domain.status import Connection
+    svc, manager, c = setup
+    svc.auth.create_user("ola", "operator-password", "operator")
+    with c:
+        login(c)
+        pid = _bambu_with_fingerprint(svc, c)
+        edit = c.get(f"/admin/printers/{pid}/edit").text
+        assert "Certificate: <span" in edit and "accept-cert" not in edit  # unchanged: the state, no button
+        manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "changed")
+        for page, back in (("/attention", "attention"), (f"/admin/printers/{pid}/edit", "edit")):
+            html = c.get(page).text
+            form = re.search(r'<form method="post" action="/admin/printers/%s/accept-cert"[^>]*>(.*?)</form>' % pid,
+                             html, re.S)
+            assert form and 'data-confirm="Accept a new certificate' in form.group(0)
+            assert f'name="back" value="{back}"' in form.group(1)
+            assert "a firmware update, a reset or a new board" in html
+        r = c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": csrf_of(html), "back": "edit"},
+                   follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == f"/admin/printers/{pid}/edit"
+        assert svc.repo.fingerprint(pid) is None
+        assert "printer_cert_reset" in [row["action"] for row in svc.db.all("SELECT action FROM audit_log")]
+        assert "New certificate accepted for P1S verksted." in c.get(r.headers["location"]).text
+        # From Attention it comes back to Attention; an unknown "back" goes to the printers list
+        svc.repo.set_fingerprint(pid, "CC:DD")
+        manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "changed")
+        tok = csrf_of(c.get("/attention").text)
+        assert c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": tok, "back": "attention"},
+                      follow_redirects=False).headers["location"] == "/attention"
+        manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "changed")
+        assert c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": tok, "back": "https://example.org"},
+                      follow_redirects=False).headers["location"] == "/admin/printers"
+        # An operator may accept it too (operator 2026-12-09); the log says who
+        svc.repo.set_fingerprint(pid, "EE:FF")
+        manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "changed")
+        c.post("/logout", data={"csrf": csrf_of(c.get("/").text)})
+        login(c, "ola", "operator-password")
+        for page in ("/attention", f"/admin/printers/{pid}/edit"):
+            html = c.get(page).text
+            assert f"/admin/printers/{pid}/accept-cert" in html and "can accept it." not in html
+        r = c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": csrf_of(html), "back": "attention"},
+                   follow_redirects=False)
+        assert r.status_code == 303 and svc.repo.fingerprint(pid) is None
+        who = svc.db.all("SELECT actor FROM audit_log WHERE action = 'printer_cert_reset' ORDER BY id")
+        assert who[-1]["actor"] == "ola"
+        # A viewer cannot: the note says who can, and the POST is refused
+        svc.repo.set_fingerprint(pid, "11:22")
+        manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "changed")
+        c.post("/logout", data={"csrf": csrf_of(c.get("/").text)})
+        login(c, "leser", VIEWER_PW)
+        html = c.get("/attention").text
+        assert "An operator or an administrator can accept it." in html and "accept-cert" not in html
+        assert c.post(f"/admin/printers/{pid}/accept-cert", data={"csrf": csrf_of(html)},
+                      follow_redirects=False).status_code == 403
+        assert svc.repo.fingerprint(pid) == "11:22"
+
+
 def test_bambu_feeder_defaults_to_external_spool(setup):
     svc, _, c = setup
     with c:
@@ -345,8 +408,9 @@ def test_operator_can_change_a_printers_settings_but_not_add_or_delete(setup):
         assert r.status_code == 303 and r.headers["location"] == "/"
         assert svc.repo.get(pid)["serial"] == "TESTSERIAL00002"
         assert svc.repo.secret(pid) == {"access_code": "ABCD1234"}       # an empty field keeps the secret
-        for path in (f"/admin/printers/{pid}/delete", f"/admin/printers/{pid}/toggle", "/admin/printers"):
-            assert user.post(path, data={**BAMBU, "csrf": csrf}, follow_redirects=False).status_code in (403, 404), path
+        for path, data in (("/admin/printers/bulk", {"action": "archive", "pid": pid}),
+                           ("/admin/printers/bulk", {"action": "delete", "pid": pid}), ("/admin/printers", BAMBU)):
+            assert user.post(path, data={**data, "csrf": csrf}, follow_redirects=False).status_code in (403, 404), path
         assert user.get("/admin/printers", follow_redirects=False).status_code in (403, 404)
         assert len(svc.repo.list()) == 1
 
@@ -382,7 +446,7 @@ def test_archive_moves_the_printer_to_its_own_part_and_export_needs_a_tick(setup
         (row,) = svc.repo.list()
         page = c.get("/admin/printers").text
         assert "Archive" in page and "Archived printers" not in page
-        c.post(f"/admin/printers/{row['id']}/toggle", data={"csrf": csrf_of(page)})
+        c.post("/admin/printers/bulk", data={"csrf": csrf_of(page), "action": "archive", "pid": row["id"]})
         page = c.get("/admin/printers").text
         assert row["id"] not in manager.configs
         assert "Archived printers (1)" in page and "All printers are archived." in page and "Restore" in page
@@ -391,9 +455,10 @@ def test_archive_moves_the_printer_to_its_own_part_and_export_needs_a_tick(setup
         # A refused export keeps the ticks, and opens the archived part when one of them is there.
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page), "pid": row["id"],
                                                    "passphrase": "lang-frase-123", "passphrase2": "annen-frase-123"})
-        assert r.status_code == 400 and f'value="{row["id"]}" form="export-printers"' in r.text
+        assert r.status_code == 400 and f'value="{row["id"]}" form="bulkPrinters"' in r.text
         assert re.search(r'value="%s"[^>]* checked>' % re.escape(row["id"]), r.text)
-        assert '<details class="archived-printers" open>' in r.text and "Chosen: 1" in r.text
+        assert '<details class="archived-printers" open>' in r.text and "1 selected" in r.text
+        assert '<details class="export-box" id="exportBox" open>' in r.text  # the passphrase fields stay in sight
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page), "pid": row["id"],
                                                    "passphrase": "lang-frase-123", "passphrase2": "lang-frase-123"})
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]

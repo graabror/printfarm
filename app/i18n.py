@@ -84,6 +84,7 @@ class Translator:
         # Keys whose text comes from elsewhere (for example a printer error code's text in the error code
         # catalogue). The function gets the language and the parameters; None falls back to the template.
         self.dynamic: Dict[str, Callable[..., Optional[str]]] = {}
+        self.version = 0  # goes up whenever a text may have changed, for those who keep something built from them
         self.reload()
 
     # --- lasting --------------------------------------------------------------
@@ -103,6 +104,7 @@ class Translator:
                 ov[(r["lang"], r["key"])] = r["text"]
         with self._lock:
             self._overrides = ov
+            self.version += 1
 
     # --- oppslag --------------------------------------------------------------
     def raw(self, key: str, lang: str) -> Optional[str]:

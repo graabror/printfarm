@@ -41,7 +41,7 @@ services:
   # Then set PRINTFARM_SLICER_URL=http://slicer:8091 and the same PRINTFARM_SLICER_KEY in printfarm.env.
   slicer:
     profiles: [slicer]
-    image: ghcr.io/graabror/printfarm-slicer:1.0.12
+    image: ghcr.io/graabror/printfarm-slicer:1.0.13
     pull_policy: missing          # fetched once; a plain "docker compose up -d" without the slicer profile never fetches it
     restart: unless-stopped
     init: true

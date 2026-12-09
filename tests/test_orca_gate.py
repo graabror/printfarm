@@ -255,7 +255,9 @@ def _app(tmp_path, mode="all"):
     from tests.conftest import FAST, P1S, Services
     svc = Services(str(tmp_path / "db.sqlite3"))
     manager = StatusManager([P1S], AdapterFactory(), backoff=FAST, watchdog_interval_s=0.05)
-    return svc, TestClient(create_app(manager, svc.auth, svc.repo, access=AccessPolicy(svc.auth, mode=mode)))
+    app = create_app(manager, svc.auth, svc.repo, access=AccessPolicy(svc.auth, mode=mode))
+    # With nobody logging in, access from outside is kept off, so that case is a device on the local network.
+    return svc, (TestClient(app, client=("10.0.0.42", 50000)) if mode == "off" else TestClient(app))
 
 
 def test_open_makes_a_ticket_for_one_use_and_follows_the_login(tmp_path, monkeypatch):

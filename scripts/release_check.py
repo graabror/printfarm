@@ -108,6 +108,33 @@ def check_slicer() -> Tuple[bool, str]:
     return sv.check(ROOT)
 
 
+def check_slicer_pinned(release: bool = False) -> Tuple[bool, str]:
+    """The release's slicer.txt locks the slicer image by its ID (install review L4): printfarm-stick and the
+    installer take only that image. On dev a missing pin is a reminder. With --release (the release's prepare step)
+    it fails when the slicer version changed since main and has no pin; an unchanged version stays a reminder."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import slicer_version as sv
+    ok, msg = sv.pinned(ROOT)
+    current = sv.read(ROOT).get("version")
+    try:
+        on_main = json.loads(git("show", f"main:{sv.VERSION_FILE}") or "{}").get("version")
+    except Exception:  # noqa: BLE001  no main branch here
+        on_main = None
+    changed = on_main != current
+    # The rule (Kvalitet L1): a new slicer version comes with the release of the same version, so slicer <v> is
+    # always found at tag v<v> (the Docker line reads its pin there). Checked whether or not the IDs are pinned.
+    if release and changed and current != version():
+        return False, (f"the slicer version changed since main to {current}, but the release is "
+                       f"{version()}: a new slicer version must equal the version it is released with "
+                       f"(python3 scripts/slicer_version.py bump {version()})")
+    if ok:
+        return True, msg
+    if release and changed:
+        return False, f"the slicer version changed since main ({on_main} → {current}): " + msg
+    return True, ("reminder (a failure at release time, since the version changed since main): " if changed
+                  else "reminder (the version is the one on main): ") + msg
+
+
 def check_private_names() -> Tuple[bool, str]:
     """No private name or address in a tracked file (scripts/check_private_names.py, the guard the git hooks run).
 
@@ -145,6 +172,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--public", action="store_true", help="also list what a public release needs")
     ap.add_argument("--fast", action="store_true", help="only the document and design checks, not every test")
+    ap.add_argument("--release", action="store_true",
+                    help="the release's own check: a changed slicer version must have its image IDs pinned")
     args = ap.parse_args()
     v = version()
     print(f"printfarm {v}: check before a merge to main\n")
@@ -152,6 +181,7 @@ def main() -> int:
               ("Changelog", check_changelog(v)),
               ("Private names", check_private_names()),
               ("Slicer", check_slicer()),
+              ("Slicer image IDs", check_slicer_pinned(args.release)),
               ("Documents and design" if args.fast else "All tests", pytest(DOC_TESTS if args.fast else [])),
               ("Documents follow the code", check_docs_follow_code()),
               ("Texts in every language", check_texts_in_every_language()),

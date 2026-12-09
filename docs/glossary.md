@@ -8,6 +8,7 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 |---|---|---|
 | print farm, farm | printfarm, farm | The product is written **printfarm** (lower case) |
 | printer | skriver | Never "machine" for a printer; "machine" is the computer printfarm runs on |
+| printfarm machine, the machine | printfarm-maskinen, maskinen | The computer that runs printfarm. Professionals may say **host**. Whether it has internet decides the way to install, not the computer you read on or the one that makes the USB stick |
 | printer model, model | skrivermodell, modell | |
 | model key | modellnøkkel | The key in a sliced file that names the printer model (`C12`, `COREONE`, `XLP2T` …) |
 | rack | reol | Racks group the printers on the status wall |
@@ -79,6 +80,9 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | administrator, administration | administrator, administrasjon | |
 | settings | innstillinger | **Settings** in the menu |
 | backup | sikkerhetskopi | |
+| setup | oppsett | The five skippable steps on a new farm, **Settings › Setup**. Not the setup file for a printer (`setupfile.*`) or "Move the setup to another farm" under Backup |
+| setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets a browser make the first administrator |
+| add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the full OrcaSlicer), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
 | restore | gjenoppretting, ta inn | |
 | passphrase | passordfrase | Protects the key in a backup |
 | access code | tilgangskode | Bambu Lab |

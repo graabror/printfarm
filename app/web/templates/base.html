@@ -14,20 +14,22 @@
 <body data-l-pw-show="{{ t('pw.show') }}" data-l-pw-hide="{{ t('pw.hide') }}" {% block body_attrs %}{% endblock %}>
   <a class="skip-link" href="#main">{{ t('nav.skip') }}</a>
   <header class="top">
-    <h1 class="brand"><a href="/">{{ t('app.title') }}</a></h1>
+    <h1 class="brand"><a href="/">{{ farm_name or t('app.title') }}</a></h1>
     <button type="button" class="btn menu-btn" id="menuBtn" aria-expanded="false" aria-controls="topmenu">{{ t('nav.menu') }}</button>
     <div class="topmenu" id="topmenu">
     {% if user %}
     {% set path = here.split('?')[0] %}
-    {% set in_settings = path.startswith('/settings') or path.startswith('/admin') or path in ('/log', '/feedback', '/firmware', '/about') %}
+    {% set in_settings = path.startswith('/settings') or path.startswith('/admin') or path in ('/log', '/feedback', '/firmware', '/about', '/setup') %}
     <nav class="nav" aria-label="{{ t('nav.label') }}">
       <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ t('nav.status') }}</a>
       <a href="/attention" class="nav-attn" {% if path == '/attention' %}aria-current="page"{% endif %}>{{ t('nav.attention') }}<span class="badge" id="navAttn" {% if not attention_count %}hidden{% endif %} aria-label="{{ t('nav.attention_count', n=attention_count) }}">{{ attention_count }}</span></a>
       {% if HAS_JOBS %}<a href="/files" {% if path.startswith('/files') or path.startswith('/operations') %}aria-current="page"{% endif %}>{{ t('nav.files') }}</a>
       <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}>{{ t('nav.jobs') }}</a>{% endif %}
-      {% if HAS_JOBS and feature('projects') %}<a href="/projects" {% if path.startswith('/projects') %}aria-current="page"{% endif %}>{{ t('nav.projects') }}</a>{% endif %}
-      {% if feature('stock') %}<a href="/stock" class="nav-stock" {% if path.startswith('/stock') %}aria-current="page"{% endif %}>{{ t('nav.stock') }}</a>{% endif %}
-      {% if feature('stats') %}<a href="/stats" {% if path.startswith('/stats') %}aria-current="page"{% endif %}>{{ t('nav.stats') }}</a>{% endif %}
+      {% if HAS_JOBS and feature('projects') %}<a href="/projects" class="nav-opt" {% if path.startswith('/projects') %}aria-current="page"{% endif %}>{{ t('nav.projects') }}</a>{% endif %}
+      {% if feature('stock') %}<a href="/stock" class="nav-stock nav-opt" {% if path.startswith('/stock') %}aria-current="page"{% endif %}>{{ t('nav.stock') }}</a>{% endif %}
+      {% if feature('stats') %}<a href="/stats" class="nav-opt" {% if path.startswith('/stats') %}aria-current="page"{% endif %}>{{ t('nav.stats') }}</a>{% endif %}
+      {# Phone only, and only when one of the three above is on (common.js). #}
+      <button type="button" class="nav-more" id="navMore" aria-expanded="false" aria-controls="navSheet" hidden>{{ t('nav.more') }}</button>
     </nav>
 {% if feedback_on %}    <button type="button" class="nav-feedback btn link" id="feedbackBtn" data-csrf="{{ csrf }}"
       data-l-title="{{ t('feedback.title') }}" data-l-help="{{ t('feedback.help') }}" data-l-text="{{ t('feedback.text') }}"
@@ -87,6 +89,12 @@
   {% if user and HAS_JOBS %}{# What the app does in the background (operator 2026-11-28). Not in TV view. #}
   <div class="act-stack" id="actStack" data-l-show="{{ t('activity.show') }}" data-l-close="{{ t('act.close') }}"></div>{% endif %}
   <span id="pfL" hidden data-ok="{{ t('dialog.ok') }}" data-cancel="{{ t('dialog.cancel') }}" data-close="{{ t('act.close') }}"></span>
+  {# The machine's clock against this device's (a Raspberry Pi with no network and no clock of its own starts
+     with the last saved time): common.js shows this when they differ by more than five minutes. #}
+  {# The line that sets the clock is shown only to those who run the farm (Kvalitet N8). #}
+  <div class="clock-warn" id="clockWarn" hidden role="status" data-now="{{ server_now }}" data-l-text="{{ t('clock.off') }}"
+       data-l-min="{{ t('clock.minutes') }}" data-l-hours="{{ t('clock.hours') }}" data-l-days="{{ t('clock.days') }}"
+       {% if user and user.has_role('operator') %}data-l-fix="{{ t('clock.fix') }}"{% endif %}><p></p><p class="clock-fix"></p><button type="button" class="btn">{{ t('act.close') }}</button></div>
   <main class="wrap" id="main" tabindex="-1">
     {% block main %}{% endblock %}
   </main>
