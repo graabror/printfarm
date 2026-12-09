@@ -2193,3 +2193,6 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 @media (max-width: 700px) {
   .snake-dlg { width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); border: 0; border-radius: 0; }
 }
+/* Quality record option in the print dialog (docs/features/quality-records.md) */
+.print-record { margin-top: .5rem; }
+.print-record .note { margin: .15rem 0 0 2.4rem; }

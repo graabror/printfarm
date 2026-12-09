@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ t('record.qualified.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/records.css">{% endblock %}
+{% block main %}
+<div class="panel-head">
+  <h2><a href="/files">{{ t('nav.files') }}</a> › {{ t('record.qualified.title') }}</h2>
+  <div class="actions">
+    <a class="btn" href="/records">{{ t('record.list.title') }}</a>
+    <a class="btn" href="{{ csv_url }}" download>{{ t('record.csv') }}</a>
+  </div>
+</div>
+<p class="note">{{ t('record.qualified.help') }}</p>
+<form method="get" action="/files/qualified" class="log-filters">
+  <label>{{ t('record.search') }} <input type="search" name="q" value="{{ f.q }}"></label>
+  <label>{{ t('record.model') }}
+    <select name="model"><option value="">{{ t('record.all') }}</option>{% for m in models %}<option {% if m == f.model %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+  <label>{{ t('record.material') }}
+    <select name="material"><option value="">{{ t('record.all') }}</option>{% for m in materials %}<option {% if m == f.material %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+  <label>{{ t('record.folder') }}
+    <select name="folder"><option value="">{{ t('record.all') }}</option>{% for fid, name in folders.items() %}<option value="{{ fid }}" {% if fid == f.folder %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <button type="submit" class="btn">{{ t('record.filter') }}</button>
+</form>
+<section class="panel">
+{% if not rows %}<p class="empty">{{ t('record.qualified.none') }}</p>{% else %}
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th scope="col">{{ t('record.file') }}</th><th scope="col">{{ t('record.folder') }}</th><th scope="col">{{ t('record.model') }}</th><th scope="col">{{ t('record.nozzle') }}</th><th scope="col">{{ t('record.material') }}</th><th scope="col">{{ t('record.plate_type') }}</th><th scope="col">{{ t('record.qualified_on') }}</th><th scope="col"><span class="visually-hidden">{{ t('record.downloads') }}</span></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{% if r.file %}<a href="/files/{{ r.file.id }}">{{ r.file_name }}</a>{% else %}{{ r.file_name }} <span class="muted">({{ t('record.file_gone') }})</span>{% endif %}<br><code class="muted">{{ r.file_sha256[:16] }}…</code></td>
+    <td>{{ folders.get(r.file.folder_id, '') if r.file else '' }}</td>
+    <td>{{ r.model }}</td>
+    <td class="tnum">{% if r.nozzle %}{{ dec('%g' % r.nozzle) }} mm{% endif %}</td>
+    <td>{{ r.material }}</td>
+    <td>{{ r.plate_type }}</td>
+    <td class="tnum">{{ local(r.verdict_at) }} <span class="muted">{{ r.verdict_by }}</span></td>
+    <td class="actions">
+      <a class="btn link" href="/records/{{ r.id }}">{{ t('record.open') }}</a>
+      <a class="btn link" href="/records/{{ r.id }}/report.pdf">PDF</a>
+      {% if r.file and user.has_role('operator') %}<button type="button" class="btn" data-print-files="{{ r.file.id }}">{{ t('record.print') }}</button>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+</section>
+{% endblock %}

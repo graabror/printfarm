@@ -121,7 +121,7 @@ class PrintRequests:
     def create(self, file_id: int, *, user: str, copies: int = 1, printer: Optional[str] = None,
                model: Optional[str] = None, racks: Optional[List[str]] = None, source: str = "archive",
                material: Optional[str] = None, slots: Optional[List[Dict[str, Any]]] = None,
-               timelapse: bool = False) -> int:
+               timelapse: bool = False, record: bool = False) -> int:
         """A new send to one printer. Use ``send`` from pages and the API: it replaces pending sends and releases
         holds. ``model``/``racks`` (old "any" queues) are used only by the transition from the queues in
         milestone C.
@@ -162,6 +162,10 @@ class PrintRequests:
             (file_id, kind, json.dumps(printers), model or None, json.dumps(racks), int(copies), top + 1, source,
              user, now_iso(), material, json.dumps(slots) if slots else None, 1 if timelapse else 0))
         rid = int(cur.lastrowid)
+        if record:
+            # Quality record (app/domain/records.py), off unless ticked. The column is made by the record service,
+            # so it is only written when the flag is set.
+            self.db.execute("UPDATE print_requests SET record = 1 WHERE id = ?", (rid,))
         self.jobs._audit(user, "request_created", str(rid), f"{file_id}×{copies} {kind}:{printer or model or ''}")
         return rid
 
@@ -664,6 +668,8 @@ class PrintRequests:
         jid = self.jobs.create_from_file(pid, f["id"] if f else r["file_id"], by, override_by=r.get("override_by"))
         self.db.execute("UPDATE jobs SET request_id = ?, force_by = ?, slots = ?, timelapse = ? WHERE id = ?",
                         (r["id"], force_by, r.get("slots"), 1 if r.get("timelapse") else 0, jid))  # multi-filament: the mapping chosen when sending
+        if r.get("record"):  # Quality record: the job carries the flag (app/domain/records.py)
+            self.db.execute("UPDATE jobs SET record = 1 WHERE id = ?", (jid,))
         src = self.jobs.archive.get(r["file_id"]) or {}
         if r.get("material") and (src.get("profile") or {}).get("format") != "source":
             # Material override from the print dialog (a source file uses the material for slicing instead).
@@ -863,7 +869,8 @@ class PrintRequests:
     def send(self, file_id: int, pids: List[str], *, user: str, material: Optional[str] = None,
              override: Any = False, source: str = "archive",
              per_printer: Optional[Dict[str, int]] = None,
-             slots: Optional[Dict[str, List[Dict[str, Any]]]] = None, timelapse: bool = False) -> List[int]:
+             slots: Optional[Dict[str, List[Dict[str, Any]]]] = None, timelapse: bool = False,
+             record: bool = False) -> List[int]:
         """Send the file to the printers now (K1–K5). A send that has not started on the printer is replaced. A
         hold on the printer is released, because the sender has seen the warning. ``override``: True, or the
         printers where someone has pressed "Send anyway". ``per_printer``: alternatives, printer → file
@@ -878,7 +885,7 @@ class PrintRequests:
             if self._own_hold(pid) is not None or self.jobs.hold_reason(pid) is not None or self._fails(pid):
                 self.release(pid, user)
             rid = self.create(fid, user=user, printer=pid, source=source, material=material,
-                              slots=(slots or {}).get(pid), timelapse=timelapse)
+                              slots=(slots or {}).get(pid), timelapse=timelapse, record=record)
             if override is True or (not isinstance(override, bool) and pid in override):
                 self.db.execute("UPDATE print_requests SET override_by = ? WHERE id = ?", (user, rid))
                 self.jobs._audit(user, "request_override", str(rid), pid)

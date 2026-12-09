@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}{{ t('record.title', id=rec.id) }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/records.css"><script src="/static/js/records.js" defer></script>{% endblock %}
+{% set summ = data.summary or {} %}
+{% set p0 = data.printer_at_start or {} %}
+{% block main %}
+<div class="panel-head">
+  <h2><a href="/records">{{ t('record.list.title') }}</a> › {{ t('record.title', id=rec.id) }}</h2>
+  <div class="actions">
+    <a class="btn" href="/records/{{ rec.id }}/report.pdf">{{ t('record.download_pdf') if rec.report_version else t('record.preview_pdf') }}</a>
+    <a class="btn" href="/records/{{ rec.id }}/folder.zip">{{ t('record.download_zip') }}</a>
+  </div>
+</div>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if not font.ok %}<p class="error" role="alert">{{ t('record.font_missing') }}</p>{% endif %}
+
+<section class="panel rec-banner rec-{{ rec.verdict or rec.state }}">
+  <p class="rec-state">
+    {% if rec.verdict %}<span class="chip big {{ 'ok' if rec.verdict == 'approved' else 'bad' }}">{{ t('record.verdict.' ~ rec.verdict) }}</span>
+    {% else %}<span class="chip big {{ 'warn' if rec.state in ('armed', 'recording') else 'busy' if rec.state == 'awaiting_inspection' else 'off' }}">{% if rec.state in ('armed', 'recording') %}● {% endif %}{{ t('record.st.' ~ rec.state) }}</span>{% endif %}
+    <b>{{ rec.file_name }}</b>
+    <span class="muted">{{ rec.printer_name }} · {{ rec.model }}{% if rec.nozzle %} · {{ dec('%g' % rec.nozzle) }} mm{% endif %}{% if rec.material %} · {{ rec.material }}{% endif %}{% if rec.plate_type %} · {{ rec.plate_type }}{% endif %}</span>
+  </p>
+  <p class="note">
+    {% if qual.state == 'qualified' %}{{ t('record.qual.qualified', date=(qual.at or '')[:10]) }}{% if qual.record.id != rec.id %} (<a href="/records/{{ qual.record.id }}">#{{ qual.record.id }}</a>){% endif %}
+    {% elif qual.state == 'failed' %}{{ t('record.qual.failed', date=(qual.at or '')[:10]) }}
+    {% elif qual.state == 'revoked' %}{{ t('record.qual.revoked', date=(qual.at or '')[:10]) }}: {{ qual.record.revoke_reason }}
+    {% else %}{{ t('record.qual.none') }}{% endif %}
+    {% if rec.outcome %} · {{ t('record.outcome_is', outcome=t('record.outcome.' ~ rec.outcome)) }}{% endif %}
+  </p>
+  {% if rec.warnings %}<ul class="rec-warn">{% for w in rec.warnings %}<li>{{ t('record.warn.' ~ ('target_not_held' if w.startswith('target_not_held_') else w), channel=t('record.ch.' ~ w.rsplit('_', 1)[-1]) if w.startswith('target_not_held_') else '') }}</li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section class="panel">
+  <h3>{{ t('record.graph') }}</h3>
+  <div class="rec-chart" id="recChart" data-series="/api/records/{{ rec.id }}/series" data-live="{{ '1' if rec.state in ('armed', 'recording') else '' }}"
+       data-l-nozzle="{{ t('record.ch.nozzle') }}" data-l-bed="{{ t('record.ch.bed') }}" data-l-chamber="{{ t('record.ch.chamber') }}"
+       data-l-target="{{ t('record.target') }}" data-l-none="{{ t('record.pdf.no_samples') }}"><p class="muted">{{ t('print.loading') }}</p></div>
+  {% if summ.channels %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th></th><th>{{ t('record.pdf.target') }}</th><th>{{ t('record.pdf.min') }}</th><th>{{ t('record.pdf.max') }}</th><th>{{ t('record.pdf.mean') }}</th><th>{{ t('record.pdf.within', band=summ.band_c) }}</th><th>{{ t('record.pdf.drop') }}</th></tr></thead>
+    <tbody>{% for k, c in summ.channels.items() %}<tr><th scope="row">{{ t('record.ch.' ~ k) }}</th><td class="tnum">{{ c.target if c.target else '–' }}</td><td class="tnum">{{ c.min }}</td><td class="tnum">{{ c.max }}</td><td class="tnum">{{ c.mean }}</td><td class="tnum">{{ c.within_pct if c.within_pct is not none else '–' }}</td><td class="tnum">{% if c.largest_drop %}−{{ c.largest_drop }} °C{% if c.largest_drop_s %} ({{ c.largest_drop_s }} s){% endif %}{% else %}–{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</section>
+
+<div class="rec-cols">
+<section class="panel">
+  <h3>{{ t('record.photos') }}</h3>
+  {% if photos %}<div class="rec-photos">{% for p in photos %}<figure><img src="/records/{{ rec.id }}/photo/{{ p }}" alt="{{ p }}" loading="lazy"><figcaption class="muted">photos/{{ p }}</figcaption></figure>{% endfor %}</div>
+  {% else %}<p class="muted">{{ t('record.no_photos') }}</p>{% endif %}
+  {% if rec.photo_end and rec.photo_end != 'ok' %}<p class="note">{{ t('record.pdf.photo_none', reason=t(rec.photo_end) if rec.photo_end.startswith('camera.err.') else rec.photo_end) }}</p>{% endif %}
+</section>
+<section class="panel">
+  <h3>{{ t('record.facts') }}</h3>
+  <dl class="kv">
+    <dt>{{ t('record.folder') }}</dt><dd><code>{{ folder_path }}</code></dd>
+    <dt>SHA-256</dt><dd><code>{{ rec.file_sha256 }}</code></dd>
+    <dt>{{ t('record.job') }}</dt><dd>{% if rec.job_id %}<a href="/jobs/{{ rec.job_id }}">#{{ rec.job_id }}</a>{% endif %}{% if job %} · <code>{{ job.state }}</code>{% endif %}</dd>
+    <dt>{{ t('record.armed') }}</dt><dd class="tnum">{{ local(rec.armed_at, true) }} · {{ rec.armed_by }}</dd>
+    <dt>{{ t('record.started') }}</dt><dd class="tnum">{{ local(rec.started_at, true) or '–' }}</dd>
+    <dt>{{ t('record.ended') }}</dt><dd class="tnum">{{ local(rec.ended_at, true) or '–' }}</dd>
+    <dt>{{ t('record.pdf.serial') }}</dt><dd><code>{{ serial or '–' }}</code></dd>
+    <dt>{{ t('record.pdf.firmware') }}</dt><dd>{{ p0.firmware or '–' }}</dd>
+    <dt>{{ t('record.sums') }}</dt><dd>{% if sums_ok is none %}–{% elif sums_ok %}<span class="chip ok">{{ t('record.sums_ok') }}</span>{% else %}<span class="chip bad">{{ t('record.sums_bad') }}</span>{% endif %}{% if rec.sums_sha256 %} <code class="muted">{{ rec.sums_sha256[:16] }}…</code>{% endif %}</dd>
+  </dl>
+  {% if data.proof %}
+  <h4>{{ t('record.pdf.s_proof') }}</h4>
+  <ul class="rec-proof">{% for ch in data.proof %}<li><span class="proof-mark {{ 'ok' if ch.ok else 'muted' if ch.ok is none else 'bad' }}" aria-hidden="true"></span> {{ t('record.proof.' ~ ch.key) }} <code class="muted">{{ ch.ref }}</code></li>{% endfor %}</ul>
+  {% endif %}
+  {% if reports %}<h4>{{ t('record.reports') }}</h4><ul>{% for r in reports %}<li><a href="/records/{{ rec.id }}/report.pdf?v={{ r.rsplit('v', 1)[1].split('.')[0] }}">{{ r }}</a></li>{% endfor %}</ul>{% endif %}
+</section>
+</div>
+
+<section class="panel" id="inspect">
+  <h3>{{ t('record.inspection') }}</h3>
+  {% if rec.state in ('armed', 'recording') %}<p class="note">{{ t('record.inspect_later') }}</p>
+  {% elif rec.state == 'abandoned' %}<p class="note">{{ t('record.abandoned_help') }}</p>
+  {% elif can_inspect %}
+  {% if rec.verdict %}<p class="note">{{ t('record.correct_help') }}</p>{% endif %}
+  <form method="post" action="/records/{{ rec.id }}/verdict" class="form rec-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="seg-radio"><legend>{{ t('record.verdict') }}</legend>
+      {% set cur = rec.verdict or default_verdict %}
+      {% for v in verdicts %}{% if v != 'approved' or rec.outcome == 'FINISHED' %}
+      <label class="check"><input type="radio" name="verdict" value="{{ v }}" {% if v == cur %}checked{% endif %} required> {{ t('record.verdict.' ~ v) }} <span class="muted">{{ t('record.verdict_help.' ~ v) }}</span></label>
+      {% endif %}{% endfor %}
+      {% if rec.outcome != 'FINISHED' %}<p class="note">{{ t('record.no_approve') }}</p>{% endif %}
+    </fieldset>
+    <fieldset><legend>{{ t('record.defects') }}</legend>
+      <div class="rec-defects">{% for d in defects %}<label class="check"><input type="checkbox" name="defects" value="{{ d }}" {% if d in rec.defects %}checked{% endif %}> {{ t('record.defect.' ~ d) }}</label>{% endfor %}</div>
+    </fieldset>
+    <label>{{ t('record.note') }} <textarea name="note" rows="3" maxlength="2000">{{ rec.note }}</textarea></label>
+    <div class="row2">
+      <label>{{ t('record.plate_type') }} <input name="plate_type" maxlength="60" value="{{ rec.plate_type }}" list="plateTypes"></label>
+      <label>{{ t('record.lot') }} <input name="lot" maxlength="80" value="{{ rec.lot }}"></label>
+    </div>
+    <datalist id="plateTypes"><option>Textured PEI</option><option>Smooth PEI</option><option>Cool Plate</option><option>Engineering Plate</option><option>High Temp Plate</option><option>Satin sheet</option></datalist>
+    <p class="note">{{ t('record.reason_help') }}</p>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('record.save_verdict') if not rec.verdict else t('record.save_correction') }}</button></div>
+  </form>
+  {% else %}<p class="note">{{ t('record.viewer_help') }}</p>{% endif %}
+  {% if history %}
+  <h4>{{ t('record.history') }}</h4>
+  <ul>{% for h in history %}<li class="tnum">{{ local(h.at, true) }} · {{ h.by }} · <b>{{ t('record.verdict.' ~ h.verdict) }}</b>{% if h.defects %} · {% for d in h.defects %}{{ t('record.defect.' ~ d) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if h.note %} · {{ h.note }}{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h3>{{ t('record.events') }}</h3>
+  {% if events %}<ul class="rec-events">{% for e in events | reverse %}<li><code class="muted">{{ (e.time or '')[11:19] }}</code> {{ e.text }}</li>{% endfor %}</ul>{% else %}<p class="muted">–</p>{% endif %}
+</section>
+
+{% if is_admin %}
+<section class="panel narrow">
+  <h3>{{ t('record.admin') }}</h3>
+  {% if rec.verdict == 'approved' and not rec.revoked_at %}
+  <form method="post" action="/records/{{ rec.id }}/revoke" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('record.revoke_reason') }} <input name="reason" required maxlength="500"></label>
+    <div class="actions"><button type="submit" class="btn danger">{{ t('record.revoke') }}</button></div>
+  </form>
+  {% elif rec.revoked_at %}<p>{{ t('record.revoked_by', by=rec.revoked_by, at=local(rec.revoked_at), reason=rec.revoke_reason) }}</p>{% endif %}
+  {% if rec.state not in ('armed', 'recording') %}
+  <form method="post" action="/records/{{ rec.id }}/delete" class="inline" data-confirm="{{ t('record.delete_confirm') }}" data-confirm-danger>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn danger">{{ t('record.delete') }} …</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -44,6 +44,11 @@ def register(
 ) -> None:
     requests = jobs.requests
 
+    def record_on() -> bool:
+        """Quality records switched on (Settings › Features)? Read at each send."""
+        rec = getattr(app.state, "records", None)
+        return rec is not None and rec.feature_on()
+
     def rack_name(rid: str) -> str:
         r = racks.get(rid)
         return r.name if r else rid
@@ -143,7 +148,9 @@ def register(
             ok.append({"pid": pid, "name": name, "file": fx, "warnings": requests.warnings(pid, fx, material, man),
                        "slots": [r.to_json() for r in rows] if rows else None})
         return {"file": files[0], "files": files, "ok": ok, "blocked": blocked, "material": material,
-                "timelapse": data.get("timelapse") is True, "asked": asked, "fitting": fitting}
+                "timelapse": data.get("timelapse") is True, "asked": asked, "fitting": fitting,
+                # Quality record (app/domain/records.py): only a plain true, and only while the feature is on
+                "record": data.get("record") is True and record_on()}
 
     def short_note(plan: Dict[str, Any], sent: int) -> Optional[Msg]:
         """"Any free printer" with a quantity that found fewer: how many went and why the others did not."""
@@ -176,7 +183,7 @@ def register(
                              material=plan["material"], override=warn, source=source,
                              per_printer={w["pid"]: w["file"]["id"] for w in plan["ok"]},
                              slots={w["pid"]: w["slots"] for w in plan["ok"] if w.get("slots")},
-                             timelapse=bool(plan.get("timelapse")))
+                             timelapse=bool(plan.get("timelapse")), record=bool(plan.get("record")))
 
     # The same road for a send that comes from OrcaSlicer on a PC (app/web/printhost.py)
     # No two sends pick the same printer (docs/features/queue-and-start.md). What guarantees it: one process

@@ -17,7 +17,7 @@
 {% block body_attrs %}data-attn-sig="{{ sig }}" data-attn-changed="{{ t('attention.changed') }}"{% endblock %}
 {% block main %}
 <h2 id="attn-title">{{ t('attention.title') }}{% if total %} <span class="muted tnum">({{ t('attention.total_printers', n=total) }})</span>{% endif %}</h2>
-{% if not total and not plates and not project_lines and not app_lines and not stock_lines %}
+{% if not total and not plates and not project_lines and not app_lines and not stock_lines and not record_lines %}
 <section class="panel attn-clear" role="status">
   <p><i class="dot ok"></i>{{ t('wall.all_clear') }}</p>
 </section>
@@ -70,6 +70,12 @@
   <summary><span class="attn-sum">{{ t('stock.attn.title') }} <span class="muted tnum">{{ stock_lines | length }}</span></span></summary>
   <ul class="attn-why">{% for line in stock_lines %}<li><a href="{{ line.href }}">{{ line.text }}</a></li>{% endfor %}</ul>
   </details>
+</section>
+{% endif %}
+{% if record_lines %}
+<section class="panel attn-group" aria-labelledby="attn-records">
+  <h3 id="attn-records">{{ t('record.attn.title') }} <span class="muted tnum">{{ record_lines | length }}</span></h3>
+  <ul class="attn-why">{% for line in record_lines %}<li><a href="{{ line.href }}">{{ line.text }}</a></li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% if app_lines %}

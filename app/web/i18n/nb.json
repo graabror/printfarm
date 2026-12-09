@@ -3676,5 +3676,8 @@
  "snake.up": "Opp",
  "snake.down": "Ned",
  "snake.left": "Venstre",
- "snake.right": "Høyre"
+ "snake.right": "Høyre",
+ "nav.records": "Kvalitetslogger",
+ "features.records": "Kvalitetslogger",
+ "features.records_help": "Logger en utskrift for å kvalifisere en slicet fil: telemetri, sluttbilde, filkopi og PDF-rapport. Krysses av per utskrift."
 }

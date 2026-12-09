@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ t('record.list.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/records.css">{% endblock %}
+{% block main %}
+<div class="panel-head">
+  <h2>{{ t('record.list.title') }}</h2>
+  <div class="actions">
+    <a class="btn" href="/files/qualified">{{ t('record.qualified.title') }}</a>
+    <a class="btn" href="{{ csv_url }}" download>{{ t('record.csv') }}</a>
+  </div>
+</div>
+<p class="note">{{ t('record.list.help') }}</p>
+<form method="get" action="/records" class="log-filters">
+  <label>{{ t('log.printer') }}
+    <select name="printer"><option value="">{{ t('log.printer_all') }}</option>
+      {% for p in printers %}<option value="{{ p[0] }}" {% if p[0] == f.printer %}selected{% endif %}>{{ p[1] }}</option>{% endfor %}
+    </select></label>
+  <label>{{ t('record.model') }}
+    <select name="model"><option value="">{{ t('record.all') }}</option>
+      {% for m in models %}<option {% if m == f.model %}selected{% endif %}>{{ m }}</option>{% endfor %}
+    </select></label>
+  <label>{{ t('record.verdict') }}
+    <select name="verdict"><option value="">{{ t('record.all') }}</option>
+      {% for v in verdicts %}<option value="{{ v }}" {% if v == f.verdict %}selected{% endif %}>{{ t('record.verdict.' ~ v) }}</option>{% endfor %}
+      <option value="none" {% if f.verdict == 'none' %}selected{% endif %}>{{ t('record.verdict_none') }}</option>
+    </select></label>
+  <label>{{ t('record.state') }}
+    <select name="state"><option value="">{{ t('record.all') }}</option>
+      {% for st in states %}<option value="{{ st }}" {% if st == f.state %}selected{% endif %}>{{ t('record.st.' ~ st) }}</option>{% endfor %}
+    </select></label>
+  <label>{{ t('record.from') }} <input type="date" name="from" value="{{ f['from'] }}"></label>
+  <label>{{ t('record.to') }} <input type="date" name="to" value="{{ f.to }}"></label>
+  <button type="submit" class="btn">{{ t('record.filter') }}</button>
+</form>
+<section class="panel">
+{% if not rows %}<p class="empty">{{ t('record.list.none') }}</p>{% else %}
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th scope="col">#</th><th scope="col">{{ t('record.started') }}</th><th scope="col">{{ t('log.printer') }}</th><th scope="col">{{ t('record.file') }}</th><th scope="col">{{ t('record.state') }}</th><th scope="col">{{ t('record.verdict') }}</th><th scope="col"><span class="visually-hidden">{{ t('record.downloads') }}</span></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="tnum"><a href="/records/{{ r.id }}">{{ r.id }}</a></td>
+    <td class="tnum">{{ local(r.started_at or r.armed_at) }}</td>
+    <td>{{ r.printer_name }} <span class="muted">{{ r.model }}</span></td>
+    <td><a href="/records/{{ r.id }}">{{ r.file_name }}</a></td>
+    <td>{% if r.state in ('armed', 'recording') %}<span class="chip warn">● {{ t('record.st.' ~ r.state) }}</span>{% elif r.state == 'awaiting_inspection' %}<span class="chip busy">{{ t('record.st.' ~ r.state) }}</span>{% else %}{{ t('record.st.' ~ r.state) }}{% endif %}</td>
+    <td>{% if r.verdict %}<span class="chip {{ 'ok' if r.verdict == 'approved' else 'bad' }}">{{ t('record.verdict.' ~ r.verdict) }}</span>{% if r.revoked_at %} <span class="chip off">{{ t('record.qual.revoked_short') }}</span>{% endif %}{% endif %}</td>
+    <td class="actions">{% if r.report_version %}<a class="btn link" href="/records/{{ r.id }}/report.pdf">PDF</a>{% endif %}<a class="btn link" href="/records/{{ r.id }}/folder.zip">.zip</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+</section>
+<p class="note">{{ t('record.where', dir=records_dir) }}{% if free is not none %} {{ t('record.free', gb=dec('%.1f' % (free / 1073741824))) }}{% endif %}</p>
+{% endblock %}

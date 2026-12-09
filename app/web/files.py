@@ -800,7 +800,23 @@ def register(
             # Rows of racks, when they are in use (Settings › Features): the rows that have a printer here
             "rows": [w for w in getattr(reqs, "rack_rows", lambda: [])()
                      if any(manager.configs[p["id"]].rack_id in w["racks"] for p in printers)],
-            "timelapse": any(p["vendor"] == "bambu" and p["fits"] for p in printers)}, headers={"Cache-Control": "no-store"})
+            "timelapse": any(p["vendor"] == "bambu" and p["fits"] for p in printers),
+            # Quality record (docs/features/quality-records.md): the check box and the file's state per printer type
+            "record": record_options(files, sorted(models), lang)}, headers={"Cache-Control": "no-store"})
+
+    def record_options(files: List[Dict[str, Any]], models: List[str], lang: str) -> Optional[Dict[str, Any]]:
+        rec = getattr(app.state, "records", None)
+        if rec is None or not rec.feature_on() or not files:
+            return None
+        lines = []
+        for model in models or [""]:
+            q = rec.qualification(files[0]["sha256"], model or None)
+            at = (q["at"] or "")[:10]
+            text = tr.t(f"record.qual.{q['state']}", lang, date=at)
+            lines.append({"text": f"{model}: {text}" if model else text,
+                          "href": f"/records/{q['record']['id']}" if q["record"] else None})
+        return {"label": tr.t("record.dialog.label", lang), "report": tr.t("record.dialog.report", lang),
+                "lines": lines}
 
     @app.get("/files/{file_id}/thumb.png")
     async def file_thumb(request: Request, file_id: int) -> Response:

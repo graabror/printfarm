@@ -28,6 +28,9 @@ Python packages, with the versions locked in `requirements.txt`:
 | exceptiongroup | 1.3.2 | MIT |
 | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
 | cffi | 2.0.0 | MIT |
+| reportlab | 5.1.3 | BSD-3-Clause (quality record reports) |
+| pillow | 13.0.0 | MIT-CMU (images in reportlab) |
+| charset-normalizer | 3.5.3 | MIT (a dependency of reportlab) |
 | pycparser | 2.23 | BSD-3-Clause |
 | argon2-cffi | 25.1.0 | MIT |
 | argon2-cffi-bindings | 25.1.0 | MIT |
@@ -45,6 +48,8 @@ Also in the packages:
 | Debian 12 (slim) base image | Debian's packages, each with its own licence | The Docker image only; locked by digest in `packaging/docker/base.lock` |
 
 The browser loads nothing from other hosts: no fonts, scripts or styles from the network. The QR codes on the stock labels are drawn by printfarm's own encoder (`app/qr.py`, written for printfarm, AGPL-3.0 like the rest), not by a package or a web service.
+
+Fonts for the quality report: DejaVu Sans, Sans Bold and Sans Mono (Bitstream Vera licence with the DejaVu changes in the public domain). The app uses the system's copy (`fonts-dejavu-core`); an installation may put the three files in `fonts/` next to the program.
 
 ## The slicer image (`printfarm-slicer`, optional, delivered separately)
 

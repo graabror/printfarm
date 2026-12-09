@@ -304,6 +304,16 @@ The app does not push plates to the printers. A printer pulls the next plate whe
 - Started again on the printer's own screen without a tap: a finished plate is counted as Accepted (assumed), and the new print is followed as a plate when the printer tells which file it is (Bambu Lab).
 - A wrong verdict is changed on the job's page; a wrong count is adjusted on the part, with a reason. The project is **Done** by itself when every part has its count.
 
+### Qualify a file with a quality record
+
+When an administrator has switched on **Quality records** (Settings › Features), the print dialog has a check box **Quality record (qualify this file)**. It is empty each time the dialog opens. Under it the dialog says whether the file is qualified for each printer type that fits.
+
+Tick it for a new or changed file. The printer is then sampled every 10 seconds for the whole print, the camera takes a picture at the end where the printer has one, and an exact copy of the file goes into a folder of its own. The printer's card shows **● Quality record** while it records.
+
+When the print has ended, **Attention** lists it under **Quality records**. Open it, look at the part, and choose **Approved**, **Rejected** or **Failed** (Rejected and Failed need a defect or a note). Press **Save inspection and make the report**: a PDF with the temperature graph is written into the folder. **Download PDF** and **Download folder (.zip)** are on the same page, for a USB stick.
+
+An Approved record makes the file **Qualified**: Files shows a badge, and **Qualified files** lists every qualified file with its printer type, nozzle, material and plate. A file that is sliced again is a new file and needs a new record. How it works in detail: [features/quality-records.md](../../../docs/features/quality-records.md).
+
 ## 8. Stock
 
 **Stock** has two tabs, **Filament** and **Parts and supplies**. Add what you have with "+ Add…": choose the **Kind** (Filament, Printer part, Consumable, Tool or equipment, or type your own), the part's name, where it is and how many there are. Only the name and the kind are needed; supplier, the supplier's part number, price per piece, "Warn when fewer than" and "Order up to" can wait. The fields with a list (kind, type, unit, supplier, manufacturer, material, where) suggest what you have used before, the most used first, and narrow as you type; if nothing fits, choose "+ Use «…» as new" and it is offered next time. Below the warn level an item is marked **Low**, and shows in **Attention**. A long list shows 200 lines at a time; search or filter to find an item, or press "Show 200 more" under the list.
@@ -333,6 +343,7 @@ A page in several sections, such as Slicing, lists its sections under its name i
 | **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
 | **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
 | **Slicing** | The slicer service, and per printer type (model and nozzle) the default print quality, which filament profile slices each material ("PETG → Bambu PETG Basic"; the material itself comes from the print or the loaded filament) and the process profile; **Filament per material** is folded until you open it, and **Save the printer types** saves the cards above it. Also OrcaSlicer in the browser |
+| **Quality records** | How often a record samples the printer, how long it waits before the end photo, the temperature band, the report language and the site name on the report. Off until it is switched on under Features |
 | **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
 | **Texts** | Change any text in the app, per language. Each row shows the English text, with its key below it. Your changes survive updates. Off until it is switched on under Features |
 | **Log** | What the app and the users have done |
@@ -361,6 +372,7 @@ A new installation starts with only the camera on the tiles, and Slicing when th
 | **Camera on the tiles** | The camera button on the tiles is gone; the camera is still in the printer's panel | On |
 | **Power circuits** | Starts are not held back by fuses, and the Power circuits page is out of Settings. Circuits that are set up are kept | Off |
 | **Feedback button** | The Feedback button at the top of every page is gone. The list of reports under Settings stays | Off |
+| **Quality records** | The check box in the print dialog, the Quality records page and Qualified files are gone. Records that exist are kept | Off |
 
 Sign-in, roles, the log, backup, update, remote access, the start rules and the questions the app asks before a start are not features, and cannot be switched off.
 

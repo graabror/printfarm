@@ -86,6 +86,16 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | Choose printers… | Velg skrivere… | The button that opens the dialog for a project's own printers, or for the shared printers |
 | Projects (folder) | Prosjekter | The archive folder for project files. It is "projects" on disk; the app shows it translated, and it cannot be renamed |
 
+## Quality records
+
+| English | Norwegian | Notes |
+|---|---|---|
+| quality record, record | kvalitetslogg | One print documented in a folder of its own: telemetry, end photo, the exact file and the report. **record** in code and addresses, never `quality_*` (that is the slicer's print quality) |
+| inspection | kontroll | A person looks at the part and gives the verdict |
+| Approved, Rejected, Failed | Godkjent, Avvist, Feilet | The record's verdicts. Rejected: printed but not good enough. Failed: the print did not finish. Projects keeps Accepted/Rejected |
+| qualified file, Qualified | kvalifisert fil | A sliced file (its SHA-256) with an Approved record for a process (printer type, nozzle, material, plate). A changed file is a new, unqualified file |
+| revoke (a qualification) | tilbakekalle | An administrator takes a qualification back, with a reason. The record stays |
+
 ## Operation
 
 | English | Norwegian | Notes |
