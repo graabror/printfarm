@@ -268,3 +268,53 @@ def test_every_page_carries_the_machines_clock_for_the_check_against_the_browser
         login(c, "leser", VIEWER_PW)
         page = c.get("/").text
         assert 'id="clockWarn"' in page and "{cmd}" not in page
+
+
+def test_attention_groups_fold_with_their_count_and_a_large_no_contact_group_starts_folded(clock, services):
+    """Operator review 2026-12-09: every group on Attention folds (details/summary, works without scripts) with its
+    count in view. A group of more than five printers with no contact starts folded; the others start open. The
+    browser remembers each group's fold, and never opens a folded one by itself (attention.js)."""
+    from app.domain.status import Connection
+    from app.printers import PrinterConfig
+    many = [PrinterConfig(id=f"x{i}", name=f"X{i}", vendor="bambu", model="P1S", transport="sim", stale_after_s=30)
+            for i in range(7)]
+    from tests.conftest import P1S, CORE
+    m, f = make_manager(clock, [P1S, CORE] + many)
+    for p in many:
+        m.snapshot(p.id).set_connection(Connection.DISCONNECTED, "")
+    m.snapshot("core").set_connection(Connection.AUTH_FAILED, DETAIL_AUTH)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    fold_re = (r'<h3 id="attn-g\d+" class="visually-hidden">([^<]*)<span class="muted tnum">(\d+)</span></h3>\s*'
+               r'<details class="attn-fold" data-fold="([^"]*)"( open)?>\s*<summary><span class="attn-sum">')
+    with TestClient(app) as c:
+        login(c)
+        page = c.get("/attention").text
+        folds = re.findall(fold_re, page)
+        by_count = {int(n): (key, bool(opened)) for _why, n, key, opened in folds}
+        assert 8 in by_count and by_count[8][1] is False, folds  # eight with no contact (the seven and P1S): folded
+        assert 1 in by_count and by_count[1][1] is True, folds  # the rejected login: open
+        # Kvalitet M1: the fold is remembered by the reason's key, never by the words, the class or the order
+        assert by_count[8][0] == "attn.off" and by_count[1][0] == "attn.conn_auth_failed"
+        c.get("/lang/uk")
+        uk = {key for _w, _n, key, _o in re.findall(fold_re, c.get("/attention").text)}
+        assert uk == {"attn.off", "attn.conn_auth_failed"}
+        m.snapshot("x0").set_connection(Connection.AUTH_FAILED, DETAIL_AUTH)  # a printer changes group
+        again = {int(n): key for _w, n, key, _o in re.findall(fold_re, c.get("/attention").text)}
+        assert again == {7: "attn.off", 2: "attn.conn_auth_failed"}
+    # Kvalitet L2: the heading stays a heading outside the summary, so heading navigation lists it
+    assert '<summary><h3' not in page
+    js = (STATIC / "static" / "js" / "attention.js").read_text()
+    assert 'var KEY = "pf-attn-fold"' in js and 'else folds[k] = d.open ? "open" : "closed";' in js
+
+
+def test_attention_reasons_never_share_a_text():
+    """Attention groups printers by the reason's text, so two attn.* keys may never read the same in any language
+    (quality review of review-attention-files, N3)."""
+    import json
+    for lang in ("en", "nb", "uk"):
+        texts = json.loads((Path(__file__).resolve().parent.parent / "app" / "web" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
+        seen = {}
+        for k, v in texts.items():
+            if k.startswith("attn.") and isinstance(v, str) and "{" not in v:
+                assert v not in seen, f"{lang}: {k} and {seen.get(v)} both read {v!r}"
+                seen[v] = k

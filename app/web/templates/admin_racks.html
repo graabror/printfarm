@@ -1,121 +1,180 @@
 {% extends "settings_base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ t('racks.title') }} · {{ t('app.title') }}{% endblock %}
 {% block head %}<script src="/static/js/racks.js" defer></script>{% endblock %}
 {% block body_attrs %}data-csrf="{{ csrf }}"{% endblock %}
 {% block settings %}
-<h2>{{ t('racks.title') }}</h2>
-<p class="note">{{ t('racks.help') }}</p>
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-<p class="error" id="dragError" hidden></p>
-<p class="visually-hidden" id="rackLive" role="status" aria-live="polite" data-moved="{{ t('racks.moved') }}"></p>
+{# Settings › Racks, reworked after the 1.0.13 review (operator 2026-12-09): the main actions at the top, how to
+   move a printer said where it is done, the printers without a rack beside the racks, the racks grouped by row and
+   side by side as they stand, and each rack's name, columns and Delete behind one button. #}
+{% macro rows_form(do, label, row='', rack='', cls='btn', aria='') %}<form method="post" action="/admin/rows" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="{{ do }}"><input type="hidden" name="row" value="{{ row }}"><input type="hidden" name="rack" value="{{ rack }}"><button class="{{ cls }}" type="submit"{% if aria %} aria-label="{{ aria }}" title="{{ aria }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+{% macro move_form(r, dir, label, aria) %}<form method="post" action="/admin/racks/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="{{ dir }}"><button class="btn icon-btn" type="submit" aria-label="{{ aria }}" title="{{ aria }}">{{ label }}</button></form>{% endmacro %}
+{% macro slot(p, where, pos) %}<div class="slot" draggable="true" tabindex="0" role="button" aria-pressed="false" data-printer="{{ p.id }}" data-name="{{ p.short_name or p.name }}" aria-label="{{ p.short_name or p.name }}, {{ where }}{% if pos %}, {{ t('detail.pos', n=pos) }}{% endif %}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>{% endmacro %}
 
-{% if rows_on %}
-<section class="panel" id="rows">
-  <h3>{{ t('rows.title') }}</h3>
-  <p class="note">{{ t('rows.help') }}</p>
-  {% macro change(do, label, row='', rack='', cls='btn', aria='') %}<form method="post" action="/admin/rows" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="{{ do }}"><input type="hidden" name="row" value="{{ row }}"><input type="hidden" name="rack" value="{{ rack }}"><button class="{{ cls }}" type="submit"{% if aria %} aria-label="{{ aria }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
-  {% for w in rows %}
-  <div class="row-admin">
-    <div class="panel-head">
-      <form method="post" action="/admin/rows" class="inline row-name"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="rename"><input type="hidden" name="row" value="{{ w.id }}"><input name="name" required maxlength="40" value="{{ w.name }}" aria-label="{{ t('rows.name') }}"><button class="btn" type="submit">{{ t('act.save') }}</button></form>
-      <div class="actions">
-        {{ change('up', '↑', row=w.id, aria=t('rows.up', name=w.name)) }}
-        {{ change('down', '↓', row=w.id, aria=t('rows.down', name=w.name)) }}
-        <form method="post" action="/admin/rows" class="inline" data-confirm="{{ t('rows.delete_confirm', name=w.name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="delete"><input type="hidden" name="row" value="{{ w.id }}"><button class="btn danger" type="submit">{{ t('act.delete') }}</button></form>
-      </div>
+{% macro rack_card(r, place) %}
+{# place: 'row' (in a row: ← → ×), 'loose' (rows on, in no row: choose a row), 'plain' (rows off: ↑ ↓) #}
+{% set real = r.id in shelves %}
+<section class="panel rack-card" id="rack-{{ r.id }}" aria-labelledby="rack-{{ r.id }}-name">
+  <div class="rack-card-head">
+    <h4 id="rack-{{ r.id }}-name">{{ r.name }}{% if real %} <span class="muted">· {{ t('racks.count', n=(members.get(r.id) or [])|length) }}</span>{% endif %}</h4>
+    <div class="rack-card-acts">
+      {% if place == 'row' %}
+        {{ rows_form('left', '←', rack=r.id, cls='btn icon-btn', aria=t('rows.left', name=r.name)) }}
+        {{ rows_form('right', '→', rack=r.id, cls='btn icon-btn', aria=t('rows.right', name=r.name)) }}
+        {{ rows_form('put', '×', rack=r.id, cls='btn icon-btn', aria=t('rows.take_out_of', name=r.name)) }}
+      {% elif place == 'plain' and real %}
+        {{ move_form(r, 'up', '↑', t('racks.up_of', name=r.name)) }}
+        {{ move_form(r, 'down', '↓', t('racks.down_of', name=r.name)) }}
+      {% endif %}
+      {% if real %}
+      <details class="pop pop-right">
+        <summary class="btn icon-btn" aria-label="{{ t('racks.edit', name=r.name) }}" title="{{ t('racks.edit', name=r.name) }}">{{ icon('edit') }}</summary>
+        <div class="pop-body menu">
+          <form method="post" action="/admin/racks/{{ r.id }}" class="form">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label>{{ t('racks.name') }} <input name="name" required maxlength="40" value="{{ r.name }}"></label>
+            <label>{{ t('racks.cols') }} <input name="cols" inputmode="numeric" pattern="[0-9]{0,2}" value="{{ r.cols or '' }}" placeholder="{{ t('racks.auto') }}"></label>
+            <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+          </form>
+          <form method="post" action="/admin/racks/{{ r.id }}/delete" class="actions" data-confirm="{{ t('racks.delete_confirm', name=r.name) }}" data-confirm-danger>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="btn danger">{{ t('racks.delete', name=r.name) }}</button>
+          </form>
+        </div>
+      </details>
+      {% endif %}
     </div>
-    <ul class="row-racks-admin">
-      {% for r in w.racks %}
-      <li><b>{{ r.name }}</b>
-        {{ change('left', '←', rack=r.id, aria=t('rows.left', name=r.name)) }}
-        {{ change('right', '→', rack=r.id, aria=t('rows.right', name=r.name)) }}
-        {{ change('put', t('rows.take_out'), rack=r.id) }}</li>
-      {% else %}
-      <li class="muted">{{ t('rows.empty') }}</li>
-      {% endfor %}
-    </ul>
   </div>
-  {% endfor %}
-  {% if rows and no_row %}
-  <div class="row-admin">
-    <h4>{{ t('wall.no_row') }}</h4>
-    <ul class="row-racks-admin">
-      {% for r in no_row %}
-      <li><b>{{ r.name }}</b>
-        <form method="post" action="/admin/rows" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="put"><input type="hidden" name="rack" value="{{ r.id }}">
-          <select name="row" aria-label="{{ t('rows.put_in', name=r.name) }}">{% for w in rows %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select>
-          <button class="btn" type="submit">{{ t('rows.put') }}</button></form></li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endif %}
-  <form method="post" action="/admin/rows" class="form spaced">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="create">
-    <div class="row2"><label>{{ t('rows.new') }} <input name="name" required maxlength="40" placeholder="A"></label></div>
-    <div class="actions"><button type="submit" class="btn primary">{{ t('act.create') }}</button></div>
+  {% if place == 'loose' and rows %}
+  <form method="post" action="/admin/rows" class="rack-put">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="put"><input type="hidden" name="rack" value="{{ r.id }}">
+    <select name="row" aria-label="{{ t('rows.put_in', name=r.name) }}">{% for w in rows %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">{{ t('rows.put') }}</button>
   </form>
-</section>
-{% endif %}
-
-<div class="rack-admin">
-{% for r in racks %}
-<section class="panel">
-  <div class="panel-head">
-    <h3>{{ r.name }} <span class="muted">· {{ t('racks.count', n=(members.get(r.id) or [])|length) }}</span></h3>
-    <div class="actions">
-      <form method="post" action="/admin/racks/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="up"><button class="btn" type="submit" aria-label="{{ t('racks.up') }}">↑</button></form>
-      <form method="post" action="/admin/racks/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="down"><button class="btn" type="submit" aria-label="{{ t('racks.down') }}">↓</button></form>
-    </div>
-  </div>
+  {% endif %}
+  {% if real %}
   <div class="shelves">
     {% for sh in shelves[r.id] %}
     {% set where = t('racks.level', n=sh.level) if sh.level else t('racks.no_level') %}
     <div class="shelf{% if sh.new %} shelf-new{% endif %}">
       <span class="shelf-name">{{ where }}{% if sh.new %} · {{ t('racks.level_new') }}{% endif %}</span>
       <div class="slots" data-rack="{{ r.id }}" data-level="{{ sh.level or '' }}" aria-label="{{ r.name }}, {{ where }}">
-        {% for p in sh.printers %}
-        <div class="slot" draggable="true" tabindex="0" role="button" aria-pressed="false" data-printer="{{ p.id }}" data-name="{{ p.short_name or p.name }}" aria-label="{{ p.short_name or p.name }}, {{ r.name }}, {{ where }}, {{ t('detail.pos', n=loop.index) }}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>
-        {% endfor %}
+        {% for p in sh.printers %}{{ slot(p, r.name ~ ', ' ~ where, loop.index) }}{% endfor %}
       </div>
     </div>
     {% endfor %}
   </div>
-  <form method="post" action="/admin/racks/{{ r.id }}" class="form spaced">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="row2">
-      <label>{{ t('racks.name') }} <input name="name" required maxlength="40" value="{{ r.name }}"></label>
-      <label>{{ t('racks.cols') }} <input name="cols" inputmode="numeric" pattern="[0-9]{0,2}" value="{{ r.cols or '' }}" placeholder="{{ t('racks.auto') }}"></label>
-    </div>
-    <div class="actions">
-      <button type="submit" class="btn">{{ t('act.save') }}</button>
-    </div>
-  </form>
-  <form method="post" action="/admin/racks/{{ r.id }}/delete" class="actions" data-confirm="{{ t('racks.delete_confirm', name=r.name) }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit" class="btn danger">{{ t('act.delete') }}</button>
-  </form>
+  {% else %}
+  <p class="muted small">{{ t('racks.simulated') }}</p>
+  {% endif %}
 </section>
-{% endfor %}
+{% endmacro %}
 
-<section class="panel">
-  <h3>{{ t('wall.unassigned') }}</h3>
-  <div class="slots" data-rack="" data-level="" aria-label="{{ t('wall.unassigned') }}">
-    {% for p in unplaced %}
-    <div class="slot" draggable="true" tabindex="0" role="button" aria-pressed="false" data-printer="{{ p.id }}" data-name="{{ p.short_name or p.name }}" aria-label="{{ p.short_name or p.name }}, {{ t('wall.unassigned') }}">{{ p.short_name or p.name }}<small>{{ p.model }}</small></div>
-    {% endfor %}
+<div class="panel-head racks-head">
+  <h2>{{ t('racks.title') }}</h2>
+  <div class="actions">
+    {# A colour per rack or row (1.0.14, feedback #34): a page-wide choice, beside the other two #}
+    <details class="pop pop-right" id="colour">
+      <summary class="btn">{{ t('racks.colours') }}</summary>
+      <div class="pop-body menu colour-pop">
+        <form method="post" action="/admin/racks-colour" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <fieldset class="choice"><legend>{{ t('racks.colour_title') }}</legend>
+          <p class="muted small">{{ t('racks.colour_help') }}</p>
+          {% for m in (['off', 'rack', 'row'] if rows_on else ['off', 'rack']) %}
+          <label class="check"><input type="radio" name="mode" value="{{ m }}" {% if m == colour_mode %}checked{% endif %}> <span>{{ t('racks.colour.' ~ m) }}</span></label>
+          {% endfor %}
+          </fieldset>
+          <p class="grp-swatches" aria-hidden="true">{% for n in range(1, 7) %}<i class="grp-sw" data-grp="{{ n }}"></i>{% endfor %}</p>
+          <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+        </form>
+      </div>
+    </details>
+    {% if rows_on %}
+    <details class="pop pop-right">
+      <summary class="btn">+ {{ t('rows.new') }}</summary>
+      <div class="pop-body menu">
+        <form method="post" action="/admin/rows" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="create">
+          <label>{{ t('rows.name') }} <input name="name" required maxlength="40" placeholder="A"></label>
+          <div class="actions"><button type="submit" class="btn primary">{{ t('act.create') }}</button></div>
+        </form>
+      </div>
+    </details>
+    {% endif %}
+    {# Open by itself only on a farm with no racks at all; the simulator's racks count (demo review 2026-12-09) #}
+    <details class="pop pop-right" {% if no_racks_at_all %}open{% endif %}>
+      <summary class="btn primary">+ {{ t('racks.new') }}</summary>
+      <div class="pop-body menu">
+        <form method="post" action="/admin/racks" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>{{ t('racks.name') }} <input name="name" required maxlength="40" placeholder="RACK_1A"></label>
+          <label>{{ t('racks.cols') }} <input name="cols" inputmode="numeric" pattern="[0-9]{0,2}" placeholder="{{ t('racks.auto') }}"></label>
+          <div class="actions"><button type="submit" class="btn primary">{{ t('act.create') }}</button></div>
+        </form>
+      </div>
+    </details>
   </div>
-</section>
+</div>
+<p class="note">{{ t('racks.help') }}</p>
+<ul class="how-move" aria-label="{{ t('racks.how_title') }}">
+  <li><b>{{ t('racks.how_drag') }}</b> {{ t('racks.how_drag_text') }}</li>
+  <li><b>{{ t('racks.how_tap') }}</b> {{ t('racks.how_tap_text') }}</li>
+  <li><b>{{ t('racks.how_keys') }}</b> {{ t('racks.how_keys_text') }}</li>
+</ul>
+<noscript><style>.how-move { display: none; }</style><p class="note">{{ t('racks.noscript') }} <a href="/admin/printers">{{ t('nav.printers') }}</a></p></noscript>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<p class="error" id="dragError" hidden></p>
+<p class="visually-hidden" id="rackLive" role="status" aria-live="polite" data-moved="{{ t('racks.moved') }}"></p>
 
-<section class="panel narrow">
-  <h3>{{ t('racks.new') }}</h3>
-  <form method="post" action="/admin/racks" class="form">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="row2">
-      <label>{{ t('racks.name') }} <input name="name" required maxlength="40" placeholder="RACK_1A"></label>
-      <label>{{ t('racks.cols') }} <input name="cols" inputmode="numeric" pattern="[0-9]{0,2}" placeholder="{{ t('racks.auto') }}"></label>
+<div class="racks-layout">
+  <section class="panel unplaced-tray" aria-labelledby="unplaced-title">
+    <h3 id="unplaced-title">{{ t('wall.unassigned') }} <span class="muted">· {{ unplaced | length }}</span></h3>
+    <div class="slots" data-rack="" data-level="" aria-label="{{ t('wall.unassigned') }}">
+      {% for p in unplaced %}{{ slot(p, t('wall.unassigned'), 0) }}{% endfor %}
     </div>
-    <div class="actions"><button type="submit" class="btn primary">{{ t('act.create') }}</button></div>
-  </form>
-</section>
+    {% if not unplaced %}<p class="muted small">{{ t('racks.all_placed') }}</p>{% endif %}
+  </section>
+
+  <div class="racks-main">
+  {% if rows_on %}
+    <div id="rows">
+    <p class="note">{{ t('rows.help') }}</p>
+    {% for w in rows %}
+    <section class="row-group" id="row-{{ w.id }}" aria-labelledby="row-{{ w.id }}-name">
+      <div class="row-group-head">
+        <h3 id="row-{{ w.id }}-name">{{ t('rows.row', name=w.name) }}</h3>
+        <div class="rack-card-acts">
+          {{ rows_form('up', '↑', row=w.id, cls='btn icon-btn', aria=t('rows.up', name=w.name)) }}
+          {{ rows_form('down', '↓', row=w.id, cls='btn icon-btn', aria=t('rows.down', name=w.name)) }}
+          <details class="pop pop-right">
+            <summary class="btn icon-btn" aria-label="{{ t('rows.edit', name=w.name) }}" title="{{ t('rows.edit', name=w.name) }}">{{ icon('edit') }}</summary>
+            <div class="pop-body menu">
+              <form method="post" action="/admin/rows" class="form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="rename"><input type="hidden" name="row" value="{{ w.id }}">
+                <label>{{ t('rows.name') }} <input name="name" required maxlength="40" value="{{ w.name }}"></label>
+                <div class="actions"><button class="btn primary" type="submit">{{ t('act.save') }}</button></div></form>
+              <form method="post" action="/admin/rows" class="actions" data-confirm="{{ t('rows.delete_confirm', name=w.name) }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="delete"><input type="hidden" name="row" value="{{ w.id }}"><button class="btn danger" type="submit">{{ t('rows.delete', name=w.name) }}</button></form>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div class="rack-grid">
+        {% for r in w.racks %}{{ rack_card(r, 'row') }}{% else %}<p class="muted">{{ t('rows.empty') }}</p>{% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+    {% if no_row %}
+    <section class="row-group" id="row-none"{% if rows %} aria-labelledby="row-none-name"{% endif %}>
+      {% if rows %}<div class="row-group-head"><h3 id="row-none-name">{{ t('wall.no_row') }}</h3></div>{% endif %}
+      <div class="rack-grid">{% for r in no_row %}{{ rack_card(r, 'loose') }}{% endfor %}</div>
+    </section>
+    {% endif %}
+    </div>
+  {% else %}
+    <div class="rack-grid">
+      {% for r in racks %}{{ rack_card(r, 'plain') }}{% else %}<p class="empty">{{ t('racks.none') }}</p>{% endfor %}
+    </div>
+  {% endif %}
+  </div>
 </div>
 {% endblock %}

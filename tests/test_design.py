@@ -391,10 +391,25 @@ def test_fit_wall_shows_everything_at_once():
     css = (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert "fitPages" not in wall and "wall.fit_page" not in wall
     assert "scrollWidth <= window.innerWidth" in wall and "scrollHeight <= window.innerHeight" in wall
-    assert ".fitgrid { display: grid; grid-template-columns: repeat(var(--cols, 8), 13em)" in css
+    assert ".fit-tiles { display: grid; grid-template-columns: repeat(var(--cols, 4), 13em)" in css
     assert ".fitgrid .tile-wrap { height: 8.3em; }" in css  # all cards equally tall
     assert "function warnMark" in wall and ".tile .warnmark" in css  # errors as "!" with the text in the tooltip
-    assert "(warnMark(p) || '<i class=\"dot\"></i>')" in wall  # the "!" replaces the dot: no wider than the name line
+    assert "(warnMark(p) || '<i class=\"dot\" title=" in wall  # the "!" replaces the dot: no wider than the name line
+
+
+def test_fit_wall_racks_flow_side_by_side():
+    """1.0.14 (operator review): with 104 printers the racks stood in one narrow column and most of the width
+    was empty. The racks are now blocks that flow side by side and wrap, a row's name starts a new line, and
+    only racks without a shape of their own get the column count that gives the largest text."""
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    css = (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    assert ".fitgrid { display: flex; flex-wrap: wrap;" in css
+    assert ".fit-row { flex: 0 0 100%;" in css
+    assert "fit-break" not in wall and "fit-break" not in css
+    assert '<section class="fit-rack"' in wall
+    assert "'data-cols=\"' + g.cols" in wall and "'data-n=\"' + g.list.length" in wall
+    assert 'querySelectorAll(".fit-tiles[data-n]")' in wall
+    assert "Math.min(c, +el.getAttribute(\"data-n\"))" in wall
 
 
 def _png_alpha_bounds(path):
@@ -445,16 +460,20 @@ def test_model_photos_have_the_same_visible_size():
 
 
 def test_model_mark_size_and_place_per_card_size():
-    """Findings 6, 21–24: one box for photo and line drawing; S and TV silhouette, M 20 px, L/XL in the image
-    box, muted without contact.
+    """Findings 6, 21–24: one box for photo and line drawing; L/XL in the image box, muted without contact.
+    1.0.14 (operator review): S, M and full screen show a short model label ("P2S") in place of the drawn
+    icon, with the full model in its title; M then does not write the model a second time.
     """
     wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
-    assert 'modelVisual(p, 20, "form-ico form-badge")' in wall and '"thumb model-big" + dim' in wall
+    assert '"thumb model-big" + dim' in wall
+    assert '<span class="form-ico mlabel" title="\' + esc(p.model)' in wall and "p.model_short" in wall
+    assert "form-line" not in wall and "form-badge" not in wall
     # "Everything on one screen" (operator 2026-12-07): the equal height in px is not set there, or nothing fits
     assert 'if (wallMode === "fit") max = 0;' in wall
     assert 'modelVisual(p, size === "XL" ? 32 : 24, "jb-model")' in wall
     css = " ".join(sel + "{" + body for _, sel, body in RULES).replace(" ", "")
-    assert 'body[data-size="S"].tile.form-line' in css and 'body[data-size="M"]:not([data-wall]).tile.form-badge' in css
+    assert 'body[data-size="S"].tile.mlabel' in css and 'body[data-size="M"].tile.mlabel' in css
+    assert 'body[data-size="M"].tile.name.model' in css
     assert ".tile.thumb.mbadge.dim{opacity:0.4;filter:grayscale(1);" in css
 
 
@@ -553,6 +572,9 @@ BROWSER_ONLY = [
     ("static/css/app.css", "(hover: none) and (pointer: coarse) { .drop-hint { display: none; } }",
      "no drag text on a touch screen"),
     ("static/js/common.js", "dialog[data-page-drop]", "a file dropped anywhere on the archive opens the upload"),
+    ("static/js/common.js", 'document.body.classList.add("pf-file-drag")', "\"drop the file\" over the archive while a file is dragged"),
+    ("static/js/common.js", 'window.addEventListener("pointermove", function () { if (dragDepth) dragOff(); });',
+     "the drag overlay never stays up after a drag that left the window"),
     ("static/css/app.css", "input[type=checkbox], input[type=radio] { width: 24px; height: 24px; }",
      "boxes large enough to hit"),
     ("static/js/wall.js", 'new URLSearchParams(location.search).get("printer")', "/?printer= opens its panel"),
@@ -569,6 +591,15 @@ BROWSER_ONLY = [
     ("static/js/common.js", 'nav.querySelector(\'a[aria-current="page"]\')', "the phone tab bar shows the page you are on"),
     ("static/js/project_picker.js", "window.pfDec(p.file_why)", "printer types in the picker in the language's decimal sign"),
     ("static/js/common.js", "Math.abs(here - server) > 5 * 60 * 1000", "a clock that differs from the device's is said, with the fix"),
+    ("static/css/app.css", ".settings-nav { max-height: calc(100vh - 24px); overflow-y: auto;",
+     "the Settings menu scrolls by itself on the wide layout"),
+    ("static/js/common.js", 'sessionStorage.setItem(KEY, String(nav.scrollTop))', "the Settings menu keeps its place"),
+    ("static/js/common.js", "nav.scrollTop += (box.top - navBox.top)", "the current Settings page is in view"),
+    ("static/js/racks.js", 'var f = d.querySelector(".pop-body input:not([type=hidden])', "a rack dialog puts the focus in it"),
+    ("static/js/racks.js", "if (!d.open || pressed !== d) return;", "only a dialog a person opened takes the focus"),
+    ("static/js/quality.js", "CSS.escape(t.getAttribute(\"data-fil-pick\"))", "any material name finds its line"),
+    ("static/js/racks.js", "if (d) { e.preventDefault(); closePop(d, true); }", "Escape closes a rack dialog, focus back"),
+    ("static/css/app.css", ".unplaced-tray { position: sticky;", "the printers not in a rack stay in view beside the racks"),
 ]
 
 

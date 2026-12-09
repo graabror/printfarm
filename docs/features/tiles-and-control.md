@@ -39,7 +39,7 @@ The printer's settings page warns when a Bambu serial number does not have 15 ch
 A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1 = the bottom shelf, empty = the rack has no levels) and at a place (`printers.position`, the order on that level, from the left). `RackRepo.place` keeps every level close: a printer put in at a place moves the others along, and the level it left is closed up, so the places are always 1..n. The level is at most 20.
 
 - **Settings › Racks** shows each rack as its levels, the top one first, with an empty "New level" above. A printer is moved by dragging, by tapping it and then the destination, or with the keyboard: Enter chooses, Left and Right move along the level, Up and Down change level, Escape lets go. The same three values are fields on the printer's page.
-- **The wall** gives a rack with levels one row per level, the top level first. The number of columns is the longest level; shorter levels end in empty places. The one-screen view shares one grid between racks, so there a level starts a new row instead. A rack without levels uses its column count as before.
+- **The wall** gives a rack with levels one row per level, the top level first. The number of columns is the longest level; shorter levels end in empty places. The one-screen view keeps that shape too. A rack without levels uses its column count as before.
 - **The map** draws a rack with levels from the front, in the same rows. Turned a quarter, each level is a column, the top level to the left.
 - **Start order** ("Any free printer") follows the wall: rack, then the top level first, then the place.
 
@@ -60,10 +60,26 @@ Off by default: the setting `feature.rows` (see above). With it off, `RackRepo.l
 
 - **Data:** `rack_rows` (id, name unique without regard to case, sort) and `rack_row_members` (rack, row, sort). A rack is in one row or none. Membership is its own table and not a column on `racks`, so the simulator's racks can stand in rows too. Deleting a row or a rack removes the memberships; the racks of a deleted row stay.
 - **Order:** with rows on, `RackRepo.list` gives row by row, each row from its first rack, then the racks in no row. Everything that reads the rack order follows: the wall, lists, "Any free printer".
-- **Settings › Racks** has the Rows panel: new, rename, delete, a row up or down, a rack into a row, left or right in it, or out of it. All through `POST /admin/rows` with `do`.
+- **Settings › Racks** (reworked in 1.0.14 after the operator found the one long page hard to use) groups the racks by row, the racks of a row side by side in their order, and the racks in no row last. New row and New rack are at the top; a row's name has ↑ ↓ and a pencil button (rename, delete); a rack in a row has ← → and × (out of the row), a rack in no row a list to put it in one. All through `POST /admin/rows` with `do`; after a change the page returns to the rack or row (`#rack-<id>`, `#row-<id>`). Without rows each rack has ↑ ↓ for its order. A rack's name, columns and Delete are behind its pencil button. The printers not in a rack stay beside the racks on a wide screen (above them on a narrow one), so a printer is dragged without scrolling the page, and the three ways to move a printer are written above the racks.
 - **The wall** draws a row as a section with its name and its racks side by side; a rack's share of the width decides its columns, so the racks of a row stay on one line where the screen allows, and wrap where it does not. Racks in no row come last under "Not in a row". The filter and the TV menu take `row:<id>`; the rotating TV view shows a row at a time; the one-screen view has a label per row.
 - **The map:** "Place by rows" in edit mode places the racks row by row. It is a starting point, saved like any other move.
 - **The setup file** carries the rows by name with their racks (`rack_rows`), and the setting.
+
+## Full screen, everything at once
+
+1.0.14 (operator review; with 104 printers the racks stood in one narrow column and about 80 % of the width was empty). Each rack is a block (`.fit-rack`) with its name above its own grid of equally large cards (13 × 8.3 em). The blocks flow side by side and wrap like text (`.fitgrid` is a wrapping flex box); a row's name takes a line of its own. A rack with levels, or with a fixed column count, keeps that shape; the others get one shared column count, at most their own number of printers. `fitNow` in `wall.js` tries each column count and, for each, the largest font that fits the screen in both width and height, and keeps the count that gives the largest font. Zoom multiplies that size.
+
+## The tile's name line
+
+1.0.14 (operator review): a short model label (`model_short` in `app/models.py`: the model name, with the long ones shortened, "C1L" for CORE One L; an unknown long name keeps its first word and number,
+"Kobra2", and two models in the farm that would share a label get their remaining words too, "Kobra2 Pro" and
+"Kobra2 Max", by `model_labels`) in place of the drawn icon on S, M and full screen, with the full model in its title. M does not write the model again under the name; L and XL write it out and have the model image in the image box. The state dot has the state's name as its title. A connected printer whose status is out of date says "last seen 14:02" (the 24-hour clock; yesterday and older as for a printer without a connection) with an explanation in the title, in place of "out of date", which read like out-of-date firmware. The note under the tiles is removed; Help says what "unknown" and the dimmed values mean.
+
+The last print on an idle tile (L and XL; the operator chose this one of the proposals for the empty space): "Last: <job> · finished 14:02", "stopped …" or "failed …". `EventLog.last_print` keeps, per printer, how the last print ended (FINISHED, FAILED or STOPPED), when, and the job name seen while it ran (Prusa clears the name at the end). A new print clears it. After a restart the result and time come from the log, without the job name, unless a print started after that end. The line shows only while the printer is idle again: while it still says Finished or Stopped, its state line says so. It is left out when nothing is known.
+
+## A colour per rack or row (optional)
+
+Feedback #34, 1.0.14. The setting `wall.group_colour` (`RackRepo.colour_mode`): `off` (the default), `rack` or `row`; `row` counts as off while rows are switched off. Set under **Colours** in the top bar of **Settings › Racks** (a `details.pop` beside "+ New row" and "+ New rack"; `POST /admin/racks-colour`, administrators, comes back to `#colour`, which opens it again), carried by the setup file like the other settings, and sent to the wall as `colour` in `/api/wall` and the event stream. The wall gives each rack, or each row, one of six colours in order (`--grp-1` … `--grp-6`: teal, rose, clay brown, olive, steel, plum, with lighter versions in the dark theme), chosen to keep clear of the state colours; they repeat after the sixth. The colour marks the rack's edge and a square by its name on Status, full screen and the map, never a tile, and the name always stands beside it. Printers without a rack, and racks in no row, get none.
 
 ## Confirmations and follow-up
 

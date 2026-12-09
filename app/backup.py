@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -46,6 +47,10 @@ KEEP_PREUPDATE = 5  # the copies taken before an update from the app: the newest
 FREE_MARGIN = 200 * 1024 * 1024  # free space that must always remain after a copy
 SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}
 PENDING = "restore-pending"
+# Every kind of copy the code writes; the start of the file name. Each has a text "backup.kind.<first word>"
+# (tests/test_backup.py checks that every create(kind=...) in the code is listed here).
+KINDS = ("auto", "weekly", "manual", "before-restore", "preimport", "preupdate")
+_STAMP = re.compile(r"-(\d{8}-\d{6})\.zip$")
 
 
 class BackupError(Exception):
@@ -204,12 +209,26 @@ class Backups:
                 manifest["files"][name] = _sha256(p)
 
     # --- list and clean-up ----------------------------------------------------------------------
+    @staticmethod
+    def stamp(p: Path) -> datetime:
+        """When the copy was made, in local time: from the name (kind-YYYYmmdd-HHMMSS.zip), else the file's time."""
+        m = _STAMP.search(p.name)
+        if m:
+            try:
+                return datetime.strptime(m.group(1), "%Y%m%d-%H%M%S")
+            except ValueError:
+                pass
+        return datetime.fromtimestamp(p.stat().st_mtime)
+
     def list(self) -> List[Dict[str, Any]]:
-        out = []
+        """The copies, newest first. The newest is marked ``newest`` (operator 2026-12-09: it is never deleted
+        without saying so)."""
+        out: List[Dict[str, Any]] = []
         if not self.folder.is_dir():
             return out
-        for p in sorted(self.folder.glob("*.zip"), reverse=True):
-            info: Dict[str, Any] = {"name": p.name, "size": p.stat().st_size, "kind": p.name.split("-", 1)[0]}
+        for p in sorted(self.folder.glob("*.zip"), key=lambda q: (self.stamp(q), q.name), reverse=True):
+            info: Dict[str, Any] = {"name": p.name, "size": p.stat().st_size, "kind": p.name.split("-", 1)[0],
+                                    "made": self.stamp(p), "newest": not out}
             try:
                 with zipfile.ZipFile(p) as z:
                     m = json.loads(z.read("manifest.json"))
@@ -225,6 +244,26 @@ class Backups:
         if "/" in name or "\\" in name or not name.endswith(".zip") or not p.is_file():
             return None
         return p
+
+    def delete(self, name: str) -> int:
+        """Delete one copy; returns the bytes freed. An unknown name is ``backup.err.gone``."""
+        p = self.path(name)
+        if p is None:
+            raise BackupError("backup.err.gone")
+        size = p.stat().st_size
+        p.unlink()
+        return size
+
+    def older_than(self, cutoff: datetime, *, with_key: bool = False) -> Dict[str, Any]:
+        """Which copies made before ``cutoff`` (local time) would be deleted, and which are kept and why: the newest
+        copy is always kept, and a copy with a key only with ``with_key`` (operator 2026-12-09)."""
+        items = self.list()
+        old = [i for i in items if i["made"] < cutoff]
+        newest = next((i for i in old if i["newest"]), None)
+        keyed = [i for i in old if i.get("key") and not i["newest"]]
+        delete = [i for i in old if not i["newest"] and (with_key or not i.get("key"))]
+        return {"delete": delete, "bytes": sum(i["size"] for i in delete), "newest": newest, "keyed": keyed,
+                "keyed_bytes": sum(i["size"] for i in keyed), "cutoff": cutoff}
 
     def prune(self, keep: int = KEEP_AUTO, keep_weekly: int = KEEP_WEEKLY) -> None:
         for pattern, n in (("auto-*.zip", keep), ("weekly-*.zip", keep_weekly), ("preupdate-*.zip", KEEP_PREUPDATE)):

@@ -72,6 +72,35 @@
       }
     });
   });
+  // The small dialogs on the page (New rack, New row, a rack's or row's pencil button) are <details>, so they work
+  // without scripts. With scripts: the focus goes to the first field when one opens, only one is open at a time,
+  // and Escape or a click outside closes it with the focus back on its button (operator 2026-12-09).
+  // Only a dialog a person opened takes the focus: "New rack" open from the start on a new farm does not
+  // (quality review N3).
+  var pops = Array.prototype.slice.call(document.querySelectorAll("details.pop")), pressed = null;
+  pops.forEach(function (d) {
+    d.querySelector("summary").addEventListener("click", function () { pressed = d; });
+    d.addEventListener("toggle", function () {
+      if (!d.open || pressed !== d) return;
+      pressed = null;
+      pops.forEach(function (o) { if (o !== d) o.open = false; });
+      var f = d.querySelector(".pop-body input:not([type=hidden]), .pop-body select, .pop-body button");
+      if (f) f.focus();
+    });
+  });
+  // "#colour", where saving the colour choice comes back to, opens that dialog again so the choice is in view.
+  var hashPop = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+  if (hashPop && hashPop.matches("details.pop")) pops.forEach(function (o) { o.open = o === hashPop; });
+  function closePop(d, back) { d.open = false; if (back) d.querySelector("summary").focus(); }
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var d = document.activeElement && document.activeElement.closest("details.pop[open]");
+    if (d) { e.preventDefault(); closePop(d, true); }
+  });
+  document.addEventListener("click", function (e) {
+    pops.forEach(function (d) { if (d.open && !d.contains(e.target)) closePop(d, false); });
+  });
+
   document.querySelectorAll(".slots").forEach(function (zone) {
     zone.addEventListener("dragover", function (e) { e.preventDefault(); zone.classList.add("over"); });
     zone.addEventListener("dragleave", function () { zone.classList.remove("over"); });

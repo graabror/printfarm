@@ -44,6 +44,16 @@
     }
     if (t.matches("[data-show-all]")) {
       scopeOf(t).querySelectorAll("optgroup[data-other]").forEach(function (g) { g.hidden = !t.checked; });
+      scopeOf(t).querySelectorAll("[data-show-all]").forEach(function (c) { c.checked = t.checked; });
+    }
+    // Settings › Slicing: the line "PETG → <filament>" on the card follows its list (operator 2026-12-09)
+    if (t.matches("select[data-fil-pick]")) {
+      var li = scopeOf(t).querySelector('[data-fil="' + CSS.escape(t.getAttribute("data-fil-pick")) + '"]');
+      if (li) {
+        li.querySelector("[data-fil-text]").textContent = t.value || li.getAttribute("data-auto");
+        var a = li.querySelector("[data-fil-auto]");
+        if (a) a.hidden = !!t.value;
+      }
     }
     if (t.matches("input[name=targets], [data-select-all]")) preview(scopeOf(t));
   });

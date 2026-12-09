@@ -163,10 +163,33 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 /* The upper limit keeps a rack that wraps onto a line of its own from stretching into a few very wide tiles. */
 .rack-row-loose .row-racks { display: block; }
 .rack-row-loose .row-racks > .rack { margin-bottom: 10px; }
-.fit-row { color: var(--ink); padding-top: 0.9em; }
-.row-admin { border-top: 1px solid var(--line); padding: 10px 0; }
-.row-racks-admin { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
-.row-racks-admin li { display: flex; align-items: center; gap: 6px; }
+.fit-row { color: var(--ink); }
+/* Settings › Racks (reworked 2026-12-09): the printers without a rack beside the racks, the racks side by side
+   per row, and every rack's actions as icon buttons in its head */
+.racks-head { margin-bottom: 4px; }
+.how-move { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-ctrl); font-size: var(--fs-s); }
+.racks-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; align-items: start; }
+.unplaced-tray { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; margin: 0; }
+.unplaced-tray h3 { margin: 0 0 8px; font-size: var(--fs-m); }
+.unplaced-tray .slots { min-height: 88px; align-content: flex-start; }
+.racks-main { display: grid; gap: 18px; min-width: 0; }
+.racks-main > #rows { display: grid; gap: 18px; }
+.racks-main > #rows > .note { margin: 0; }
+.row-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.row-group-head h3 { margin: 0; font-size: var(--fs-m); }
+.rack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 10px; align-items: start; }
+.rack-card { margin: 0; padding: 10px 12px; }
+.rack-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.rack-card-head h4 { margin: 0; font-size: var(--fs-m); overflow-wrap: anywhere; }
+.rack-card-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.icon-btn { min-width: 36px; justify-content: center; padding-inline: 6px; font-size: 1.05em; line-height: 1; }
+.rack-put { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; }
+.rack-card .shelf { grid-template-columns: 5.5em minmax(0, 1fr); }
+@media (max-width: 1100px) {
+  .racks-layout { grid-template-columns: minmax(0, 1fr); }
+  .unplaced-tray { position: static; max-height: none; }
+  .unplaced-tray .slots { min-height: 44px; }
+}
 .tile { position: relative; display: grid; gap: 4px; align-content: start; min-width: 0; text-align: left; padding: 7px 8px 8px; border-radius: var(--r-ctrl); border: 1px solid transparent; background: var(--sbg); color: var(--ink); cursor: pointer; font: inherit; }
 .tile .name { display: flex; align-items: baseline; gap: 6px; font: 600 0.9em var(--sans); min-width: 0; }
 .tile .name .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -282,7 +305,6 @@ body[data-wall] #racks { margin-block: auto; }
 body[data-wall] .map-wrap { margin-inline: auto; }
 
 /* administrasjon: reoler */
-.rack-admin { display: grid; gap: 10px; }
 .slots { display: flex; flex-wrap: wrap; gap: 6px; min-height: 44px; padding: 6px; border: 1px dashed var(--line); border-radius: var(--r-ctrl); }
 .slot { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--hover); cursor: grab; font: 600 var(--fs-s) var(--sans); user-select: none; }
 .slot small { display: block; font: 400 var(--fs-xs) var(--sans); color: var(--muted); }
@@ -297,7 +319,6 @@ body[data-wall] .map-wrap { margin-inline: auto; }
 .shelf-new .slots { border-style: dotted; min-height: 32px; }
 /* A place nobody stands on, on a level that is shorter than the longest one in the rack. */
 .tile-empty { min-width: 0; min-height: 44px; border: 1px dashed var(--line); border-radius: var(--r-ctrl); opacity: 0.6; }
-.fit-break { grid-column: 1 / -1; height: 0; margin-top: -0.35em; }
 .map-empty { display: block; min-width: 0; border: 1px dashed var(--line); border-radius: var(--r-ctrl); opacity: 0.6; }
 
 /* phone: the main pages in a tab bar at the bottom (design review finding 2), the rest behind "Menu" at the top */
@@ -397,6 +418,9 @@ body[data-wall] .map-wrap { margin-inline: auto; }
 .nav-settings[aria-current="page"], .nav-help[aria-current="page"] { background: var(--ink); color: var(--bg); }
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
 .settings-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
+/* The menu is taller than many windows: on the wide layout it scrolls by itself, and common.js keeps the
+   current page in view (operator 2026-12-09). */
+.settings-nav { max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .settings-nav h2 { margin: 0 0 8px; font-size: var(--fs-m); }
 .settings-nav a { padding: 7px 10px; border-radius: var(--r-ctrl); color: var(--ink); text-decoration: none; }
 .settings-nav a:hover { background: var(--hover); }
@@ -421,7 +445,7 @@ body[data-wall] .map-wrap { margin-inline: auto; }
 .settings-group { margin: 12px 10px 4px; color: var(--muted); font-size: var(--fs-s); }
 @media (max-width: 760px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; overflow: visible; }
   .settings-nav h2 { display: none; }
   .settings-nav .settings-toggle:not([hidden]) { display: flex; justify-content: space-between; width: 100%; font-weight: 600; }
   .settings-nav.fold:not(.open) > :not(.settings-toggle) { display: none; }
@@ -497,6 +521,13 @@ summary { padding-block: 4px; cursor: pointer; }
 .nav-attn { display: inline-flex; align-items: center; gap: 6px; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--attn); color: var(--panel); font-size: var(--fs-s); font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .attn-group h3 { display: flex; gap: 8px; align-items: baseline; }
+/* Every group on Attention folds; the count stays in view (operator review 2026-12-09) */
+.attn-fold > summary { list-style: none; display: flex; align-items: baseline; gap: 8px; min-height: 32px; }
+.attn-fold > summary::-webkit-details-marker { display: none; }
+.attn-fold > summary::before { content: "▸"; color: var(--muted); width: 1em; flex: none; }
+.attn-fold[open] > summary::before { content: "▾"; }
+.attn-sum { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-m); font-weight: 700; }
+.attn-fold[open] > summary { margin-bottom: 8px; }
 .attn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .attn-item { padding: 12px 14px; border-radius: var(--r-ctrl); background: var(--sbg); border-left: 4px solid var(--s); }
 .attn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -518,20 +549,17 @@ summary { padding-block: 4px; cursor: pointer; }
 
 /* The archive: the multi-select actions are shown only when something is selected (UI assessment item 5) */
 .bulk-bar:not(.has-selection) [data-needs-selection-show] { display: none; }
-.filter-btn, .btn.filter-btn, .mobile-only { display: none; }
+.mobile-only { display: none; }
 .new-folder summary { list-style: none; cursor: pointer; }
 .new-folder summary::-webkit-details-marker { display: none; }
 .new-folder[open] { flex-basis: 100%; }
-/* Phone: the files first. The folder tree is replaced by a path and subfolders; filter behind one button. */
+/* Phone: the files first. The folder tree is replaced by a path and subfolders. */
 @media (max-width: 760px) {
   .files-tree, .files-stats { display: none; }
   .files-main { display: flex; flex-direction: column; }
   .files-crumbs { order: 0; } .files-toolbar { order: 1; } .folder-chips { order: 2; } .files-list { order: 3; }
   .files-upload { order: 4; margin-top: 12px; } .files-folder-settings { order: 5; }
-  .filter-btn, .btn.filter-btn { display: inline-flex; }
   details.mobile-only { display: block; }
-  .files-toolbar:not(.open) > :not(input[type=search]):not(.filter-btn):not(.files-upload-btn):not(input[type=hidden]) { display: none; }
-  .files-toolbar.open select { flex: 1 1 140px; }
 }
 
 /* Control on the cards (docs/features/tiles-and-control.md) */
@@ -734,9 +762,6 @@ body[data-wall] { --muted: var(--muted-wall); }
 .mbadge[data-px="32"] { width: 32px; height: 32px; }
 .mbadge[data-px="48"] { width: 48px; height: 48px; }
 .tile .form-ico { display: none; align-self: center; }
-.tile .form-line { color: var(--muted); width: 1em; height: 1em; }
-body[data-size="S"] .tile .form-line, body[data-wall] .tile .form-line { display: inline-block; }
-body[data-size="M"]:not([data-wall]) .tile .form-badge { display: inline-flex; }
 .jb-img { position: relative; display: block; min-width: 0; }
 .jb-img .jb-model { position: absolute; left: 4px; bottom: 4px; border: 1px solid var(--line); background: var(--panel); }
 .tile .thumb.mbadge { width: 100%; height: auto; aspect-ratio: 1; }
@@ -843,9 +868,15 @@ body[data-size="L"] .tile .kit .kit-mt.kit-l, body[data-size="XL"] .tile .kit .k
 body[data-size="S"] .tile .time .layers { display: none; }
 .tile .err { display: none !important; }
 body[data-size="XL"]:not([data-wall]) .tile .err { display: revert !important; }
-/* the model image by the name: M and wall view (L and XL have it in the image box, S has the silhouette) */
-body[data-wall] .tile .form-line { display: none; }
-body[data-size="M"] .tile .form-badge, body[data-wall] .tile .form-badge { display: inline-flex; width: 2.6em; height: 2.6em; background: none; }
+/* 1.0.14 (operator review): a short model label ("P2S", "C1L") by the name on S, M and full screen, in place of
+   the drawn icon. Neutral, so it is never read as a state or a rack colour. L and XL write the model out. */
+.tile .mlabel { flex: none; align-self: center; min-width: 2.4em; padding: 0.15em 0.35em; border: 1px solid var(--line);
+  border-radius: var(--r-ctrl); font: 600 0.72em/1.2 var(--sans); letter-spacing: 0.02em; text-align: center;
+  color: var(--muted); background: var(--panel); white-space: nowrap; }
+body[data-size="S"] .tile .mlabel, body[data-size="M"] .tile .mlabel, body[data-wall] .tile .mlabel { display: inline-block; }
+body[data-size="L"]:not([data-wall]) .tile .mlabel, body[data-size="XL"]:not([data-wall]) .tile .mlabel { display: none; }
+/* M has the label, so the model is not written a second time under the name */
+body[data-size="M"] .tile .name .model, body[data-wall] .tile .name .model { display: none; }
 body[data-wall] .tile { padding: 0.6em 0.7em; gap: 0.45em; }
 /* Feedback 5: all cards in a rack have the same height, however much text they have. */
 .tiles { grid-auto-rows: 1fr; }
@@ -853,13 +884,17 @@ body[data-wall] .tile { padding: 0.6em 0.7em; gap: 0.45em; }
 .rack, body[data-wall] .rack { grid-template-columns: minmax(0, 1fr); }
 .rack h3 { writing-mode: horizontal-tb; transform: none; justify-self: start; font-size: 0.85em; }
 .rack-head { flex-direction: row; justify-content: flex-start; align-self: start; justify-self: start; }
-/* "Everything on one screen" (operator 2026-11-26): one shared grid with equally large cards across the whole screen. Each rack
-   starts on a new row under a thin label. The card has a fixed height: name, one line (job, or state/error),
-   progress and time. wall.js chooses the column count that gives the largest font. */
+/* "Everything on one screen" (operator 2026-11-26): equally large cards across the whole screen. 1.0.14: each
+   rack is a block under a thin label, and the blocks flow side by side and wrap like text, so the screen is
+   filled before the cards shrink. A row's name starts a new line. The card has a fixed height: name, one line
+   (job, or state/error), progress and time. wall.js chooses the column counts that give the largest font. */
 body[data-wall="fit"] #racks { display: block; }
-.fitgrid { display: grid; grid-template-columns: repeat(var(--cols, 8), 13em); gap: 0.35em; justify-content: center; }
-.fit-label { grid-column: 1 / -1; font: 600 0.8em var(--sans); color: var(--muted); padding: 0.5em 0.2em 0; }
-.fitgrid .fit-label:first-child { padding-top: 0; }
+.fitgrid { display: flex; flex-wrap: wrap; gap: 0.5em 1.1em; justify-content: center; align-items: flex-start; }
+.fit-rack { min-width: 0; }
+.fit-tiles { display: grid; grid-template-columns: repeat(var(--cols, 4), 13em); gap: 0.35em; }
+.fit-tiles .tile-empty { min-height: 0; }
+.fit-label { font: 600 0.8em var(--sans); color: var(--muted); padding: 0 0.2em 0.3em; }
+.fit-row { flex: 0 0 100%; padding: 0.4em 0.2em 0; }
 .fitgrid .tile-wrap { height: 8.3em; }
 .fitgrid .tile { height: 100%; overflow: hidden; padding: 0.55em 0.7em; gap: 0.35em; align-content: start; }
 .fitgrid .tile:not(.c-print) .job, .fitgrid .tile .queue, .fitgrid .tile .card-act { display: none; }
@@ -874,6 +909,16 @@ body[data-wall="fit"] #racks { display: block; }
 /* Feedback 10: the search field on Files gets a sensible width, and "Upload" is in the toolbar. */
 .files-toolbar input[type="search"] { flex: 0 1 320px; }
 .files-upload-btn { display: inline-flex; align-items: center; gap: 6px; }
+/* Files: the filters and the sort behind one Filter button (operator review 2026-12-09) */
+.files-filter > summary { display: inline-flex; align-items: center; gap: 6px; }
+.files-filter > summary.on { border-color: var(--accent); }
+.files-filter .menu .actions { display: flex; gap: 8px; align-items: center; }
+/* Files: "drop the file" over the page, only while a file is dragged over it */
+.page-drop { display: none; }
+body.pf-file-drag .page-drop { display: grid; place-items: center; position: fixed; inset: 0; z-index: 60; pointer-events: none;
+  background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.page-drop p { margin: 0; display: inline-flex; align-items: center; gap: 10px; padding: 18px 26px; border: 2px dashed var(--accent);
+  border-radius: var(--r-surface); background: var(--panel); color: var(--ink); font-size: var(--fs-m); font-weight: 600; }
 #uploadDlg h3 { margin: 0 0 4px; }
 /* Feedback 9: "!" by the name when the printer has an error. The text is in the tooltip, in the panel and on Attention. */
 .tile .warnmark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 1.15em; height: 1.15em;
@@ -1484,3 +1529,38 @@ body[data-wall] .getting-started, html[data-wall-start] .getting-started { displ
 /* Settings › Add-ons: a line to paste in a terminal */
 .addon .cmd { display: flex; gap: 8px; align-items: stretch; margin: 6px 0; }
 .addon .cmd code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; background: var(--hover); border-radius: var(--r-ctrl); font-size: var(--fs-s); }
+
+/* A colour per rack or per row (1.0.14, feedback #34; Settings › Racks, off by default). Six colours from a
+   fixed set that keeps clear of the state colours (green printing, red error, amber paused, violet finished,
+   blue action, grey idle): teal, rose, clay brown, olive, steel and plum. The brown leans red, away from the
+   amber of Paused. They mark the rack's edge and a
+   square by its name, never the tiles, so a tile's state colour is never mixed with a group colour. */
+:root { --grp-1: #0e7c7b; --grp-2: #c0457a; --grp-3: #86604f; --grp-4: #6d7a1d; --grp-5: #3d6e8f; --grp-6: #8b5a8c; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --grp-1: #3fb8b6; --grp-2: #ef7fae; --grp-3: #cc9f8a; --grp-4: #b0c04a; --grp-5: #7fb0d4; --grp-6: #c99bca; }
+}
+:root[data-theme="dark"] { --grp-1: #3fb8b6; --grp-2: #ef7fae; --grp-3: #cc9f8a; --grp-4: #b0c04a; --grp-5: #7fb0d4; --grp-6: #c99bca; }
+[data-grp="1"] { --grp: var(--grp-1); } [data-grp="2"] { --grp: var(--grp-2); } [data-grp="3"] { --grp: var(--grp-3); }
+[data-grp="4"] { --grp: var(--grp-4); } [data-grp="5"] { --grp: var(--grp-5); } [data-grp="6"] { --grp: var(--grp-6); }
+.rack[data-grp] { border-left: 4px solid var(--grp); padding-left: 8px; }
+.rack[data-grp] h3::before, .fit-rack[data-grp] > .fit-label::before, .map-rack[data-grp] h3::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em;
+  margin-right: 0.4em; border-radius: 2px; background: var(--grp); vertical-align: -0.05em; }
+.fit-rack[data-grp] > .fit-tiles { border-top: 0.25em solid var(--grp); padding-top: 0.3em; }
+.map-rack[data-grp] { border-color: var(--grp); border-width: 2px; }
+.grp-swatches { display: flex; gap: 6px; margin: 8px 0; }
+.colour-pop { width: min(320px, calc(100vw - 32px)); }
+.colour-pop .choice label.check { color: var(--ink); font-size: var(--fs-base); display: flex; }
+.grp-sw { width: 22px; height: 14px; border-radius: 3px; background: var(--grp); }
+/* The last print on an idle tile (1.0.14): L and XL only, one calm line; a failed print says so in words. */
+.tile .last { display: none; font-size: 0.8em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-size="L"]:not([data-wall]) .tile .last, body[data-size="XL"]:not([data-wall]) .tile .last { display: block; }
+/* Settings › Backup: the question before a copy is deleted, beside the list it is about (operator 2026-12-09) */
+.ask-box { border: 1px solid color-mix(in srgb, var(--error) 45%, var(--line)); border-radius: var(--r-ctrl); padding: 10px 12px; margin: 10px 0 14px; }
+.ask-box h5 { margin: 0 0 6px; font-size: var(--fs-m); }
+.ask-box p { margin: 4px 0; }
+.row-actions { white-space: nowrap; }
+.row-actions .btn.link + .btn.link { margin-left: 14px; }
+.btn.link.danger { color: var(--error); border: 0; }
+/* Settings › Slicing: filament per material on each model and nozzle card (operator 2026-12-09) */
+.fil-head { margin: 14px 0 2px; font-size: var(--fs-s); }
+.fil-map { margin-top: 4px; }

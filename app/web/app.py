@@ -39,7 +39,7 @@ from app.domain.manager import StatusManager
 from app.domain.status import Connection
 from app.hms import HmsCatalog, HmsImportError, device_of
 from app.i18n import DEFAULT_LANG, LANGS, Msg, Translator, pick_lang
-from app.models import BY_MODEL, PROFILES, READ_ONLY, display_model, read_only_model
+from app.models import BY_MODEL, PROFILES, READ_ONLY, display_model, model_labels, read_only_model
 from app.printers import (
     BAMBU_SERIAL_LEN,
     DEFAULT_FEEDER,
@@ -755,6 +755,15 @@ def create_app(
     # --- statusvegg -------------------------------------------------------------
     WHY_SHORT = {"queue.st.printing": "tile.why.printing"}
 
+    label_cache: Dict[str, Any] = {"key": None, "labels": {}}
+
+    def farm_labels() -> Dict[str, str]:
+        """The model labels for the models in the farm now, so two that would share one are told apart."""
+        key = tuple(sorted({v["model"] or "" for v in manager.views()}))
+        if key != label_cache["key"]:
+            label_cache.update(key=key, labels=model_labels(key))
+        return label_cache["labels"]
+
     def tile_for(view: Dict[str, Any], lang: str) -> Dict[str, Any]:
         pid = view["id"]
         uncertain = False
@@ -772,7 +781,9 @@ def create_app(
         t = build_tile(view, tr, lang, hms=hms, rack=rk.to_dict() if rk else None, start_uncertain=uncertain,
                        maintenance=maintenance.is_on(pid), hours=hours.get(pid), device=hms_device(pid))
         t["thumb"] = thumb
+        t["model_short"] = farm_labels().get(view["model"] or "", t["model_short"])
         t["since_ts"] = eventlog.since(pid, t["state_code"])  # "Finished 14:02"
+        t["last_print"] = eventlog.last_print(pid)  # "Last: <job> · finished 14:02" on an idle L tile (1.0.14)
         t["camera"] = camera.available(pid)
         t["queue_text"] = None
         t["hold_text"] = None
@@ -802,6 +813,7 @@ def create_app(
                 short = "attn.wait_signal" if hold.key == "queue.st.wait_signal" else "attn.queue_hold"
                 t["attention"] = True
                 t["attention_text"] = t["attention_text"] + [tr.t(short, lang)]
+                t["attention_keys"] = t.get("attention_keys", []) + [short]
                 t["hold_text"] = tr.text(hold, lang)
             t["project"] = project_tile(pid, lang)
         t["door_text"] = None
@@ -900,6 +912,7 @@ def create_app(
     def snapshot(lang: str) -> Dict[str, Any]:
         return {"racks": [r.to_dict() for r in racks.list()],
                 "rows": [w.to_dict() for w in racks.rows()] if racks.rows_on() else [],
+                "colour": racks.colour_mode(),
                 "tiles": [tile_for(v, lang) for v in manager.views()], "now": time.time(), "health": manager.health(),
                 "build": APP_VERSION}
 
@@ -1080,7 +1093,7 @@ def create_app(
     async def feedback_page(request: Request) -> HTMLResponse:
         s = require(request, "operator")
         status = request.query_params.get("status", "new")
-        status = status if status in ("new", "exported", "done", "all") else "new"
+        status = status if status in ("new", "done", "all") else "new"
         return render(request, "feedback.html", s, items=feedback.list("" if status == "all" else status),
                       counts=feedback.counts(), status=status, keep_days=feedback.keep_days(),
                       issues_url=ISSUES_URL)
@@ -1094,7 +1107,7 @@ def create_app(
         items = feedback.mine(who_of(request, s), since_of(request, s))
         for f in items:
             f["delete_on"] = ((datetime.fromisoformat(f["exported_at"]) + timedelta(days=keep)).date().isoformat()
-                              if f.get("exported_at") else None)
+                              if f.get("exported_at") and f.get("status") == "done" else None)
         return render(request, "feedback_mine.html", s, items=items, keep_days=keep)
 
     @app.post("/feedback/mine/export")
@@ -1174,14 +1187,93 @@ def create_app(
                     token: str = "", staged: Optional[str] = None, status_code: int = 200,
                     extra: Optional[Dict[str, Any]] = None) -> HTMLResponse:
         b = require_backups()
+        here = datetime.now().astimezone()  # "older than" and "made before" count in the machine's time (review N1)
         return render(request, "admin_backup.html", s, items=b.list(), error=error, check=check, token=token,
+                      machine_time=here.strftime("%Y-%m-%d %H:%M"), machine_zone=here.strftime("%Z (UTC%z)"),
                       staged=staged, supervised=os.environ.get("PRINTFARM_SUPERVISED") == "1", status_code=status_code,
                       upgrade_copies=upgrade.copies(b.data_dir), **(extra or {}))
 
+    def backup_cutoff(form: Any) -> Optional[datetime]:
+        """"Older than N days" or "made before a date" (Settings › Backup); None when neither, or both, is given."""
+        from datetime import timedelta
+        days, before = str(form.get("days") or "").strip(), str(form.get("before") or "").strip()
+        if bool(days) == bool(before):
+            return None
+        try:
+            if days:
+                n = int(days)
+                return datetime.now() - timedelta(days=n) if 1 <= n <= 36500 else None
+            return datetime.strptime(before, "%Y-%m-%d")
+        except ValueError:
+            return None
+
+    def mb(n: int, lang: str) -> str:
+        return dec_text(f"{n / 1048576:.1f}", lang)
+
     @app.get("/admin/backup", response_class=HTMLResponse)
     async def admin_backup(request: Request) -> HTMLResponse:
+        """``?delete=<name>`` asks before deleting one copy; ``?days=`` or ``?before=`` shows which older copies would
+        go. Both only show: nothing is deleted without the POST that follows (operator 2026-12-09)."""
         s = require(request, "admin")
+        b = require_backups()
+        q = request.query_params
+        if q.get("delete"):
+            item = next((i for i in b.list() if i["name"] == q["delete"]), None)
+            if item is None:
+                return backup_page(request, s, error=tr.t("backup.err.gone", lang_of(request)), status_code=404)
+            return backup_page(request, s, extra={"ask_delete": item})
+        if "days" in q or "before" in q:
+            cutoff = backup_cutoff(q)
+            if cutoff is None:
+                return backup_page(request, s, error=tr.t("backup.err.cutoff", lang_of(request)), status_code=400)
+            return backup_page(request, s, extra={"prune": b.older_than(cutoff), "prune_days": q.get("days", ""),
+                                                  "prune_before": q.get("before", "")})
         return backup_page(request, s)
+
+    @app.post("/admin/backup/delete")
+    async def admin_backup_delete(request: Request) -> Response:
+        """Delete one copy, after the page has said what it is (newest, with a key). Administrators only."""
+        s = require(request, "admin")
+        b = require_backups()
+        form = await form_with_csrf(request, s)
+        name = form.get("name", "")
+        item = next((i for i in b.list() if i["name"] == name), None)
+        if item is None:
+            return backup_page(request, s, error=tr.t("backup.err.gone", lang_of(request)), status_code=404)
+        freed = await asyncio.to_thread(b.delete, name)
+        audit(request, s, "backup_deleted", name, ",".join([str(freed)] + (["newest"] if item["newest"] else [])
+                                                          + (["key"] if item.get("key") else [])))
+        return set_flash(RedirectResponse("/admin/backup", status_code=303),
+                         Msg("flash.backup_deleted", name=name, size=mb(freed, lang_of(request))))
+
+    @app.post("/admin/backup/delete-old")
+    async def admin_backup_delete_old(request: Request) -> Response:
+        """Delete the copies older than an age or a date. The newest copy always stays; copies with a key only when
+        ticked. The selection is made again here, from the same rule the preview showed."""
+        s = require(request, "admin")
+        b = require_backups()
+        form = await form_with_csrf(request, s)
+        # The cutoff and the copies the preview showed (quality review L1): a copy that grew old, or a newest copy
+        # that stopped being the newest, between the preview and this press is not deleted unseen.
+        try:
+            cutoff = datetime.fromisoformat(form.get("cutoff", ""))
+        except ValueError:
+            cutoff = None
+        shown = set((await request.form()).getlist("shown"))
+        if cutoff is None or not shown:
+            return backup_page(request, s, error=tr.t("backup.err.cutoff", lang_of(request)), status_code=400)
+        plan = b.older_than(cutoff, with_key=form.get("with_key") == "1")
+        freed, gone = 0, []
+        for i in [x for x in plan["delete"] if x["name"] in shown]:
+            try:
+                freed += await asyncio.to_thread(b.delete, i["name"])
+                gone.append(i["name"])
+            except (BackupError, OSError):
+                pass  # removed meanwhile (the nightly clean-up)
+        audit(request, s, "backups_deleted", cutoff.strftime("%Y-%m-%d %H:%M"),
+              f"{len(gone)} copies, {freed} bytes" + (", with key" if form.get("with_key") == "1" else ""))
+        return set_flash(RedirectResponse("/admin/backup", status_code=303),
+                         Msg("flash.backups_deleted", n=len(gone), size=mb(freed, lang_of(request))))
 
     @app.post("/admin/backup/create")
     async def admin_backup_create(request: Request) -> Response:
@@ -1440,8 +1532,12 @@ def create_app(
         tiles = [t for t in (tile_for(v, lang) for v in manager.views()) if t["attention"]]
         tiles.sort(key=lambda t: t["name"].lower())
         groups: Dict[str, List[Dict[str, Any]]] = {}
+        fold_keys: Dict[str, str] = {}  # each group's reason key (attn.*), the key its fold is remembered by
         for t in tiles:
-            groups.setdefault(t["attention_text"][0] if t["attention_text"] else tr.t("count.attention", lang), []).append(t)
+            why = t["attention_text"][0] if t["attention_text"] else tr.t("count.attention", lang)
+            groups.setdefault(why, []).append(t)
+            keys = t.get("attention_keys") or []
+            fold_keys.setdefault(why, keys[0] if keys else "count.attention")
         rk = {r.id: r.name for r in racks.list()}
         sig = attention_sig(tiles)
         plates, project_lines = [], []
@@ -1454,7 +1550,7 @@ def create_app(
         app_lines = []  # about the app itself, not a printer
         if remote_state["forced_off"] and access.mode == "off" and s.user.has_role("admin"):  # gone once someone logs in
             app_lines.append({"text": tr.t("attention.remote_forced_off", lang), "href": "/admin/remote"})
-        return render(request, "attention.html", s, groups=list(groups.items()), total=len(tiles),  # the same number as the badge in the menu (design review L8)
+        return render(request, "attention.html", s, groups=list(groups.items()), fold_keys=fold_keys, total=len(tiles),  # the same number as the badge in the menu (design review L8)
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
                       cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines,
                       app_lines=app_lines)
@@ -2719,9 +2815,10 @@ def create_app(
         return render(request, "admin_racks.html", s, status_code=status_code,
                       racks=real, members=members, shelves=shelves,
                       unplaced=members.get(None, []), error=error, rows_on=racks.rows_on(),
+                      colour_mode=racks.colour_mode(),
                       rows=[{"id": w.id, "name": w.name, "racks": [r for r in every if r.row_id == w.id]}
                             for w in racks.rows()],
-                      no_row=[r for r in every if not r.row_id])
+                      no_row=[r for r in every if not r.row_id], no_racks_at_all=not every)
 
     def rack_form(data: Dict[str, str]) -> tuple:
         cols = (data.get("cols") or "").strip()
@@ -2994,7 +3091,7 @@ def create_app(
             return rack_page(request, s, err_text(exc, lang_of(request)), 400)
         audit(request, s, "rack_created", rid)
         sync_placements()
-        return RedirectResponse("/admin/racks", status_code=303)
+        return RedirectResponse(f"/admin/racks#rack-{rid}", status_code=303)
 
     @app.post("/admin/racks/{rid}", response_class=HTMLResponse)
     async def update_rack(request: Request, rid: str) -> Response:
@@ -3006,7 +3103,7 @@ def create_app(
             return rack_page(request, s, err_text(exc, lang_of(request)), 400)
         audit(request, s, "rack_updated", rid)
         sync_placements()
-        return RedirectResponse("/admin/racks", status_code=303)
+        return RedirectResponse(f"/admin/racks#rack-{rid}", status_code=303)
 
     @app.post("/admin/racks/{rid}/move")
     async def move_rack(request: Request, rid: str) -> Response:
@@ -3017,7 +3114,20 @@ def create_app(
         except RackError as exc:
             return rack_page(request, s, err_text(exc, lang_of(request)), 400)
         sync_placements()
-        return RedirectResponse("/admin/racks", status_code=303)
+        return RedirectResponse(f"/admin/racks#rack-{rid}", status_code=303)
+
+    # --- a colour per row or rack (1.0.14, feedback #34) ----------------------------------------
+    @app.post("/admin/racks-colour", response_class=HTMLResponse)
+    async def set_rack_colour(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            racks.set_colour_mode(data.get("mode", ""), s.user.username)
+        except RackError as exc:
+            return rack_page(request, s, err_text(exc, lang_of(request)), 400)
+        audit(request, s, "rack_colour_changed", "", data.get("mode", ""))
+        bump_layout()
+        return RedirectResponse("/admin/racks#colour", status_code=303)
 
     # --- rows of racks (optional, Settings › Features) ------------------------------------------
     @app.post("/admin/rows", response_class=HTMLResponse)
@@ -3045,7 +3155,9 @@ def create_app(
             return rack_page(request, s, err_text(exc, lang_of(request)), 400)
         audit(request, s, "rack_rows_changed", row_id or rack_id, do)
         bump_layout()
-        return RedirectResponse("/admin/racks#rows", status_code=303)
+        # Back where the change was made (the page is long with many racks)
+        where = f"rack-{rack_id}" if rack_id else f"row-{row_id}" if do != "delete" else "rows"
+        return RedirectResponse(f"/admin/racks#{where}", status_code=303)
 
     # --- features that can be switched off (operator 2026-12-07) --------------------------------
     @app.get("/admin/features", response_class=HTMLResponse)

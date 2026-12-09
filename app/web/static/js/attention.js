@@ -29,6 +29,22 @@
     notice.appendChild(b);
     main.insertBefore(notice, main.firstChild);
   }
+  // Each group's fold, remembered on this device (operator review 2026-12-09). A group seen for the first time keeps
+  // the state the page gave it, and from then on only a person changes it: a folded group never opens by itself,
+  // when new items come or the group's size changes; its count still follows the page. So a group of printers with
+  // no contact that was first seen small, and saved open, stays open as it grows: that is the operator's rule
+  // (Kvalitet N1), and a person folds it once. The key is the reason's key (attn.*), never the words or the order.
+  var KEY = "pf-attn-fold", folds = {};
+  try { folds = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { folds = {}; }
+  function saveFolds() { try { localStorage.setItem(KEY, JSON.stringify(folds)); } catch (e) { /* private mode */ } }
+  document.querySelectorAll("details[data-fold]").forEach(function (d) {
+    var k = d.getAttribute("data-fold");
+    if (folds[k] === "open") d.open = true;
+    else if (folds[k] === "closed") d.open = false;
+    else folds[k] = d.open ? "open" : "closed";
+    d.addEventListener("toggle", function () { folds[k] = d.open ? "open" : "closed"; saveFolds(); });
+  });
+  saveFolds();
   document.addEventListener("submit", function (e) { e.target.setAttribute("data-busy", ""); });
   var es = new EventSource("/events");
   es.addEventListener("snapshot", function (ev) {

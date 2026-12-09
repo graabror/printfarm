@@ -139,7 +139,7 @@ What it costs, and the limits:
 
 - **Our own proxy code that must be right:** HTTPS, WebSocket and the ticket check. Size M, and it needs a review of its own.
 - **HTTPS is still needed.** The picture needs a secure context, and the app is usually on plain HTTP. So the gate has its own self-signed certificate and its own port, and the browser warns the first time.
-- **It is only as strong as printfarm's login.** On an installation where login is turned off, every device counts as an operator, and the gate lets everyone in. There the password of the image is still the only lock.
+- **It is only as strong as printfarm's login.** On an installation where login is turned off, every device counts as an administrator, and the gate lets everyone in. There the password of the image is still the only lock.
 - **Inside the container nothing changes.** Whoever gets in is still root in that container, so the exchange folder rules stay as they are.
 
 **Recommendation:** two steps. First the profile with the image's own user name and password, required (B1). Then the gate as its own step (B5); when it is on, the password is dropped and the port closed. That way the first version is not open while the gate is built.

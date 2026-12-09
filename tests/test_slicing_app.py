@@ -5,6 +5,8 @@ The slicer service runs in the process (ASGI) with a fake slicer that delivers a
 """
 from __future__ import annotations
 
+import re
+
 import asyncio
 import json
 import os
@@ -222,6 +224,13 @@ def test_admin_page_defaults_and_file_page_slice(tmp_path):
         assert r.status_code == 303
         assert load_defaults(svc.db)["P1S 0.4"] == {"quality": "fine", "process": "0.20mm Standard @BBL X1C",
                                                      "filament": {"PETG": "Bambu PETG Basic @BBL X1C"}}
+        # the filament per material is on the card, not folded away under the profiles (operator 2026-12-09)
+        card = c.get("/admin/slicer").text
+        line = '<b>PETG</b> → <span data-fil-text>Bambu PETG Basic @BBL X1C</span>'
+        assert line in card and card.index(line) < card.index('<select name="filament:P1S 0.4:PETG"')
+        assert card.index(line) < card.index("<details")
+        assert "data-fil-auto hidden>" in card  # chosen, so not "(automatic)"
+        assert "Materialet kommer fra utskriften eller fra filamentet i skriveren" in card  # the page is in nb
         src = jobs.archive.add(_stl(tmp_path / "kube.stl"), "kube.stl", "admin")
         fp = c.get(f"/files/{src}").text
         assert "Slice for utskrift" in fp and 'value="P1S|0.4"' in fp and "Send til skriver" not in fp

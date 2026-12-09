@@ -19,7 +19,7 @@
   var hasJobs = body.dataset.hasJobs === "1";
 
   // --- tilstand ---------------------------------------------------------------
-  var racks = [], rows = [], tiles = {}, received = Date.now(), serverSkew = 0;
+  var racks = [], rows = [], tiles = {}, received = Date.now(), serverSkew = 0, groupColour = "off";
   var filter = null, query = "", modelFilter = "", matFilter = "", nozFilter = "";
   var rackFilter = store.get("pf-wall-racks", "");
   var defaultSize = window.matchMedia && window.matchMedia("(max-width: 600px)").matches ? "S" : "M";
@@ -99,7 +99,7 @@
   // card: name and model, state and phase, job, time and error, and what needs attention.
   function tileLabel(p, showJob) {
     var d = p.d, parts = [p.name + " (" + p.model + ")", (stateLine(p) || stateText(p)) + (p.d.stage ? ", " + p.d.stage : "")];
-    if (p.stale) parts.push(t("tile.stale"));
+    if (p.stale) parts.push(t("tile.seen_at", { time: seenAt(p) }));
     parts.push(kitText(p));
     if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) parts.push(t("tile.contact") + ": " + age(p));
     if (showJob && d.job) parts.push(d.job_full || d.job);
@@ -133,6 +133,25 @@
   }
   // The "!" takes the dot's place, so a long name with an error still fits inside the card (the home demo
   // 2026-12-08: name, dot and "!" together were wider than the card, and the "!" stood out over its edge).
+  // 1.0.14 (operator review): the dot names its state when the pointer rests on it, with the same word as the
+  // counts above the tiles. The screen reader hears the state in the tile's label.
+  function dotName(p) { return p.stale ? t("tile.seen_at", { time: seenAt(p) }) : stateText(p); }
+  // "Out of date" read as if the printer or its firmware were out of date. The tile now says when the printer
+  // was last heard from: "last seen 14:02" (yesterday and older as on a printer without a connection).
+  function seenAt(p) {
+    if (p.age_s == null) return p.seen_ts ? seenText(p.seen_ts) : t("tile.never");
+    return seenText(received / 1000 + serverSkew - p.age_s);
+  }
+  // The last print on an idle tile (1.0.14, operator review; L and XL, CSS): "Last: <job> · finished 14:02",
+  // "stopped 11:20", "failed yesterday 09:15". Only while the printer is idle again: when it still says
+  // Finished or Stopped, its state line says it already. Left out when the app does not know.
+  function lastPrint(p) {
+    var x = p.last_print;
+    if (!x || !x.ts || p.cls !== "idle" || ["FINISHED", "FAILED", "STOPPED"].indexOf(p.state_code) >= 0) return "";
+    var res = t("tile.last." + x.result, { time: seenText(x.ts) });
+    var text = x.job ? t("tile.last_job", { job: x.job, result: res }) : t("tile.last_nojob", { result: res });
+    return '<div class="last last-' + esc(x.result.toLowerCase()) + '" title="' + esc(text) + '">' + esc(text) + "</div>";
+  }
   function warnMark(p) {
     if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
     var full = p.errors.map(function (e) { return (e.text || e.code) + (e.text && e.code ? " (" + e.code + ")" : ""); }).join("\n");
@@ -266,9 +285,10 @@
       (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
       ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
       '<div class="name">' + formIcon(p) + '<span class="nm"><span class="nm1"><span class="n short">' + esc(label(p)) + '</span><span class="n full">' + esc(p.name) +
-      '</span>' + (warnMark(p) || '<i class="dot"></i>') + '</span><span class="model">' + esc(p.model) + "</span>" + kitLine(p) + "</span></div>" +
+      '</span>' + (warnMark(p) || '<i class="dot" title="' + esc(dotName(p)) + '"></i>') + '</span><span class="model">' + esc(p.model) + "</span>" + kitLine(p) + "</span></div>" +
       '<div class="state">' + (p.cls === "off" ? OFF_SVG : "") + esc(stateLine(p)) + stageSpan(p) +
-      (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</div>" +
+      (p.stale ? ' · <span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</div>" +
+      lastPrint(p) +
       (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
       (p.door_text ? '<div class="queue door">' + esc(p.door_text) + "</div>" : "") +
       (p.queue_text ? '<div class="queue"><svg class="ico" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg> ' + esc(p.queue_text) + "</div>" : "") +
@@ -459,11 +479,12 @@
     var inner = p.photo ? '<img alt="" loading="lazy" src="' + esc(p.photo) + '">' : lineIcon(p, Math.round(size * 0.7), "mm-line");
     return '<span class="mbadge ' + (cls || "") + '" data-px="' + size + '">' + inner + "</span>";
   }
-  // The name line: S and TV view get a silhouette in text size, M a 20 px badge. On L and XL the model is in
-  // the image box (large when idle, as a badge in the corner of the file image while printing), so it is not
-  // shown twice.
+  // The name line (1.0.14, operator review): a short model label, "P2S" or "C1L", in place of the drawn icon,
+  // on S, M and full screen. The full model name is in its title. On L and XL the model is written out under
+  // the name, so it is not shown twice.
   function formIcon(p) {
-    return lineIcon(p, 14, "form-ico form-line") + modelVisual(p, 20, "form-ico form-badge");
+    var short = p.model_short || p.model || "";
+    return short ? '<span class="form-ico mlabel" title="' + esc(p.model) + '" aria-hidden="true">' + esc(short) + "</span>" : "";
   }
 
   // Projects (docs/features/projects.md): the badge with the project and its progress, what waits to be
@@ -552,6 +573,16 @@
   // Rows of racks (optional, Settings › Features): a rack that stands in a row shares the width with its
   // neighbours, so it gets a column count of its own, as in "Everything on one screen".
   function rowOf(rack) { return rows.length && rack && rack.row ? rack.row : ""; }
+  // A colour per rack or per row (1.0.14, feedback #34; Settings › Racks, off by default): one of six from a
+  // fixed set that keeps clear of the state colours, given in the racks' or rows' order. The printers without
+  // a rack, and the racks in no row, get none. The name always stands beside it: the colour is never alone.
+  function grpOf(rack) {
+    if (!rack || !rack.id) return 0;
+    var ids = groupColour === "rack" ? racks.map(function (r) { return r.id; }) : groupColour === "row" ? rows.map(function (x) { return x.id; }) : [];
+    var i = ids.indexOf(groupColour === "rack" ? rack.id : rowOf(rack));
+    return i < 0 ? 0 : i % 6 + 1;
+  }
+  function grpAttr(rack) { var n = grpOf(rack); return n ? ' data-grp="' + n + '"' : ""; }
   function rowName(id) {
     var w = rows.filter(function (x) { return x.id === id; })[0], n = String((w && w.name) || "");
     return /^[0-9A-Za-z][0-9A-Za-z-]{0,5}$/.test(n) ? t("wall.row") + " " + n : n;
@@ -676,14 +707,15 @@
       parts.push(g.rack.id + ":" + rowOf(g.rack) + ":" + cols + ":" + cells.map(function (p) { return p ? p.id : "-"; }).join(","));
       return { rack: g.rack, list: list, cols: cols, cells: cells, rows: sh ? sh.rows : null };
     });
-    return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting,
+    return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting, groupColour,
       rows.map(function (w) { return w.id + "=" + w.name; }).join(",")].concat(parts).join("|") };
   }
   var lastLayout = "", tileCache = {};
 
-  // "Everything on one screen" (operator 2026-11-26): one shared grid. All cards have the same width and
-  // height, and are aligned across the whole screen. Each rack starts on a new row, with the name as a thin
-  // label above.
+  // "Everything on one screen" (operator 2026-11-26): all cards have the same width and height. 1.0.14
+  // (operator review): the racks are blocks that flow side by side and wrap like text, so the screen is filled
+  // before the cards shrink. A rack with levels or a fixed column count keeps its shape; the others get the
+  // column count fitNow() finds gives the largest text. The name of a row starts a new line.
   function fitGridHTML(L) {
     var lastRow = null;
     return '<div class="fitgrid">' + L.gs.map(function (g) {
@@ -693,11 +725,12 @@
         rowLabel = '<div class="fit-label fit-row" role="heading" aria-level="3">' + esc(w ? rowName(w) : t("wall.no_row")) + "</div>";
         lastRow = w;
       }
-      // The grid is shared by all racks, so a level starts on a new row instead of being filled out.
-      return rowLabel + '<div class="fit-label" role="heading" aria-level="' + (rows.length ? 4 : 3) + '">' + esc(rackTitle(g.rack)) + "</div>" +
-        (g.rows || [g.list]).map(function (row) {
-          return row.map(function (p) { return (tileCache[p.id] = tileHTML(p)); }).join("");
-        }).join('<div class="fit-break" aria-hidden="true"></div>');
+      var fixed = g.rows || (g.rack && g.rack.cols), cells = g.rows ? g.cells : g.list;
+      var title = rackTitle(g.rack);
+      return rowLabel + '<section class="fit-rack" data-rack="' + esc(g.rack.id) + '"' + grpAttr(g.rack) + ' aria-label="' + esc(title) + '">' +
+        '<div class="fit-label" role="heading" aria-level="' + (rows.length ? 4 : 3) + '">' + esc(title) + "</div>" +
+        '<div class="fit-tiles" ' + (fixed ? 'data-cols="' + g.cols + '"' : 'data-n="' + g.list.length + '"') + ">" +
+        cells.map(function (p) { return p ? (tileCache[p.id] = tileHTML(p)) : EMPTY_TILE; }).join("") + "</div></section>";
     }).join("") + "</div>";
   }
   // Feedback 9: short rack names ("1", "2B") are shown with the word for rack in the user's language ("Rack
@@ -775,7 +808,7 @@
     var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (floorEdit ? " editing" : "") + '" id="floor">';
     gs.forEach(function (g) {
       var key = g.rack.id || "_", p = pos[key], d = rackDims(g, p.rot);
-      html += '<section class="map-rack" data-rack="' + esc(key) + '" data-x="' + p.x + '" data-y="' + p.y + '" data-wpx="' + d.w + '" data-hpx="' + d.h + '"' +
+      html += '<section class="map-rack" data-rack="' + esc(key) + '"' + grpAttr(g.rack) + ' data-x="' + p.x + '" data-y="' + p.y + '" data-wpx="' + d.w + '" data-hpx="' + d.h + '"' +
         (p.rot === 90 ? ' data-rot="90"' : "") + ' aria-label="' + esc(rackTitle(g.rack)) + '"><h3>' + esc(rackTitle(g.rack)) + "</h3>" +
         (floorEdit && g.rack.id ? '<button type="button" class="map-rot" data-map="rot" data-rack-id="' + esc(g.rack.id) + '" aria-label="' + esc(t("wall.map_rotate")) + '" title="' + esc(t("wall.map_rotate")) + '">↻</button>' : "") +
         '<div class="map-cells" data-cols="' + d.cols + '" data-rows="' + d.rows + '">' +
@@ -920,7 +953,7 @@
       if (!g.list.length) return "";
       var pick = selecting ? '<label class="rack-sel"><input type="checkbox" data-rack-sel="' + esc(g.rack.id) + '"><span class="visually-hidden">' +
         esc(t("wall.sel_rack", { name: rackTitle(g.rack) })) + "</span></label>" : "";
-      return '<section class="rack" data-rack="' + esc(g.rack.id) + '" data-rw="' + g.cols + '" aria-label="' + esc(rackTitle(g.rack)) + '"><div class="rack-head">' + pick + "<h3>" + esc(rackTitle(g.rack)) + "</h3></div>" +
+      return '<section class="rack" data-rack="' + esc(g.rack.id) + '"' + grpAttr(g.rack) + ' data-rw="' + g.cols + '" aria-label="' + esc(rackTitle(g.rack)) + '"><div class="rack-head">' + pick + "<h3>" + esc(rackTitle(g.rack)) + "</h3></div>" +
         '<div class="tiles" data-cols="' + g.cols + '">' + g.cells.map(function (p) { return p ? (tileCache[p.id] = tileHTML(p)) : EMPTY_TILE; }).join("") + "</div></section>";
     };
     // With rows in use: the row's name as a heading and its racks side by side, as they stand in the room
@@ -1167,24 +1200,23 @@
     }
     return lo;
   }
-  // The column count in the shared grid is chosen so that the font becomes as large as possible without
-  // anything going outside the screen.
+  // The column count of the racks without a shape of their own is chosen so that the text becomes as large as
+  // possible without anything going outside the screen. A rack never gets more columns than it has printers.
   function fitToScreen() { keepScroll(fitNow); }
   function fitNow() {
-    var grid = $racks.querySelector(".fitgrid");
-    if (!grid) return;
-    var best = { px: -1, c: 8 };
-    for (var c = 3; c <= 20; c++) {
-      grid.style.setProperty("--cols", c);
+    var free = Array.prototype.slice.call($racks.querySelectorAll(".fit-tiles[data-n]"));
+    if (!$racks.querySelector(".fitgrid")) return;
+    var most = free.reduce(function (m, el) { return Math.max(m, +el.getAttribute("data-n")); }, 1);
+    var set = function (c) { free.forEach(function (el) { el.style.setProperty("--cols", Math.min(c, +el.getAttribute("data-n"))); }); };
+    var best = { px: -1, c: 1 };
+    for (var c = 1; c <= Math.min(most, 24); c++) {
+      set(c);
       var px = fitSize();
       if (px > best.px + 0.05) best = { px: px, c: c };
     }
-    grid.style.setProperty("--cols", best.c);
+    set(best.c);
     $racks.style.fontSize = (best.px * wallZoom * browserZoom()).toFixed(2) + "px";
   }
-
-
-
 
   // --- detail panel ---------------------------------------------------------------
   // The printer panel (design: status → actions → the printer now → details). Built from the top by what the
@@ -1332,7 +1364,7 @@
     var status = '<section class="pd-status">' +
       (p.thumb && running ? '<span class="jb-img pd-img"><img class="pd-thumb" alt="" src="' + esc(p.thumb) + '">' + modelVisual(p, 28, "jb-model") + "</span>" : "") +
       '<div class="pd-status-main"><p class="pd-state">' + esc(stateText(p)) + stageSpan(p) +
-      (p.stale ? ' · <span class="stale">' + esc(t("tile.stale")) + "</span>" : "") + "</p>" + job + progress + "</div></section>" + cause;
+      (p.stale ? ' · <span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</p>" + job + progress + "</div></section>" + cause;
 
     // 3. Actions: the most important one filled, cancel as red text, log as a link
     var acts = [], danger = "";
@@ -1660,6 +1692,7 @@
   function applySnapshot(s) {
     racks = s.racks || [];
     rows = s.rows || [];
+    groupColour = s.colour || "off";
     tiles = {};
     (s.tiles || []).forEach(function (p) { tiles[p.id] = p; });
     serverSkew = (s.now || Date.now() / 1000) - Date.now() / 1000;

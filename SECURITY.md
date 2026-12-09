@@ -23,7 +23,7 @@ The latest release gets security fixes. There are no fixes for older versions: u
 It helps to know what is inside the design and what is not:
 
 - printfarm is made for a **local network you trust more than the internet**. It is not hardened to stand directly on the internet; put a VPN or a reverse proxy with its own login in front (the configuration guide has a section).
-- Login can be set to nobody, only from outside the local network, or everyone. With login off, everyone on the network is an operator.
+- Login can be set to nobody, only from outside the local network, or everyone. With login off, every device on the network is an administrator and can change everything.
 - The printers' own local interfaces (Bambu Lab Developer Mode, PrusaLink) have weaknesses printfarm cannot remove. The access codes are stored encrypted with a key file in the data folder; whoever has both the database and the key has the codes.
 - The optional full OrcaSlicer in the browser is treated as untrusted: it runs on a network of its own behind a gate, can read the files in the archive and add files, and never sees the database, the key or the printers.
 - printfarm is **not a safety device**. It does not detect fire and must not be the only thing between a printer and a hazard. See the safety note in the [README](README.md).

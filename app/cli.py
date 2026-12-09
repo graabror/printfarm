@@ -205,7 +205,7 @@ def update_request() -> int:
 
 
 def feedback_cli(args) -> int:
-    """The same ZIP as "Export" under Settings → Feedback. The reports are marked as exported.
+    """The same ZIP as "Export" under Settings → Feedback. The reports are marked done (exported).
 
     Used over ssh from the development machine (scripts/fetch_feedback.py), so the ZIP goes to standard
     output and messages to standard error."""

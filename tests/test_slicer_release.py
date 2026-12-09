@@ -405,7 +405,8 @@ def test_the_offline_steps_in_docker_md_name_the_image_compose_asks_for():
     assert len(ways) == 2
     help_text = (ROOT / "app" / "web" / "help" / "user-guide.md").read_text(encoding="utf-8")
     log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    newest = log[log.index("\n## "):].split("\n## ")[1]
+    # The release that moved the slicer to ghcr.io only (1.0.13) says so; later sections need not repeat it.
+    newest = next(s for s in log.split("\n## ")[1:] if s.startswith("1.0.13 "))
     for text in [w.split("\n\n")[0] for w in ways] + [help_text, newest]:
         assert "printfarm-slicer-ghcr-" not in text and "release folder" not in text
     # The pull names the farm's architecture: an arm64 Mac would otherwise save an arm64 image for an amd64 farm

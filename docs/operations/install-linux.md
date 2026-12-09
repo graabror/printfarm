@@ -18,11 +18,13 @@ This is way 1: the printfarm machine has internet. Choose by the printfarm machi
 
 3. Type your password if you are asked. It is the password you log in to the machine with. Nothing is shown while you type; that is normal. Press Enter.
 
-4. Answer the question about who must log in. Enter alone gives the default: login only from outside the local network.
+4. Answer the question about who must log in. Enter alone gives the default: login only from outside the local network. **Nobody** means every device on the network is an administrator and can change everything: choose it only for a closed printer network.
+
+5. Choose the administrator's user name and password, unless you chose Nobody: then there is no such question. Enter alone gives the user name `admin`. The password is asked at the end, twice, with at least 10 characters; nothing is shown while you type.
 
 ## When it is done
 
-The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser, on this machine or on another device on the same network, and add printers under Settings › Printers. The [user guide](../../app/web/help/user-guide.md) takes it from there.
+The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser, on this machine or on another device on the same network. The first visit (after logging in, if you must) opens the setup wizard: the language, a name for the farm, who must log in, and the first printers. Every step can be skipped, and printers can also be added later under Settings › Printers. If no administrator was made and the login page asks for a setup code, run `sudo printfarm setup-code` on the printfarm machine and type the code it shows. The [user guide](../../app/web/help/user-guide.md) takes it from there.
 
 ## What the line does
 

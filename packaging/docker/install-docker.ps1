@@ -51,7 +51,7 @@ function Ask-Login {
   Note 'On Docker Desktop every device may look like part of the local network. If printfarm can be'
   Note 'reached from outside your network, choose 3.'
   if (-not $login -and $script:HaveKeyboard) {
-    Note '1) Nobody. Every device on the network can use printfarm. For a closed printer network.'
+    Note '1) Nobody. Every device on the network is an administrator. Only for a closed printer network.'
     Note '2) Only from outside. The local network needs no password, everything else must log in.'
     Note '3) Everyone must log in.'
     while (-not $login) {
@@ -65,7 +65,7 @@ function Ask-Login {
   $admin = ''
   if ($login -ne 'off') { $admin = Ask-AdminName }
   switch ($login) {
-    'off' { Note 'Chosen: nobody logs in. Every device on the network is an operator.' }
+    'off' { Note 'Chosen: nobody logs in. Every device on the network is an administrator and can change everything.' }
     'remote' { Note 'Chosen: login only from outside the local network.' }
     'all' { Note 'Chosen: everyone logs in.' }
   }

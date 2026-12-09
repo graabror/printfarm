@@ -1452,3 +1452,55 @@ def test_the_docker_way_keeps_the_slicer_pin_beside_compose():
     assert 'if [ -f "$DDIR/slicer.txt" ]; then\n    SLICER_TXT=$(cat "$DDIR/slicer.txt")' in s
     helper = (ROOT / "packaging" / "docker" / "files" / "printfarm-update").read_text()
     assert "printfarm-slicer" not in helper.split("sed ")[1].split("\n")[0]  # the update rewrites only the app's line
+
+
+def test_the_stick_maker_refuses_a_stick_formatted_for_macs_only(tmp_path):
+    """1.0.14: on a Mac, a volume formatted APFS or Mac OS Extended stops the stick maker before anything is written,
+    with how to erase it as ExFAT in Disk Utility; FAT32 and exFAT pass; it never formats anything itself. The volume
+    is the one holding the destination, so a folder on the stick is checked too (Kvalitet N1)."""
+    s = (USB / "printfarm-stick.sh").read_text()
+    block = s[s.index("# The stick's file system (1.0.14)"):s.index('OUT=$HERE/docker')]
+    assert not re.search(r"diskutil +erase|mkfs|newfs", s)  # it only reads the file system
+    vols = tmp_path / "Volumes"
+    stick = vols / "MY STICK"
+    (stick / "printfarm" / "sub").mkdir(parents=True)
+
+    def run(name, fs, here, vol):
+        d = tmp_path / name
+        d.mkdir()
+        bins = _fake_bins(d, {
+            "uname": "echo Darwin\n",
+            # df -P: the volume (mount point, with a space in it) that holds the path
+            "df": f'printf "Filesystem 512-blocks Used Available Capacity Mounted on\\n/dev/disk4s1 100 1 99 1%% {vol}\\n"\n',
+            "diskutil": f'[ "$2" = "{vol}" ] || exit 1\nprintf "   File System Personality:  {fs}\\n"\n'})
+        prog = ('fail() { for l in "$@"; do echo "$l" >&2; done; exit 1; }\n'
+                f'HERE="{here}"\n' + block + "echo passed\n")
+        return subprocess.run(["sh", "-c", prog], env={"PATH": f"{bins}:/usr/bin:/bin", "VOLROOT": str(vols)},
+                              capture_output=True, text=True)
+
+    for i, fs in enumerate(("APFS", "Journaled HFS+")):
+        for j, here in enumerate((stick, stick / "printfarm" / "sub")):
+            r = run(f"mac{i}{j}", fs, here, stick)
+            assert r.returncode == 1 and "MY STICK is formatted for Macs only" in r.stderr and "ExFAT" in r.stderr, (fs, here, r.stderr)
+            assert "never formats a stick itself" in r.stderr and "Erasing deletes everything" in r.stderr
+    for i, fs in enumerate(("ExFAT", "MS-DOS FAT32")):
+        r = run(f"ok{i}", fs, stick / "printfarm", stick)
+        assert r.returncode == 0 and "passed" in r.stdout, (fs, r.stderr)
+    # A folder on the Mac's own disk (the tool's own folder) is never checked
+    r = run("own", "APFS", tmp_path, "/System/Volumes/Data")
+    assert r.returncode == 0 and "passed" in r.stdout
+    # Windows: another format than FAT32 or exFAT is said, not refused; nothing is formatted
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    assert "Fs = $_.FileSystem" in ps and "The printfarm machine may not open it." in ps and "Format-Volume" not in ps
+    assert "NTFS" not in ps
+
+
+def test_the_stick_makers_question_explains_slicing_and_says_simple_when_unsure():
+    for name in ("printfarm-stick.sh", "printfarm-stick.ps1"):
+        s = (USB / name).read_text()
+        assert "printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)" in s, name
+        assert "OrcaSlicer, Bambu Studio or PrusaSlicer" in s and "Unsure? Choose 1." in s, name
+    doc = (ROOT / "docs" / "operations" / "install-usb.md").read_text()
+    assert "**Unsure? Choose Simple.**" in doc and "offers to move printfarm to Docker" in doc
+    # The installer does offer the move from the simple way to Docker, which the sentence promises
+    assert "Move it to Docker." in (USB / "installer.sh").read_text()

@@ -178,11 +178,11 @@ Note 'install there with one line instead: see Install in printfarm''s README.'
 # --- where to write: a USB stick, or a folder (never a disk that is not removable) ------------------------------
 $SystemDrive = ($env:SystemDrive + '\').ToUpper()
 if ($null -ne $env:PRINTFARM_STICK_VOLUMES) {
-  $Found = @($env:PRINTFARM_STICK_VOLUMES -split "`n" | Where-Object { $_ } | ForEach-Object { New-Object PSObject -Property @{ Path = $_; Label = (Split-Path -Leaf $_); Gb = 0 } })
+  $Found = @($env:PRINTFARM_STICK_VOLUMES -split "`n" | Where-Object { $_ } | ForEach-Object { New-Object PSObject -Property @{ Path = $_; Label = (Split-Path -Leaf $_); Gb = 0; Fs = $null } })
 } else {
   # Removable volumes with a drive letter, never the system's own drive (round 4, L2)
   $Found = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -eq 'Removable' -and $_.DriveLetter } |
-    ForEach-Object { New-Object PSObject -Property @{ Path = "$($_.DriveLetter):\"; Label = $_.FileSystemLabel; Gb = [Math]::Round($_.Size / 1GB, 1) } } |
+    ForEach-Object { New-Object PSObject -Property @{ Path = "$($_.DriveLetter):\"; Label = $_.FileSystemLabel; Gb = [Math]::Round($_.Size / 1GB, 1); Fs = $_.FileSystem } } |
     Where-Object { $_.Path.ToUpper() -ne $SystemDrive })
 }
 function Writable([string]$Path) {
@@ -218,16 +218,26 @@ $Out = Join-Path $Here 'docker'
 $Tp = Join-Path $Here 'third-party'
 $Sl = Join-Path $Here 'slicer'
 Note "Writing to: $Here ($(FreeMb $Here) MB free). Nothing there is deleted, and nothing is formatted."
+# The stick's file system (1.0.14): FAT32 and exFAT are what the guides ask for. Another format is said, not refused,
+# and nothing is ever formatted here.
+$Chosen = $Vols | Where-Object { $_.Path -eq $Dest } | Select-Object -First 1
+if ($Chosen -and $Chosen.Fs -and @('FAT32', 'exFAT', 'FAT') -notcontains "$($Chosen.Fs)") {
+  Note "This stick is formatted $($Chosen.Fs). The printfarm machine may not open it."
+  Note 'If it cannot, use a stick formatted FAT32 or exFAT, as most new sticks are.'
+}
 
 # --- the way: one file, or Docker with automatic slicing -------------------------------------------------------
 if (-not $Way -and (Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' -ErrorAction SilentlyContinue)) { $Way = 'docker' }
 if (-not $Way) {
   if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Way (simple or docker) is not given.' }
   Step 'Simple, or with automatic slicing?'
+  Note 'Automatic slicing: printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings).'
+  Note 'Without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer.'
   Note '1) Simple: printfarm itself, one file of about 50 MB. No automatic slicing.'
   Note '2) With automatic slicing: printfarm in Docker, Docker itself and the slicer for the printfarm machine.'
   Note '   Automatic slicing needs Docker, also without a network. Plan on 1.5 to 3 GB; the size is shown before'
   Note '   anything big is fetched.'
+  Note 'Unsure? Choose 1. Automatic slicing can be added later with a new stick made with it.'
   $Way = @('simple', 'docker')[(Ask 2 1) - 1]
 }
 if (@('simple', 'docker') -notcontains $Way) { Fail "-Way must be simple or docker (got: $Way)." }

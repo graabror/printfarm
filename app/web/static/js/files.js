@@ -114,18 +114,6 @@
   update();
 })();
 
-// The archive's toolbar on phones: filter and sorting behind one "Filter" button.
-(function () {
-  "use strict";
-  var bar = document.getElementById("filesToolbar");
-  var btn = bar && bar.querySelector(".filter-btn");
-  if (!btn) return;
-  btn.addEventListener("click", function () {
-    var open = bar.classList.toggle("open");
-    btn.setAttribute("aria-expanded", String(open));
-  });
-})();
-
 // Operation page: update while transfers and the start queue are in progress, but not while the operator
 // fills in the form.
 (function () {
@@ -203,15 +191,17 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
 })();
 
-// Finding 52 (review 2026-11-25): the filters in the archive take effect as soon as they are changed. "Apply"
-// is needed only without scripts.
+// The archive's Filter menu (operator review 2026-12-09): the choices are sent with Apply only, so the menu stays
+// open while several are changed and the keyboard can move through them. It closes on a click outside and with
+// Escape, as on Settings › Printers and Status (Kvalitet L1).
 (function () {
   "use strict";
-  var btn = document.querySelector("[data-autofilter-btn]");
-  if (!btn) return;
-  var form = btn.form;
-  btn.hidden = true;
-  form.querySelectorAll("select").forEach(function (s) { s.addEventListener("change", function () { form.submit(); }); });
+  var pop = document.querySelector("details.files-filter");
+  if (!pop) return;
+  document.addEventListener("click", function (e) { if (pop.open && !pop.contains(e.target)) pop.open = false; });
+  pop.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && pop.open) { e.stopPropagation(); pop.open = false; pop.querySelector("summary").focus(); }
+  });
 })();
 
 // The folder tree (docs/features/queue-and-start.md): subfolders collapse (remembered in the browser), and the tree can be

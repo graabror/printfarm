@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 from app.domain.activity import clean_name
 from app.hms import HmsCatalog
 from app.i18n import Translator
-from app.models import form_family, model_photo
+from app.models import form_family, model_photo, model_short
 
 CLASSES = ("print", "pause", "done", "error", "idle", "off", "access", "unknown", "maint")
 
@@ -442,11 +442,13 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
 
     return {
         "id": view["id"], "name": view["name"], "short": view.get("short_name") or None,
-        "vendor": view["vendor"], "model": view["model"], "simulated": view["simulated"],
+        "vendor": view["vendor"], "model": view["model"], "model_short": model_short(view["model"]),
+        "simulated": view["simulated"],
         "read_only": bool(view.get("read_only")),
         "rack": view.get("rack_id"), "pos": view.get("position"), "level": view.get("level"),
         "cls": cl["cls"], "attention": cl["attention"],
         "attention_text": [t(r) for r in cl["reasons"]],
+        "attention_keys": list(cl["reasons"]),  # the same reasons as keys (attn.*), for what must not follow the language
         "state_code": (st if f["state"]["known"] and st else "UNKNOWN"),
         "conn": view["connection"], "fresh": view["freshness"], "stale": cl["stale"],
         "start_uncertain": bool(start_uncertain),

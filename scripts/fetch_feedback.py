@@ -10,8 +10,9 @@ The folder with compose.yaml on the server is ``~/printfarm`` (changed with ``--
 ``PRINTFARM_VM_DIR``).
 
 On the server ``docker compose exec -T printfarm printfarm feedback-export`` is run. It is the same ZIP as
-"Export" in the app, and the reports are marked as exported there. With ``--all`` those exported before are
-also fetched.
+"Export" in the app, and the reports are marked done there (exporting is what makes a report done; since
+1.0.14 there is no separate "exported" state). Without ``--all`` only the new ones are fetched; with ``--all`` also
+those exported or marked done before.
 
 Result:
 - ``local/feedback/incoming/<time>/report.md`` with the images in ``images/``. Each report is included only once

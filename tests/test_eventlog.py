@@ -177,3 +177,58 @@ def test_a_large_read_does_not_wait_for_the_connection_the_app_writes_on(tmp_pat
     db.close()
     mem = Database(":memory:")
     assert mem.read_all("SELECT 1 AS x")[0]["x"] == 1  # one connection only: the same answers
+
+
+def test_last_print_is_kept_with_its_job_and_result_and_cleared_by_a_new_print(clock, services):
+    """1.0.14 (operator review): an idle L tile says how the last print ended. The job name seen while printing
+    is kept (Prusa clears it at the end); a new print clears the line; after a restart the result and time come
+    from the log, without the job name."""
+    m, p, ev = _log(clock, services)
+    ev.observe()
+    assert ev.last_print("p1s") is None
+    p.update(StatusDelta(state="PRINTING", job_name="benchy.gcode"))
+    ev.observe()
+    assert ev.last_print("p1s") is None
+    p.update(StatusDelta(state="FINISHED", job_name=""))
+    ev.observe()
+    lp = ev.last_print("p1s")
+    assert lp["result"] == "FINISHED" and lp["job"] == "benchy.gcode" and lp["ts"]
+    p.update(StatusDelta(state="IDLE"))
+    ev.observe()
+    assert ev.last_print("p1s")["result"] == "FINISHED"  # still known while idle
+    fresh = EventLog(services.auth.db, m)
+    fresh.observe()
+    assert fresh.last_print("p1s")["result"] == "FINISHED" and fresh.last_print("p1s")["job"] is None
+    p.update(StatusDelta(state="PRINTING", job_name="cube.gcode"))
+    ev.observe()
+    assert ev.last_print("p1s") is None
+    p.update(StatusDelta(state="STOPPED"))
+    ev.observe()
+    assert ev.last_print("p1s")["result"] == "STOPPED" and ev.last_print("p1s")["job"] == "cube.gcode"
+    p.update(StatusDelta(state="PRINTING", job_name="cube.gcode"))
+    ev.observe()
+    fresh2 = EventLog(services.auth.db, m)
+    fresh2.observe()
+    assert fresh2.last_print("p1s") is None  # a print started after the last end: nothing to show
+    p.update(StatusDelta(state="STOPPED"))
+    ev.observe()  # logged as the newest end; the printer then starts again while the app is down
+    p.update(StatusDelta(state="PRINTING", job_name="next.gcode"))
+    fresh3 = EventLog(services.auth.db, m)
+    fresh3.observe()
+    assert fresh3.last_print("p1s") is None  # printing at start-up: the log's newest end is not the last print
+
+
+def test_last_print_name_is_used_once(clock, services):
+    """Quality review L1: a stop or failure later, with no print in between, does not carry the old name."""
+    m, p, ev = _log(clock, services)
+    ev.observe()
+    p.update(StatusDelta(state="PRINTING", job_name="benchy.gcode"))
+    ev.observe()
+    p.update(StatusDelta(state="FINISHED", job_name=""))
+    ev.observe()
+    assert ev.last_print("p1s")["job"] == "benchy.gcode"
+    p.update(StatusDelta(state="IDLE"))
+    ev.observe()
+    p.update(StatusDelta(state="FAILED"))  # an error or a reset, no print around it
+    ev.observe()
+    assert ev.last_print("p1s") == {"result": "FAILED", "ts": ev.last_print("p1s")["ts"], "job": None}

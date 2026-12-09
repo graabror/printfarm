@@ -113,7 +113,7 @@ The installer needs no build tool to have been used: with only `printfarm-instal
 ## Login at installation
 
 - The installer writes `PRINTFARM_REQUIRE_LOGIN` and makes the first administrator with the existing command (`printfarm create-admin`), in both ways.
-- With "Nobody", it says once what that means: every device on the network is an operator. That is right for a closed printer network, and wrong for an open one.
+- With "Nobody", it says once what that means: every device on the network is an administrator and can change everything. That is right for a closed printer network, and wrong for an open one.
 - The mode can still be changed in `printfarm.env`. Changing it from Settings › Remote access is a separate, later step: it must not be possible to lock oneself out.
 
 ## Steps

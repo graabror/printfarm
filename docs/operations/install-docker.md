@@ -46,7 +46,7 @@ The last lines say where printfarm answers:
     From other devices:      http://192.168.1.50:8000
 ```
 
-Open the address in a browser and add printers under Settings › Printers. The [user guide](../../app/web/help/user-guide.md) takes it from there.
+Open the address in a browser. The first visit (after logging in, if you must) opens the setup wizard: the language, a name for the farm, who must log in, and the first printers. Every step can be skipped, and printers can also be added later under Settings › Printers. If no administrator was made and the login page asks for a setup code, run `docker compose exec printfarm printfarm setup-code` in printfarm's folder and type the code it shows. The [user guide](../../app/web/help/user-guide.md) takes it from there.
 
 ## What the line does
 

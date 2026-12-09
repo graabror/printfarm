@@ -73,7 +73,7 @@ ask_login() {
     note "reached from outside your network, choose 3."
   fi
   if [ -z "$LOGIN" ] && [ "$HAVE_TTY" = yes ]; then
-    note "1) Nobody. Every device on the network can use printfarm. For a closed printer network."
+    note "1) Nobody. Every device on the network is an administrator. Only for a closed printer network."
     note "2) Only from outside. The local network needs no password, everything else must log in."
     note "3) Everyone must log in."
     while :; do
@@ -93,7 +93,7 @@ ask_login() {
   fi
   [ "$LOGIN" = off ] || ask_admin_name
   case "$LOGIN" in
-    off) note "Chosen: nobody logs in. Every device on the network is an operator." ;;
+    off) note "Chosen: nobody logs in. Every device on the network is an administrator and can change everything." ;;
     remote) note "Chosen: login only from outside the local network." ;;
     all) note "Chosen: everyone logs in." ;;
   esac

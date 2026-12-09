@@ -35,7 +35,7 @@ On a phone the menu is a bar at the bottom of the screen. Projects, Stock and St
 
 ### Who can do what
 
-Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. When nobody logs in, every device on the network works as an operator. An administrator can change it under **Settings › Remote access**; making it less strict asks for your password again. **Nobody** cannot be chosen while access from outside is on, and access from outside cannot be turned on while nobody logs in: together they would let anyone on the internet in. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
+Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. When nobody logs in, every device on the network is an administrator and can change everything, so choose it only for a closed printer network. An administrator can change it under **Settings › Remote access**; making it less strict asks for your password again. **Nobody** cannot be chosen while access from outside is on, and access from outside cannot be turned on while nobody logs in: together they would let anyone on the internet in. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
 
 | Role | Can |
 |---|---|
@@ -69,7 +69,7 @@ sudo printfarm setup-code
 
 Where people read different languages, an administrator can put a language switch at the top of every page: under **Language** on the same page, tick the languages under **Language switch on every page** and save. The page then says that the switch is on and which languages it offers. Everyone then changes language with one click, on their own device. It is off until two or more languages are ticked.
 
-**Setup.** The first time an administrator opens a new farm, printfarm opens **Setup**: five short steps for the language, the farm's name, who must log in, the first printers and which parts of the app to use. Every step has **Skip**, and **Skip the setup** leaves everything as it is; the defaults work. Open it again at any time under **Settings › Setup**. Until the first things are done (a printer, racks, a print and who must log in), Status shows **Getting started** to administrators, with a link to each; it ticks them off by itself, never shows on full screen, and **Hide** takes it away for the whole farm.
+**Setup wizard.** The first time an administrator opens a new farm, printfarm opens the **Setup wizard**: five short steps for the language, the farm's name, who must log in, the first printers and which parts of the app to use. Every step has **Skip**, and **Skip the setup wizard** leaves everything as it is; the defaults work. Open it again at any time under **Settings › Setup wizard**. It is not the same as a setup file, which adds printers from a file. Until the first things are done (a printer, racks, a print and who must log in), Status shows **Getting started** to administrators, with a link to each; it ticks them off by itself, never shows on full screen, and **Hide** takes it away for the whole farm.
 
 ## 2. Add the printers
 
@@ -98,17 +98,19 @@ Tick **Read-only** for a printer the app should watch but never send anything to
 
 ### Racks
 
-A rack is a group of printers that stand together. Make racks under **Settings › Racks** and drag the printers into place. The Status page then shows the printers the way they stand in the room, and a start rule can apply to one rack.
+A rack is a group of printers that stand together. Make racks under **Settings › Racks** with **New rack** at the top, and drag the printers into place from the list of printers not in a rack, which stays beside the racks on a wide screen. The pencil button on a rack changes its name and columns, and deletes it. The Status page then shows the printers the way they stand in the room, and a start rule can apply to one rack.
 
 A rack can have levels, one for each shelf. Level 1 is the bottom shelf, and the page shows it at the bottom, as the rack stands. Drag a printer to the level it stands on and to its place in the row; the others move along, so a level never has gaps. Drop a printer on "New level" to start a shelf above the others. Without a mouse: tap a printer and then tap where it goes, or choose it with Enter and move it with the arrow keys. The level and the place can also be typed on the printer's own page.
 
 On the Status page a rack with levels has one row per level, the top level first. Where a level has fewer printers than the longest one, the rest of the row is shown as empty places. The map draws such a rack from the front in the same way. A rack without levels is laid out by its number of columns, as before.
 
+To tell the racks apart at a glance, **Colours** at the top of **Settings › Racks** gives each rack, or each row when rows are on, a colour of its own on Status, on full screen and on the map: a stripe along the rack and a square by its name. The six colours keep clear of the state colours and repeat after the sixth. It is off until you choose it, and the name always stands beside the colour.
+
 #### Rows of racks
 
 When the racks stand in rows in the room, the app can show them that way. Rows are off until an administrator ticks **Rows of racks** under **Settings › Features**; with the box empty, nothing in the app mentions rows.
 
-With rows on, **Settings › Racks** has a part called Rows. Make a row, give it a name, and put racks in it. The arrows move a rack left or right in its row, and a row up or down. A rack stands in one row or in none, and deleting a row does not delete its racks.
+With rows on, **Settings › Racks** shows the racks row by row, side by side as they stand, and the racks in no row last, each with a list to put it in a row. Make a row with **New row** at the top. On a rack in a row, ← and → move it left or right and × takes it out of the row; ↑ and ↓ beside a row's name move the row, and its pencil button renames or deletes it. A rack stands in one row or in none, and deleting a row does not delete its racks.
 
 What rows change:
 
@@ -135,7 +137,9 @@ Each tile is one printer. Its colour and text show the state:
 | **In maintenance** | A person has taken the printer out of use |
 | **Unknown** | The printer has not reported its state yet |
 
-A value the printer has not reported is shown as **unknown**. The app never guesses. A value that is old is dimmed.
+A value the printer has not reported in this connection is shown as **unknown**. The app never guesses. When a connected printer has sent no news for a while, its tile says when it was last heard from, "last seen 14:02", and the values from then are dimmed.
+
+Each tile has a short model label by the name, for example "P2S" or "C1L" (CORE One L); rest the pointer on it for the full model. L and XL write the model out. The dot after the name has the state's colour; rest the pointer on it for its name. On L and XL an idle printer says how its last print ended, for example "Last: benchy · finished 14:02", "stopped" or "failed"; the line is left out when the app does not know.
 
 Click a tile to open the printer: temperatures, material, the job, error texts and the buttons for that printer. The tile itself has one button for the most likely next step: **Pause**, **Resume**, **Show cause**, **Start …** or **Print**.
 
@@ -144,18 +148,18 @@ Useful on this page:
 - **Filter** and the search field narrow the page down to a model, a rack, a material, a nozzle or a name.
 - Each tile shows the nozzle and the loaded material under the model, for example "0.4 · PETG"; with an AMS the tray in use, or "AMS" when none is.
 - **Select** lets you tick several printers and pause, resume, release or set them to maintenance together.
-- **Full screen** fills a screen on the wall: everything at once, one rack at a time, or a map of the room. What does not fill the screen stands in the middle of it.
+- **Full screen** fills a screen on the wall: everything at once, one rack at a time, or a map of the room. With everything at once the racks stand side by side and wrap like text, so the tiles are as large as the screen allows. What does not fill the screen stands in the middle of it.
 - **Tile size** goes from S to XL.
 
 ## 4. Print a file
 
 ### Put the file in the archive
 
-Open **Files** and choose **Upload**. The app takes sliced files (`.gcode.3mf` from Bambu Studio or OrcaSlicer, `.bgcode` and `.gcode` from PrusaSlicer). It reads which printer model, nozzle and material the file was made for, and shows that next to the file.
+Open **Files** and choose **Upload** at the top right, or drop a file anywhere on the page. The app takes sliced files (`.gcode.3mf` from Bambu Studio or OrcaSlicer, `.bgcode` and `.gcode` from PrusaSlicer). It reads which printer model, nozzle and material the file was made for, and shows that next to the file.
 
 Where the full OrcaSlicer runs beside printfarm, **Open OrcaSlicer** is at the top of the page. In OrcaSlicer the archive is the folder `printfarm › archive`: open files from there. Save in `printfarm` or in one of the archive's folders, and the file shows up here a few seconds later, marked "From OrcaSlicer".
 
-A file stays in the archive and can be printed as many times as you like. Folders keep the archive tidy. A deleted file goes to the trash and can be restored until the trash is emptied.
+**Filter** next to the search field narrows the archive down to a model, a material, a nozzle or a print time, and holds the sort: choose, then press **Apply**. The button shows how many filters are on. A file stays in the archive and can be printed as many times as you like. Folders keep the archive tidy. A deleted file goes to the trash and can be restored until the trash is emptied.
 
 ### Straight from OrcaSlicer on your PC
 
@@ -221,7 +225,7 @@ To stop a print, open the printer and choose **Cancel print**. A cancelled print
 
 ## 6. When something needs a person
 
-The menu shows a number next to **Attention** when a printer waits for you. The page groups the printers by reason, and each line says what to do.
+The menu shows a number next to **Attention** when a printer waits for you. The page groups the printers by reason, and each line says what to do. Press a group's heading to fold it; its count stays in view. A large group of printers with no contact starts folded. Each device remembers which groups you folded, and a folded group stays folded when new printers come into it.
 
 ### A printer is held
 
@@ -285,9 +289,10 @@ These are for the administrator. Each is one page under Settings, where the page
 
 | Page | What you do there |
 |---|---|
-| **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails |
+| **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails. **Delete** beside a backup asks first, and says so when it is the newest one or has the key; **Delete older backups** takes a number of days or a date, shows which would go and how much space that frees, and keeps the newest backup, and those with the key unless you tick them too. Each deletion is written to the log |
 | **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. See [operations/update.md](../../../docs/operations/update.md) |
 | **Features** | Parts of the app you can switch on or off, listed below |
+| **Setup wizard** | The five steps a new farm starts with (see the start of this guide), to go through again. Each step can be skipped |
 | **Add-ons** | What can be installed beside printfarm (automatic slicing, the full OrcaSlicer in the browser): what it gives, its size, what is fetched and from where, and whether it is installed. To add one, it gives the line to paste in a terminal on the printfarm machine, or the way with a USB stick; the app itself installs nothing |
 | **Start rules** | How many printers may start or heat up at the same time, for the whole farm and per rack. Use it when many printers share a power circuit. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
 | **Notifications** | Messages inside the local network when a print finishes or a printer needs attention |
@@ -295,7 +300,7 @@ These are for the administrator. Each is one page under Settings, where the page
 | **Remote access** | Whether the app can be used from outside the local network, and who has logged in from there |
 | **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
 | **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
-| **Slicing** | The slicer service, the default print quality and profiles per model and nozzle, and OrcaSlicer in the browser |
+| **Slicing** | The slicer service, and per model and nozzle the default print quality, which filament profile slices each material ("PETG → Bambu PETG Basic"; the material itself comes from the print or the loaded filament) and the process profile. Also OrcaSlicer in the browser |
 | **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
 | **Texts** | Change any text in the app, per language. Your changes survive updates |
 | **Log** | What the app and the users have done |
@@ -329,6 +334,8 @@ Sign-in, roles, the log, backup, update and the questions the app asks before a 
 The **Feedback** button is on every page, unless an administrator has switched it off under Settings › Features. Write what you did and what happened. The app attaches the page, the version, the printers on the page and the latest errors from the log. It never attaches addresses, serial numbers or access codes.
 
 printfarm sends nothing by itself. Reports stay on the printfarm machine until an administrator exports them under **Settings › Feedback** as a ZIP file. When the machine has no internet, carry the file on a USB stick to one that has, and attach it to an issue at <https://github.com/graabror/printfarm/issues>.
+
+The list has three tabs: **New**, **Done** and **All**. An administrator's export marks a report done, and so does **Mark as done**. A user's own download under **My feedback** is only a copy for that user: the reports stay new for the administrator. A report that was exported is deleted from the app a number of days after the export (30 unless an administrator sets another number on the page); one opened again, or never exported, stays.
 
 An administrator can turn the button off on the same page.
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 
 SDCARD = "file:///sdcard/{name}"
@@ -216,6 +216,47 @@ def camera_kind(vendor: str, model: str) -> Optional[str]:
     if model.startswith(("X1", "H2")) or model == "P2S":
         return CAMERA_RTSPS
     return None  # unknown for newer models until it is documented
+
+
+# The short model label on the Status tiles (1.0.14, operator review: a label in place of the drawn icon). Most
+# model names are short already ("P2S", "MK4S"); the long ones get the short form their owners use. The full
+# name is in the label's title and in the printer's panel.
+SHORT_MODEL = {"CORE One": "C1", "CORE One L": "C1L", "A1 mini": "A1m", "H2D Pro": "H2DP", "HT90 HT": "HT90HT"}
+
+
+def model_short(model: Optional[str]) -> str:
+    """The model as a label of a few characters: "P2S", "C1L". An unknown long name keeps its first word and
+    its first part with a number, so "Kobra 2" and "Kobra 3" stay apart ("Kobra2", "Kobra3")."""
+    model = (model or "").strip()
+    if model in SHORT_MODEL:
+        return SHORT_MODEL[model]
+    if len(model) <= 6:
+        return model
+    words = model.split()
+    num = next((w for w in words[1:] if any(ch.isdigit() for ch in w)), "")
+    return words[0][:8 - min(len(num), 4)] + num[:4]
+
+
+def model_long(model: Optional[str]) -> str:
+    """The label with what tells two models apart: the short label, then the remaining words ("Kobra2 Pro")."""
+    model = (model or "").strip()
+    short = model_short(model)
+    if model in SHORT_MODEL or len(model) <= 6:
+        return short
+    words = model.split()
+    num = next((w for w in words[1:] if any(ch.isdigit() for ch in w)), "")
+    rest = [w for w in words[1:] if w != num]
+    return " ".join([short] + rest)
+
+
+def model_labels(models: Iterable[Optional[str]]) -> Dict[str, str]:
+    """The tile label for each model in the farm. Two models that would share a short label ("Kobra 2 Pro" and
+    "Kobra 2 Max" are both "Kobra2") get the long one each ("Kobra2 Pro", "Kobra2 Max")."""
+    names = sorted({(m or "").strip() for m in models})
+    seen: Dict[str, int] = {}
+    for m in names:
+        seen[model_short(m)] = seen.get(model_short(m), 0) + 1
+    return {m: model_long(m) if seen[model_short(m)] > 1 else model_short(m) for m in names}
 
 
 def profile(model: str) -> Optional[ModelProfile]:

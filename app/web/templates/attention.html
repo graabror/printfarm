@@ -26,7 +26,9 @@
 {% if plates %}
 <section class="panel attn-group" aria-labelledby="attn-plates" data-plates data-csrf="{{ csrf }}"
          data-l-undo="{{ t('act.undo') }}" data-l-network="{{ t('control.err.network') }}" data-l-not-now="{{ t('control.not_now') }}">
-  <h3 id="attn-plates">{{ t('project.attn.waiting') }} <span class="muted tnum">{{ plates | length }}</span></h3>
+  <h3 id="attn-plates" class="visually-hidden">{{ t('project.attn.waiting') }} <span class="muted tnum">{{ plates | length }}</span></h3>
+  <details class="attn-fold" data-fold="plates" open>
+  <summary><span class="attn-sum">{{ t('project.attn.waiting') }} <span class="muted tnum">{{ plates | length }}</span></span></summary>
   <p class="note">{{ t('project.attn.waiting_help') }}</p>
   {% if can_operate %}
   <div class="proj-actions">
@@ -58,24 +60,41 @@
     </li>
     {% endfor %}
   </ul>
+  </details>
 </section>
 {% endif %}
 {% if app_lines %}
 <section class="panel attn-group" aria-labelledby="attn-app">
-  <h3 id="attn-app">{{ t('attention.app_title') }}</h3>
+  <h3 id="attn-app" class="visually-hidden">{{ t('attention.app_title') }} <span class="muted tnum">{{ app_lines | length }}</span></h3>
+  <details class="attn-fold" data-fold="app" open>
+  <summary><span class="attn-sum">{{ t('attention.app_title') }} <span class="muted tnum">{{ app_lines | length }}</span></span></summary>
   <ul class="attn-why">{% for line in app_lines %}<li><a href="{{ line.href }}">{{ line.text }}</a></li>{% endfor %}</ul>
+  </details>
 </section>
 {% endif %}
 {% if project_lines %}
 <section class="panel attn-group" aria-labelledby="attn-proj">
-  <h3 id="attn-proj">{{ t('project.attn.title') }} <span class="muted tnum">{{ project_lines | length }}</span></h3>
+  <h3 id="attn-proj" class="visually-hidden">{{ t('project.attn.title') }} <span class="muted tnum">{{ project_lines | length }}</span></h3>
+  <details class="attn-fold" data-fold="projects" open>
+  <summary><span class="attn-sum">{{ t('project.attn.title') }} <span class="muted tnum">{{ project_lines | length }}</span></span></summary>
   <ul class="attn-why">{% for line in project_lines %}<li>{% if line.href %}<a href="{{ line.href }}">{{ line.text }}</a>{% else %}{{ line.text }}{% endif %}</li>{% endfor %}</ul>
   <p><a href="/projects">{{ t('project.attn.open') }}</a></p>
+  </details>
 </section>
 {% endif %}
 {% for why, items in groups %}
+{# Every group folds, with its count in view (operator review 2026-12-09). A large group of printers with no
+   contact starts folded, everything else open; the browser then remembers each group's state, and a folded group
+   never opens by itself when new items come (operator). The fold is remembered by the reason's key (attn.*), so a
+   language switch, a printer's class or the order of the printers never changes it (Kvalitet M1). The heading
+   stays a heading for screen readers outside the summary, whose button role would hide it (Kvalitet L2); the
+   summary shows the same words. A group seen first while small, and saved open, stays open as it grows: only a
+   person changes a saved fold (Kvalitet N1, the operator's rule). #}
+{% set quiet = items | length > 5 and items | rejectattr('cls', 'equalto', 'off') | list | length == 0 %}
 <section class="panel attn-group" aria-labelledby="attn-g{{ loop.index }}">
-  <h3 id="attn-g{{ loop.index }}">{{ why }} <span class="muted tnum">{{ items | length }}</span></h3>
+  <h3 id="attn-g{{ loop.index }}" class="visually-hidden">{{ why }} <span class="muted tnum">{{ items | length }}</span></h3>
+  <details class="attn-fold" data-fold="{{ fold_keys[why] }}"{% if not quiet %} open{% endif %}>
+  <summary><span class="attn-sum">{{ why }} <span class="muted tnum">{{ items | length }}</span></span></summary>
   <ul class="attn-list">
     {% for p in items %}
     <li class="attn-item c-{{ p.cls }}" data-printer-id="{{ p.id }}">
@@ -122,6 +141,7 @@
     </li>
     {% endfor %}
   </ul>
+  </details>
 </section>
 {% endfor %}
 {% endif %}

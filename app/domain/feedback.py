@@ -51,6 +51,9 @@ class FeedbackStore:
     def __init__(self, db: Any, folder: Path) -> None:
         self.db = db
         self.folder = folder
+        # One state after export (operator 2026-12-09): exporting marks a report done. Reports that 1.0.13 and
+        # earlier left as "exported" become done here, also those from a restored older backup.
+        self.db.execute("UPDATE feedback SET status = 'done' WHERE status = 'exported'")
 
     def add(self, *, kind: str, text: str, page: str, app_version: str, client: Dict[str, Any],
             printers: List[Dict[str, Any]], app_errors: List[Dict[str, Any]], created_by: str,
@@ -108,12 +111,13 @@ class FeedbackStore:
                         "updated_by = excluded.updated_by", (KEEP_KEY, str(days), now_iso(), user))
 
     def purge(self, now: Optional[str] = None) -> int:
-        """Deletes acknowledged reports (and the images) when they have been acknowledged for ``keep_days`` days.
-        Reports that are not acknowledged are never deleted.
+        """Deletes done reports (and the images) ``keep_days`` days after they were exported. Reports never exported,
+        and reports opened again after the export, are never deleted.
         """
         from datetime import datetime, timedelta, timezone
         cutoff = (datetime.fromisoformat(now) if now else datetime.now(timezone.utc)) - timedelta(days=self.keep_days())
-        rows = self.db.all("SELECT id, screenshot FROM feedback WHERE exported_at IS NOT NULL AND exported_at < ?",
+        rows = self.db.all("SELECT id, screenshot FROM feedback WHERE status = 'done' AND exported_at IS NOT NULL "
+                           "AND exported_at < ?",
                            (cutoff.isoformat(timespec="seconds"),))
         for r in rows:
             if r["screenshot"]:
@@ -122,24 +126,26 @@ class FeedbackStore:
         return len(rows)
 
     def list(self, status: str = "") -> List[Dict[str, Any]]:
-        if status in ("new", "exported", "done"):
+        if status in ("new", "done"):
             rows = self.db.all("SELECT * FROM feedback WHERE status = ? ORDER BY id DESC", (status,))
         else:
             rows = self.db.all("SELECT * FROM feedback ORDER BY id DESC")
         return [self._decode(r) for r in rows]
 
     def counts(self) -> Dict[str, int]:
-        out = {"new": 0, "exported": 0, "done": 0}
+        out = {"new": 0, "done": 0}
         for r in self.db.all("SELECT status, COUNT(*) AS n FROM feedback GROUP BY status"):
-            out[r["status"]] = r["n"]
+            out[r["status"]] = out.get(r["status"], 0) + r["n"]
         return out
 
     def mark_done(self, fid: int, user: str, done: bool = True) -> None:
         if done:
             self.db.execute("UPDATE feedback SET status = 'done', done_by = ? WHERE id = ?", (user, fid))
         else:
-            self.db.execute("UPDATE feedback SET status = CASE WHEN exported_at IS NULL THEN 'new' ELSE 'exported' END, "
-                            "done_by = NULL WHERE id = ?", (fid,))
+            # Opened again: no longer exported, so marking it done later never starts the deletion from an old
+            # export (quality review L2); a new export starts the days again.
+            self.db.execute("UPDATE feedback SET status = 'new', done_by = NULL, exported_at = NULL WHERE id = ?",
+                            (fid,))
 
     def screenshot_path(self, fid: int) -> Optional[Path]:
         f = self.get(fid)
@@ -149,9 +155,13 @@ class FeedbackStore:
         return p if p.is_file() else None
 
     def export_zip(self, ids: Iterable[int], app_version: str, receipt: str = "received") -> bytes:
-        """ZIP with ``feedback.json`` and ``screenshots/feedback-N.png``. Marks the reports as exported and
-        acknowledged: ``received`` when the developers or the administrator fetch them, ``self`` when the user
-        exports their own. "Received" is never overwritten by a later export of one's own.
+        """ZIP with ``feedback.json`` and ``screenshots/feedback-N.png``.
+
+        ``received`` (the administrator's export, or the developers' fetch): the reports become done, and the days
+        before they are deleted count from now (operator 2026-12-09: exported and done are one state).
+        ``self`` (a user's own export under My feedback): only a copy for the user. The receipt says "Exported by
+        you", and the reports stay as they were for the administrator, new ones new (operator 2026-12-09).
+        "Received" is never overwritten by a later export of one's own.
         """
         items = [f for f in (self.get(i) for i in ids) if f]
         buf = io.BytesIO()
@@ -169,10 +179,11 @@ class FeedbackStore:
             z.writestr("feedback.json", json.dumps(doc, ensure_ascii=False, indent=1))
         now = now_iso()
         for f in items:
-            self.db.execute("UPDATE feedback SET exported_at = COALESCE(CASE WHEN ? = 'self' THEN exported_at END, ?), "
-                            "status = CASE WHEN status = 'new' THEN 'exported' ELSE status END, "
-                            "receipt = CASE WHEN ? = 'received' THEN 'received' ELSE COALESCE(receipt, 'self') END "
-                            "WHERE id = ?", (receipt, now, receipt, f["id"]))
+            if receipt == "self":
+                self.db.execute("UPDATE feedback SET receipt = COALESCE(receipt, 'self') WHERE id = ?", (f["id"],))
+            else:
+                self.db.execute("UPDATE feedback SET exported_at = ?, status = 'done', receipt = 'received' "
+                                "WHERE id = ?", (now, f["id"]))
         return buf.getvalue()
 
     @staticmethod

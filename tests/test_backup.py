@@ -255,3 +255,99 @@ def test_only_the_newest_copies_from_before_an_update_are_kept(tmp_path):
     left = sorted(p.name for p in folder.glob("*.zip"))
     assert len(left) == KEEP_PREUPDATE + 1 and "manual-20260101-120000.zip" in left
     assert "preupdate-20261201-120000.zip" not in left and "preupdate-20261208-120000.zip" in left
+
+
+def test_every_kind_of_backup_the_code_writes_has_a_text():
+    """Operator 2026-12-09: a copy from before an update showed the raw key backup.kind.preupdate."""
+    from app.backup import KINDS
+    root = Path(__file__).resolve().parents[1]
+    written = set()
+    for f in (root / "app").rglob("*.py"):
+        written |= set(re.findall(r'\bkind="([a-z-]+)"', f.read_text(encoding="utf-8")))
+    written |= {"auto", "weekly"}  # the nightly copy picks its kind by the day
+    assert written <= set(KINDS), written - set(KINDS)
+    for lang in ("en",):
+        texts = json.loads((root / "app" / "web" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
+        assert not [k for k in KINDS if f"backup.kind.{k.split('-', 1)[0]}" not in texts]
+
+
+def _copies(b, names_with_key=()):
+    b.folder.mkdir(exist_ok=True)
+    for n in ("auto-20261101-030000.zip", "manual-20261105-120000.zip", "preupdate-20261110-120000.zip",
+              "auto-20261120-030000.zip"):
+        with zipfile.ZipFile(b.folder / n, "w") as z:
+            z.writestr("manifest.json", json.dumps({"created_at": "x", "sections": ["settings"],
+                                                    "key": {"salt": "s"} if n in names_with_key else None}))
+            z.writestr("pad", "x" * 2000)
+
+
+def test_older_copies_are_chosen_by_time_and_the_newest_and_keyed_ones_stay(tmp_path):
+    from datetime import datetime
+    data, db, b = _setup(tmp_path)
+    _copies(b, names_with_key=("manual-20261105-120000.zip",))
+    items = b.list()
+    assert [i["name"] for i in items][0] == "auto-20261120-030000.zip" and items[0]["newest"]  # by time, not by kind
+    plan = b.older_than(datetime(2026, 11, 15))
+    assert [i["name"] for i in plan["delete"]] == ["preupdate-20261110-120000.zip", "auto-20261101-030000.zip"]
+    assert [i["name"] for i in plan["keyed"]] == ["manual-20261105-120000.zip"] and plan["newest"] is None
+    assert plan["bytes"] == sum(i["size"] for i in plan["delete"])
+    everything = b.older_than(datetime(2027, 1, 1), with_key=True)
+    assert everything["newest"]["name"] == "auto-20261120-030000.zip"
+    assert "auto-20261120-030000.zip" not in [i["name"] for i in everything["delete"]]
+    assert len(everything["delete"]) == 3
+
+
+def test_deleting_backups_on_the_page_asks_first_is_for_administrators_and_is_logged(tmp_path, clock):
+    from fastapi.testclient import TestClient
+    from app.web.app import create_app
+    from tests.conftest import Services, login, make_manager
+    services = Services(str(tmp_path / "data" / "printfarm.sqlite3"))
+    services.auth.create_user("ola", "operatør-passord-1", "operator")
+    data = Path(services.auth.db.path).parent
+    (data / "secret.key").write_bytes(Fernet.generate_key())
+    b = Backups(data, Path(services.auth.db.path), data / "secret.key", "t")
+    _copies(b, names_with_key=("manual-20261105-120000.zip",))
+    app = create_app(make_manager(clock)[0], services.auth, services.repo, start_manager=False, backups=b)
+    with TestClient(app) as c:
+        login(c, "ola", "operatør-passord-1")
+        assert c.post("/admin/backup/delete", data={"csrf": "x", "name": "auto-20261101-030000.zip"},
+                      follow_redirects=False).status_code in (303, 403)
+        assert (b.folder / "auto-20261101-030000.zip").exists()
+    with TestClient(app) as c:
+        login(c)
+        page = c.get("/admin/backup").text
+        tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+        assert "Before update" in page and "backup.kind." not in page
+        # asking names what is special about the copy, and changes nothing
+        ask = c.get("/admin/backup?delete=auto-20261120-030000.zip").text
+        assert "This is the newest backup" in ask and (b.folder / "auto-20261120-030000.zip").exists()
+        assert "has the key" in c.get("/admin/backup?delete=manual-20261105-120000.zip").text
+        r = c.post("/admin/backup/delete", data={"csrf": tok, "name": "auto-20261101-030000.zip"})
+        assert r.status_code == 200 and not (b.folder / "auto-20261101-030000.zip").exists()
+        assert "MB freed" in r.text
+        assert c.post("/admin/backup/delete", data={"csrf": tok, "name": "../printfarm.sqlite3"}).status_code == 404
+        # older than a date: a preview first; the keyed copy stays unless ticked; the newest always stays
+        prev = c.get("/admin/backup?before=2027-01-01").text
+        assert "machine&#39;s time: " in prev and "(UTC" in prev  # which clock a date means (review N1)
+        assert "Backups to delete: 1" in prev and "With the key: 1" in prev and "The newest backup is older" in prev
+        assert len(list(b.folder.glob("*.zip"))) == 3
+        assert c.get("/admin/backup?days=3&before=2027-01-01").status_code == 400
+        assert c.get("/admin/backup?days=0").status_code == 400  # "older than 0 days" is a slip (review L3)
+
+        def confirm(preview, **extra):
+            hidden = dict(re.findall(r'name="(cutoff)" value="([^"]+)"', preview))
+            shown = re.findall(r'name="shown" value="([^"]+)"', preview)
+            return c.post("/admin/backup/delete-old", data={"csrf": tok, **hidden, "shown": shown, **extra})
+        # a copy that grows old between the preview and the press is not deleted unseen (review L1)
+        late = "auto-20261102-030000.zip"
+        (b.folder / late).write_bytes((b.folder / "auto-20261120-030000.zip").read_bytes())
+        prev = prev.replace(f'<input type="hidden" name="shown" value="{late}">', "")
+        confirm(prev)
+        assert sorted(p.name for p in b.folder.glob("*.zip")) == [late, "auto-20261120-030000.zip",
+                                                                  "manual-20261105-120000.zip"]
+        confirm(c.get("/admin/backup?before=2027-01-01").text, with_key="1")
+        assert [p.name for p in b.folder.glob("*.zip")] == ["auto-20261120-030000.zip"]
+        assert c.post("/admin/backup/delete-old", data={"csrf": tok, "before": "2027-01-01"}).status_code == 400
+    log = [tuple(r) for r in services.auth.db.all("SELECT action, target FROM audit_log")]
+    assert ("backup_deleted", "auto-20261101-030000.zip") in log
+    assert sum(1 for a, _ in log if a == "backups_deleted") == 2

@@ -33,22 +33,36 @@
     <p class="muted">{{ r.printer }}</p>
     {{ quality_seg(r.quality, name='quality:' ~ r.key, with_default=false, label=t('slicer.default_quality')) }}
     {{ resolution_list([r], r.quality) }}
+    {# Filament per material, on the card (operator 2026-12-09): the material itself comes from the print or the
+       loaded filament; this only says which filament profile is used for it. #}
+    {% if r.materials %}
+    <h4 class="fil-head">{{ t('slicer.filament_title') }}</h4>
+    <p class="muted small">{{ t('slicer.filament_help') }}</p>
+    <ul class="quality-res fil-map">
+      {% for m in r.materials %}<li data-fil="{{ m.m }}" data-auto="{{ m.auto or '–' }}"><b>{{ m.m }}</b> → <span data-fil-text>{{ m.chosen or m.auto or '–' }}</span> <span class="muted" data-fil-auto {% if m.chosen %}hidden{% endif %}>({{ t('slicer.filament_is_auto') }})</span></li>
+      {% endfor %}
+    </ul>
+    <details class="quality-advanced" {% if r.materials | selectattr('chosen') | list %}open{% endif %}>
+      <summary>{{ t('slicer.filament_change') }}</summary>
+      {% for m in r.materials %}
+      <label>{{ m.m }}
+        <select name="filament:{{ r.key }}:{{ m.m }}" data-fil-pick="{{ m.m }}">
+          <option value="">{{ t('slicer.filament_auto', name=m.auto or '–') }}</option>
+          {% for o in m.own %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}
+          {% if m.other %}<optgroup label="{{ t('quality.advanced.all') }}" data-other {% if m.chosen not in m.other %}hidden{% endif %}>{% for o in m.other %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}</optgroup>{% endif %}
+        </select></label>
+      {% endfor %}
+      <label class="check small"><input type="checkbox" data-show-all> {{ t('quality.advanced.show_all') }}</label>
+    </details>
+    {% endif %}
     <details class="quality-advanced" {% if r.exact %}open{% endif %}>
-      <summary>{{ t('slicer.profiles_title') }}</summary>
+      <summary>{{ t('slicer.process_title') }}</summary>
       <label>{{ t('slicer.process') }}
         <select name="process:{{ r.key }}" data-advanced>
           <option value="">{{ t('quality.advanced.follow') }}</option>
           {% for p in r.own %}<option value="{{ p }}" {% if p == r.exact %}selected{% endif %}>{{ p }}</option>{% endfor %}
           {% if r.other %}<optgroup label="{{ t('quality.advanced.all') }}" data-other {% if r.exact not in r.other %}hidden{% endif %}>{% for p in r.other %}<option value="{{ p }}" {% if p == r.exact %}selected{% endif %}>{{ p }}</option>{% endfor %}</optgroup>{% endif %}
         </select></label>
-      {% for m in r.materials %}
-      <label>{{ m.m }}
-        <select name="filament:{{ r.key }}:{{ m.m }}">
-          <option value="">{{ t('slicer.filament_auto', name=m.auto or '–') }}</option>
-          {% for o in m.own %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}
-          {% if m.other %}<optgroup label="{{ t('quality.advanced.all') }}" data-other {% if m.chosen not in m.other %}hidden{% endif %}>{% for o in m.other %}<option value="{{ o }}" {% if o == m.chosen %}selected{% endif %}>{{ o }}</option>{% endfor %}</optgroup>{% endif %}
-        </select></label>
-      {% endfor %}
       <label class="check small"><input type="checkbox" data-show-all> {{ t('quality.advanced.show_all') }}</label>
     </details>
     {% endif %}

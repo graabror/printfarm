@@ -13,6 +13,8 @@
 <div class="panel-head">
   <h2>{{ t('files.title') }}</h2>
   <div class="actions">
+    {# Upload is the page's main action, at the top right (operator review 2026-12-09) #}
+    {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button>{% endif %}
     {# Operator 2026-12-06: the link to the full OrcaSlicer is here too, not only on a failed slice job. It is shown only when an administrator has added the address (Settings › Slicing). In the page head, since the toolbar below is full. #}
     {% if user.has_role('operator') and slice_gui_url %}<a class="btn" href="{{ slice_gui_url }}" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a>{% endif %}
     <a class="btn" href="/files/trash">{{ icon('trash') }} {{ t('files.trash') }}{% if stats.trash %} ({{ stats.trash }}){% endif %}</a>
@@ -63,38 +65,59 @@
     </p>
 
     {% set n_filters = (1 if flt.model else 0) + (1 if flt.material else 0) + (1 if flt.nozzle else 0) + (1 if flt.time else 0) %}
-    <form method="get" action="/files" class="files-toolbar{% if n_filters %} open{% endif %}" id="filesToolbar">
+    {# One Filter button with the number of active filters, as on Settings › Printers and Status (operator review
+       2026-12-09): the four filters and the sort are in it, so the toolbar fits on one line. A details that opens,
+       with or without scripts; the choices are sent with Apply only (operator, Kvalitet M2). #}
+    <form method="get" action="/files" class="files-toolbar" id="filesToolbar">
       {% if folder_id is not none %}<input type="hidden" name="folder" value="{{ folder_id }}">{% endif %}
       {% if flt.view %}<input type="hidden" name="view" value="{{ flt.view }}">{% endif %}
       {% if send_to %}<input type="hidden" name="printer" value="{{ send_to.id }}">{% endif %}
       <input type="search" name="q" value="{{ flt.q }}" placeholder="{{ t('files.search') }}" aria-label="{{ t('files.search') }}">
-      <button type="button" class="btn filter-btn" aria-expanded="{{ 'true' if n_filters else 'false' }}" aria-controls="filesToolbar">{{ t('files.filter') }}{% if n_filters %} ({{ n_filters }}){% endif %}</button>
-      <select name="model" aria-label="{{ t('files.filter_model') }}">
-        <option value="">{{ t('files.all_models') }}</option>
-        {% for m in model_choices %}<option value="{{ m.key }}" {% if m.key == flt.model %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
-      </select>
-      <select name="material" aria-label="{{ t('files.filter_material') }}">
-        <option value="">{{ t('files.all_materials') }}</option>
-        {% for m in material_choices %}<option value="{{ m }}" {% if m == flt.material %}selected{% endif %}>{{ m }}</option>{% endfor %}
-      </select>
-      <select name="nozzle" aria-label="{{ t('files.filter_nozzle') }}">
-        <option value="">{{ t('files.all_nozzles') }}</option>
-        {% for n in nozzle_choices %}<option value="{{ n }}" {% if n == flt.nozzle %}selected{% endif %}>{{ dec(n) }} mm</option>{% endfor %}
-      </select>
-      <select name="time" aria-label="{{ t('files.filter_time') }}">
-        <option value="">{{ t('files.all_times') }}</option>
-        {% for k, label in (('short', t('files.time_short')), ('mid', t('files.time_mid')), ('long', t('files.time_long'))) %}<option value="{{ k }}" {% if k == flt.time %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <select name="sort" aria-label="{{ t('files.sort') }}">
-        {% for k, label in (('date', t('files.sort_date')), ('name', t('files.sort_name')), ('size', t('files.sort_size')), ('time', t('files.sort_time')), ('prints', t('files.sort_prints'))) %}<option value="{{ k }}" {% if k == flt.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <select name="order" aria-label="{{ t('files.order') }}">
-        <option value="desc" {% if flt.order == 'desc' %}selected{% endif %}>↓ {{ t('files.order_desc') }}</option>
-        <option value="asc" {% if flt.order == 'asc' %}selected{% endif %}>↑ {{ t('files.order_asc') }}</option>
-      </select>
-      <button type="submit" class="btn" data-autofilter-btn>{{ t('files.apply') }}</button>
+      <details class="pop files-filter">
+        <summary class="btn{% if n_filters %} on{% endif %}">{{ icon('filter') }} {{ t('files.filter') }}{% if n_filters %} <span class="tnum">({{ n_filters }})</span>{% endif %}</summary>
+        <div class="pop-body menu">
+          <label>{{ t('files.model') }}
+            <select name="model">
+              <option value="">{{ t('files.all_models') }}</option>
+              {% for m in model_choices %}<option value="{{ m.key }}" {% if m.key == flt.model %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>{{ t('files.material') }}
+            <select name="material">
+              <option value="">{{ t('files.all_materials') }}</option>
+              {% for m in material_choices %}<option value="{{ m }}" {% if m == flt.material %}selected{% endif %}>{{ m }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>{{ t('files.filter_nozzle') }}
+            <select name="nozzle">
+              <option value="">{{ t('files.all_nozzles') }}</option>
+              {% for n in nozzle_choices %}<option value="{{ n }}" {% if n == flt.nozzle %}selected{% endif %}>{{ dec(n) }} mm</option>{% endfor %}
+            </select>
+          </label>
+          <label>{{ t('files.filter_time') }}
+            <select name="time">
+              <option value="">{{ t('files.all_times') }}</option>
+              {% for k, label in (('short', t('files.time_short')), ('mid', t('files.time_mid')), ('long', t('files.time_long'))) %}<option value="{{ k }}" {% if k == flt.time %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>{{ t('files.sort') }}
+            <select name="sort">
+              {% for k, label in (('date', t('files.sort_date')), ('name', t('files.sort_name')), ('size', t('files.sort_size')), ('time', t('files.sort_time')), ('prints', t('files.sort_prints'))) %}<option value="{{ k }}" {% if k == flt.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>{{ t('files.order') }}
+            <select name="order">
+              <option value="desc" {% if flt.order == 'desc' %}selected{% endif %}>↓ {{ t('files.order_desc') }}</option>
+              <option value="asc" {% if flt.order == 'asc' %}selected{% endif %}>↑ {{ t('files.order_asc') }}</option>
+            </select>
+          </label>
+          <div class="actions">
+            <button type="submit" class="btn primary">{{ t('files.apply') }}</button>
+            {% if n_filters %}<a class="btn link" href="{{ keep({'model': '', 'material': '', 'nozzle': '', 'time': ''}) }}">{{ t('wall.filter_clear') }}</a>{% endif %}
+          </div>
+        </div>
+      </details>
       {% if searching %}<a class="btn link" href="{{ keep({'q': '', 'model': '', 'material': '', 'nozzle': '', 'time': ''}) }}">{{ t('files.clear') }}</a>{% endif %}
-      {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button> <span class="note drop-hint">{{ t('files.drop_anywhere') }}</span>{% endif %}
       <span class="files-views"{% if not flt.view %} data-view-auto{% endif %}>
         <a class="btn {% if view == 'grid' %}primary{% endif %}" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
         <a class="btn {% if view == 'list' %}primary{% endif %}" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
@@ -103,10 +126,12 @@
 
     {% if user.has_role('operator') %}
     {# Feedback 10: upload as a button in the toolbar that opens a dialog, instead of a field above the list #}
+    {# Shown only while a file is dragged over the page (operator review 2026-12-09), instead of a line of grey text #}
+    <div class="page-drop" aria-hidden="true"><p>{{ icon('upload') }} {{ t('files.drop_here') }}</p></div>
     <dialog id="uploadDlg" class="pf-dialog" aria-labelledby="uploadTitle" data-page-drop>
       <form method="post" action="/files" enctype="multipart/form-data" class="form" data-once>
         <h3 id="uploadTitle">{{ t('files.upload_title') }}</h3>
-        <p class="note">{{ t('files.upload_help') }}</p>
+        <p class="note">{{ t('files.upload_help') }} <span class="drop-hint">{{ t('files.drop_anywhere') }}</span></p>
         <input type="hidden" name="csrf" value="{{ csrf }}">
         {% if folder_id is not none %}<input type="hidden" name="folder_id" value="{{ folder_id }}">{% endif %}
         {% if send_to %}<input type="hidden" name="printer" value="{{ send_to.id }}">{% endif %}

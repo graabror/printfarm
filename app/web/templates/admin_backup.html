@@ -88,6 +88,21 @@
 
   <h4>{{ t('backup.list') }}</h4>
   <p class="muted">{{ t('backup.auto_help') }}</p>
+  {% macro when(b) -%}{% if b.created_at %}<time datetime="{{ b.created_at }}" data-local="datetime">{{ b.created_at[:16].replace('T', ' ') }} UTC</time>{% else %}{{ b.made.strftime('%Y-%m-%d %H:%M') }}{% endif %}{%- endmacro %}
+  {% if ask_delete %}{% set d = ask_delete %}
+  <div class="ask-box" id="delete" role="region" aria-labelledby="del-title" tabindex="-1">
+    <h5 id="del-title">{{ t('backup.delete_title') }}</h5>
+    <p>{{ when(d) }} · {{ t('backup.kind.' ~ d.kind) }} · {{ size(d.size) }}</p>
+    {% if d.newest %}<p class="error-text">{{ t('backup.delete_newest') }}</p>{% endif %}
+    {% if d.key %}<p class="error-text">{{ t('backup.delete_key') }}</p>{% endif %}
+    <p class="muted">{{ t('backup.delete_frees', size=size(d.size)) }}</p>
+    <form method="post" action="/admin/backup/delete" class="actions">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ d.name }}">
+      <button type="submit" class="btn danger">{{ t('act.delete') }}</button>
+      <a class="btn link" href="/admin/backup">{{ t('dialog.cancel') }}</a>
+    </form>
+  </div>
+  {% endif %}
   {% if not items %}<p class="empty">{{ t('backup.none') }}</p>{% else %}
   <div class="table-wrap">
   <table class="table">
@@ -95,16 +110,46 @@
     <tbody>
     {% for b in items %}
       <tr>
-        <td class="tnum">{% if b.created_at %}<time datetime="{{ b.created_at }}" data-local="datetime">{{ b.created_at[:16].replace('T', ' ') }} UTC</time>{% else %}<span class="error-text">{{ t('backup.broken') }}</span>{% endif %}</td>
-        <td>{{ t('backup.kind.' ~ b.kind) }}{% if b.key %} · {{ t('backup.with_key') }}{% endif %}</td>
+        <td class="tnum">{% if b.created_at %}{{ when(b) }}{% else %}<span class="error-text">{{ t('backup.broken') }}</span>{% endif %}</td>
+        <td>{{ t('backup.kind.' ~ b.kind) }}{% if b.key %} · {{ t('backup.with_key') }}{% endif %}{% if b.newest %} · {{ t('backup.newest') }}{% endif %}</td>
         <td>{% for p in b.sections or [] %}{{ t('backup.short.' ~ p) }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
         <td class="tnum">{{ size(b.size) }}</td>
-        <td><a class="btn link" href="/admin/backup/download/{{ b.name | urlencode }}">{{ t('backup.download') }}</a></td>
+        <td class="row-actions"><a class="btn link" href="/admin/backup/download/{{ b.name | urlencode }}">{{ t('backup.download') }}</a>
+          <a class="btn link danger" href="/admin/backup?delete={{ b.name | urlencode }}#delete" aria-label="{{ t('backup.delete_one', name=b.name) }}">{{ t('act.delete') }} …</a></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
+
+  <h4 id="prune">{{ t('backup.prune_title') }}</h4>
+  <p class="muted">{{ t('backup.prune_help') }}</p>
+  <form method="get" action="/admin/backup#prune" class="form">
+    <div class="row2">
+      <label>{{ t('backup.prune_days') }} <input name="days" type="number" min="1" max="36500" inputmode="numeric" value="{{ prune_days or '' }}"></label>
+      <label>{{ t('backup.prune_before') }} <input name="before" type="date" value="{{ prune_before or '' }}"></label>
+    </div>
+    <p class="muted small">{{ t('backup.prune_zone', zone=machine_zone, now=machine_time) }}</p>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('backup.prune_show') }}</button></div>
+  </form>
+  {% if prune %}{% set pr = prune %}
+  <div class="ask-box" role="region" aria-labelledby="pr-title">
+    <h5 id="pr-title">{{ t('backup.prune_found', n=pr.delete | length, size=size(pr.bytes)) }}</h5>
+    {% if pr.delete %}<ul class="small">{% for b in pr.delete %}<li>{{ when(b) }} · {{ t('backup.kind.' ~ b.kind) }} · {{ size(b.size) }}</li>{% endfor %}</ul>{% endif %}
+    {% if pr.newest %}<p>{{ t('backup.prune_keeps_newest') }}</p>{% endif %}
+    {% if pr.delete or pr.keyed %}
+    <form method="post" action="/admin/backup/delete-old" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="cutoff" value="{{ pr.cutoff.isoformat(timespec='seconds') }}">
+      {% for b in pr.delete + pr.keyed %}<input type="hidden" name="shown" value="{{ b.name }}">{% endfor %}
+      {% if pr.keyed %}<p>{{ t('backup.prune_keeps_key', n=pr.keyed | length) }}</p>
+      <label class="check"><input type="checkbox" name="with_key" value="1"> {{ t('backup.prune_with_key', size=size(pr.keyed_bytes)) }}</label>{% endif %}
+      <div class="actions"><button type="submit" class="btn danger">{{ t('backup.prune_do') }}</button>
+        <a class="btn link" href="/admin/backup">{{ t('dialog.cancel') }}</a></div>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% endif %}
   {% if upgrade_copies %}
   <h4>{{ t('upgrade.copies_title') }}</h4>

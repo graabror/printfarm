@@ -60,7 +60,9 @@ def test_send_list_and_export(clock, services):
             assert sorted(zf.namelist()) == ["feedback.json", "screenshots/feedback-1.png"]
             doc = json.loads(zf.read("feedback.json"))
         assert doc["count"] == 1 and doc["reports"][0]["text"] == "Flisen viser feil"
-        assert app.state.feedback.counts() == {"new": 0, "exported": 1, "done": 0}
+        assert app.state.feedback.counts() == {"new": 0, "done": 1}  # exporting makes it done (operator 2026-12-09)
+        tabs = c.get("/feedback").text
+        assert "status=done" in tabs and "status=exported" not in tabs
 
 
 def test_feedback_list_needs_operator(clock, services):
@@ -107,13 +109,16 @@ def test_mine_export_receipt_and_purge(clock, services, tmp_path):
         with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
             assert [r["text"] for r in json.loads(zf.read("feedback.json"))["reports"]] == ["Mitt ønske"]
         mine = store.mine("vera")[0]
-        assert mine["receipt"] == "self" and mine["exported_at"]
-        assert "Eksportert av deg" in c.get("/feedback/mine").text and "Slettes fra appen" in c.get("/feedback/mine").text
-        assert store.list("new")[0]["text"] == "Noen andres"  # other people's reports are not touched
+        assert mine["receipt"] == "self" and "Eksportert av deg" in c.get("/feedback/mine").text
+        # a user's own export is only a copy for them: still new for the administrator, and never deleted for it
+        # (operator 2026-12-09)
+        assert mine["status"] == "new" and not mine["exported_at"]
+        assert "Slettes fra appen" not in c.get("/feedback/mine").text
+        assert sorted(r["text"] for r in store.list("new")) == ["Mitt ønske", "Noen andres"]
         assert c.post("/feedback/keep", data={"csrf": csrf, "days": "7"}).status_code == 403  # administrator only
     store.export_zip([mine["id"]], "x")  # the developers fetch: "received" overrides own export
     got = store.get(mine["id"])
-    assert got["receipt"] == "received"
+    assert got["receipt"] == "received" and got["status"] == "done" and got["exported_at"]
     shot = store.folder / got["screenshot"]
     assert shot.is_file()
     assert store.purge() == 0  # nettopp kvittert
@@ -150,3 +155,25 @@ def test_button_is_on_until_the_administrator_turns_it_off(clock, services):
         assert 'id="feedbackBtn"' not in c.get("/").text
         services.db.execute("DELETE FROM settings WHERE key = 'feedback.enabled'")
         assert 'id="feedbackBtn"' in c.get("/").text  # no choice made: on
+
+
+def test_exported_reports_from_before_become_done_and_are_deleted_from_the_export(clock, services):
+    """Operator 2026-12-09: New, Done and All; exported and done are one state. Reports an older version left as
+    "exported" become done, and the N days count from the export; a report opened again is never deleted."""
+    from datetime import datetime, timedelta, timezone
+    from app.domain.feedback import FeedbackStore
+    m, f, app = build(clock, services)
+    store = app.state.feedback
+    ids = [store.add(kind="bug", text=f"r{i}", page="/", app_version="x", client={}, printers=[], app_errors=[],
+                     created_by="admin") for i in range(3)]
+    long_ago = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat(timespec="seconds")
+    store.db.execute("UPDATE feedback SET status = 'exported', exported_at = ? WHERE id = ?", (long_ago, ids[0]))
+    store.db.execute("UPDATE feedback SET status = 'exported', exported_at = ? WHERE id = ?", (long_ago, ids[1]))
+    store = FeedbackStore(store.db, store.folder)  # the next start of the app
+    assert store.counts() == {"new": 1, "done": 2}
+    store.mark_done(ids[1], "admin", done=False)  # opened again: new, and kept
+    assert store.get(ids[1])["status"] == "new"
+    store.mark_done(ids[1], "admin")  # and done again: not deleted because of the old export (review L2)
+    store.mark_done(ids[2], "admin")  # done by hand, never exported: kept
+    assert store.purge() == 1 and store.get(ids[0]) is None
+    assert store.get(ids[1]) and store.get(ids[2])

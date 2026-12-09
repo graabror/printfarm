@@ -83,7 +83,7 @@ def test_off_by_default_and_switched_on_under_features(clock, services):
         assert 'id="rows"' in racks_page
         r = c.post("/admin/rows", data={"csrf": csrf_of(racks_page), "do": "create", "name": "C"},
                    follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"] == "/admin/racks#rows"
+        assert r.status_code == 303 and r.headers["location"].startswith("/admin/racks#row-")
         assert [x["name"] for x in c.get("/api/wall").json()["rows"]] == ["A", "B", "C"]
         r = c.post("/admin/rows", data={"csrf": csrf_of(racks_page), "do": "create", "name": "c"},
                    follow_redirects=False)
@@ -120,3 +120,52 @@ def test_rows_follow_the_setup_file(services):
     assert [(n, names.get(row)) for n, row in got] == [("R3", "A"), ("R1", "A"), ("R4", "B"), ("R2", None)]
     assert own in {r.id for r in there.list()}
     assert setup_io.preview(new.db, data)["sections"]["rack_rows"]["same"] == ["A", "B"]
+
+
+def test_the_racks_page_groups_racks_by_row_with_icon_buttons(clock, services):
+    """Settings › Racks reworked (operator 2026-12-09): the racks of a row side by side under the row's name, the
+    racks in no row last, each rack's actions as labelled icon buttons, and a change returns to its rack."""
+    import re
+    m, f, app = build(clock, services)
+    racks, ids, a, b = _hall(services)
+    _on(services.db)
+    with TestClient(app) as c:
+        login(c)
+        page = c.get("/admin/racks").text
+        # the order on the page: row A (R3, R1), row B (R4), then not in a row (R2)
+        order = [n for n in re.findall(r'<h4 id="rack-[^"]+-name">(R\d)', page)]
+        assert order == ["R3", "R1", "R4", "R2"]
+        assert page.index("Row A") < page.index("Row B") < page.index("Not in a row")
+        # × instead of the wide text button, with the rack's name for a screen reader
+        assert 'aria-label="Take R1 out of the row"' in page and ">×</button>" in page
+        assert "Take out of the row<" not in page
+        # name, columns and Delete behind one button per rack; New rack and New row at the top
+        assert page.count('aria-label="Change rack ') == 4
+        assert page.index("+ New rack") < page.index('id="unplaced-title"') < page.index("Row A")
+        # how to move a printer is said on the page, all three ways
+        assert all(w in page for w in ("<b>Drag</b>", "<b>Tap</b>", "<b>Arrow keys:</b>"))
+        # without scripts the page still says how a printer is moved (on its own page)
+        assert "<noscript>" in page and 'href="/admin/printers"' in page
+        # R2 is in no row: it can be put in one
+        assert 'aria-label="Row for R2"' in page
+        r = c.post("/admin/rows", data={"csrf": csrf_of(page), "do": "right", "rack": ids["R3"]}, follow_redirects=False)
+        assert r.headers["location"] == f"/admin/racks#rack-{ids['R3']}"
+        r = c.post(f"/admin/racks/{ids['R2']}", data={"csrf": csrf_of(page), "name": "R2", "cols": ""},
+                   follow_redirects=False)
+        assert r.headers["location"] == f"/admin/racks#rack-{ids['R2']}"
+
+
+def test_new_rack_opens_by_itself_only_on_a_farm_with_no_racks_at_all(clock, services):
+    """Demo review 2026-12-09: a farm with only the simulator's racks opened "+ New rack" on every load."""
+    import re
+    opened = re.compile(r'<details class="pop pop-right" open>\s*<summary class="btn primary">\+ New rack')
+    racks = RackRepo(services.db)
+    m, f, app = build(clock, services, racks=racks)
+    with TestClient(app) as c:
+        login(c)
+        assert opened.search(c.get("/admin/racks").text)  # nothing at all: the way to begin is open
+        racks.add_sim("RACK_1A")
+        page = c.get("/admin/racks").text
+        assert "+ New rack" in page and not opened.search(page)
+        racks.create("R1")
+        assert not opened.search(c.get("/admin/racks").text)

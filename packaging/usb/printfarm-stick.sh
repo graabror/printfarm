@@ -159,6 +159,21 @@ if [ -z "$DEST" ]; then
 fi
 [ -d "$DEST" ] && [ -w "$DEST" ] || fail "Cannot write to $DEST."
 HERE=$(cd "$DEST" && pwd)
+# The stick's file system (1.0.14): a Mac writes happily to a volume formatted for Macs only, which a Linux printfarm
+# machine cannot read. The volume holding the destination is checked (a folder on a stick too), only one under
+# /Volumes, and nothing is ever formatted here.
+if [ "$(uname -s)" = Darwin ]; then
+  VOL=$(df -P "$HERE" 2>/dev/null | sed -n '2s/^.*%[[:space:]]*//p')
+  case "$VOL" in
+    "${VOLROOT:-/Volumes}"/*)
+      FS=$(diskutil info "$VOL" 2>/dev/null | sed -n 's/^ *File System Personality: *//p' | head -n 1)
+      case "$FS" in
+        *APFS*|*HFS*) fail "$(basename "$VOL") is formatted for Macs only ($FS), and the printfarm machine (Linux) cannot read it." \
+          "To use this stick: open Disk Utility, choose the stick in the list, press Erase, and choose the format ExFAT." \
+          "Erasing deletes everything on the stick. This tool never formats a stick itself. Then run it again." ;;
+      esac ;;
+  esac
+fi
 OUT=$HERE/docker
 TP=$HERE/third-party
 SL=$HERE/slicer
@@ -170,10 +185,13 @@ if [ -z "$WAY" ] && ls -d "$HERE"/printfarm-docker-*/ >/dev/null 2>&1; then WAY=
 if [ -z "$WAY" ]; then
   [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_WAY (simple or docker) is not set."
   step "Simple, or with automatic slicing?"
+  note "Automatic slicing: printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)."
+  note "Without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer."
   note "1) Simple: printfarm itself, one file of about 50 MB. No automatic slicing."
   note "2) With automatic slicing: printfarm in Docker, Docker itself and the slicer for the printfarm machine."
   note "   Automatic slicing needs Docker, also without a network. Plan on 1.5 to 3 GB; the size is shown before"
   note "   anything big is fetched."
+  note "Unsure? Choose 1. Automatic slicing can be added later with a new stick made with it."
   ask 2 1
   case "$ANSWER" in 1) WAY=simple ;; 2) WAY=docker ;; *) WAY=simple ;; esac
 fi

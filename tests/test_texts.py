@@ -140,7 +140,37 @@ def test_the_archive_takes_a_file_dropped_anywhere_and_says_so(web):  # noqa: F8
         login(c, "ola", "operatør-passord-1")
         page = c.get("/files").text
         assert "data-page-drop" in page
-        assert 'class="note drop-hint">' + I18N["en"]["files.drop_anywhere"] in page
+        # The hint is in the upload dialog, and "drop the file" shows over the page only while a file is dragged
+        # (operator review 2026-12-09), not as a grey line in the toolbar
+        assert '<span class="drop-hint">' + I18N["en"]["files.drop_anywhere"] + "</span>" in page
+        assert page.index("drop-hint") > page.index('id="uploadDlg"')
+        assert '<div class="page-drop" aria-hidden="true">' in page and I18N["en"]["files.drop_here"] in page
+
+
+def test_the_archive_toolbar_has_one_filter_button_and_upload_at_the_top_right(web):  # noqa: F811
+    """Operator review 2026-12-09: the six selects (four filters and the sort) are behind one Filter button with the
+    number of active filters, as on Settings › Printers and Status; Upload is the page's main action in the head."""
+    svc, factory, jobs, c, tmp = web
+    with c:
+        login(c, "ola", "operatør-passord-1")
+        page = c.get("/files").text
+        head = page.split('<div class="panel-head">')[1].split("</div>")[0]
+        assert 'class="btn primary files-upload-btn" data-dialog-open="uploadDlg"' in head
+        bar = page.split('id="filesToolbar">')[1].split("</form>")[0]
+        pop = bar.split('<details class="pop files-filter">')[1].split("</details>")[0]
+        assert re.findall(r'<select name="(\w+)"', pop) == ["model", "material", "nozzle", "time", "sort", "order"]
+        assert "<select" not in bar.replace(pop, "")
+        assert "files-upload-btn" not in bar and "drop-hint" not in bar
+        assert re.search(r'<summary class="btn">.*?Filter</summary>', pop, re.S)
+        page = c.get("/files?material=PLA&time=short").text
+        assert re.search(r'<summary class="btn on">.*?Filter <span class="tnum">\(2\)</span></summary>', page, re.S)
+        assert ">" + I18N["en"]["wall.filter_clear"] + "</a>" in page
+        # Kvalitet M2 (the operator): Apply in the menu, and nothing is sent when a choice changes
+        assert '<button type="submit" class="btn primary">' + I18N["en"]["files.apply"] + "</button>" in page
+        assert "data-autofilter-btn" not in page
+        js = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "files.js").read_text()
+        assert "form.submit()" not in js.split("details.files-filter")[1].split("})();")[0]
+        assert 'e.key === "Escape" && pop.open' in js and "!pop.contains(e.target)" in js
 
 
 def test_a_draft_that_was_active_before_can_be_cancelled_but_not_deleted(tmp_path):

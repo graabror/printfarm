@@ -2,7 +2,7 @@
 
 **For:** a printfarm machine that is not online, or someone who would rather carry a file than type an address.
 **Systems:** Ubuntu 24.04 or 26.04, Debian 12 or 13, Raspberry Pi OS 64-bit, on a PC or a Raspberry Pi 4 or 5.
-**You need:** a USB stick (100 MB for the simple way; 4 GB or more with automatic slicing), and any computer that is online to make it.
+**You need:** a USB stick (100 MB for the simple way; 4 GB or more with automatic slicing), and any computer that is online to make it. Use a stick formatted as FAT32 or exFAT, as most new sticks are; other formats may not open on the printfarm machine.
 
 This is way 2 of two: the printfarm machine has no internet. Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick. If it has: [way 1](install-linux.md) (and [Docker on a Mac or Windows](install-docker.md)).
 
@@ -10,8 +10,12 @@ A guide to print, with pictures of each step: [Printfarm-guide.pdf](https://gith
 
 ## Simple, or with automatic slicing
 
+Automatic slicing means printfarm makes the print file itself from a 3D model (an STL, or a 3MF without print settings). Without it, you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer, which is how most farms start.
+
 - **Simple:** printfarm itself, one file of about 50 MB. No automatic slicing.
 - **With automatic slicing:** automatic slicing needs Docker, also without a network. The stick then carries printfarm in Docker, Docker itself and the slicer for the printfarm machine: 1.5 to 3 GB. The stick maker shows the size before it fetches anything big. The installer asks which way when the stick carries Docker.
+
+**Unsure? Choose Simple.** Automatic slicing can be added later with a new stick made with slicing: the installer then offers to move printfarm to Docker, with its printers, jobs, files and users.
 
 ## Make the stick
 
@@ -20,7 +24,7 @@ A guide to print, with pictures of each step: [Printfarm-guide.pdf](https://gith
    - Windows: [printfarm-stick-windows.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip). Right-click it, choose **Extract All**, then double-click `printfarm-stick.cmd` in the folder that opens (double-clicking it inside the zip does not work, and it says so). The first time Windows may say it protected your PC: choose **More info**, then **Run anyway**. On a PC whose PowerShell is locked by the organisation (Group Policy), the tool cannot run there: use another computer.
    - Linux, or in a terminal: [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh) and `sh printfarm-stick.sh` (on Windows: [printfarm-stick.ps1](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.ps1) and `powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1`).
 
-2. **Put a USB stick in that computer, and answer the questions.** The tool lists the USB sticks and other external disks it finds, with their names and sizes, and you choose; with more than one there is no default. It never lists the computer's own disk, never formats, and never deletes anything; a stick that cannot be written to is named and not used. Without a stick it writes to its own folder, and you copy that to a stick afterwards. It asks simple or with automatic slicing, and for slicing which system and processor the printfarm machine has.
+2. **Put a USB stick in that computer, and answer the questions.** The tool lists the USB sticks and other external disks it finds, with their names and sizes, and you choose; with more than one there is no default. It never lists the computer's own disk, never formats, and never deletes anything. On a Mac it stops before writing to a stick formatted for Macs only (APFS or Mac OS Extended), which Linux cannot read, and says how to erase it as ExFAT in Disk Utility; on Windows it says so when a stick has another format than FAT32 or exFAT; a stick that cannot be written to is named and not used. Without a stick it writes to its own folder, and you copy that to a stick afterwards. It asks simple or with automatic slicing (unsure: simple), and for slicing which system and processor the printfarm machine has.
 
 3. **It fetches and checks.** Everything comes from printfarm's release page for the tool's own version (and for slicing, Docker's packages from Docker and the slicer from printfarm's image registry). Every file is checked against the release's `SHA256SUMS`, and that list against the release key's signature where the computer can check it (with OpenSSL 3; it says so when it cannot). This is the only step that uses the internet. At the end it reads the stick back, checks it, and says to eject it.
 
@@ -32,19 +36,31 @@ A guide to print, with pictures of each step: [Printfarm-guide.pdf](https://gith
 
 2. **Open Terminal.** On Ubuntu: hold down `Ctrl` and `Alt` and press `T`. On Debian: press the Windows key, type `Terminal` and press Enter. On a Raspberry Pi: click the black icon `>_` at the top of the screen.
 
-3. **Paste or type this line and press Enter.** Type it exactly, with the spaces and the stars:
+3. **Paste or type the line for your machine and press Enter.** Type it exactly, with the spaces and the stars.
+
+   **Do you see windows and a mouse on the printfarm machine?** Use line A:
 
    ```bash
    sudo sh /media/*/*/printfarm-installer.sh
    ```
 
-4. **Type your password if you are asked.** Nothing is shown while you type; that is normal. Press Enter.
+   **Only text, with no windows?** The machine does not open the stick by itself. Use line B, which finds the stick (the first removable partition), opens it, runs the installer and closes the stick again:
 
-5. **Answer the question about who must log in.** Enter alone gives the default: login only from outside the local network.
+   ```bash
+   sudo mount "$(lsblk -rpno NAME,RM,TYPE | awk '$2==1 && $3=="part" {print $1; exit}')" /mnt && sudo sh /mnt/printfarm-installer.sh; sudo umount /mnt
+   ```
+
+   If line B says "mount: … can't find" or opens the wrong disk, list the disks with `lsblk -o NAME,SIZE,RM,LABEL`, find the line with the stick's size (often `RM` 1), and use its name, for example `sudo mount /dev/sdb1 /mnt && sudo sh /mnt/printfarm-installer.sh; sudo umount /mnt`.
+
+4. **Type your password if you are asked.** It is the password you log in to the machine with. Nothing is shown while you type; that is normal. Press Enter.
+
+5. **Answer the question about who must log in.** Enter alone gives the default: login only from outside the local network. **Nobody** means every device on the network is an administrator and can change everything: choose it only for a closed printer network.
+
+6. **Choose the administrator's user name and password**, unless you chose Nobody: then there is no such question. Enter alone gives the user name `admin`. The password is asked at the end, twice, with at least 10 characters; nothing is shown while you type.
 
 ## When it is done
 
-The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser on a device on the same network and add printers under Settings › Printers. The [user guide](../../app/web/help/user-guide.md) takes it from there.
+The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser on a device on the same network. The first visit (after logging in, if you must) opens the setup wizard: the language, a name for the farm, who must log in, and the first printers. Every step can be skipped, and printers can also be added later under Settings › Printers. If no administrator was made and the login page asks for a setup code, run `sudo printfarm setup-code` on the printfarm machine and type the code it shows. The [user guide](../../app/web/help/user-guide.md) takes it from there.
 
 The same stick updates a machine that already has printfarm: make it again with a newer stick maker, and do steps 1 to 4 of "Install from the stick". It then asks nothing and keeps your settings and data.
 
@@ -52,7 +68,7 @@ The same stick updates a machine that already has printfarm: make it again with 
 
 | What you see | Do this |
 |---|---|
-| "No such file or directory" | The machine did not open the stick by itself, which is normal on a machine without a desktop. Use the line for a machine without a desktop below. |
+| "No such file or directory" | The machine did not open the stick by itself, which is normal on a machine without a desktop. Use line B in step 3 of "Install from the stick". |
 | "is not in the sudoers file", or "may not run sudo" | The installer then prints the lines below with the file's real path. Debian installed with a root password gives your user no `sudo`. Use this line instead, and type the root password: `su -c "sh /media/*/*/printfarm-installer.sh"` |
 | "Permission denied", or anything else that stops it before it starts | Copy the file to your home folder first and run it from there: `cp /media/*/*/printfarm-installer.sh ~ && sudo sh ~/printfarm-installer.sh` (Debian without `sudo`: `cp /media/*/*/printfarm-installer.sh ~ && su -c "sh $HOME/printfarm-installer.sh"`). |
 | "The program adduser is missing" | A trimmed system may lack it. On a machine with internet, download adduser for this system (`apt download adduser`, or from packages.debian.org or packages.ubuntu.com), put `adduser_<version>_all.deb` next to the installer on the stick, and run the line again: the installer installs it from there. |
@@ -61,13 +77,7 @@ The same stick updates a machine that already has printfarm: make it again with 
 | "Port 8000 is in use" | Another program, or printfarm in Docker, uses the port. Stop it first. |
 | The system is not supported | The installer names the system it found. 32-bit Raspberry Pi OS cannot be used: install the 64-bit version. |
 
-On a machine without a desktop, this line finds the stick (the first removable partition), opens it and runs the installer:
-
-```bash
-sudo mount "$(lsblk -rpno NAME,RM,TYPE | awk '$2==1 && $3=="part" {print $1; exit}')" /mnt && sudo sh /mnt/printfarm-installer.sh; sudo umount /mnt
-```
-
-If it says "mount: … can't find" or opens the wrong disk, list the disks with `lsblk -o NAME,SIZE,RM,LABEL`, find the line with the stick's size (often `RM` 1), and use its name, for example `sudo mount /dev/sdb1 /mnt && sudo sh /mnt/printfarm-installer.sh; sudo umount /mnt`. `umount` closes the stick, with the installer's log on it, so it can be removed.
+With line B, `umount` closes the stick, with the installer's log on it, so it can be removed.
 
 The installer writes what it did to `/var/log/printfarm-install.log`, with a copy as `printfarm-install.txt` on the stick.
 

@@ -12,7 +12,7 @@
   <p class="small muted">{{ t('feedback.switch.issues') }} <a href="{{ issues_url }}" target="_blank" rel="noopener noreferrer">{{ issues_url }}</a></p>
 </section>
 <nav class="seg log-levels" aria-label="{{ t('feedback.status') }}">
-  {% for st in ('new', 'exported', 'done', 'all') %}
+  {% for st in ('new', 'done', 'all') %}
   <a href="/feedback?status={{ st }}" {% if status == st %}aria-current="true"{% endif %}>{{ t('feedback.status.' ~ st) }}{% if st != 'all' and counts[st] %} ({{ counts[st] }}){% endif %}</a>
   {% endfor %}
 </nav>

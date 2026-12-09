@@ -37,7 +37,8 @@ def test_the_setup_opens_once_on_a_new_farm_and_never_after_skip(tmp_path):
         c.post("/setup/finish", data={"csrf": _csrf(page), "how": "skip"})
         assert c.get("/", follow_redirects=False).status_code == 200
         # still there under Settings, for whoever missed it
-        assert re.search(r'<a href="/setup"\s*>Setup</a>', c.get("/settings").text)
+        assert re.search(r'<a href="/setup"\s*>Setup wizard</a>', c.get("/settings").text)
+        assert "<h2>Setup wizard</h2>" in c.get("/setup").text
         assert c.get("/setup?step=3").status_code == 200
 
 

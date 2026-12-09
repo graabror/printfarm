@@ -80,7 +80,7 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | administrator, administration | administrator, administrasjon | |
 | settings | innstillinger | **Settings** in the menu |
 | backup | sikkerhetskopi | |
-| setup | oppsett | The five skippable steps on a new farm, **Settings › Setup**. Not the setup file for a printer (`setupfile.*`) or "Move the setup to another farm" under Backup |
+| setup wizard | oppsettsveiviser | The five skippable steps on a new farm, **Settings › Setup wizard** (`/setup`). Called "Setup" until 1.0.13. Not the setup file for a printer (`setupfile.*`), not the setup code, and not "Move the setup to another farm" under Backup, where "the setup" means the farm's settings |
 | setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets a browser make the first administrator |
 | add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the full OrcaSlicer), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
 | restore | gjenoppretting, ta inn | |
@@ -91,7 +91,8 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | USB stick | minnepinne | Not "USB drive" |
 | log in | logge inn | Not "sign in" |
 | no connection | ingen kontakt | The app cannot reach the printer; the tile says «Ingen kontakt» (operator, 2026-12-08). Not "no contact" in English |
-| out of date | utdatert | A status the printer has not renewed in time. Not "stale" |
+| out of date | utdatert | A status the printer has not renewed in time. Not "stale". The tile says "last seen 14:02" (1.0.14), since "out of date" alone read like outdated firmware |
+| last seen | sist sett | When a connected printer last sent news, on a tile whose status is out of date |
 | remote access | tilgang utenfra | |
 | stock, spare parts | lager, reservedeler | **Stock** in the menu |
 | feedback | tilbakemelding | |

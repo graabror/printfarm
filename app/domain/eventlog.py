@@ -39,6 +39,9 @@ JOB_WARNING_EVENTS = ("job.ev.ended_unknown", "job.ev.queue_start_failed", "job.
 
 _STATE_LEVEL = {"FAILED": "error", "ERROR": "error", "ATTENTION": "warning", "PAUSED": "warning", "STOPPED": "warning"}
 _TRANSIENT = ("CONNECTING", "UNKNOWN")
+# The last print on an idle tile (1.0.14, operator review): how it ended, and the states a print runs in.
+ENDED = ("FINISHED", "FAILED", "STOPPED")
+RUNNING = ("PREPARING", "PRINTING", "PAUSED")
 _CONN_LEVEL = {"CONNECTED": "info", "AUTH_FAILED": "error", "CERT_MISMATCH": "error"}
 
 
@@ -70,6 +73,30 @@ class EventLog:
         self.handler = _Handler(self)
         # When the printer went into the state it has now (the tile: "Finished 14:02", operator 2026-11-29)
         self._since: Dict[str, Tuple[str, float]] = {}
+        # The last print that ended, per printer: {"result", "ts", "job"}, and the job name seen while printing
+        # (Prusa clears the name when the print ends).
+        self._last_print: Dict[str, Dict[str, Any]] = {}
+        self._job: Dict[str, str] = {}
+
+    def last_print(self, pid: str) -> Optional[Dict[str, Any]]:
+        """How the printer's last print ended ("FINISHED", "FAILED" or "STOPPED"), when, and the job name when
+        it is known. None when no print has ended since the log began, or a print has started since."""
+        x = self._last_print.get(pid)
+        return dict(x) if x else None
+
+    def _seed_last_print(self, pid: str) -> None:
+        """After start-up: the newest end of a print in the log, unless a print started after it. The job name
+        is not in the log, so it is left out until the next print ends."""
+        for r in self.db.all("SELECT at, code FROM event_log WHERE printer_id = ? AND source = 'printer' AND detail LIKE ? "
+                             "ORDER BY id DESC LIMIT 50", (pid, '%"log.ev.state"%')):
+            if r["code"] in RUNNING:
+                return
+            if r["code"] in ENDED:
+                try:
+                    self._last_print[pid] = {"result": r["code"], "ts": datetime.fromisoformat(r["at"]).timestamp(), "job": None}
+                except ValueError:
+                    pass
+                return
 
     def since(self, pid: str, state: Optional[str]) -> Optional[float]:
         """The time the printer went into ``state``, or None when it is not known."""
@@ -116,11 +143,16 @@ class EventLog:
                 continue  # "Connecting" is a transition; the state before and after is logged
             if conn == "CONNECTED" and (state is None or not f["errors"]["known"]):
                 continue  # wait for the first complete reading
+            job = f["job_name"]["value"] if "job_name" in f and f["job_name"]["known"] else None
+            if state in RUNNING and job:
+                self._job[pid] = str(job)
             prev = self._last.get(pid)
             self._last[pid] = (conn, state, codes)
             if prev is None:
                 if conn == "CONNECTED" and state is not None:
                     self._seed_since(pid, state)
+                    if state not in RUNNING:  # printing now: its last print is not over yet
+                        self._seed_last_print(pid)
                 continue  # baseline: the first resolved reading after start-up
             pconn, pstate, pcodes = prev
             if conn != pconn:
@@ -128,6 +160,15 @@ class EventLog:
                          Msg("log.ev.connection", state=Msg(f"conn.{conn}").to_json()), printer_id=pid, code=conn)
             if conn == "CONNECTED" and state is not None and state != pstate:
                 self._since[pid] = (state, time.time())
+                if state in ENDED and pstate not in ENDED:
+                    # The name is used once: a later stop or failure without a print in between must not carry
+                    # the name of a print that ended earlier.
+                    self._last_print[pid] = {"result": state, "ts": time.time(), "job": job or self._job.pop(pid, None)}
+                    self._job.pop(pid, None)
+                elif state in RUNNING:
+                    self._last_print.pop(pid, None)
+                    if not job:
+                        self._job.pop(pid, None)
                 self.add(_STATE_LEVEL.get(state, "info"), "printer",
                          Msg("log.ev.state", state=Msg(f"state.{state}").to_json()), printer_id=pid, code=state)
             if f["errors"]["known"]:

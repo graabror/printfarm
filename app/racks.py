@@ -53,6 +53,8 @@ class Row:
         return {"id": self.id, "name": self.name}
 
 
+COLOUR_KEY = "wall.group_colour"  # Settings › Racks: "off", "rack" or "row"
+COLOUR_MODES = ("off", "rack", "row")
 ROWS_KEY = "feature.rows"  # Settings › Features: "1" = rows are in use
 
 
@@ -95,6 +97,20 @@ class RackRepo:
         base = {r.id: i for i, r in enumerate(racks)}
         return sorted(racks, key=lambda r: (place[r.id][0], place[r.id][1], base[r.id]) if r.id in place
                       else (len(row_at), 0, base[r.id]))
+
+    # --- a colour per row or rack on Status, full screen and the map (1.0.14, feedback #34) ------------
+    def colour_mode(self) -> str:
+        """"off" (the default), "rack" or "row". "row" counts as off while rows are switched off."""
+        r = self.db.one("SELECT value FROM settings WHERE key = ?", (COLOUR_KEY,))
+        mode = r["value"] if r and r["value"] in COLOUR_MODES else "off"
+        return "off" if mode == "row" and not self.rows_on() else mode
+
+    def set_colour_mode(self, mode: str, user: str) -> None:
+        if mode not in COLOUR_MODES:
+            raise RackError(Msg("racks.colour_bad"))
+        self.db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                        "updated_by = excluded.updated_by", (COLOUR_KEY, mode, now_iso(), user))
 
     # --- rows of racks (optional, Settings › Features) ----------------------------------------
     def rows_on(self) -> bool:

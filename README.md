@@ -4,7 +4,7 @@
 
 A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
 
-Version 1.0.13. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
+Version 1.0.14. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
 
 > **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
 
@@ -51,12 +51,14 @@ The same line works on Linux with Docker. Step by step, and other ports and fold
 For a Linux PC or a Raspberry Pi, with the same systems as above.
 
 1. On any other computer that is online, download the stick maker and double-click it: [for a Mac](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip) (open the zip, then `printfarm-stick.command`) or [for Windows](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip) (open the zip, then `printfarm-stick.cmd`). On Linux: `sh printfarm-stick.sh` from [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh). It fetches what the stick needs from printfarm's release page, checks every file, and writes it to the USB stick.
-2. It asks one thing first. **Simple:** printfarm itself, one file of about 50 MB. **With automatic slicing:** automatic slicing needs Docker, also without a network, so the stick then carries Docker and the slicer too, 1.5 to 3 GB; the tool shows the size before it fetches anything big.
-3. Put the stick in the printfarm machine, open Terminal there and paste:
+2. It asks one thing first. Automatic slicing means printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings); without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer. **Simple:** printfarm itself, one file of about 50 MB. **With automatic slicing:** automatic slicing needs Docker, also without a network, so the stick then carries Docker and the slicer too, 1.5 to 3 GB; the tool shows the size before it fetches anything big. **Unsure? Choose Simple:** slicing can be added later with a new stick. Use a stick formatted FAT32 or exFAT, as most new sticks are.
+3. Put the stick in the printfarm machine, open Terminal there and paste the line. With windows and a mouse on that machine:
 
 ```bash
 sudo sh /media/*/*/printfarm-installer.sh
 ```
+
+With only text, no windows: the line for that is in step 3 of [install-usb.md](docs/operations/install-usb.md#install-from-the-stick).
 
 The installer asks how to install when the stick carries Docker. Without the stick maker, for the simple way only: copy [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) to the top of a USB stick yourself.
 
@@ -64,16 +66,13 @@ Step by step, with a guide to print: [docs/operations/install-usb.md](docs/opera
 
 ### Afterwards
 
-Each way ends by printing the address where printfarm answers, for example `http://printfarm.local` or `http://192.168.1.50:8000`. Open it in a browser and add printers under Settings › Printers. The [user guide](app/web/help/user-guide.md) takes it from there.
+Each way ends by printing the address where printfarm answers, for example `http://printfarm.local` or `http://192.168.1.50:8000`. Open it in a browser. The first visit opens the setup wizard: the language, a name for the farm, who must log in, and the first printers; every step can be skipped, and printers can also be added later under Settings › Printers. If no administrator was made and the login page asks for a setup code, run `sudo printfarm setup-code` on the printfarm machine (in Docker: `docker compose exec printfarm printfarm setup-code` in printfarm's folder). The [user guide](app/web/help/user-guide.md) takes it from there.
 
 - Updates: [docs/operations/update.md](docs/operations/update.md). Changes per version: [CHANGELOG.md](CHANGELOG.md).
 - Every setting: [docs/operations/configuration.md](docs/operations/configuration.md).
 - Day-to-day operation, rolling back and removing: [docs/operations/deb.md](docs/operations/deb.md) without Docker, [docs/operations/docker.md](docs/operations/docker.md) with Docker. Docker from the release's files by hand, and the `.deb` package by hand, are there too. All files are on the [Releases](https://github.com/graabror/printfarm/releases) page.
 
-Login is controlled by `PRINTFARM_REQUIRE_LOGIN`:
-- `off` (default): no login on the closed network. Actions are logged with device and network.
-- `remote`: login is required only from outside.
-- `all`: login is required for everyone.
+Who must log in is chosen during the installation: nobody, only devices outside the local network (the default), or everyone. It can be changed later under Settings › Remote access. With **Nobody**, every device on the network is an administrator and can change everything, so choose it only for a closed printer network; it is refused while access from outside is on. Actions are logged with device and network. For professionals: the starting value is `PRINTFARM_REQUIRE_LOGIN`, see [configuration.md](docs/operations/configuration.md). A `.deb` or a Docker Compose set-up made by hand, not through an installer, starts with `PRINTFARM_REQUIRE_LOGIN=off`, where every device on the network is an administrator: set it, or choose under Settings › Remote access, before the machine is on a network you do not trust.
 
 ## Development
 

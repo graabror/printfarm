@@ -380,6 +380,32 @@ document.addEventListener("click", function (e) {
   });
 })();
 
+// The Settings menu keeps its place (operator 2026-12-09): on the wide layout the menu scrolls by itself, so
+// the next page opens with the menu where it was, and the current page is always in view. Only the menu
+// scrolls here, never the page. On the narrow layout the menu is in the page's flow and folds to one line.
+(function () {
+  "use strict";
+  var nav = document.querySelector("nav.settings-nav");
+  if (!nav) return;
+  var KEY = "pf-settings-nav-top";
+  function scrolls() { return nav.scrollHeight > nav.clientHeight + 1; }
+  function place() {
+    if (!scrolls()) return;
+    try { var top = sessionStorage.getItem(KEY); if (top != null) nav.scrollTop = parseInt(top, 10) || 0; } catch (e) { /* no storage */ }
+    var cur = nav.querySelector('a[aria-current="page"]');
+    if (!cur) return;
+    var navBox = nav.getBoundingClientRect(), box = cur.getBoundingClientRect();
+    if (box.top < navBox.top || box.bottom > navBox.bottom) {
+      nav.scrollTop += (box.top - navBox.top) - (nav.clientHeight - box.height) / 2;
+    }
+  }
+  nav.addEventListener("click", function (e) {
+    if (!e.target.closest("a")) return;
+    try { sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (err) { /* no storage */ }
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", place); else place();
+})();
+
 // Drag and drop on every file upload (operator 2026-12-08): a form with a file field takes files dropped on it.
 // A form marked data-drop-submit sends at once, on a drop or when files are chosen; any other form gets the
 // files in its field and the focus on its button, so nothing is sent without a press.
@@ -421,6 +447,20 @@ document.addEventListener("click", function (e) {
   // A file dropped beside a form must not open the file in the browser and leave the app.
   function files(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0; }
   window.addEventListener("dragover", function (e) { if (files(e) && !e.defaultPrevented) e.preventDefault(); });
+  // While a file is dragged over a page that takes it anywhere, "drop the file" is shown over it (.page-drop).
+  var dragDepth = 0;
+  function dragOff() { dragDepth = 0; document.body.classList.remove("pf-file-drag"); }
+  window.addEventListener("dragenter", function (e) {
+    if (!files(e) || !document.querySelector("dialog[data-page-drop]")) return;
+    dragDepth++; document.body.classList.add("pf-file-drag");
+  });
+  window.addEventListener("dragleave", function () { if (--dragDepth <= 0) dragOff(); });
+  window.addEventListener("dragend", dragOff);
+  window.addEventListener("drop", dragOff, true);
+  // A drag that leaves the window without a dragleave (another app, Esc) must not leave the overlay up (Kvalitet L3):
+  // no drag moves the pointer, so the first pointer move ends it, and so does leaving the tab.
+  window.addEventListener("pointermove", function () { if (dragDepth) dragOff(); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden) dragOff(); });
   // A page whose upload is in a dialog (data-page-drop, the file archive) takes a file dropped anywhere on it:
   // the dialog opens with the file in its field, and nothing is sent without a press (design review M10).
   window.addEventListener("drop", function (e) {
