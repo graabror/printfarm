@@ -28,7 +28,7 @@
   <form method="post" action="/files/trash/purge" class="form" data-confirm="{{ t('files.purge_confirm') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('files.purge_days') }} <input name="days" inputmode="numeric" pattern="[0-9]{0,4}" placeholder="{{ t('files.purge_all') }}"></label>
-    <div class="actions"><button type="submit" class="btn danger">{{ t('files.purge') }}</button></div>
+    <div class="actions"><button type="submit" class="btn danger">{{ t('files.purge') }}…</button></div>
   </form>
 </section>
 {% endif %}

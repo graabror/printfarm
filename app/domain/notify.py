@@ -31,7 +31,7 @@ from app.i18n import DEFAULT_LANG, Msg, Translator
 
 log = logging.getLogger("printfarm.notify")
 
-EVENTS = ("attention", "failed", "done", "offline", "hold", "maintenance")
+EVENTS = ("attention", "failed", "done", "offline", "hold", "maintenance", "stock_low")
 DEFAULT_EVENTS = ("attention", "failed")
 FORMATS = ("json", "ntfy")
 SHARED = "shared"
@@ -137,6 +137,9 @@ class Notifier:
         self._tasks: set = set()
 
     # --- lagring -------------------------------------------------------------------------------
+    # Set by the app to the Notifications feature (app/features.py); on when the class is used on its own
+    enabled: Callable[[], bool] = staticmethod(lambda: True)
+
     def _key(self, who: str) -> str:
         return SHARED_KEY if who == SHARED else USER_KEY + who
 
@@ -287,7 +290,7 @@ class Notifier:
             prio = 5 if kind in HIGH else 4 if kind in MEDIUM else 3
             tags = {"failed": ["x"], "done": ["white_check_mark"],
                     "offline": ["electric_plug"], "attention": ["warning"], "hold": ["pause_button"],
-                    "maintenance": ["wrench"], "test": ["bell"]}.get(kind, [])
+                    "maintenance": ["wrench"], "stock_low": ["package"], "test": ["bell"]}.get(kind, [])
             return base, {"topic": parts[-1], "title": m["title"], "message": m["message"] or m["title"],
                           "priority": prio, "tags": tags}, headers
         body = {"app": "printfarm", "event": kind, "title": m["title"], "message": m["message"] or m["title"],
@@ -346,7 +349,7 @@ class Notifier:
                 await self.send(who, t, m)
 
     def dispatch(self, events: List[Event]) -> None:
-        if not events:
+        if not events or not self.enabled():  # the feature is off (Settings › Features): nothing is sent
             return
         for who, t in self.targets():
             msgs = self.messages(who, t, events)
@@ -359,37 +362,24 @@ class Notifier:
         langs = list(dict.fromkeys(t.lang for _, t in self.targets()))
         return langs or [DEFAULT_LANG]
 
-    async def run(self, manager: Any, tile_for: Callable[[Dict[str, Any], str], Dict[str, Any]]) -> None:
-        """Follows the status stream and sends notifications. The baseline is the wall as it is at start-up.
-        """
-        sub = manager.subscribe_latest()
+    async def close(self) -> None:
+        """Cancel the notifications still being sent, when the app stops."""
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def on_tiles(self, tiles: Dict[str, Dict[str, Dict[str, Any]]], removed: List[str]) -> None:
+        """Called by the wall's tile hub (app/web/tilehub.py) after each round: the tiles that changed, per language
+        (the first call is the whole wall at start-up, the baseline). The tiles are the ones the wall built, so the
+        notifications build none of their own (performance review 2026-12-09, M1)."""
+        for pid in removed:
+            self.forget(pid)
         try:
-            langs = self.langs()
-            self.detect({lg: {v["id"]: tile_for(v, lg) for v in manager.views()} for lg in langs})
-            while True:
-                await sub.event.wait()
-                await asyncio.sleep(self.coalesce_s)
-                items = sub.take()
-                langs = self.langs()
-                tiles: Dict[str, Dict[str, Dict[str, Any]]] = {lg: {} for lg in langs}
-                for v in items:
-                    if v.get("layout"):
-                        continue
-                    if v.get("removed"):
-                        self.forget(v["id"])
-                        continue
-                    if v["id"] not in manager.configs:
-                        continue
-                    for lg in langs:
-                        tiles[lg][v["id"]] = tile_for(v, lg)
-                try:
-                    self.dispatch(self.detect(tiles))
-                except Exception:  # noqa: BLE001 – notifications must never stop the app
-                    log.warning("Notification failed", exc_info=True)
-        finally:
-            manager.unsubscribe_latest(sub)
-            for task in list(self._tasks):
-                task.cancel()
+            self.dispatch(self.detect(tiles))
+        except Exception:  # noqa: BLE001 – notifications must never stop the app
+            log.warning("Notification failed", exc_info=True)
 
 
 def target_dict(t: Target) -> Dict[str, Any]:

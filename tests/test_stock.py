@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.db import Database
 from app.domain.stock import StockError, StockRepo, parse_filament
 from app.web.app import create_app
-from tests.conftest import VIEWER_PW, csrf_of, login, make_manager
+from tests.conftest import VIEWER_PW, csrf_of, features_on, login, make_manager
 
 OP_PW = "operator-passord-123"
 
@@ -29,6 +29,11 @@ def repo():
 
 def main_loc(repo):
     return repo.locations()[0]["id"]
+
+
+def _first_loc(html):
+    """The first location's id, from the add form's list of locations (the "Where" field, 1.0.16)."""
+    return re.search(r'id="stockLocs">\{"[^"]+": "(\d+)"', html).group(1)
 
 
 # --- domenet --------------------------------------------------------------------------------------
@@ -141,6 +146,7 @@ def test_filters_and_facet_counts(repo):
 @pytest.fixture
 def client(clock, services):
     services.auth.create_user("op", OP_PW, "operator")
+    features_on(services.db, "stock")  # off in a new installation since 1.0.16
     m, _ = make_manager(clock)
     app = create_app(m, services.auth, services.repo, start_manager=False)
     with TestClient(app) as c:
@@ -152,7 +158,7 @@ def test_operator_adds_steps_and_undoes(client):
     page = client.get("/stock")
     assert page.status_code == 200 and 'href="/stock"' in page.text
     csrf = csrf_of(page.text)
-    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    loc = _first_loc(page.text)
     r = client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "Prusament", "material": "PETG",
                                         "color_name": "Prusa Orange", "color_hex": "#f07c1b", "spool_g": "1000",
                                         "loc_id": loc, "qty": "2"}, follow_redirects=False)
@@ -186,21 +192,22 @@ def test_viewer_sees_but_cannot_change(client):
 
 
 def test_only_admin_deletes_locations(client):
+    """Locations are managed in Stock settings since 1.0.16."""
     login(client, "op", OP_PW)
-    csrf = csrf_of(client.get("/stock").text)
-    client.post("/stock/locations", data={"csrf": csrf, "back": "/stock", "name": "Reol 9"})
-    page = client.get("/stock")
-    lid = re.search(r'action="/stock/locations/(\d+)" class="loc-row">\s*<input[^>]*>\s*<input[^>]*>\s*'
-                    r'<input class="field" name="name" value="Reol 9"', page.text).group(1)
+    csrf = csrf_of(client.get("/stock/settings").text)
+    client.post("/stock/locations", data={"csrf": csrf, "back": "/stock/settings", "name": "Reol 9"})
+    page = client.get("/stock/settings")
+    lid = re.search(r'action="/stock/locations/(\d+)" class="loc-row">\s*<input[^>]*><input[^>]*>\s*'
+                    r'<label>[^<]*<input class="field" name="name" value="Reol 9"', page.text).group(1)
     assert f"/stock/locations/{lid}/delete" not in page.text
     r = client.post(f"/stock/locations/{lid}/delete", data={"csrf": csrf, "back": "/stock"}, follow_redirects=False)
     assert r.status_code == 403
     client.cookies.clear()
     login(client)
-    page = client.get("/stock")
+    page = client.get("/stock/settings")
     assert f"/stock/locations/{lid}/delete" in page.text
-    client.post(f"/stock/locations/{lid}/delete", data={"csrf": csrf_of(page.text), "back": "/stock"})
-    assert "Reol 9" not in client.get("/stock").text
+    client.post(f"/stock/locations/{lid}/delete", data={"csrf": csrf_of(page.text), "back": "/stock/settings"})
+    assert "Reol 9" not in client.get("/stock/settings").text
 
 
 def test_history_page(client):
@@ -254,9 +261,9 @@ def test_part_update_and_kind_guard(repo):
 def test_parts_tab_add_and_step(client):
     login(client, "op", OP_PW)
     page = client.get("/stock?tab=parts")
-    assert page.status_code == 200 and 'name="kind" value="part"' in page.text and "dlMaker" not in page.text
+    assert page.status_code == 200 and 'name="kind" data-combo="kind"' in page.text and 'value="Printer part"' in page.text
     csrf = csrf_of(page.text)
-    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    loc = _first_loc(page.text)
     client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "part", "name": "PEI-plate",
                                     "part_no": "", "loc_id": loc, "qty": "2", "fits": ["P1S"]})
     page = client.get("/stock?tab=parts")
@@ -272,7 +279,7 @@ def test_existing_json_cannot_close_the_script(client):
     login(client, "op", OP_PW)
     page = client.get("/stock")
     csrf = csrf_of(page.text)
-    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    loc = _first_loc(page.text)
     client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "</script><b>x", "material": "PLA",
                                     "spool_g": "1000", "loc_id": loc, "qty": "1"})
     page = client.get("/stock").text
@@ -295,7 +302,7 @@ def test_csv_follows_tab_and_filter_and_blocks_formulas(client):
     login(client, "op", OP_PW)
     page = client.get("/stock")
     csrf = csrf_of(page.text)
-    loc = re.search(r'<select name="loc_id"><option value="(\d+)"', page.text).group(1)
+    loc = _first_loc(page.text)
     for maker, mat, n in (("=HYPERLINK(\"x\")", "PLA", 2), ("Prusament", "PETG", 3)):
         client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": maker, "material": mat,
                                         "spool_g": "1000", "loc_id": loc, "qty": str(n), "color_unknown": "1"})
@@ -304,10 +311,12 @@ def test_csv_follows_tab_and_filter_and_blocks_formulas(client):
     assert 'href="/stock/export.csv?material=PETG"' in client.get("/stock?material=PETG").text
     rows = _read_csv(client.get("/stock/export.csv"))
     assert rows[0][:3] == ["Manufacturer", "Material", "Colour"] and len(rows) == 3
-    assert ["'=HYPERLINK(\"x\")", "PLA", "unknown", "", "1000", "Hovedlager", "2", "2000", "", ""] in rows
+    assert ["'=HYPERLINK(\"x\")", "PLA", "unknown", "", "1000", "Hovedlager", "2", "2000", "", "", "", "", "", "",
+            ""] in rows
     assert len(_read_csv(client.get("/stock/export.csv?material=PETG"))) == 2
     parts = _read_csv(client.get("/stock/export.csv?tab=parts"))
-    assert parts[1][:6] == ["PEI-plate", "", "All", "", "Hovedlager", "4"]
+    assert parts[0][:4] == ["Kind", "Part", "Type", "Fits"]
+    assert parts[1][:10] == ["Printer part", "PEI-plate", "", "All", "", "", "", "", "Hovedlager", "4"]
     hist = _read_csv(client.get("/stock/history.csv"))
     assert hist[0][0] == "Time" and len(hist) == 4 and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", hist[1][0])
     assert hist[1][2] == "In" and hist[-1][4] == "PEI-plate"  # oldest first

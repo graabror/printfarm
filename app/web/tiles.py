@@ -263,16 +263,6 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
     kt, tot = val("layer_total")
     layers = (f"{lay} / {tot}" if kl and kt and lay is not None and tot else None)  # only when both are known (R2)
 
-    def temp(a: str, b: str) -> str:
-        ka, va = val(a)
-        kb, vb = val(b)
-        if not ka or va is None:
-            return unknown
-        cur = f"{va:.0f}"
-        return f"{cur} / {vb:.0f} °C" if kb and vb else f"{cur} °C"
-
-    nozzle_t, bed_t = temp("nozzle_temp", "nozzle_target"), temp("bed_temp", "bed_target")
-
     def heat(cur: Optional[float], target: Optional[float]) -> str:
         """The panel: "77 °C", and "77 °C → 25 °C" only while it heats or cools towards a target."""
         if cur is None:
@@ -417,13 +407,9 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         if not text and hms is not None:
             text = hms.text(e["code"], lang, tr, device=device)  # teksten for skriverens modell (#17)
         items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error")})
-    if not ke:
-        errors_text = unknown
-    else:
-        errors_text = none if not items else "; ".join(i["text"] or i["code"] for i in items)
-
-    # K2: label line on the L and XL card. Text and icon, not only colour. Connection, Wi-Fi and firmware are
-    # always shown (unknown as unknown). Error and maintenance only when they apply.
+    # K2: what the tile's bottom line reads (wall.js wifiMark and metaLine): the connection and Wi-Fi always, then
+    # maintenance and the operating hours when they apply. Since 1.0.16 no error or firmware badge: nothing has read
+    # them since 1.0.15, and the errors are in ``errors``, the firmware in ``d.firmware`` (improvement 8, 2026-12-09).
     connected = view["connection"] == "CONNECTED"
     badges: List[Dict[str, Any]] = [{"kind": "conn", "tone": "ok" if connected else "bad",
                                      "text": t(f"conn.{view['connection']}")}]
@@ -435,16 +421,8 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
                        "text": t("tile.badge.wifi", q=t("detail.wifi_" + q)), "title": f"{dbm} dBm"})
     else:
         badges.append({"kind": "wifi", "tone": "unknown", "level": 0, "text": t("tile.badge.wifi", q=unknown)})
-    if not ke:
-        if connected:
-            badges.append({"kind": "errors", "tone": "unknown", "text": t("tile.badge.errors_unknown")})
-    elif items:
-        badges.append({"kind": "errors", "tone": "bad", "text": t("tile.badge.errors", n=len(items)),
-                       "title": "; ".join(i["text"] or i["code"] for i in items)})
     if maintenance:
         badges.append({"kind": "maint", "tone": "warn", "text": t("cls.maint")})
-    badges.append({"kind": "fw", "tone": "unknown" if firmware == unknown else "plain",
-                   "text": t("tile.badge.fw", version=firmware)})
     # On the card only when there is something to show: a total, or at least one counted hour (the panel
     # always shows it)
     if hours_text and hours is not None and (hours.get("total_h") is not None or hours.get("counted_h", 0) >= 1):
@@ -474,11 +452,12 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         "color": color,
         "d": {
             "state": state_text, "stage": stage, "progress": progress, "remaining": remaining, "job": job_text, "job_full": job_full,
-            "nozzle": nozzle, "firmware": firmware, "wifi": wifi, "layers": layers, "nozzle_temp": nozzle_t, "bed_temp": bed_t,
-            "chamber": chamber, "filament": filament, "ams": ams, "errors": errors_text,
+            # Not here since 1.0.16 (improvements 3 and 8, 2026-12-09), as nothing read them: nozzle_temp and bed_temp
+            # (in ``temps``), errors (in ``errors``) and class_label.
+            "nozzle": nozzle, "firmware": firmware, "wifi": wifi, "layers": layers,
+            "chamber": chamber, "filament": filament, "ams": ams,
             "connection": t(f"conn.{view['connection']}"), "connection_detail": detail_text,
             "freshness": t(f"fresh.{view['freshness']}"), "vendor": t(f"vendor.{view['vendor']}"),
-            "class_label": t(f"cls.{cl['cls']}"),
         },
         "errors": items,
         "temps": temps,
@@ -497,9 +476,3 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         "thumb": None,
     }
 
-
-def signature(tile_dict: Dict[str, Any]) -> str:
-    """Change signature without the age (which the browser counts itself). Used to send only changes."""
-    import json
-    d = {k: v for k, v in tile_dict.items() if k not in ("age_s",)}
-    return json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":"))

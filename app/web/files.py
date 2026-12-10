@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile
 
 from app.web.flash import set_flash
 from app.auth import csrf_ok
-from app.domain.archive import TIME_SPANS, ArchiveError
+from app.domain.archive import PROJECTS_FOLDER, TIME_SPANS, ArchiveError, is_projects_folder
 from app.domain.requests import MAX_ANY_COUNT
 from app.domain.jobs import CANCELLABLE as J_CANCELLABLE, QUEUEABLE as J_QUEUEABLE, JobError, JobService, feeder_msg, startable_feeder
 from app.web.jobs import TRANSIENT as J_TRANSIENT
@@ -258,15 +258,32 @@ def register(
         st["size_text"], st["free_text"] = human_size(st["size"]), human_size(st["free"])
         facets = archive.facets()
         sl = getattr(jobs, "slicing", None)
+        lang = lang_of(request)
         return render(request, "files.html", s, status_code=status_code, folder_id=folder_id,
                       slice_gui_url=open_link(sl.db) if sl is not None and sl.feature_on() else "",
                       orca_mirror=bool(sl is not None and getattr(sl, "mirror", None) is not None),
-                      crumbs=archive.path(folder_id), folders=[] if searching else archive.folders(folder_id),
-                      tree=archive.tree(), all_folders=archive.all_folders(), stats=st, flt=flt, searching=searching,
+                      crumbs=labelled(archive.path(folder_id), lang),
+                      folders=[] if searching else labelled(archive.folders(folder_id), lang),
+                      tree=labelled(archive.tree(), lang), all_folders=labelled_paths(archive.all_folders(), lang),
+                      stats=st, flt=flt, searching=searching,
                       model_choices=[{"key": k, "name": display_model(k)} for k in facets["models"]],
                       material_choices=facets["materials"], nozzle_choices=facets["nozzles"],
                       files=shown,
                       error=error, notice=notice, send_to=target)
+
+    # The projects folder stays "projects" on disk; the app shows it translated and it cannot be renamed (item 7).
+    def labelled(rows: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
+        return [{**r, "name": tr.t("files.projects_root", lang), "fixed": True} if is_projects_folder(r) else r
+                for r in rows]
+
+    def labelled_paths(rows: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
+        out = []
+        for r in rows:
+            first, sep, rest = r["path"].partition(" / ")
+            if first.lower() == PROJECTS_FOLDER:
+                r = {**r, "path": tr.t("files.projects_root", lang) + sep + rest}
+            out.append(r)
+        return out
 
     def back(folder_id: Optional[int]) -> RedirectResponse:
         return RedirectResponse("/files" + (f"?folder={folder_id}" if folder_id is not None else ""), status_code=303)
@@ -471,8 +488,8 @@ def register(
         fv = file_view(f, lang)
         choices = printer_choices(f, lang)
         return dict(f=fv, **slice_view(lang, f),
-                    printers=choices, notfit=notfit_groups(choices), no_fit_summary=no_fit_summary(fv, choices, lang), folders=archive.all_folders(),
-                    crumbs=archive.path(f["folder_id"]), in_use=archive.in_use(file_id),
+                    printers=choices, notfit=notfit_groups(choices), no_fit_summary=no_fit_summary(fv, choices, lang),
+                    folders=labelled_paths(archive.all_folders(), lang), crumbs=labelled(archive.path(f["folder_id"]), lang), in_use=archive.in_use(file_id),
                     file_jobs=[{**j, "state_label": tr.t(f"job.state.{j['state']}", lang)} for j in jobs_for_file],
                     send_to=send_to(request), **send_targets(f),
                     version_ids=[v["id"] for v in archive.versions(file_id)],
@@ -500,10 +517,12 @@ def register(
     async def file_slice(request: Request, file_id: int) -> Response:
         """Slice the source file for the chosen models and nozzles (docs/features/slicing.md, case 1)."""
         s = require(request, "operator")
+        sl = getattr(jobs, "slicing", None)
+        if sl is not None and not sl.feature_on():  # Slicing switched off: as its other addresses (quality review L1)
+            return HTMLResponse("Not found", status_code=404)
         form = await request.form()
         if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
             raise forbidden()
-        sl = getattr(jobs, "slicing", None)
         lang = lang_of(request)
         targets = [str(v) for v in form.getlist("targets")]
         if sl is None or not targets:
@@ -702,7 +721,7 @@ def register(
     @app.get("/api/print-options")
     async def print_options(request: Request) -> JSONResponse:
         """What the print dialog needs: the files (alternatives), printers with status and which file each gets,
-                models and racks for "any", and materials for override. ``ip=1`` includes the address.
+                models and racks for "any", and materials for override.
         """
         s = require(request, "operator")
         lang = lang_of(request)
@@ -711,7 +730,6 @@ def register(
         files = [f for f in (archive.get(i) for i in dict.fromkeys(ids)) if f is not None and not f.get("deleted_at")]
         if not files:
             return JSONResponse({"detail": "not found"}, status_code=404)
-        with_ip = request.query_params.get("ip") == "1"
         printers, models = [], {}
         for v in manager.views():
             pid = v["id"]
@@ -728,8 +746,6 @@ def register(
                    "rack_id": cfg.rack_id or None, "vendor": cfg.vendor,
                    "state": text, "fits": f is not None, "file_id": f["id"] if f else None,
                    "file": f["original_name"] if f else None, "warnings": [], "reason": None}
-            if with_ip:
-                row["ip"] = cfg.host
             if f is None:
                 row["status"] = "other"  # another model or nozzle: hidden until "Show all"
             elif v["connection"] != "CONNECTED":
@@ -908,6 +924,8 @@ def register(
     async def file_move(request: Request, file_id: int) -> Response:
         def moved(d: Dict[str, str]) -> Msg:
             folder = archive.folder(_int(d.get("folder_id")) or -1)
+            if folder is not None:
+                folder = labelled([folder], lang_of(request))[0]
             return Msg("flash.moved", folder=folder["name"] if folder else tr.t("files.root", lang_of(request)))
         return await file_action(request, file_id, lambda d, u: archive.move(file_id, _int(d.get("folder_id")), u),
                                  done=moved)

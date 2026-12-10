@@ -31,7 +31,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="token" value="{{ token }}">
     {% if check.key_included %}<label>{{ t('backup.passphrase_again') }} <input type="password" name="passphrase" required autocomplete="off"></label>{% endif %}
-    <div class="actions"><button type="submit" class="btn danger">{{ t('backup.restore') }} …</button>
+    <div class="actions"><button type="submit" class="btn danger">{{ t('backup.restore') }}…</button>
       <a class="btn link" href="/admin/backup">{{ t('dialog.cancel') }}</a></div>
   </form>
 </section>
@@ -57,6 +57,8 @@
   {% if sc.secrets == 'ok' %}<p>{{ t('setup.secrets_ok') }}</p>
   {% elif sc.secrets == 'missing' %}<p class="error-text">{{ t('setup.secrets_missing') }}</p>
   {% else %}<p class="muted">{{ t('setup.secrets_none') }}</p>{% endif %}
+  {% for m in sc.printers_moved + (sc.relays_moved or []) %}<p class="error-text">{{ t('setup.moved_code_removed' if m.code_removed else 'setup.moved', name=m.name, old=m.old, new=m.new) }}</p>{% endfor %}
+  {% if sc.relays_skipped %}<p class="error-text">{{ t('setup.relays_skipped', names=sc.relays_skipped[:8] | join(', ')) }}</p>{% endif %}
   {% if sc.printers_without_secret %}<p class="error-text">{{ t('setup.no_secret', names=sc.printers_without_secret[:8] | join(', ')) }}</p>{% endif %}
   {% if sc.sections.users.new %}<p class="muted">{{ t('setup.users_note') }}</p>{% endif %}
   <p class="muted">{{ t('setup.merge_note') }}</p>
@@ -115,7 +117,7 @@
         <td>{% for p in b.sections or [] %}{{ t('backup.short.' ~ p) }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
         <td class="tnum">{{ size(b.size) }}</td>
         <td class="row-actions"><a class="btn link" href="/admin/backup/download/{{ b.name | urlencode }}">{{ t('backup.download') }}</a>
-          <a class="btn link danger" href="/admin/backup?delete={{ b.name | urlencode }}#delete" aria-label="{{ t('backup.delete_one', name=b.name) }}">{{ t('act.delete') }} …</a></td>
+          <a class="btn link danger" href="/admin/backup?delete={{ b.name | urlencode }}#delete" aria-label="{{ t('backup.delete_one', name=b.name) }}">{{ t('act.delete') }}</a></td>
       </tr>
     {% endfor %}
     </tbody>

@@ -1,0 +1,7 @@
+{# One power circuit's load now: c = {name, used_w, limit_w, fuse_a, limit_pct, heating, printers} #}
+<div class="circuit-load">
+  <p><strong>{{ c.name }}</strong> <span class="muted small">{{ t('circuits.fuse_short', a=c.fuse_a, pct=c.limit_pct) }}</span></p>
+  <meter min="0" max="{{ c.limit_w }}" low="{{ (c.limit_w * 0.7)|int }}" high="{{ (c.limit_w * 0.9)|int }}" optimum="0"
+         value="{{ [c.used_w, c.limit_w]|min }}" aria-label="{{ t('circuits.load_label', name=c.name) }}"></meter>
+  <p class="small">{{ t('circuits.load_now', used=c.used_w, limit=c.limit_w, n=c.heating|length, total=c.printers) }}{% if c.used_w > c.limit_w %} <strong>{{ t('circuits.over') }}</strong>{% endif %}</p>
+</div>

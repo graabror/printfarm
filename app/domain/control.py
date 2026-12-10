@@ -69,6 +69,11 @@ class PrinterControl:
                  eventlog: Any = None, on_job_control: Optional[Callable[[int], None]] = None) -> None:
         self.on_job_control = on_job_control or (lambda job_id: None)
         self.db = db
+        # The app's started jobs per printer, newest first: one read for every tile until the next write to the
+        # database (performance review 2026-12-09, N+1). A database without PerWrite (a test's stand-in) reads
+        # every time.
+        from app.db import PerWrite  # noqa: PLC0415
+        self._observed = PerWrite(db, self._load_observed) if hasattr(db, "changes") else None
         self.manager = manager
         self.audit = audit or (lambda *a, **k: None)
         self.eventlog = eventlog
@@ -122,13 +127,19 @@ class PrinterControl:
         if not name:
             return None
         from app.domain.jobs import name_marker  # the same rule as the job service (the name has the content's hash)
-        rows = self.db.all("SELECT id, marker, remote_name FROM jobs WHERE printer_id = ? AND outcome IS NULL "
-                           "AND state = 'START_OBSERVED' ORDER BY id DESC LIMIT 5", (pid,))
+        rows = (self._observed.get() if self._observed is not None else self._load_observed()).get(pid, [])[:5]
         for r in rows:
             mk = name_marker(r["remote_name"] or "", r["marker"])
             if mk and mk in name:
                 return {"id": r["id"], "marker": mk}
         return None
+
+    def _load_observed(self) -> Dict[str, List[Dict[str, Any]]]:
+        out: Dict[str, List[Dict[str, Any]]] = {}
+        for r in self.db.all("SELECT id, printer_id, marker, remote_name FROM jobs WHERE outcome IS NULL "
+                             "AND state = 'START_OBSERVED' ORDER BY id DESC"):
+            out.setdefault(r["printer_id"], []).append(dict(r))
+        return out
 
     def pending_text(self, pid: str) -> Optional[Msg]:
         p = self.pending.get(pid)

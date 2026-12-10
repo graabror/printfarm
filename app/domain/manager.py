@@ -105,7 +105,7 @@ class _Sink:
             except Exception:
                 log.warning("Listener failed for %s", self._id)
         fw = delta.values.get("firmware")
-        if fw and self._m.on_firmware is not None:
+        if fw and self._m.on_firmware is not None and self._m._firmware_due(self._id, str(fw)):
             try:
                 self._m.on_firmware(self._id, str(fw))
             except Exception:
@@ -163,10 +163,16 @@ class StatusManager:
         # Watchdog (step 5b): the latest round of the supervision loop, monotonic and as wall-clock time.
         self.beat_mono: Optional[float] = None
         self.beat_wall: Optional[float] = None
+        # Goes up whenever a printer is added, removed or moved: what is built from the configs (the model labels,
+        # the order of the views) is kept until it changes (performance review 2026-12-09, H1 and N1).
+        self.config_version = 0
+        self._fw_saved: Dict[str, tuple] = {}  # printer → (firmware, monotonic time it was stored)
+        self._order: Optional[tuple] = None  # (config_version, printer ids by name)
         for p in printers:
             self._register(p)
 
     def _register(self, cfg: PrinterConfig) -> None:
+        self.config_version += 1
         self.configs[cfg.id] = cfg
         self.adapters[cfg.id] = self.factory(cfg)
         self._snapshots[cfg.id] = PrinterSnapshot(cfg.id)
@@ -177,6 +183,17 @@ class StatusManager:
             snap = self._snapshots.get(pid)
             if snap is not None:
                 snap.seen_before = at
+
+    def _firmware_due(self, pid: str, fw: str) -> bool:
+        """Store the firmware when it is new for the printer, else at most every ``seen_every_s`` (its "last seen").
+        A Bambu printer sends it with every status message, which was a read and a write each time (performance
+        review 2026-12-09, N5)."""
+        now = self.clock()
+        last = self._fw_saved.get(pid)
+        if last is not None and last[0] == fw and now - last[1] < self.seen_every_s:
+            return False
+        self._fw_saved[pid] = (fw, now)
+        return True
 
     def _save_seen(self, pid: str, snap: PrinterSnapshot, force: bool = False) -> None:
         if self.on_seen is None or snap.last_contact_wall is None or snap.last_contact_mono is None:
@@ -259,6 +276,7 @@ class StatusManager:
             return
         self.configs[pid] = dataclasses.replace(cfg, rack_id=rack_id, position=position, short_name=short_name,
                                                 level=level)
+        self.config_version += 1
         self._publish(pid)
 
     def update_placements(self, mapping: Dict[str, tuple]) -> None:
@@ -270,6 +288,7 @@ class StatusManager:
             if cfg is not None:
                 self.configs[pid] = dataclasses.replace(cfg, rack_id=rack_id, position=position, short_name=short_name,
                                                         level=rest[0] if rest else None)
+        self.config_version += 1
 
     def refresh(self, pid: str) -> None:
         """Publish the printer's view again (for example after "Plate cleared")."""
@@ -279,6 +298,7 @@ class StatusManager:
         await self._cancel(pid)
         for d in (self.configs, self.adapters, self._snapshots, self._last_freshness):
             d.pop(pid, None)  # type: ignore[attr-defined]
+        self.config_version += 1
         self._broadcast({"id": pid, "removed": True})
 
     def sink_for(self, printer_id: str) -> _Sink:
@@ -395,8 +415,28 @@ class StatusManager:
             "fields": {k: snap.get(k).to_dict() for k in STATUS_FIELDS},
         }
 
+    def order(self) -> List[str]:
+        """The printer ids by name, as the views come. Sorted again only when a printer is added, removed or moved."""
+        if self._order is None or self._order[0] != self.config_version or len(self._order[1]) != len(self.configs):
+            self._order = (self.config_version, tuple(sorted(self.configs, key=lambda p: self.configs[p].name.lower())))
+        return list(self._order[1])
+
     def views(self) -> List[Dict[str, Any]]:
-        return [self.view(pid) for pid in sorted(self.configs, key=lambda p: self.configs[p].name.lower())]
+        return [self.view(pid) for pid in self.order()]
+
+    BRIEF_FIELDS = ("state", "errors", "job_name")
+
+    def briefs(self) -> List[Dict[str, Any]]:
+        """A short view of every printer for what checks it every few seconds (the event log, the statistics): id,
+        name, model, connection and the fields in ``BRIEF_FIELDS``, in the views' shape. A full view turns some 30
+        fields of each printer into dicts; at 1000 printers every 2 s that was 1.5–2.5 % of the CPU for nothing
+        (improvement 5, 2026-12-09)."""
+        out = []
+        for pid in self.order():
+            cfg, snap = self.configs[pid], self._snapshots[pid]
+            out.append({"id": cfg.id, "name": cfg.name, "model": cfg.model, "connection": snap.connection.value,
+                        "fields": {k: snap.get(k).to_dict() for k in self.BRIEF_FIELDS}})
+        return out
 
     def subscribe(self, maxsize: int = 256) -> "asyncio.Queue[Dict[str, Any]]":
         q: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue(maxsize=maxsize)
@@ -413,7 +453,12 @@ class StatusManager:
         if pid not in self._snapshots:
             return
         self._last_freshness[pid] = self._mark(pid)
-        self._broadcast(self.view(pid))
+        # The latest-subscriptions (the tile hub) need only the id: the hub reads the view when it builds the tile.
+        # A full view is built only for a queue subscriber (improvement 6, 2026-12-09).
+        for sub in self._latest:
+            sub.push({"id": pid})
+        if self._subscribers:
+            self._send(self.view(pid))
 
     def add_listener(self, fn: Callable[[str, PrinterSnapshot], None]) -> None:
         """Called after each status update (before publishing). An error in a listener does not stop the stream.
@@ -442,6 +487,9 @@ class StatusManager:
     def _broadcast(self, payload: Dict[str, Any]) -> None:
         for sub in self._latest:
             sub.push(payload)
+        self._send(payload)
+
+    def _send(self, payload: Dict[str, Any]) -> None:
         for q in list(self._subscribers):
             try:
                 q.put_nowait(payload)

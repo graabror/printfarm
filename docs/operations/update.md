@@ -7,7 +7,7 @@ What the app does when it is updated, and how to go back. The commands for `.deb
 1. **Backup:** the new version sees that the database has an older schema. Before anything changes, the database and `secret.key` are copied to `<data folder>/backups/pre-upgrade-<time>-s<from>-s<to>/`. The log says "Updating the database from schema X to Y. Backup before the update: …".
 2. **Migration:** the database is updated. Each migration is all or nothing. If one fails, it is rolled back, and the app does not start.
 3. **Version mark:** the database is marked with the app version.
-4. **The backups:** the last five backups from before updates are kept. They are shown under Settings › Backup › "Copies from before updates".
+4. **The backups:** the last five backups from before updates are kept. They are listed under Settings › Backup, with the type "Before update".
 
 Nothing in the setup has to be entered again: printers, racks, users, settings, start rules, jobs and the queue are left untouched. The test suite checks this from every earlier schema version (`tests/test_upgrade.py`).
 
@@ -58,6 +58,10 @@ python -m app.cli export-config printers.json --with-secrets --printers bambu-12
 That file has the printers with address, serial number and, with a passphrase, access code. It leaves out their place in a rack, whether they are archived, and every other part of the setup. The import is the same; the printers arrive unplaced and connected when they have their code. They are still connected on this farm too until you archive them here. An id on the command line that is not a printer here stops the export, and nothing is written.
 
 Access codes, API keys and relay passwords are only included when you give a passphrase, and then encrypted with it. The farm's notification receiver is included without address and key; each person's own notification settings are left out, and each sets theirs again on the new farm. The file contains the printers' addresses: keep it as connection data, and never in Git.
+
+**Printers and relays already here** (1.0.16): an import that gives one of them another address keeps its stored access code, password or relay password only when the file brings it; otherwise it is removed, so it is never sent to the new address. The check before the import says so, and the log has the old and the new address. A printer's certificate is not in the file: it is learnt again at the first connection.
+
+**A file from before 1.0.16** says nothing about the features that were on by default then (Statistics, Stock, the Feedback button; Notifications, Texts and the floor map were not features yet). Imported, each feature the file says nothing about gets what that version had, as an updated installation does, so imported notification receivers keep sending. A file from 1.0.16 on is taken as it is.
 
 **The import:**
 - First shows what will be added and changed.

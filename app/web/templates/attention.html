@@ -8,21 +8,21 @@
           <input type="hidden" name="printer_id" value="{{ p.id }}">
           <input type="hidden" name="action" value="{{ a }}">
           {% if p.control_confirm[a] %}<input type="hidden" name="confirmed" value="1">{% endif %}
-          <button type="submit" class="btn{% if a == 'stop' %} danger{% endif %}">{{ t('control.action.' ~ a) }}{% if p.control_confirm[a] %} …{% endif %}</button>
+          <button type="submit" class="btn{% if a == 'stop' %} danger{% endif %}">{{ t('control.action.' ~ a) }}{% if p.control_confirm[a] %}…{% endif %}</button>
         </form>
 {% endmacro %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('attention.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/attention.js" defer></script>{% if plates or project_lines %}<script src="/static/js/projects.js" defer></script>{% endif %}{% endblock %}
+{% block head %}<script src="{{ asset('js/attention.js') }}" defer></script>{% if plates or project_lines %}<script src="{{ asset('js/projects.js') }}" defer></script>{% endif %}{% endblock %}
 {% block body_attrs %}data-attn-sig="{{ sig }}" data-attn-changed="{{ t('attention.changed') }}"{% endblock %}
 {% block main %}
 <h2 id="attn-title">{{ t('attention.title') }}{% if total %} <span class="muted tnum">({{ t('attention.total_printers', n=total) }})</span>{% endif %}</h2>
-{% if not total and not plates and not project_lines and not app_lines %}
+{% if not total and not plates and not project_lines and not app_lines and not stock_lines %}
 <section class="panel attn-clear" role="status">
   <p><i class="dot ok"></i>{{ t('wall.all_clear') }}</p>
 </section>
 {% else %}
-<p class="note">{{ t('attention.help') }}</p>
+{# Item 2 (feedback 2026-12-09): no note under the heading; Help explains the page. #}
 {% if plates %}
 <section class="panel attn-group" aria-labelledby="attn-plates" data-plates data-csrf="{{ csrf }}"
          data-l-undo="{{ t('act.undo') }}" data-l-network="{{ t('control.err.network') }}" data-l-not-now="{{ t('control.not_now') }}">
@@ -49,7 +49,7 @@
       {% if can_operate %}
       <div class="actions">
         {% if pl.auto_rejected %}
-        <button type="button" class="btn" data-plate-one="cleared" data-for="{{ pl.printer_id }}">{{ t('project.tile.cleared') }}</button>
+        <button type="button" class="btn" data-plate-one="cleared" data-for="{{ pl.printer_id }}">{{ t('project.tile.cleared') }}{% if pl.stop_reason %}…{% endif %}</button>
         {% else %}
         <button type="button" class="btn" data-plate-one="accept" data-for="{{ pl.printer_id }}">{{ t('project.tile.accepted') }}</button>
         <button type="button" class="btn" data-plate-one="reject" data-for="{{ pl.printer_id }}">{{ t('project.tile.rejected') }}</button>
@@ -60,6 +60,15 @@
     </li>
     {% endfor %}
   </ul>
+  </details>
+</section>
+{% endif %}
+{% if stock_lines %}
+<section class="panel attn-group" aria-labelledby="attn-stock">
+  <h3 id="attn-stock" class="visually-hidden">{{ t('stock.attn.title') }} <span class="muted tnum">{{ stock_lines | length }}</span></h3>
+  <details class="attn-fold" data-fold="stock" open>
+  <summary><span class="attn-sum">{{ t('stock.attn.title') }} <span class="muted tnum">{{ stock_lines | length }}</span></span></summary>
+  <ul class="attn-why">{% for line in stock_lines %}<li><a href="{{ line.href }}">{{ line.text }}</a></li>{% endfor %}</ul>
   </details>
 </section>
 {% endif %}
@@ -77,8 +86,20 @@
   <h3 id="attn-proj" class="visually-hidden">{{ t('project.attn.title') }} <span class="muted tnum">{{ project_lines | length }}</span></h3>
   <details class="attn-fold" data-fold="projects" open>
   <summary><span class="attn-sum">{{ t('project.attn.title') }} <span class="muted tnum">{{ project_lines | length }}</span></span></summary>
-  <ul class="attn-why">{% for line in project_lines %}<li>{% if line.href %}<a href="{{ line.href }}">{{ line.text }}</a>{% else %}{{ line.text }}{% endif %}</li>{% endfor %}</ul>
-  <p><a href="/projects">{{ t('project.attn.open') }}</a></p>
+  {# Item 1 (feedback 2026-12-09): each line is a card like a printer's, with the button that fixes it #}
+  <ul class="attn-list">
+    {% for c in project_lines %}
+    <li class="attn-item c-pause" data-kind="{{ c.kind }}">
+      <div class="attn-head">
+        <i class="dot"></i>
+        <span class="attn-name">{{ c.name }}</span>
+        {% if c.sub %}<span class="muted">{{ c.sub }}</span>{% endif %}
+        <span class="attn-state">{{ c.state }}</span>
+      </div>
+      {% if c.href %}<div class="actions"><a class="btn primary" href="{{ c.href }}">{{ c.fix }}</a></div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
   </details>
 </section>
 {% endif %}
@@ -118,12 +139,16 @@
         {% if p.hold_queue and can_operate %}
         <form method="post" action="/requests/release" class="inline" data-confirm="{{ t('attention.release_confirm', name=p.name) }}">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="printer_id" value="{{ p.id }}">
-          <button type="submit" class="btn primary">{{ t('attention.release') }}</button>
+          <button type="submit" class="btn primary">{{ t('attention.release') }}…</button>
         </form>
-        <form method="post" action="/requests/force" class="inline" data-confirm="{{ t('attention.force_confirm', name=p.name) }}">
+        {% if circuit_full.get(p.id) %}
+        <p class="note">{{ t('job.circuit_full', circuit=circuit_full[p.id]) }}</p>
+        {% else %}
+        <form method="post" action="/requests/force" class="inline" data-confirm="{{ t('attention.force_confirm_rules', name=p.name) }}">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="printer_id" value="{{ p.id }}">
-          <button type="submit" class="btn">{{ t('attention.force') }} …</button>
+          <button type="submit" class="btn">{{ t('attention.force') }}…</button>
         </form>
+        {% endif %}
         {% endif %}
         {% if p.job_id %}<a class="btn" href="/jobs/{{ p.job_id }}">{{ t('attention.open_job') }}</a>{% endif %}
         {% if p.cls == 'access' and not p.simulated and p.conn == 'CERT_MISMATCH' %}

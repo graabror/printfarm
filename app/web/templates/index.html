@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('wall.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/wall.js" defer></script>{% endblock %}
-{% block body_attrs %}data-size="M" data-csrf="{{ csrf }}" data-can-operate="{{ 1 if can_operate else 0 }}" data-has-jobs="{{ 1 if HAS_JOBS else 0 }}"{% endblock %}
+{% block head %}{% if HAS_JOBS and feature('projects') %}<script src="{{ asset('js/projwall.js') }}" defer></script>{% endif %}<script src="{{ asset('js/wall.js') }}" defer></script><script src="{{ asset('js/fullscreen.js') }}" defer></script>{% endblock %}
+{% block body_attrs %}data-size="M" data-csrf="{{ csrf }}" data-can-operate="{{ 1 if can_operate else 0 }}" data-has-jobs="{{ 1 if HAS_JOBS else 0 }}" data-floor-map="{{ 1 if feature('floor_map') else 0 }}" data-cam-tiles="{{ 1 if feature('camera_tiles') else 0 }}" data-projects="{{ 1 if HAS_JOBS and feature('projects') else 0 }}"{% endblock %}
 {% block main %}
 <script type="application/json" id="i18n">{{ bundle | tojson }}</script>
 <p class="watchdog" id="watchdog" role="alert" hidden></p>
@@ -24,23 +24,28 @@
       <button type="button" class="btn link" id="filterClear">{{ t('wall.filter_clear') }}</button>
     </div>
   </details>
+  {# Views (feedback 2026-12-09, item 4): Tiles and Map side by side, then the tile sizes. Map only while Floor map is on. #}
+  {% if map_on %}<div class="seg" role="group" aria-label="{{ t('wall.view') }}" id="views">
+    <button type="button" data-view="tiles">{{ t('wall.view_tiles') }}</button><button type="button" data-view="map">{{ t('wall.map') }}</button>
+  </div>{% endif %}
   <div class="seg" role="group" aria-label="{{ t('wall.size') }}" id="sizes">
-    <button type="button" data-size="S">S</button><button type="button" data-size="M">M</button><button type="button" data-size="L">L</button><button type="button" data-size="XL">XL</button><button type="button" data-size="MAP">{{ t('wall.map') }}</button>
+    <button type="button" data-size="S">S</button><button type="button" data-size="M">M</button><button type="button" data-size="L">L</button><button type="button" data-size="XL">XL</button>
   </div>
-  {# TV view: one button with a menu. "Off" is not a choice; you leave with Exit or Esc (operator 2026-11-24) #}
-  <details class="pop pop-right" id="tvPop">
-    <summary class="btn" id="tvBtn">{{ icon('tv') }} {{ t('wall.tv') }}</summary>
-    <div class="pop-body menu">
-      <button type="button" class="pop-item" data-wall="fit">{{ t('wall.tv_fit') }}<span class="muted">{{ t('wall.tv_fit_help') }}</span></button>
-      <button type="button" class="pop-item" data-wall="rotate">{{ t('wall.tv_rotate') }}<span class="muted">{{ t('wall.tv_rotate_help') }}</span></button>
-      <button type="button" class="pop-item" data-wall="map">{{ t('wall.tv_map') }}<span class="muted">{{ t('wall.tv_map_help') }}</span></button>
-      <p class="pop-head" id="tvRacksHead">{{ t('wall.tv_rack') }}</p>
-      <div id="tvRacks" role="group" aria-labelledby="tvRacksHead"></div>
-    </div>
-  </details>
+  {# Full screen (2026-12-10): the dialog with the scenes opens from here (fullscreen.js) #}
+  <button type="button" class="btn" id="fsBtn" aria-haspopup="dialog" aria-controls="fsDlg">{{ icon('tv') }} {{ t('fs.title') }}</button>
   {% if can_operate %}<button type="button" class="btn" id="selectBtn" aria-pressed="false">{{ t('wall.sel_start') }}</button>{% endif %}
   <span class="live" id="live" data-state="connecting" role="status">{{ t('wall.connecting') }}</span>
 </div>
+{% if can_operate %}
+{# Select (item 5): while selecting, the filter row becomes this action bar, like a mail program's: the count, every
+   action with how many it applies to (greyed, with the reason, when none), All shown, and Done. #}
+<div class="selbar" id="selbar" hidden role="region" aria-label="{{ t('wall.sel_region') }}">
+  <span class="selcount" id="selCount" role="status"></span>
+  <button type="button" class="btn link" id="selAll">{{ t('wall.sel_all') }}</button>
+  <div class="selacts" id="selActs" role="group" aria-label="{{ t('wall.sel_actions') }}"></div>
+  <button type="button" class="btn primary" id="selDone">{{ t('wall.sel_done') }}</button>
+</div>
+{% endif %}
 {% if getting_started %}
 {# Getting started (app/web/firstrun_web.py): administrators only, never on full screen; gone when all is done. #}
 <section class="panel getting-started" aria-labelledby="gs-title">
@@ -54,20 +59,76 @@
 </section>
 {% endif %}
 <h2 class="visually-hidden">{{ t('nav.status') }}</h2>
-{% if HAS_JOBS and feature('projects') %}<section id="projBand" class="proj-band" hidden aria-label="{{ t('project.band.title') }}"></section>{% endif %}
 <div id="racks" aria-live="off"><p class="empty">{{ t('wall.loading') }}</p></div>
 {% endblock %}
 {% block after %}
-<div class="wallbar"><span class="zoominfo" id="zoomInfo" role="status" hidden></span><button type="button" class="btn" id="exitWall">{{ t('wall.exit') }}</button></div>
-{% if can_operate %}
-{# Actions on selected printers (step 5b): checkboxes on cards and racks, the actions here #}
-<div class="selbar" id="selbar" hidden role="region" aria-label="{{ t('wall.sel_region') }}">
-  <span class="selcount" id="selCount" role="status"></span>
-  <button type="button" class="btn link" id="selAll">{{ t('wall.sel_all') }}</button>
-  <button type="button" class="btn link" id="selNone">{{ t('wall.sel_none') }}</button>
-  <div class="selacts" id="selActs" role="group" aria-label="{{ t('wall.sel_actions') }}"></div>
-  <button type="button" class="btn" id="selDone">{{ t('wall.sel_done') }}</button>
+<div class="fs" id="fs" role="region" aria-label="{{ t('fs.title') }}" hidden>
+  <div class="fs-corner">
+    <span class="fs-pos" id="fsPos" role="img" hidden></span>
+    <button type="button" class="btn fs-exit" id="fsExit">{{ t('fs.exit') }}</button>
+  </div>
+  <div class="fs-stage" id="fsStage"></div>
 </div>
-{% endif %}
+<dialog class="pf-dialog fs-dlg" id="fsDlg" aria-labelledby="fsDlgTitle">
+  <form method="dialog">
+    <h3 id="fsDlgTitle">{{ t('fs.title') }}</h3>
+    <p class="note">{{ t('fs.d.boards_intro') }}</p>
+    <ol class="fs-dboards" id="fsBoards" aria-label="{{ t('fs.d.boards') }}"></ol>
+    <p class="fs-every" id="fsEveryRow" hidden><label>{{ t('fs.d.change_every') }} <input type="number" inputmode="numeric" id="fsEvery" min="5" max="3600" step="1"> {{ t('fs.d.seconds') }}</label></p>
+    <p class="visually-hidden" id="fsSaid" role="status" aria-live="polite"></p>
+    <div class="actions">
+      {% if can_operate %}<button type="button" class="btn" id="fsEdit">{{ t('fs.d.edit') }}</button>{% endif %}
+      <button type="button" class="btn push-end" data-dialog-close>{{ t('fs.d.close') }}</button>
+      <button type="button" class="btn primary" id="fsStart">{{ t('fs.d.start') }}</button>
+    </div>
+  </form>
+</dialog>
+{% if can_operate %}
+<dialog class="pf-dialog fs-ed" id="fsEd" aria-labelledby="fsEdTitle">
+  <div class="fs-ed-head">
+    <h3 id="fsEdTitle">{{ t('fs.ed.title') }}</h3>
+    <label class="fs-ed-pick">{{ t('fs.ed.board') }} <select id="edBoard"></select></label>
+    <button type="button" class="btn" id="edNew">{{ t('fs.ed.new') }}</button>
+    <button type="button" class="btn" id="edRename">{{ t('fs.ed.rename') }}</button>
+    <button type="button" class="btn" id="edDelete">{{ t('fs.ed.delete') }}</button>
+    <span class="muted small" id="edState" role="status" aria-live="polite"></span>
+    <button type="button" class="btn primary push-end" id="edDone">{{ t('fs.ed.done') }}</button>
+  </div>
+  <div class="fs-ed-body">
+    <section class="fs-ed-pal" aria-labelledby="edPalTitle">
+      <h4 id="edPalTitle">{{ t('fs.ed.palette') }}</h4>
+      <p class="note">{{ t('fs.ed.palette_hint') }}</p>
+      <div id="edPalette"></div>
+    </section>
+    <section class="fs-ed-main" aria-labelledby="edGridTitle">
+      <h4 id="edGridTitle" class="visually-hidden">{{ t('fs.ed.grid') }}</h4>
+      <div class="fs-ed-grid" id="edGrid" role="listbox" aria-labelledby="edGridTitle"></div>
+    </section>
+    <aside class="fs-ed-side" id="edSide" aria-live="off"></aside>
+  </div>
+</dialog>
+<dialog class="pf-dialog fs-bx" id="fsBox" aria-labelledby="fsBoxTitle">
+  <div class="fs-bx-head">
+    <h3 id="fsBoxTitle"></h3>
+    <input type="search" class="fs-bx-search" id="bxSearch" placeholder="{{ t('fs.bx.search') }}" aria-label="{{ t('fs.bx.search') }}">
+  </div>
+  <div class="fs-bx-body">
+    <section class="fs-bx-prev" aria-label="{{ t('fs.bx.preview') }}"><div class="fs-bx-stage" id="bxPrev"></div></section>
+    <div class="fs-bx-opts" id="bxOpts"></div>
+  </div>
+  <div class="actions fs-bx-foot">
+    <button type="button" class="btn push-end" id="bxCancel">{{ t('fs.bx.cancel') }}</button>
+    <button type="button" class="btn primary" id="bxDone">{{ t('fs.ed.done') }}</button>
+  </div>
+</dialog>
+<dialog class="pf-dialog fs-ask" id="fsAsk" aria-labelledby="fsAskLabel">
+  <form method="dialog">
+    <label class="fs-ask-l"><span id="fsAskLabel"></span> <input type="text" id="fsAskName" maxlength="40" required autocomplete="off"></label>
+    <div class="actions">
+      <button type="button" class="btn push-end" data-dialog-close>{{ t('fs.bx.cancel') }}</button>
+      <button type="submit" class="btn primary" value="ok">{{ t('fs.ask.ok') }}</button>
+    </div>
+  </form>
+</dialog>{% endif %}
 <aside class="drawer" id="drawer" hidden role="dialog" aria-labelledby="pdTitle"></aside>
 {% endblock %}

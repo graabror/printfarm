@@ -56,7 +56,7 @@ The app answers on port 8000, for example `http://192.168.1.50:8000`. The first 
 |---|---|
 | Database, file archive, images, backups and the key `secret.key` | `./data` next to `compose.yaml` |
 | Operating options | `printfarm.env` |
-| Port on the host | `ports` in `compose.yaml` (`"8000:8000"`, the left number is the host) |
+| Port on the host | `ports` in `compose.yaml` (`"0.0.0.0:8000:8000"`, the middle number is the host) |
 | The program | in the image, read-only |
 
 Keep the whole folder. `./data` and `printfarm.env` are all you need when the app moves to another machine.
@@ -329,7 +329,15 @@ Without the gate key, an administrator can instead write the address of any Orca
 - The app runs as uid 10001, not root, without extra privileges (`cap_drop: ALL`, `no-new-privileges`).
 - The program is read-only. Only `/data` and a temporary in-memory `/tmp` are writable.
 - The logs are rotated (5 files of 10 MB).
-- Docker keeps the source address of browsers on the local network, so login per network (`PRINTFARM_REQUIRE_LOGIN=remote`) works as with .deb.
+- printfarm is published on IPv4 only (`"0.0.0.0:8000:8000"`). Docker keeps the source address of browsers on the local network, so login per network (`PRINTFARM_REQUIRE_LOGIN=remote`) works as with .deb.
+- Why not IPv6: with `"8000:8000"` Docker also answers on the machine's IPv6 address, and when its network has no IPv6 it hands those connections on from its own gateway, a private address. A visitor from the internet then looks like a device on the local network, and with "only from outside" needs no password. `0.0.0.0` closes that path.
+- Pasting the one-line install again (the update for an installation from ghcr.io) changes a port line that is as it was shipped, and says so; a port line you changed yourself is left alone. An installation from files or a USB stick keeps its `compose.yaml` through updates under Settings › Update, and the installer on a USB stick never changes an installation in Docker. Made before 1.0.16, change the line by hand, in the folder with `compose.yaml` (`/opt/printfarm-docker` after a USB stick):
+
+  ```bash
+  sudo sed -i 's/"8000:8000"/"0.0.0.0:8000:8000"/' compose.yaml && sudo docker compose up -d
+  ```
+
+  A port you changed yourself, and a port in `compose.override.yaml` (written when an installation was moved to Docker), is changed the same way: put `0.0.0.0:` in front of it. On Linux, the app writes a warning in the log and on Attention the first time after a start that a request comes from Docker's gateway. That is also what opening printfarm on the machine itself (`localhost`) looks like, so it is harmless once `compose.yaml` has `0.0.0.0`. Docker Desktop on a Mac or a Windows PC hands every device on that way, so it gives no warning there.
 
 ## Remove
 

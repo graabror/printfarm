@@ -216,7 +216,8 @@ def test_a_printer_here_is_updated_and_an_empty_cell_keeps_what_it_has(svc):
     p = svc.repo.get(pid)
     assert (p["name"], p["host"], p["feeder"], p["rack_id"], p["level"], p["short_name"]) == \
         ("New name", "192.0.2.99", "ams:3", rid, 1, "A1")
-    assert svc.repo.secret(pid) == {"access_code": "keepcode"}
+    assert rows[0].secret == "removed"  # a new address without a code: the code is not sent to the new address
+    assert svc.repo.secret(pid) == {}
     assert svc.repo.secret(ppid) == {"username": "maker", "password": "new-pw"}
     # The same file again: nothing left to change.
     again = pi.plan(svc.repo, racks, pi.read_table(book([HEAD, bambu(name="New name", host="192.0.2.99", code="")])))

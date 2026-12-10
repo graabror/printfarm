@@ -1,0 +1,79 @@
+{# The live part of the Projects page (operator 2026-12-09, item 8 option C): a card for each active project, and the
+   shared printers now. Rendered with the page and again by /projects/live every 15 seconds (projects.js). The
+   buttons use the same endpoints as the tile and Attention (/api/projects/clear, /api/projects/try-again). #}
+<div class="proj-cards" id="projCards" data-live-swap>
+{% for c in cards %}
+<article class="panel proj-card{% if c.needs_n %} proj-card-needs{% endif %}" aria-labelledby="pc-{{ c.id }}">
+  <div class="proj-card-head">
+    <h3 id="pc-{{ c.id }}"><a href="/projects/{{ c.id }}">{{ c.name }}</a>{% if c.reference %} <span class="muted">{{ c.reference }}</span>{% endif %}</h3>
+    <span class="proj-prio {{ c.priority }}">{{ t('project.prio.' ~ c.priority) }}</span>
+  </div>
+  <p class="proj-card-count tnum"><strong>{{ t('project.sbar.of', good=c.good, target=c.target) }}</strong></p>
+  <div class="proj-bar proj-sbar" role="img" aria-label="{{ t('project.card.bar_label', good=c.good, target=c.target, progress=c.progress, rejected=c.rejected) }}"><i data-w="{{ c.pct_good }}"></i><i class="prog" data-w="{{ c.pct_progress }}"></i><i class="bad" data-w="{{ c.pct_rejected }}"></i></div>
+  <ul class="proj-legend tnum" aria-hidden="true">
+    <li><i class="sw ok"></i>{{ t('project.verdict.accepted') }} {{ c.good }}</li>
+    <li><i class="sw prog"></i>{{ t('project.sbar.in_progress') }} {{ c.progress }}</li>
+    <li><i class="sw bad"></i>{{ t('project.verdict.rejected') }} {{ c.rejected }}</li>
+  </ul>
+  <dl class="proj-card-facts">
+    <div><dt>{{ t('project.card.done_h') }}</dt><dd class="tnum">{% if c.done_about %}<time datetime="{{ c.done_about }}" data-local="day">{{ local(c.done_about) }}</time>{% else %}<span class="muted">{{ (t('project.ov.why_no_file', part=c.why_part) if c.why == 'no_file' else t('project.ov.why_no_printers')) if c.why else t('project.ov.cannot_say') }}</span>{% endif %}</dd></div>
+    <div><dt>{{ t('project.card.pace_h') }}</dt><dd class="tnum">{% if c.pace_h is not none %}{{ t('project.card.pace', n=c.pace_h) }}{% else %}<span class="muted">{{ t('project.card.pace_none') }}</span>{% endif %}</dd></div>
+    <div><dt>{{ t('project.card.printers_h') }}</dt><dd class="tnum">{{ t('project.card.printers', x=c.printing, y=c.printers) }}</dd></div>
+  </dl>
+  {% if c.chips %}
+  <ul class="proj-chips" aria-label="{{ t('project.prn.title') }}">
+    {% for x in c.chips %}<li class="proj-chip k-{{ x.kind }}"><span class="proj-chip-name">{{ x.name }}</span> <span class="tnum">
+      {%- if x.kind == 'print' -%}{% if x.pct is not none %}{{ x.pct }} %{% else %}{{ t('project.prn.st.printing') }}{% endif %}
+      {%- elif x.kind == 'clear' -%}{{ t('project.card.chip_clear') }}
+      {%- elif x.kind == 'attn' -%}{{ t('project.card.chip_attn') }}
+      {%- elif x.kind == 'busy' -%}{{ t('project.card.chip_busy') }}
+      {%- elif x.kind == 'off' -%}{{ t('project.card.chip_off') }}
+      {%- else -%}{{ t('project.card.chip_idle') }}{%- endif -%}</span></li>{% endfor %}
+    {% if c.chips_more %}<li class="proj-chip more"><a href="/projects/{{ c.id }}#proj-printers">{{ t('project.card.more', n=c.chips_more) }}</a></li>{% endif %}
+  </ul>
+  {% endif %}
+  {% if c.needs %}
+  <section class="proj-cneeds" aria-labelledby="pn-{{ c.id }}">
+    <h4 id="pn-{{ c.id }}">{{ t('project.card.needs') }} <span class="tnum">({{ c.needs_n }})</span></h4>
+    <ul>
+    {% for n in c.needs %}
+      <li>
+        <span class="proj-need-what">
+        {%- if n.kind == 'clear' -%}<strong>{{ n.printer }}</strong> · {% if n.stop %}{{ t('project.tile.stopped', reason=m(n.stop)) }}{% elif n.uncertain %}{{ t('project.tile.finish_unseen', part=n.part) }}{% elif n.auto_rejected %}{{ t('project.tile.failed', part=n.part) }}{% else %}{{ t('project.tile.to_clear', part=n.part, n=n.n) }}{% endif %}
+        {%- elif n.kind == 'cannot' -%}<strong>{{ n.printer }}</strong> · {{ t('project.prn.cannot', reason=m(n.why)) }}
+        {%- elif n.kind == 'blocked' -%}<strong>{{ n.printer }}</strong> · {{ t('project.prn.blocked', part=n.part) }}
+        {%- elif n.kind == 'no_file' -%}{{ t('project.card.no_file', part=n.part, types=n.types) }}
+        {%- elif n.kind == 'no_verdict' -%}{{ t('project.card.no_verdict', n=n.n) }}
+        {%- else -%}{{ t('project.card.no_printers') }}{%- endif -%}
+        </span>
+        <span class="proj-actions">
+        {% if n.kind == 'clear' and can_edit %}
+          {% if n.auto_rejected %}
+          <button type="button" class="btn" data-plate-one="cleared" data-for="{{ n.printer_id }}" aria-label="{{ t('project.tile.cleared') }}: {{ n.printer }}">{{ t('project.tile.cleared') }}{% if n.stop %}…{% endif %}</button>
+          {% else %}
+          <button type="button" class="btn ok" data-plate-one="accept" data-for="{{ n.printer_id }}" aria-label="{{ t('project.tile.accepted') }}: {{ n.printer }}">{{ t('project.tile.accepted') }}</button>
+          <button type="button" class="btn bad" data-plate-one="reject" data-for="{{ n.printer_id }}" aria-label="{{ t('project.tile.rejected') }}: {{ n.printer }}">{{ t('project.tile.rejected') }}</button>
+          {% endif %}
+        {% elif n.kind == 'blocked' and can_edit %}
+          <button type="button" class="btn" data-try-again="{{ n.part_id }}" data-for="{{ n.printer_id }}" aria-label="{{ t('project.tile.try_again') }}: {{ n.printer }}">{{ t('project.tile.try_again') }}</button>
+        {% elif n.kind == 'cannot' %}
+          <a class="btn" href="/?printer={{ n.printer_id | urlencode }}">{{ t('project.card.open_printer') }}</a>
+        {% elif n.kind == 'no_file' %}
+          <a class="btn" href="{{ n.href }}">{{ t('project.card.add_file') }}</a>
+        {% elif n.kind == 'no_verdict' %}
+          <a class="btn" href="{{ n.href }}">{{ t('project.card.set_verdicts') }}</a>
+        {% elif n.kind == 'no_printers' %}
+          <a class="btn" href="{{ n.href }}">{{ t('project.card.choose_printers') }}</a>
+        {% endif %}
+        </span>
+      </li>
+    {% endfor %}
+    {% if c.needs_more %}<li><a href="/projects/{{ c.id }}">{{ t('project.card.needs_more', n=c.needs_more) }}</a></li>{% endif %}
+    </ul>
+  </section>
+  {% endif %}
+</article>
+{% else %}
+<p class="muted proj-cards-empty">{{ t('project.card.none_active') }}</p>
+{% endfor %}
+</div>

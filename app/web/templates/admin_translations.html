@@ -16,18 +16,18 @@
 <p class="muted">{{ t('texts.count', n=total) }}</p>
 <div class="table-wrap">
 <table class="table">
-  <thead><tr><th>{{ t('texts.key') }}</th><th>English</th><th>{{ t('texts.current') }}</th></tr></thead>
+  {# The English text names the row; the key is small and second, for those who search by it (item 26) #}
+  <thead><tr><th>{{ t('texts.english') }}</th><th>{{ t('texts.current') }}</th></tr></thead>
   <tbody>
   {% for e in entries %}
   <tr>
-    <td><code>{{ e.key }}</code></td>
-    <td class="small">{{ e.en or '' }}</td>
+    <td>{{ e.en or '' }}<span class="muted small text-key">{{ t('texts.key') }}: <code>{{ e.key }}</code></span></td>
     <td>
       <form method="post" action="/admin/translations" class="form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="tl" value="{{ tl }}"><input type="hidden" name="key" value="{{ e.key }}">
         <input type="hidden" name="back" value="/admin/translations?tl={{ tl }}&show={{ show }}&q={{ q|urlencode }}&page={{ page }}">
-        <textarea name="text" rows="2" class="field" aria-label="{{ t('texts.current') }}: {{ e.key }}" placeholder="{{ e.default or e.en or '' }}">{{ e.override or '' }}</textarea>
+        <textarea name="text" rows="2" class="field" aria-label="{{ t('texts.current') }}: {{ (e.en or e.key) | truncate(60) }}" placeholder="{{ e.default or e.en or '' }}">{{ e.override or '' }}</textarea>
         <div class="actions">
           <button type="submit" class="btn">{{ t('act.save') }}</button>
           {% if e.override is not none %}<span class="chip busy">{{ t('texts.overridden') }}</span>{% elif e.missing %}<span class="chip bad">{{ t('texts.missing') }}</span>{% endif %}

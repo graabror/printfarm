@@ -1,8 +1,8 @@
 # Projects: orders with parts, counts and clearing the plate
 
-An administrator switches Projects on under Settings › Features ([tiles-and-control.md](tiles-and-control.md)). It is
-off by default. Phase 1 built 2026-12-08, simulated; not yet used on real printers. The design, decided with the
-operator, and the phases still to come are in [design/projects.md](../design/projects.md).
+An administrator switches Projects on under Settings › Features ([user guide](../../app/web/help/user-guide.md#features-you-can-switch-off)). It is
+off by default. All three phases of the design were built from 2026-12-08, simulated; not yet used on real printers.
+The design, decided with the operator, is in [design/projects.md](../design/projects.md).
 
 ## What a project is
 
@@ -27,7 +27,7 @@ Built 2026-12-08, simulated. Decided with the operator before the build:
 - Each part has one **drop zone** (operator 2026-12-08: one place, not two boxes). Drag one or more files onto it,
   or press **Choose files**; they are sent at once and sorted by kind:
   - a **source file** (STL, 3MF, OBJ, STEP) is sliced for every printer type among the project's own printers
-    (reserved, and the pool), not the whole farm, with the **material** chosen beside the zone. A 3MF project from
+    (its own printers and the shared printers), not the whole farm, with the **material** chosen beside the zone. A 3MF project from
     OrcaSlicer or Bambu Studio keeps **its own settings** (layer height, walls, infill, supports) when it was made
     for the same printer brand; for another brand the printer's own profile is used, and the table shows the
     differences. A type that already has an uploaded sliced file keeps it.
@@ -85,7 +85,8 @@ slicer). How the choice is made per printer type: [slicing.md](slicing.md), "Pri
 
 ## Where the files live
 
-In the file archive, under a top folder **projects**: one folder per project, named by its reference (by its name
+In the file archive, under a top folder the app shows as **Projects** (Prosjekter, Проєкти; on disk and in a backup it
+is `projects`, and it cannot be renamed; decided 2026-12-09, 1.0.16): one folder per project, named by its reference (by its name
 when it has no reference), and one folder per part inside it: `projects/<reference>/<part>`. Files keep the name they
 were uploaded with. A file that is already in the archive moves into the part's folder when it is added, since the
 archive keeps one copy of a file. A new reference or name renames the folder. A copied project gets its own folder; its
@@ -95,45 +96,49 @@ sliced in the copy until it is asked for. The copy is a new order: its name gets
 reference until you give it one, and it opens on Parts and files. A folder name that is taken also gets " (2)". The archive does not lock
 the files: a file moved out of the folder still works; a file in the trash is no longer pulled.
 
-## Printers: reserved and the pool
+## Printers: own printers and shared printers
 
-- A row, a rack or a printer can be **reserved** for one project, or put in the **pool**. A printer is reserved for at
-  most one draft, active or paused project at a time.
-- **Choose printers…** on the project's Printers tab (and **Choose the pool's printers…** on the Projects page) opens
+The words were "reserved" and "pool" until 1.0.16 (operator 2026-12-09).
+
+- A row, a rack or a printer can be one project's **own printers**, or be one of the **shared printers**. A printer is
+  an own printer of at most one draft, active or paused project at a time.
+- **Choose printers…** on the project's Printers tab (and **Choose printers…** under Shared printers on the Projects page) opens
   one dialog for both (sketch approved by the operator 2026-12-08, added 1.0.12):
   - Left, a tree **Row → Rack → Printer** with boxes; a partly chosen row or rack shows a dash, and one click on it
     chooses all of it. Without rows (Settings › Racks) the tree starts at the racks; printers in no rack are under
-    "Not in a rack". Each printer shows model, nozzle and contact, "Reserved: <project>" when another project holds
-    it (it cannot be ticked then), and "In the pool". A printer whose type has no approved file in any of the
+    "Not in a rack". Each printer shows model, nozzle and contact, "Own printer of <project>" when another project
+    holds it (it cannot be ticked then), and "Shared". A printer whose type has no approved file in any of the
     project's parts is grey with "No approved file for <type>", but can still be ticked, since a source file is
     sliced for the types the project's printers have. A project without approved files greys nothing.
   - Filters: search (name, rack, model), model, nozzle, **Only with a file for this project** and **Only free**.
   - Right, **Chosen (n)**, grouped as rows, racks and printers, each with **Remove**.
-  - **Reserved for <project>** / **Pool (all projects)** switches what is being chosen; **Save** saves what changed
+  - **Own printers of <project>** / **Shared printers (all projects)** switches what is being chosen; **Save** saves what changed
     in either in one go: both are saved, or, on an error, neither. **Cancel** or Esc leaves everything as it was.
   - Saved as rows, racks and printers, as chosen: a whole rack is kept as the rack, so printers added to it later
     come along, and a row only when the row itself was ticked (whole racks that happen to fill a row stay racks).
     The rest are saved one by one. An entry that covers no printer at the moment (an empty rack or row, an archived
     printer) stays, listed under Chosen with 0 printers, until it is removed there. A choice that includes a
-    printer reserved for another project is refused as a whole.
-  - **Choose on Status…** opens the Status page in Select mode with the choice ticked, and without the bar's actions
+    printer that is another project's own printer is refused as a whole.
+  - **Choose on Status** opens the Status page in Select mode with the choice ticked, and without the bar's actions
     (pause, maintenance, Accepted …), so nothing happens to the printers while choosing. **Use for <project>** (or
-    **Use for the pool**) in the selection bar brings the ticked printers back to the dialog, still unsaved; **Done**
+    **Use as shared printers**) in the selection bar brings the ticked printers back to the dialog, still unsaved; **Done**
     leaves it and returns to the ordinary Select mode.
   - Keyboard: the tree is one tab stop; arrow keys move, → opens, ← closes or goes to the parent, Space ticks. A
     screen reader hears it as a tree with checked, partly checked and disabled items. On a phone the dialog fills
     the screen, the tree above the chosen list.
-- The Printers tab lists the reserved rows and racks one per line with **Remove**, and the printers chosen one by
-  one on a single line. The Projects page shows the pool as one line. Without JavaScript the earlier select is
+- The Printers tab lists the own rows and racks one per line with **Remove**, and the printers chosen one by
+  one on a single line. The Projects page shows the shared printers as one line, folded under **Shared printers**,
+  with **Printing now**: each shared printer that prints for a project, which project and part, the percent and the
+  finish time, the ones waiting to be cleared, and how many print something else, are idle or have no contact. Without JavaScript the earlier select is
   shown instead.
-- A printer reserved for an active project works only for that project. Otherwise, a pool printer works for every
+- An own printer of an active project works only for that project. Otherwise, a shared printer works for every
   active project, in order: priority, a started project before one that has not started, the oldest first.
 - Activating a project while a project of lower priority has started asks: **Jump ahead**, or **Let … finish first**
   (stored, so the waiting project comes after it until that one is no longer active).
-- Ordinary sends to "any printer" or a rack pass reserved printers by. A send to a reserved printer by name warns
-  first ("Reserved for the project …") in the print dialog, and goes when the operator sends anyway.
-- A project with no reserved printers while the pool is empty has no printer at all: its Printers tab says so and
-  links to the pool. Each tab keeps its place: an action, or an error, comes back to the tab it was sent from.
+- Ordinary sends to "any printer" or a rack pass the projects' own printers by. A send to an own printer by name
+  warns first ("One of the own printers of the project …") in the print dialog, and goes when the operator sends anyway.
+- A project with no own printers and no shared printers has no printer at all: its Printers tab says so and
+  links to Shared printers. Each tab keeps its place: an action, or an error, comes back to the tab it was sent from.
 
 ## Pull, not push
 
@@ -153,8 +158,11 @@ The project is a backlog. Nothing is sent to a printer until the operator has cl
   that does not report the job name is caught only when it showed no ended job at the clear.
 - When a ready printer cannot pull, the tile says why: no approved file for its type, no file fits the loaded
   filament, every part has its count, or the printer's own reason. Attention lists types with no approved file and
-  ready printers that cannot start; a line about a part links to the part, one about plates without a verdict to
-  the plate log. The Attention heading counts printers, as the badge in the menu does; each list has its own count.
+  ready printers that cannot start. Since 1.0.16 (feedback 2026-12-09, item 1) each is a card like a printer's
+  (`app/web/attention_web.py`): the project's name (with the part) or the printer's, a short state, and the one
+  button that fixes it: **Add a file** (to the part), **Set verdicts** (the plate log, plates without a verdict) or
+  **Show the printer** (its own panel on Status); a line of a kind the page does not know yet gets **Open the
+  project**. The bullet list and the separate "Open Projects" link are removed. The Attention heading counts printers, as the badge in the menu does; each list has its own count.
 
 ## Clearing the plate
 
@@ -255,6 +263,30 @@ The count is read from the plates, never kept as a counter:
   have no job yet. They count against the target, so a part is never pulled past it by more than one plate.
 - **Adjust** on a part changes the done count by a number, with a reason; who and when is shown on the project page.
 
+## The Projects page
+
+Decided with the operator 2026-12-09 (option C as drawn), 1.0.16:
+
+- The page opens with a **card for each active project**, the highest priority first (the order printers pull in).
+  The cards are read again every 15 seconds, like the project's Overview. They are built once for the page, its
+  live part and every screen in Full screen, away from the event loop, and kept until the next change in the
+  database or for 2 seconds (`ProjectService.cards`): with 1000 printers and 50 active projects, about 50 ms.
+  Each card has:
+  - the name, the reference and the priority, and "140 of 400";
+  - one bar with Accepted, in progress and Rejected (Rejected is not counted toward the target, and is shown apart);
+  - **Done about**: at today's pace when there is one, otherwise the earliest finish, or why it cannot be said;
+  - **Pace**: Accepted parts an hour over the last 24 hours;
+  - **Printers**: "x of y printing", with a chip per printer: its percent while it prints, **Clear the plate**, **Needs
+    a person**, **Other print**, **Idle** or **No contact** (at most 24 chips; "+n more" opens the project);
+  - **Needs a person**, when something does, each with the button that fixes it: **Accepted** / **Rejected** (or
+    **Cleared**) for a plate to clear, **Try again** for a printer stopped after three Rejected, **Open the printer**
+    for one that is ready but cannot start, **Add a file** for a part without an approved file for a printer type,
+    **Set verdicts** for plates without a verdict, and **Choose printers** when no printer works for the project. At
+    most six lines; the rest are on the project's page. A viewer sees the lines without the buttons.
+- **+ New project** opens the form in place; it is not open by itself.
+- **Drafts**, **Paused**, **Finished**, **Cancelled** (each only when there is one) and **Shared printers** are folded
+  below the cards. A link to `/projects#ppool` opens Shared printers.
+
 ## The project page
 
 The project page opens on **Overview**; **Parts and files**, **Printers** and **Plates** are the other tabs. The
@@ -270,12 +302,12 @@ focus; added 1.0.12 after the operator's walk-through):
   parts on the plate, and how long it has waited, the oldest first, with **Accepted** and **Rejected** (**Cleared**
   for a plate that failed by itself). **Select all** and **Accepted (n)** / **Rejected (n)** clear several at once.
   The buttons use the same clear and bulk calls as the tile and Attention, with the same Undo.
-- **Printers in the project:** every printer that works for it (reserved, and the pool while it is active), with
-  its rack and whether it is reserved or from the pool, and one state: waiting to be cleared (with the two buttons),
+- **Printers in the project:** every printer that works for it (its own, and the shared printers while it is
+  active), with its rack and whether it is an own or a shared printer, and one state: waiting to be cleared (with the two buttons),
   ready but cannot start (with the reason), stopped for a part after three Rejected (with **Try again**), printing
   (part × parts on the plate, the file, a bar with percent and the finish time), printing something else, ready (the
   next plate comes), idle (with **Ready for projects** when the tile offers it), no contact, or in maintenance.
-  Needs a person first (the longest wait first), then printing by least time left, then the rest. A pool printer
+  Needs a person first (the longest wait first), then printing by least time left, then the rest. A shared printer
   waiting with another project's plate shows that project's name.
 
 Below them:
@@ -293,22 +325,24 @@ Below them:
 - **Material and time so far**: filament, filament on Rejected plates, printer hours, and per good part, from the
   sliced files' estimates (not weighed).
 
-## Forecast and the TV wall (phase 3)
+## Forecast and Full screen (phase 3)
 
-Built 2026-12-08, simulated.
+Built 2026-12-08; the Full screen boxes in 1.0.16. Simulated.
 
 - **Finished** on the overview and in the Projects list gives two times for an active or paused project:
   - **Earliest:** every printer working for the project prints each part's fastest approved file for its type, one
     plate after another, with no waiting; the parts follow one another. "Cannot be said" when a part has no approved
-    file with a print time for any of the printers, or when no printer works for the project; the overview, the
-    list and the band say which.
+    file with a print time for any of the printers, or when no printer works for the project; the overview and the
+    list say which.
   - **At today's pace:** what is left of the targets at the pace of Accepted parts in the last 24 hours. Without an
     Accepted plate in that time, there is no pace.
-- **The TV wall** (Status › Wall view, except the map) shows a band over the racks with each active project:
-  name, reference, a bar, done of target, "n waiting to be cleared" when the project has plates waiting, and the two
-  finish times; a project done in the last 12 hours stays in the
-  band as "Done 14:20". The band is read every 30 seconds. The finished notice is also in the app's messages; nothing
-  is sent out of the app.
+- **Active projects**, a box on Full screen ([tiles-and-control.md](tiles-and-control.md#full-screen)), shows one
+  active project at a time in large type: name and reference, "140 of 400", the bar, Done about, the pace, "x of y
+  printing", and **Needs a person** in yellow when something does. It moves on every 15 seconds (the box's "Change
+  every", 5–600) and reads the projects fresh each time; "2 / 5" says where it is. **One project** shows one chosen
+  project (or the first active one) the same way, and says so when it is no longer active. Both are offered only
+  while Projects is on. Done about is in the screen's own time zone (the cookie `pf_tz`, as in Statistics). A
+  screen reader hears only what newly needs a person, not the whole card at every turn.
 - **The plate log** on the **Plates** tab can be filtered by part, printer and verdict (Accepted, Rejected, No
   verdict, Not cleared); **Download CSV** gives the plates the filter shows, all of them.
 
@@ -347,6 +381,3 @@ progress.
   Clear the plate in the app before starting anything on the printer's own screen, and look at the printer after
   the app has been down. Accepted by the operator as a known limit (2026-12-08).
 
-## Not in phase 1
-
-Nothing is left of the three phases in the design: [design/projects.md](../design/projects.md), "Build plan".

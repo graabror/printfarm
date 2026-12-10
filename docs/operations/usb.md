@@ -47,7 +47,7 @@ A printfarm installed the simple way can be moved to Docker on the same machine,
 What it does, in this order:
 
 1. **Checks, before anything is changed:** the files on the stick, Docker (as in the Docker way above), and room on the disk for the data three more times. `--check` stops here.
-2. **Sets up the Docker side:** Docker, `/opt/printfarm-docker/` and the images. `printfarm.env` there gets the choices of the installation that is moved: who must log in, the networks, the proxy settings and a slicer service on another machine. The installer names every other setting it did not carry over. The other ports printfarm answered on (port 80 in the default set-up) are written to `compose.override.yaml`, so the address stays the same.
+2. **Sets up the Docker side:** Docker, `/opt/printfarm-docker/` and the images. `printfarm.env` there gets the choices of the installation that is moved: who must log in, the networks, the proxy settings and a slicer service on another machine. The installer names every other setting it did not carry over. The other ports printfarm answered on (port 80 in the default set-up) are written to `compose.override.yaml`, on IPv4 only like port 8000 (docs/operations/docker.md, "Security in the setup"), so the address stays the same.
 3. **Waits** until no printer is in the middle of a transfer or a start, as an update does. Prints in progress go on at the printers.
 4. **Stops the installed printfarm** and turns it off. It is not removed.
 5. **Takes a full backup** with `printfarm backup`, checks that it can be read, and puts a copy next to the installer on the stick. It is taken after the stop, so nothing is lost between the backup and the switch.

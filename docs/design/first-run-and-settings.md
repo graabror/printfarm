@@ -1,6 +1,6 @@
 # First run, add-ons and the grouping of Settings (1.0.14)
 
-**Status:** decided 2026-12-09 (part 4), for 1.0.14. Design round only: no app code yet. A clickable sketch in
+**Status:** decided 2026-12-09 (part 4). Built in 1.0.14 to 1.0.16: the setup wizard, Settings › Add-ons, the grouped Settings menu and the Features page; how they work now is in the [user guide](../../app/web/help/user-guide.md). This page keeps the decisions. A clickable sketch in
 the app's style is [sketches/first-run.html](sketches/first-run.html) (part 5).
 
 **Why:** features and optional add-ons have grown (projects, stock, slicing, slicer link, the full OrcaSlicer,

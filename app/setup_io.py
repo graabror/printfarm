@@ -84,6 +84,7 @@ def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: 
         printers = [{k: v for k, v in p.items() if k not in PRINTER_ONLY_DROP} for p in printers if p["id"] in chosen]
         if not printers:
             raise SetupError("printers.export_none")
+    printers = [{k: v for k, v in p.items() if k not in NOT_IMPORTED} for p in printers]
     relays = _rows(db, "SELECT * FROM power_relays ORDER BY id")
     hidden: Dict[str, Dict[str, Any]] = {"printers": {}, "power": {}}
     for p in printers:
@@ -175,7 +176,10 @@ def _diff(new: Dict[str, Any], old: Optional[Dict[str, Any]], fields: List[str])
 
 
 PRINTER_FIELDS = ["name", "vendor", "model", "transport", "host", "serial", "stale_after_s", "feeder", "rack_id",
-                  "position", "level", "short_name", "read_only", "cert_fingerprint"]
+                  "position", "level", "short_name", "read_only"]
+# Never taken from a file, never written to one: a pinned certificate from a file would let a crafted file make the
+# app trust another machine at once (security review 2026-12-10). The pin is learnt at the next connection.
+NOT_IMPORTED = ("cert_fingerprint",)
 RACK_FIELDS = ["name", "sort", "cols", "require_plate_clear"]
 RELAY_FIELDS = ["name", "kind", "host", "channel", "printer_id", "rack_id", "input_id", "cut_on_alarm"]
 
@@ -211,6 +215,12 @@ def _mapped(p: Dict[str, Any], rmap: Dict[str, str], pmap: Dict[str, str]) -> Di
     return q
 
 
+def _moves(p: Dict[str, Any], before: Optional[Dict[str, Any]]) -> bool:
+    """An existing printer whose address (host or port) the file changes, with the same vendor."""
+    return (before is not None and "host" in p and p["host"] != before["host"]
+            and p.get("vendor", before["vendor"]) == before["vendor"])
+
+
 def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> Dict[str, Any]:
     """What the import will do, without changing anything."""
     status, hidden = open_secrets(data, passphrase)
@@ -224,14 +234,20 @@ def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> 
 
     pr = []
     no_secret = []
+    moved = []  # existing printers that get a new address: (name, old, new, code removed)
     for raw in data.get("printers", []):
         p = _mapped(raw, rmap, pmap)
-        st = _diff(p, old_p.get(p.get("id")), PRINTER_FIELDS)
+        before = old_p.get(p.get("id"))
+        st = _diff(p, before, PRINTER_FIELDS)
         pr.append((p.get("name", p.get("id")), st))
+        if _moves(p, before):
+            moved.append({"name": p.get("name", p.get("id")), "old": before["host"], "new": p["host"],
+                          "code_removed": raw.get("id") not in hidden["printers"]})
         if st == "new" and p.get("transport") != "sim" and raw.get("id") not in hidden["printers"]:
             no_secret.append(p.get("name", p.get("id")))
     section("printers", pr)
     out["printers_without_secret"] = no_secret
+    out["printers_moved"] = moved
     old_r = {r["id"]: r for r in _rows(db, "SELECT * FROM racks")}
     section("racks", [(r.get("name", r.get("id")), _diff(r, old_r.get(rmap.get(r.get("id"))), RACK_FIELDS))
                       for r in data.get("racks", [])])
@@ -246,7 +262,7 @@ def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> 
     old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
     section("settings", [(s["key"], "new" if s["key"] not in old_s else
                           ("same" if _setting_value(s, old_s.get(s["key"])) == old_s[s["key"]] else "changed"))
-                         for s in data.get("settings", []) if not _skip_setting(s.get("key"))])
+                         for s in _settings_of(data)])
     old_u = {r["username"].lower() for r in db.all("SELECT username FROM users")}
     section("users", [(u["username"], "same" if u["username"].lower() in old_u else "new") for u in data.get("users", [])])
     old_t = {(r["lang"], r["key"]): r["text"] for r in db.all("SELECT lang, key, text FROM translation_overrides")}
@@ -262,9 +278,68 @@ def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> 
                                    ("same" if old_f[f["model"]] == f["version"] else "changed"))
                                   for f in data.get("firmware_approved", [])])
     old_rl = {r["id"]: r for r in _rows(db, "SELECT * FROM power_relays")}
+    relays, out["relays_skipped"] = _relays(data)
     section("power_relays", [(r.get("name", str(r.get("id"))), _diff(_mapped(r, rmap, pmap), old_rl.get(r.get("id")),
-                                                                     RELAY_FIELDS)) for r in data.get("power_relays", [])])
+                                                                     RELAY_FIELDS)) for r in relays])
+    # A relay moved to another address loses its stored password unless the file brings one, as a printer does.
+    out["relays_moved"] = [
+        {"name": r.get("name", str(r.get("id"))), "old": old_rl[r["id"]]["host"], "new": r["host"],
+         "code_removed": str(r["id"]) not in hidden["power"]}
+        for r in relays
+        if r["id"] in old_rl and "host" in r and r["host"] != old_rl[r["id"]]["host"]]
     return out
+
+
+def _relay_id(value: Any) -> Optional[int]:
+    """A relay's id as the INTEGER key it is: 1 and "1" are the same relay (SQLite would update relay 1 for both,
+    so every lookup must use the same value). Anything else (a bool, a fraction, "a1") is not an id."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return int(value.strip())  # isdigit() alone is True for "²", which int() refuses
+    return None
+
+
+def _relays(data: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The file's power relays with their ids normalised, and the names of rows skipped for an id that is not one."""
+    good, skipped = [], []
+    for r in data.get("power_relays", []):
+        rid = _relay_id(r.get("id"))
+        if rid is None:
+            skipped.append(str(r.get("name") or r.get("id")))
+        else:
+            good.append({**r, "id": rid})
+    return good, skipped
+
+
+def _older_than(version: Any, than: str) -> bool:
+    """True when ``version`` ("1.0.15", "1.0.15+abc") is before ``than``; False when it cannot be read."""
+    def parts(v: str) -> Tuple[int, ...]:
+        return tuple(int(x) for x in v.split("+")[0].strip().split("."))
+    try:
+        return parts(str(version)) < parts(than)
+    except ValueError:
+        return False
+
+
+def _settings_of(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The settings the import stores. A file from before 1.0.16 has no ``feature.*`` row for what was on by
+    default then (Statistics, Stock, Feedback; Notifications and Texts were not features yet), so the old default
+    is added for each feature the file says nothing about, as an upgraded installation keeps it (quality review
+    2026-12-09, M1). Without this, a fresh installation would switch them all off, and imported notification
+    targets would go silent."""
+    from app.features import DEFAULTS_KEY, DEFAULTS_VERSION, REGISTRY, key_of
+    rows = [s for s in data.get("settings", []) if not _skip_setting(s.get("key"))]
+    keys = {s["key"] for s in rows}
+    if not rows or (DEFAULTS_KEY in keys and not _older_than(data.get("app_version"), DEFAULTS_VERSION)):
+        return rows  # the printers alone, or a file from 1.0.16 on: it says what it had
+    for f in REGISTRY:
+        key, on, off = key_of(f.name)
+        if key not in keys:
+            rows.append({"key": key, "value": on if f.before else off})
+    return rows
 
 
 def _setting_value(s: Dict[str, Any], old: Optional[str]) -> str:
@@ -323,7 +398,7 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
             old_p = {r["id"]: r for r in _rows(db, "SELECT * FROM printers")}
             for p in data.get("printers", []):
                 secret = hidden["printers"].get(p.get("id"))
-                row = {k: v for k, v in _mapped(p, rmap, pmap).items() if k in pcols}
+                row = {k: v for k, v in _mapped(p, rmap, pmap).items() if k in pcols and k not in NOT_IMPORTED}
                 pid = row.get("id")
                 if not pid:
                     continue
@@ -331,10 +406,21 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
                     if old_p[pid]["vendor"] != row.get("vendor", old_p[pid]["vendor"]):
                         continue  # the vendor cannot be changed (the same rule as the form)
                     upd = {k: row[k] for k in PRINTER_FIELDS if k in row and k != "vendor"}
+                    changed = any(upd.get(k) != old_p[pid].get(k) for k in upd)
+                    moves = _moves(row, old_p[pid])
+                    if moves:
+                        # The same rule as PrinterRepo.update: a new address keeps neither the pinned certificate
+                        # nor, unless the file brings one, the stored code; it is recorded with both addresses.
+                        upd["cert_fingerprint"] = None
+                        if secret is None:
+                            db.execute("DELETE FROM printer_secrets WHERE printer_id = ?", (pid,))
+                        db.execute("INSERT INTO audit_log (at, actor, action, target, detail) VALUES (?,?,?,?,?)",
+                                   (now, user or None, "printer_address_changed", pid,
+                                    f"{old_p[pid]['host']} -> {row['host']}"
+                                    + ("; stored code removed" if secret is None else "") + "; setup import"))
                     upd["updated_at"] = now
                     sets = ", ".join(f"{k} = ?" for k in upd)
                     db.execute(f"UPDATE printers SET {sets} WHERE id = ?", (*upd.values(), pid))  # noqa: S608
-                    changed = any(upd.get(k) != old_p[pid].get(k) for k in upd if k != "updated_at")
                 else:
                     row.setdefault("created_at", now)
                     row["updated_at"] = now
@@ -351,10 +437,8 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
                 if changed:
                     touched.append(pid)
             old_s = {r["key"]: r["value"] for r in db.all("SELECT key, value FROM settings")}
-            for s in data.get("settings", []):
-                key = s.get("key")
-                if _skip_setting(key):
-                    continue
+            for s in _settings_of(data):
+                key = s["key"]
                 db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
                            "updated_by = excluded.updated_by", (key, _setting_value(s, old_s.get(key)), now, user))
@@ -378,7 +462,8 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
                 db.execute("INSERT INTO firmware_approved (model, version, by_user, at) VALUES (?,?,?,?) "
                            "ON CONFLICT(model) DO UPDATE SET version = excluded.version, by_user = excluded.by_user, "
                            "at = excluded.at", (f["model"], f["version"], f.get("by_user") or user, f.get("at") or now))
-            for r in data.get("power_relays", []):
+            old_rl = {r["id"]: r for r in _rows(db, "SELECT id, host FROM power_relays")}
+            for r in _relays(data)[0]:  # an id that is not a number is skipped (the check names it)
                 row = {k: v for k, v in _mapped(r, rmap, pmap).items() if k in lcols and k != "secret"}
                 if "id" not in row:
                     continue
@@ -386,6 +471,15 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
                 sec = hidden["power"].get(str(row["id"]))
                 if sec is not None:
                     row["secret"] = box.seal(sec)
+                before = old_rl.get(row["id"])
+                if before is not None and "host" in row and row["host"] != before["host"]:
+                    # The smart plug's password does not follow it to another address (security review 2026-12-10).
+                    if sec is None:
+                        row["secret"] = None
+                    db.execute("INSERT INTO audit_log (at, actor, action, target, detail) VALUES (?,?,?,?,?)",
+                               (now, user or None, "relay_address_changed", str(row["id"]),
+                                f"{before['host']} -> {row['host']}"
+                                + ("; stored password removed" if sec is None else "") + "; setup import"))
                 _upsert(db, "power_relays", "id", row)
             db.execute("COMMIT")
         except BaseException:

@@ -44,7 +44,7 @@ Also in the packages:
 | html2canvas 1.4.1 | MIT | `app/web/static/vendor/` (the screenshot for a feedback report) |
 | Debian 12 (slim) base image | Debian's packages, each with its own licence | The Docker image only; locked by digest in `packaging/docker/base.lock` |
 
-The browser loads nothing from other hosts: no fonts, scripts or styles from the network.
+The browser loads nothing from other hosts: no fonts, scripts or styles from the network. The QR codes on the stock labels are drawn by printfarm's own encoder (`app/qr.py`, written for printfarm, AGPL-3.0 like the rest), not by a package or a web service.
 
 ## The slicer image (`printfarm-slicer`, optional, delivered separately)
 

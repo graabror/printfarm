@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t('stock.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/stock.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/combo.js') }}" defer></script><script src="{{ asset('js/stock.js') }}" defer></script>{% endblock %}
 {# Stock (docs/features/stock.md, L1). The colour dots are SVG with fill, because CSP does not allow style attributes. #}
 {% macro swatch(hex, big=false) -%}
 <svg class="sw{{ ' big' if big }}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">{% if hex %}<circle cx="10" cy="10" r="8.6" fill="{{ hex }}" stroke-opacity="0.3"/>{% else %}<circle cx="10" cy="10" r="8.6" stroke-opacity="0.45" stroke-dasharray="3 2.4"/>{% endif %}</svg>
@@ -23,7 +23,7 @@
 {% block main %}
 {% set parts = tab == 'parts' %}
 {% set sfx = '_part' if parts else '' %}
-{% set groups = (('loc', 'stock.f.location'), ('fits', 'stock.f.fits')) if parts else (('loc', 'stock.f.location'), ('material', 'stock.f.material'), ('maker', 'stock.f.maker'), ('color', 'stock.f.color')) %}
+{% set groups = (('kind', 'stock.f.kind'), ('loc', 'stock.f.location'), ('fits', 'stock.f.fits')) if parts else (('loc', 'stock.f.location'), ('material', 'stock.f.material'), ('maker', 'stock.f.maker'), ('color', 'stock.f.color')) %}
 <div class="panel-head stock-head">
   <div class="stock-title">
     <h2>{{ t('stock.title') }}</h2>
@@ -33,12 +33,20 @@
     </nav>
   </div>
   <div class="actions">
-    <a class="btn" href="/stock/history">{{ t('stock.history') }}</a>
-    <a class="btn" href="{{ csv_url }}" download title="{{ t('stock.csv_help') }}">{{ t('stock.csv') }}</a>
-    {% if can_edit %}
-    <button type="button" class="btn" data-dialog-open="locDlg">{{ t('stock.locations') }}</button>
-    <button type="button" class="btn primary" id="stockAddBtn" data-dialog-open="addDlg">{{ t('stock.add') }}</button>
-    {% endif %}
+    {% if can_edit and counting %}<a class="btn" href="/stock/count">{{ t('stock.count') }}</a>{% endif %}
+    {% if can_edit %}<button type="button" class="btn primary" id="stockAddBtn" data-dialog-open="addDlg">{{ t('stock.add') }}</button>{% endif %}
+    <details class="pop pop-right stock-more">
+      <summary class="btn" aria-label="{{ t('stock.more') }}" title="{{ t('stock.more') }}">⋯</summary>
+      <div class="pop-body menu">
+        <a class="pop-item" href="/stock/history">{{ t('stock.history') }}</a>
+        <a class="pop-item" href="{{ labels_url }}">{{ t('stock.labels') }}</a>
+        <a class="pop-item" href="{{ csv_url }}" download title="{{ t('stock.csv_help') }}">{{ t('stock.csv') }}</a>
+        {% if can_edit %}
+        <a class="pop-item" href="/stock/import">{{ t('stock.import') }}</a>
+        <a class="pop-item" href="/stock/settings">{{ t('stock.settings.title') }}</a>
+        {% endif %}
+      </div>
+    </details>
   </div>
 </div>
 
@@ -53,7 +61,7 @@
         <legend>{{ t(title) }}</legend>
         {% for e in data.facets[g] %}
         <label class="check"><input type="checkbox" name="{{ g }}" value="{{ e.value }}" {% if e.on %}checked{% endif %}>
-          {% if g == 'color' %}{{ swatch(e.hex) }}{% endif %}<span>{{ e.label or t('stock.unknown') }}</span><span class="muted">{{ e.n }}</span></label>
+          {% if g == 'color' %}{{ swatch(e.hex) }}{% endif %}<span>{% if g == 'kind' %}{{ kind_text(e.label) }}{% else %}{{ e.label or t('stock.unknown') }}{% endif %}</span><span class="muted">{{ e.n }}</span></label>
         {% endfor %}
       </fieldset>
       {% endif %}
@@ -83,20 +91,24 @@
     <div class="table-wrap">
     <table class="table stock-table">
       <thead><tr>
-        <th>{{ t('stock.col.part') }}</th><th>{{ t('stock.col.fits') }}</th><th>{{ t('stock.col.part_no') }}</th>
+        <th>{{ t('stock.col.part') }}</th><th>{{ t('stock.col.kind') }}</th><th>{{ t('stock.col.fits') }}</th><th>{{ t('stock.col.part_no') }}</th>
         <th>{{ t('stock.col.location') }}</th>
-        <th class="num">{{ t('stock.col.qty') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('stock.edit') }}</span></th>{% endif %}
+        <th class="num">{{ t('stock.col.qty') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('stock.edit_col') }}</span></th>{% endif %}
       </tr></thead>
       <tbody>
       {% for r in data.rows %}
       <tr data-item="{{ r.item_id }}" data-loc="{{ r.loc_id }}" data-loc-name="{{ r.loc_name }}" data-name="{{ r.name }}"
           data-part-no="{{ r.part_no or '' }}" data-fits="{{ r.fits|join('|') }}" data-note="{{ r.note or '' }}"
-          data-low="{{ '' if r.low_below is none else r.low_below }}" data-qty="{{ r.qty }}">
-        <td class="stock-color">{{ r.name }}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}</td>
+          data-low="{{ '' if r.low_below is none else r.low_below }}" data-qty="{{ r.qty }}"
+          data-kind="{{ kind_text(r.category) }}" data-type="{{ r.type or '' }}" data-supplier="{{ r.supplier or '' }}"
+          data-unit="{{ r.unit or '' }}" data-price="{{ '' if r.price is none else dec('%g' % r.price) }}"
+          data-top="{{ '' if r.order_up_to is none else r.order_up_to }}">
+        <td class="stock-color"><a href="/stock/i/{{ r.item_id }}">{{ r.name }}</a>{% if r.type %} <span class="muted">· {{ r.type }}</span>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}</td>
+        <td class="wide-only">{{ kind_text(r.category) }}</td>
         <td class="wide-only">{% for m in r.fits %}<span class="chip">{{ m }}</span> {% else %}<span class="chip">{{ t('stock.fits_all') }}</span>{% endfor %}</td>
         <td class="wide-only mono">{{ r.part_no or '' }}</td>
         <td class="wide-only">{{ r.loc_name }}</td>
-        <td class="stock-meta muted">{{ r.fits|join(', ') if r.fits else t('stock.fits_all') }}{{ ' · ' ~ r.part_no if r.part_no }} · {{ r.loc_name }}</td>
+        <td class="stock-meta muted">{{ kind_text(r.category) ~ ' · ' if r.category != 'part' }}{{ r.fits|join(', ') if r.fits else t('stock.fits_all') }}{{ ' · ' ~ r.part_no if r.part_no }} · {{ r.loc_name }}</td>
         {{ qty_cell(r) }}
       </tr>
       {% endfor %}
@@ -114,14 +126,16 @@
       <thead><tr>
         <th>{{ t('stock.col.color') }}</th><th>{{ t('stock.col.maker') }}</th><th>{{ t('stock.col.material') }}</th>
         <th>{{ t('stock.col.spool') }}</th><th>{{ t('stock.col.location') }}</th>
-        <th class="num">{{ t('stock.col.qty') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('stock.edit') }}</span></th>{% endif %}
+        <th class="num">{{ t('stock.col.qty') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('stock.edit_col') }}</span></th>{% endif %}
       </tr></thead>
       <tbody>
       {% for r in data.rows %}
       <tr data-item="{{ r.item_id }}" data-loc="{{ r.loc_id }}" data-loc-name="{{ r.loc_name }}" data-maker="{{ r.maker }}"
           data-material="{{ r.material }}" data-color-name="{{ r.color_name }}" data-color-hex="{{ r.color_hex or '' }}"
-          data-spool="{{ r.spool_g }}" data-low="{{ '' if r.low_below is none else r.low_below }}" data-qty="{{ r.qty }}">
-        <td class="stock-color">{{ swatch(r.color_hex, true) }} {% if r.color_name %}{{ r.color_name }}{% else %}<span class="muted">{{ t('stock.unknown') }}</span>{% endif %}</td>
+          data-spool="{{ r.spool_g }}" data-low="{{ '' if r.low_below is none else r.low_below }}" data-qty="{{ r.qty }}"
+          data-supplier="{{ r.supplier or '' }}" data-part-no="{{ r.part_no or '' }}" data-note="{{ r.note or '' }}"
+          data-price="{{ '' if r.price is none else dec('%g' % r.price) }}" data-top="{{ '' if r.order_up_to is none else r.order_up_to }}">
+        <td class="stock-color">{{ swatch(r.color_hex, true) }} <a href="/stock/i/{{ r.item_id }}">{% if r.color_name %}{{ r.color_name }}{% else %}<span class="muted">{{ t('stock.unknown') }}</span>{% endif %}</a></td>
         <td class="wide-only">{{ r.maker }}</td>
         <td class="wide-only">{{ r.material }}</td>
         <td class="wide-only tnum">{{ spool(r.spool_g) }}</td>
@@ -147,17 +161,19 @@
 </div>
 
 {% if can_edit %}
-{% if not parts %}
-<datalist id="dlMaker">{% for v in suggest.maker %}<option value="{{ v }}">{% endfor %}</datalist>
-<datalist id="dlMaterial">{% for v in ['PLA', 'PETG', 'ASA', 'ABS', 'TPU', 'PA', 'PC'] + suggest.material %}<option value="{{ v }}">{% endfor %}</datalist>
-<datalist id="dlColor">{% for v in suggest.color_name %}<option value="{{ v }}">{% endfor %}</datalist>
-{% endif %}
 <script type="application/json" id="stockExisting">{{ existing|safe }}</script>
+<script type="application/json" id="stockOptions">{{ options|safe }}</script>
+<script type="application/json" id="stockLocs">{{ locs_json|safe }}</script>
+<p class="visually-hidden" id="comboStatus" aria-live="polite" data-n="{{ t('combo.count', n='{n}') }}" data-none="{{ t('combo.none') }}" data-new="{{ t('combo.use_new', v='{v}') }}"></p>
+
+{% macro combo(name, field, label, value='', required=false, maxlength=60, placeholder='') -%}
+<label>{{ label }} <input name="{{ name }}" data-combo="{{ field }}" maxlength="{{ maxlength }}" autocomplete="off" value="{{ value }}"{% if required %} required{% endif %}{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}></label>
+{%- endmacro %}
 
 {% macro part_fields() %}
 <div class="row2">
   <label>{{ t('stock.col.part') }} <input name="name" required maxlength="80" autocomplete="off"></label>
-  <label>{{ t('stock.col.part_no') }} <input name="part_no" maxlength="40" autocomplete="off" placeholder="{{ t('stock.optional') }}"></label>
+  {{ combo('type', 'type', t('stock.col.type'), placeholder=t('stock.optional'), maxlength=40) }}
 </div>
 <fieldset>
   <legend>{{ t('stock.col.fits') }}</legend>
@@ -166,13 +182,13 @@
   </div>
   <small>{{ t('stock.fits_help') }}</small>
 </fieldset>
-<label>{{ t('stock.note') }} <input name="note" maxlength="300" autocomplete="off" placeholder="{{ t('stock.optional') }}"></label>
+{{ combo('unit', 'unit', t('stock.unit'), placeholder=t('stock.unit_help'), maxlength=20) }}
 {% endmacro %}
 
 {% macro filament_fields(prefix, again=none) %}
 <div class="row2">
-  <label>{{ t('stock.col.maker') }} <input name="maker" list="dlMaker" required maxlength="60" autocomplete="off" value="{{ again.maker if again else '' }}"></label>
-  <label>{{ t('stock.col.material') }} <input name="material" list="dlMaterial" required maxlength="40" autocomplete="off" value="{{ again.material if again else '' }}"></label>
+  {{ combo('maker', 'maker', t('stock.col.maker'), again.maker if again else '', required=true) }}
+  {{ combo('material', 'material', t('stock.col.material'), again.material if again else '', required=true, maxlength=40) }}
 </div>
 <fieldset class="stock-colors">
   <legend>{{ t('stock.col.color') }}</legend>
@@ -181,7 +197,7 @@
   </div>
   <div class="color-row">
     <input type="color" name="color_hex" value="#888888" aria-label="{{ t('stock.color_exact') }}">
-    <input name="color_name" list="dlColor" maxlength="60" autocomplete="off" placeholder="{{ t('stock.color_name') }}" aria-label="{{ t('stock.color_name') }}">
+    <input name="color_name" data-combo="color_name" maxlength="60" autocomplete="off" placeholder="{{ t('stock.color_name') }}" aria-label="{{ t('stock.color_name') }}">
   </div>
   <label class="check"><input type="checkbox" name="color_unknown" value="1"> {{ t('stock.color_unknown') }}</label>
   <small>{{ t('stock.color_help') }}</small>
@@ -196,17 +212,38 @@
 </fieldset>
 {% endmacro %}
 
+{# The fields every item has (the add form, 1.0.16). #}
+{% macro common_fields(add=false) %}
+<div class="row2">
+  {{ combo('supplier', 'supplier', t('stock.col.supplier'), placeholder=t('stock.optional')) }}
+  <label>{{ t('stock.col.part_no') }} <input name="part_no" maxlength="40" autocomplete="off" placeholder="{{ t('stock.optional') }}"></label>
+</div>
+<div class="row2">
+  <label>{{ t('stock.price') }} <input name="price" inputmode="decimal" maxlength="12" autocomplete="off" placeholder="{{ t('stock.optional') }}"></label>
+  <span></span>
+</div>
+<div class="row2">
+  <label>{{ t('stock.low_below') }} <input name="low_below" inputmode="numeric" pattern="[0-9]{0,4}" placeholder="{{ t('stock.no_limit') }}"><small>{{ t('stock.low_help') }}</small></label>
+  <label>{{ t('stock.order_up_to') }} <input name="order_up_to" inputmode="numeric" pattern="[0-9]{0,4}" placeholder="{{ t('stock.optional') }}"><small>{{ t('stock.order_up_to_help') }}</small></label>
+</div>
+{% if add %}
+<div class="row2">
+  {{ combo('where', 'where', t('stock.where'), (again.where if again and again.where else (locations[0].name if locations else '')), required=true, maxlength=40) }}
+  <label>{{ t('stock.qty_now') }} <input name="qty" inputmode="numeric" pattern="[0-9]{1,4}" required value="1"></label>
+</div>
+{% endif %}
+<label>{{ t('stock.note') }} <input name="note" maxlength="300" autocomplete="off" placeholder="{{ t('stock.optional') }}"></label>
+{% endmacro %}
+
+{% set kind_default = (kind_text(again.kind) if again and again.kind else kind_text('part')) if parts else kind_text('filament') %}
 <dialog id="addDlg" class="pf-dialog stock-dlg" aria-labelledby="addTitle" {% if again %}data-open-now{% endif %}>
-  <h3 id="addTitle">{{ t('stock.add_title' ~ sfx) }}</h3>
-  <form method="post" action="/stock/add" class="form" id="addForm">
+  <h3 id="addTitle">{{ t('stock.add_title_any') }}</h3>
+  <form method="post" action="/stock/add" class="form" id="addForm" data-filament="{{ kind_text('filament') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
-    {% if parts %}<input type="hidden" name="kind" value="part">{{ part_fields() }}{% else %}{{ filament_fields('add', again) }}{% endif %}
-    <div class="row2">
-      <label>{{ t('stock.col.location') }}
-        <select name="loc_id">{% for l in locations %}<option value="{{ l.id }}" {% if again and again.loc_id == l.id|string %}selected{% endif %}>{{ l.name }}</option>{% endfor %}</select></label>
-      <label>{{ t('stock.qty_spools' ~ sfx) }} <input name="qty" inputmode="numeric" pattern="[0-9]{1,4}" required value="1"></label>
-    </div>
-    <label>{{ t('stock.low_below') }} <input name="low_below" inputmode="numeric" pattern="[0-9]{0,4}" placeholder="{{ t('stock.no_limit') }}"><small>{{ t('stock.low_help') }}</small></label>
+    {{ combo('kind', 'kind', t('stock.col.kind'), kind_default, required=true, maxlength=40) }}
+    <fieldset class="grp grp-filament" {% if parts %}hidden disabled{% endif %}>{{ filament_fields('add', again if not parts else none) }}</fieldset>
+    <fieldset class="grp grp-part" {% if not parts %}hidden disabled{% endif %}>{{ part_fields() }}</fieldset>
+    {{ common_fields(add=true) }}
     <p class="note" id="mergeNote" hidden data-text="{{ t('stock.merge_note', before='{b}', after='{a}') }}"></p>
     <div class="actions">
       <button type="button" class="btn" data-dialog-close>{{ t('dialog.cancel') }}</button>
@@ -221,11 +258,9 @@
   <form method="post" action="/stock/edit" class="form" id="editForm">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
     <input type="hidden" name="item"><input type="hidden" name="loc">
-    {% if parts %}<input type="hidden" name="kind" value="part">{{ part_fields() }}{% else %}{{ filament_fields('edit') }}{% endif %}
-    <div class="row2">
-      <label>{{ t('stock.qty_here') }} <input name="qty" inputmode="numeric" pattern="[0-9]{1,4}" required><small>{{ t('stock.qty_here_help') }}</small></label>
-      <label>{{ t('stock.low_below') }} <input name="low_below" inputmode="numeric" pattern="[0-9]{0,4}" placeholder="{{ t('stock.no_limit') }}"></label>
-    </div>
+    {% if parts %}{{ combo('kind', 'kind_part', t('stock.col.kind'), required=true, maxlength=40) }}{{ part_fields() }}{% else %}{{ filament_fields('edit') }}{% endif %}
+    {{ common_fields() }}
+    <label>{{ t('stock.qty_here') }} <input name="qty" inputmode="numeric" pattern="[0-9]{1,4}" required><small>{{ t('stock.qty_here_help') }}</small></label>
     <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
   </form>
   <hr>
@@ -257,33 +292,5 @@
   <div class="actions"><button type="button" class="btn" data-dialog-close>{{ t('act.close') }}</button></div>
 </dialog>
 
-<dialog id="locDlg" class="pf-dialog stock-dlg" aria-labelledby="locTitle">
-  <h3 id="locTitle">{{ t('stock.locations') }}</h3>
-  <ul class="loc-list">
-  {% for l in locations %}
-    <li>
-      <form method="post" action="/stock/locations/{{ l.id }}" class="loc-row">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
-        <input class="field" name="name" value="{{ l.name }}" required maxlength="40" aria-label="{{ t('stock.loc_name') }}">
-        <span class="muted tnum">{{ t('stock.loc_count', n=l.qty) }}</span>
-        <button type="submit" class="btn">{{ t('act.save') }}</button>
-      </form>
-      {% if can_admin and not l.qty and locations|length > 1 %}
-      <form method="post" action="/stock/locations/{{ l.id }}/delete" class="inline" data-confirm="{{ t('stock.loc_delete_confirm', name=l.name) }}" data-confirm-danger>
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
-        <button type="submit" class="btn danger">{{ t('act.delete') }}</button>
-      </form>
-      {% endif %}
-    </li>
-  {% endfor %}
-  </ul>
-  <form method="post" action="/stock/locations" class="loc-row">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
-    <input class="field" name="name" required maxlength="40" placeholder="{{ t('stock.loc_new') }}" aria-label="{{ t('stock.loc_new') }}">
-    <button type="submit" class="btn primary">{{ t('act.create') }}</button>
-  </form>
-  <p class="note">{{ t('stock.loc_help') }}</p>
-  <div class="actions"><button type="button" class="btn" data-dialog-close>{{ t('act.close') }}</button></div>
-</dialog>
 {% endif %}
 {% endblock %}

@@ -265,6 +265,7 @@ def test_a_changed_certificate_is_accepted_from_attention_and_the_printers_setti
         edit = c.get(f"/admin/printers/{pid}/edit").text
         assert "Certificate: <span" in edit and "accept-cert" not in edit  # unchanged: the state, no button
         manager._snapshots[pid].set_connection(Connection.CERT_MISMATCH, "changed")
+        manager.refresh(pid)  # as the connection does when it changes (pages read the tiles the stream keeps)
         for page, back in (("/attention", "attention"), (f"/admin/printers/{pid}/edit", "edit")):
             html = c.get(page).text
             form = re.search(r'<form method="post" action="/admin/printers/%s/accept-cert"[^>]*>(.*?)</form>' % pid,
@@ -484,3 +485,77 @@ def test_language_switch_on_a_page_answering_a_form_goes_back_to_the_form(setup)
         assert 'href="/lang/nb?next=/"' in r.text and "elsewhere" not in r.text
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)})
         assert 'href="/lang/nb?next=/"' in r.text
+
+
+def _address_rows(svc):
+    return [dict(r) for r in svc.db.all(
+        "SELECT actor, target, detail FROM audit_log WHERE action = 'printer_address_changed'")]
+
+
+@pytest.mark.parametrize("data", [BAMBU, PRUSA])
+def test_a_new_address_without_the_code_drops_the_stored_code(setup, data):
+    """Security review 2026-12-10: a printer moved to another address must not take its code along, or anyone allowed
+    to edit it could point it at their own machine and receive the code."""
+    svc, _, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**data, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        svc.repo.set_fingerprint(row["id"], "AA:BB")
+        edit = {**data, "host": "192.168.50.99:8443", "access_code": "", "username": "", "password": "",
+                "csrf": csrf_of(c.get("/").text)}
+        assert c.post(f"/admin/printers/{row['id']}", data=edit, follow_redirects=False).status_code == 303
+        assert svc.repo.get(row["id"])["host"] == "192.168.50.99:8443"
+        assert not svc.repo.has_secret(row["id"]) and svc.repo.fingerprint(row["id"]) is None
+        assert "<dd>missing</dd>" in c.get("/admin/printers").text  # shown as needing its code
+    (audit_row,) = _address_rows(svc)
+    assert audit_row["actor"] == "admin" and audit_row["target"] == row["id"]
+    assert audit_row["detail"] == f"{data['host']} -> 192.168.50.99:8443; stored code removed"
+
+
+def test_a_new_address_with_the_code_stores_the_new_code(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        edit = {**BAMBU, "host": "192.168.50.98", "access_code": "WXYZ9876", "csrf": csrf_of(c.get("/").text)}
+        assert c.post(f"/admin/printers/{row['id']}", data=edit, follow_redirects=False).status_code == 303
+    assert svc.repo.secret(row["id"]) == {"access_code": "WXYZ9876"}
+    (audit_row,) = _address_rows(svc)
+    assert audit_row["detail"] == "192.168.50.20 -> 192.168.50.98"
+    assert "ABCD1234" not in str(audit_row) and "WXYZ9876" not in str(audit_row)
+
+
+def test_the_same_address_keeps_the_code_and_writes_no_address_line(setup):
+    svc, _, c = setup
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
+        (row,) = svc.repo.list()
+        edit = {**BAMBU, "name": "Renamed", "access_code": "", "csrf": csrf_of(c.get("/").text)}
+        assert c.post(f"/admin/printers/{row['id']}", data=edit, follow_redirects=False).status_code == 303
+    assert svc.repo.secret(row["id"]) == {"access_code": "ABCD1234"} and _address_rows(svc) == []
+
+
+def test_an_operator_may_edit_a_printer_but_not_its_address(setup):
+    svc, _, c = setup
+    svc.auth.create_user("ola", "operator-password", "operator")
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
+    (row,) = svc.repo.list()
+    op = TestClient(c.app)
+    with op:
+        login(op, "ola", "operator-password")
+        page = op.get(f"/admin/printers/{row['id']}/edit").text
+        assert re.search(r'<input name="host"[^>]*readonly', page)
+        assert "Only an administrator can change the address." in page
+        csrf = csrf_of(page)
+        moved = {**BAMBU, "host": "192.168.50.99", "access_code": "", "csrf": csrf}
+        assert op.post(f"/admin/printers/{row['id']}", data=moved, follow_redirects=False).status_code == 403
+        renamed = {**BAMBU, "name": "Renamed by operator", "access_code": "", "csrf": csrf}
+        assert op.post(f"/admin/printers/{row['id']}", data=renamed, follow_redirects=False).status_code == 303
+    after = svc.repo.get(row["id"])
+    assert after["host"] == "192.168.50.20" and after["name"] == "Renamed by operator"
+    assert svc.repo.secret(row["id"]) == {"access_code": "ABCD1234"} and _address_rows(svc) == []

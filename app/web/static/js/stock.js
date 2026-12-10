@@ -1,5 +1,5 @@
-// Stock (docs/features/stock.md, L1): filters that apply at once, the forms for adding and editing, colour
-// choice and "now 2 → 6" when the same filament exists already.
+// Stock (docs/features/stock.md): filters that apply at once, the forms for adding and editing (Kind switches
+// between the filament and the part fields), colour choice and "now 2 → 6" when the same item exists already.
 (function () {
   "use strict";
   var facets = document.getElementById("facetForm");
@@ -17,10 +17,22 @@
   });
 
   // --- colour and spool in a form ---------------------------------------------------------------
+  // The fields every item has, and those of a part, filled from a row's data (the edit dialog).
+  var PLAIN = ["name", "part_no", "note", "qty", "low_below", "item", "loc", "supplier", "price", "order_up_to",
+               "kind", "type", "unit", "maker", "material", "color_name"];
+  function setPlain(form, d) {
+    PLAIN.forEach(function (k) {
+      var el = form.querySelector("[name=" + k + "]");
+      if (el && d[k] !== undefined) el.value = d[k];
+    });
+    var fits = (d.fits || "").split("|").filter(Boolean);
+    form.querySelectorAll("input[name=fits]").forEach(function (c) { c.checked = fits.indexOf(c.value) >= 0; });
+  }
+
   function wire(form) {
     if (!form) return;
-    if (form.querySelector("[name=kind][value=part]")) return wirePart(form);
     var hex = form.querySelector("input[name=color_hex]");
+    if (!hex) { form._set = function (d) { setPlain(form, d); }; return; }
     var name = form.querySelector("input[name=color_name]");
     var unknown = form.querySelector("input[name=color_unknown]");
     var picks = form.querySelectorAll(".swatch-pick");
@@ -47,10 +59,7 @@
       });
     });
     form._set = function (d) {
-      ["maker", "material", "color_name", "qty", "low_below", "item", "loc"].forEach(function (k) {
-        var el = form.querySelector("[name=" + k + "]");
-        if (el && d[k] !== undefined) el.value = d[k];
-      });
+      setPlain(form, d);
       unknown.checked = !d.color_hex;
       hex.value = d.color_hex || "#888888";
       mark(d.color_hex || "");
@@ -65,27 +74,38 @@
     };
   }
 
-  // Spare parts (L2): name, part number, "fits" and note.
-  function wirePart(form) {
-    form._set = function (d) {
-      ["name", "part_no", "note", "qty", "low_below", "item", "loc"].forEach(function (k) {
-        var el = form.querySelector("[name=" + k + "]");
-        if (el && d[k] !== undefined) el.value = d[k];
-      });
-      var fits = (d.fits || "").split("|").filter(Boolean);
-      form.querySelectorAll("input[name=fits]").forEach(function (c) { c.checked = fits.indexOf(c.value) >= 0; });
-    };
-  }
-
   var add = document.getElementById("addForm");
   wire(add);
+
+  // Kind in the add form: Filament shows the filament fields, anything else the part fields. A hidden group is
+  // disabled, so its required fields do not stop the form and its values are not sent.
+  function isFilament() {
+    var k = add && add.querySelector("[name=kind]");
+    return !!k && k.value.trim().toLowerCase() === (add.getAttribute("data-filament") || "").toLowerCase();
+  }
+  function showKind() {
+    if (!add) return;
+    var fil = isFilament();
+    add.querySelectorAll(".grp-filament").forEach(function (g) { g.hidden = !fil; g.disabled = !fil; });
+    add.querySelectorAll(".grp-part").forEach(function (g) { g.hidden = fil; g.disabled = fil; });
+  }
+  if (add) {
+    var kindIn = add.querySelector("[name=kind]");
+    if (kindIn) { kindIn.addEventListener("input", showKind); kindIn.addEventListener("change", showKind); }
+    showKind();
+  }
   var edit = document.getElementById("editForm");
   wire(edit);
 
   // "Exists already: 2 → 6" in Add.
   var note = document.getElementById("mergeNote");
-  var existing = {};
-  try { existing = JSON.parse((document.getElementById("stockExisting") || {}).textContent || "{}"); } catch (e) { existing = {}; }
+  var existingAll = {}, locs = {};
+  try { existingAll = JSON.parse((document.getElementById("stockExisting") || {}).textContent || "{}"); } catch (e) { existingAll = {}; }
+  try { locs = JSON.parse((document.getElementById("stockLocs") || {}).textContent || "{}"); } catch (e) { locs = {}; }
+  function locId() {
+    var w = add.querySelector("[name=where]");
+    return w ? locs[w.value.trim().toLowerCase()] : (add.querySelector("[name=loc_id]") || {}).value;
+  }
   function spoolOf(form) {
     var r = form.querySelector("input[name=spool_g]:checked");
     if (!r) return "";
@@ -93,10 +113,10 @@
   }
   function merge() {
     if (!add || !note) return;
-    if (add.querySelector("[name=kind][value=part]")) {
+    if (!isFilament()) {
       var norm = function (n) { return (add.querySelector("[name=" + n + "]").value || "").trim().replace(/\s+/g, " ").toLowerCase(); };
       var pk = [norm("name"), norm("part_no")].join("|");
-      var ph = (existing[pk] || {})[add.querySelector("[name=loc_id]").value];
+      var ph = ((existingAll.parts || {})[pk] || {})[locId()];
       var pn = parseInt(add.querySelector("[name=qty]").value, 10) || 0;
       note.hidden = ph === undefined;
       if (!note.hidden) note.textContent = note.getAttribute("data-text").replace("{b}", ph).replace("{a}", ph + pn);
@@ -105,7 +125,7 @@
     var v = function (n) { return (add.querySelector("[name=" + n + "]").value || "").trim().replace(/\s+/g, " ").toLowerCase(); };
     var cname = add.querySelector("[name=color_name]").value.trim().replace(/\s+/g, " ").toLowerCase();
     var key = [v("maker"), v("material"), cname, spoolOf(add)].join("|");
-    var have = (existing[key] || {})[add.querySelector("[name=loc_id]").value];
+    var have = ((existingAll.filament || {})[key] || {})[locId()];
     var n = parseInt(add.querySelector("[name=qty]").value, 10) || 0;
     note.hidden = have === undefined;
     if (!note.hidden) note.textContent = note.getAttribute("data-text").replace("{b}", have).replace("{a}", have + n);
@@ -115,7 +135,7 @@
   var addDlg = document.getElementById("addDlg");
   if (addDlg && addDlg.hasAttribute("data-open-now") && addDlg.showModal) {
     addDlg.showModal();
-    var c = add.querySelector("[name=color_name]") || add.querySelector("[name=name]"); if (c) c.focus();
+    var c = isFilament() ? add.querySelector("[name=color_name]") : add.querySelector("[name=name]"); if (c) c.focus();
     merge();
   }
 
@@ -125,10 +145,12 @@
     var b = e.target.closest && e.target.closest(".stock-edit");
     if (!b || !editDlg) return;
     var tr = b.closest("tr"), d = tr.dataset;
+    var common = { item: d.item, loc: d.loc, low_below: d.low, qty: d.qty, supplier: d.supplier || "",
+                   part_no: d.partNo || "", price: d.price || "", order_up_to: d.top || "", note: d.note || "" };
     var data = d.name !== undefined
-      ? { item: d.item, loc: d.loc, name: d.name, part_no: d.partNo, fits: d.fits, note: d.note, low_below: d.low, qty: d.qty }
-      : { item: d.item, loc: d.loc, maker: d.maker, material: d.material, color_name: d.colorName,
-          color_hex: d.colorHex, spool_g: d.spool, low_below: d.low, qty: d.qty };
+      ? Object.assign(common, { name: d.name, fits: d.fits, kind: d.kind, type: d.type || "", unit: d.unit || "" })
+      : Object.assign(common, { maker: d.maker, material: d.material, color_name: d.colorName,
+          color_hex: d.colorHex, spool_g: d.spool });
     edit._set(data);
     ["moveForm", "outForm", "removeForm"].forEach(function (id) {
       var f = document.getElementById(id);

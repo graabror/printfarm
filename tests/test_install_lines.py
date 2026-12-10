@@ -123,6 +123,25 @@ def test_the_docker_installer_sets_up_the_folder_and_starts_printfarm(tmp_path):
         assert r.returncode == 0, r.stdout + r.stderr
         assert (folder / "compose.yaml").read_text(encoding="utf-8").endswith("# mine\n")
         assert "left as it is" in r.stdout
+        assert "IPv4 only" not in r.stdout  # the line as shipped now: nothing to change
+
+        # An update of a compose.yaml from before 1.0.16: the port line as it was shipped becomes IPv4 only, the
+        # rest stays (security review 2026-12-10, M3).
+        old = ghcr.replace('"0.0.0.0:${PRINTFARM_HOST_PORT:-8000}:8000"', '"${PRINTFARM_HOST_PORT:-8000}:8000"')
+        assert old != ghcr
+        (folder / "compose.yaml").write_text(old + "# mine\n", encoding="utf-8")
+        r = _run_installer(tmp_path, port, {})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (folder / "compose.yaml").read_text(encoding="utf-8") == ghcr + "# mine\n"
+        assert "IPv4 only (0.0.0.0)" in r.stdout
+
+        # A port line someone changed is never touched.
+        mine = ghcr.replace('"0.0.0.0:${PRINTFARM_HOST_PORT:-8000}:8000"', '"192.168.1.50:8000:8000"')
+        (folder / "compose.yaml").write_text(mine, encoding="utf-8")
+        r = _run_installer(tmp_path, port, {})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (folder / "compose.yaml").read_text(encoding="utf-8") == mine
+        assert "IPv4 only (0.0.0.0)" not in r.stdout
     finally:
         srv.shutdown()
 
@@ -251,10 +270,11 @@ def test_the_two_docker_installers_fetch_the_same_files_and_say_the_same():
                  "installed from files", "from another folder", "Who must log in to printfarm?",
                  "Enter alone gives 2", "Cannot ask (no keyboard). Using: only from outside.",
                  "PRINTFARM_INSTALL_LOGIN", "PRINTFARM_INSTALL_ADMIN", "PRINTFARM_ADMIN_PASSWORD",
-                 "printfarm create-admin --username", "PRINTFARM_REQUIRE_LOGIN"):
+                 "printfarm create-admin --username", "PRINTFARM_REQUIRE_LOGIN",
+                 "compose.yaml: the port is now published on IPv4 only (0.0.0.0), as since 1.0.16."):
         assert text in sh and text in ps, text
     ghcr = (ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_text(encoding="utf-8")
-    assert '"${PRINTFARM_HOST_PORT:-8000}:8000"' in ghcr
+    assert '"0.0.0.0:${PRINTFARM_HOST_PORT:-8000}:8000"' in ghcr
 
 
 def test_every_if_it_stops_table_has_the_fallbacks():

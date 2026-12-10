@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="{{ 'nb' if lang == 'nb' else lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t('stock.labels') }} · {{ t('app.title') }}</title>
+  {# A page of its own: labels on white paper, nothing else on the sheet. The QR codes are drawn by the server
+     (app/qr.py); the page size comes from /stock/labels.css for the chosen format. #}
+  <link rel="stylesheet" href="{{ asset('css/stock-labels.css') }}">
+  <link rel="stylesheet" href="/stock/labels.css?format={{ fmt }}">
+  <script src="{{ asset('js/stock-labels.js') }}" defer></script>
+</head>
+<body class="fmt-{{ 'a4' if fmt == 'a4' else 'roll' }}">
+  <form method="get" action="/stock/labels" class="bar">
+    <a href="{{ back }}">{{ t('stock.back') }}</a>
+    {% for k, v in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label>{{ t('stock.label_format') }}
+      <select name="format" id="labelFormat">{% for f in formats %}<option value="{{ f }}" {% if fmt == f %}selected{% endif %}>{{ t('stock.label_a4') if f == 'a4' else t('stock.label_roll', size=f.replace('x', ' × ')) }}</option>{% endfor %}</select></label>
+    <button type="submit" class="nojs">{{ t('files.apply') }}</button>
+    <button type="button" id="printBtn" class="primary">{{ t('stock.labels_print', n=labels | length) }}</button>
+    <p class="hint">{{ t('stock.labels_help') }}{% if more %} {{ t('stock.labels_more') }}{% endif %}</p>
+    <p class="hint">{{ t('stock.labels_address', url=base) }}</p>
+  </form>
+  {% if labels %}
+  <main class="labels">
+    {% for l in labels %}
+    <div class="label">
+      {{ l.qr|safe }}
+      <div class="txt">
+        <b class="name">{{ l.name }}</b>
+        {% if l.sub %}<span class="sub">{{ l.sub }}</span>{% endif %}
+        <span class="where">{{ l.where }}</span>
+        {% if l.low is not none %}<span class="low">{{ t('stock.label_low', n=l.low) }}</span>{% endif %}
+        <span class="code">{{ l.code }}</span>
+      </div>
+    </div>
+    {% endfor %}
+  </main>
+  {% else %}
+  <p class="empty">{{ t('stock.labels_none') }}</p>
+  {% endif %}
+</body>
+</html>

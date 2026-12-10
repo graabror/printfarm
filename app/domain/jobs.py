@@ -53,10 +53,11 @@ from app.adapters.base import (
 from app.auth import now_iso
 from app.domain import slots as slots_mod
 from app.domain.archive import Archive, ArchiveError
+from app.domain.circuits import Circuits
 from app.domain.scheduler import StartScheduler, Wait
 from app.i18n import Msg
 from app.models import assumed_model
-from app.db import Database
+from app.db import Database, PerWrite
 from app.domain.manager import StatusManager
 from app.domain.status import Connection, Freshness, PrintState, errors_list
 from app.files.profile import (
@@ -282,7 +283,8 @@ class JobService:
         self._upload_retry: Dict[int, Tuple[int, float]] = {}  # job → (attempts, earliest next) in the start queue
         self._reconciler: Optional["asyncio.Task[None]"] = None
         self.archive = Archive(db, self.cfg.files_dir, max_file_bytes=self.cfg.max_file_bytes, audit=self._audit)
-        self.scheduler = StartScheduler(db, manager, rack_of=self._rack_of)
+        self.scheduler = StartScheduler(db, manager, rack_of=self._rack_of, circuits=Circuits(db))
+        self.scheduler.in_maintenance = lambda pid: self.in_maintenance(pid)  # a printer in maintenance draws 0 W
         self._queue_wait: Dict[int, Msg] = {}  # job in the start queue → why it is waiting (the latest assessment)
         from app.domain.activity import Activity
         self.activity = Activity()  # messages about what the app does in the background (operator 2026-11-28)
@@ -317,6 +319,42 @@ class JobService:
         for r in db.all("SELECT id, marker, remote_name FROM (SELECT * FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id",
                         (MARKER_CACHE,)):
             self._by_marker[name_marker(r["remote_name"], r["marker"])] = r["id"]
+        self._fill_name_markers()
+        # Markers the database has no job for (a print from another app, a deleted job): asked once, not on every
+        # tile (performance review 2026-12-09, M2). A new job takes its marker out again (_remember_marker).
+        self._no_marker: Dict[str, None] = {}
+        # The image address per job, until the next write to the database (the tiles ask for it every update).
+        self._thumb_urls: PerWrite[Dict[int, Optional[str]]] = PerWrite(db, dict)
+        # The jobs on their way to start, per printer: one read for every tile (performance review, N+1).
+        self._active: PerWrite[Dict[str, Dict[str, Any]]] = PerWrite(db, lambda: {
+            r["printer_id"]: self._decode(r) for r in db.all(
+                f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(ACTIVE_START))})", ACTIVE_START)})
+
+    def _fill_name_markers(self) -> None:
+        """Jobs from before migration 50 get their marker column, once, in batches (performance review M2). About
+        7 s for 300 000 jobs on a Mac, so the start says it is doing it (code review 2026-12-09, N1)."""
+        left = self.db.one("SELECT COUNT(*) AS n FROM jobs WHERE name_marker IS NULL")["n"]
+        if not left:
+            return
+        log.info("Filling in the picture markers of %s older jobs, once (migration 50); this can take a while", left)
+        started = time.monotonic()
+        while True:
+            rows = self.db.all("SELECT id, marker, remote_name FROM jobs WHERE name_marker IS NULL LIMIT 5000")
+            if not rows:
+                log.info("Picture markers filled in for %s jobs in %.1f s", left, time.monotonic() - started)
+                return
+            with self.db.transaction():
+                self.db.executemany("UPDATE jobs SET name_marker = ? WHERE id = ?",
+                                    [(name_marker(r["remote_name"], r["marker"]), r["id"]) for r in rows])
+
+    def _remember_marker(self, job_id: int, remote_name: str, job_key: str) -> None:
+        """A new job row: its marker in the column, in the newest markers, and no longer a known miss."""
+        mk = name_marker(remote_name, job_key)
+        self.db.execute("UPDATE jobs SET name_marker = ? WHERE id = ?", (mk, job_id))
+        self._by_marker[mk] = job_id
+        if len(self._by_marker) > MARKER_CACHE:  # oldest out (dict keeps the insertion order)
+            self._by_marker.pop(next(iter(self._by_marker)))
+        self._no_marker.pop(mk, None)
 
     # --- livssyklus ---------------------------------------------------------
     async def start(self) -> None:
@@ -329,7 +367,7 @@ class JobService:
         # made from the printer's screen while the app was down went unseen, and the queued job started on a
         # plate with a finished part (review 2026-12-07).
         for row in self.db.all("SELECT id, queued_name FROM jobs WHERE queued_at IS NOT NULL AND queued_name IS NOT NULL"):
-            self._queued_name[row["id"]] = row["queued_name"] or None
+            self._queued_name[row["id"]] = row["queued_name"]
         now = self.manager.clock()
         for row in self.db.all("SELECT * FROM jobs WHERE state IN (?, ?)", (START_ACKED, START_UNCERTAIN)):
             pid = row["printer_id"]
@@ -495,22 +533,30 @@ class JobService:
         m = MARKER_RE.search(job_name or "")
         if not m:
             return None
-        job_id = self._by_marker.get(m.group(0))
+        mk = m.group(0)
+        job_id = self._by_marker.get(mk)
         if job_id is None:
-            r = self.db.one("SELECT id FROM jobs WHERE remote_name LIKE ? ORDER BY id DESC LIMIT 1",
-                            (f"%{m.group(0)}%",))
-            job_id = int(r["id"]) if r else None
-        job = self.get(job_id) if job_id is not None else None
-        if job is None:
-            return None
-        return f"/jobs/{job_id}/thumb.png" if self.thumbnail_path(job) else None
+            if mk in self._no_marker:
+                return None
+            # Exact match on an indexed column (migration 50), not LIKE '%pf…%' over every job (review M2).
+            r = self.db.one("SELECT id FROM jobs WHERE name_marker = ? ORDER BY id DESC LIMIT 1", (mk,))
+            if r is None:
+                self._no_marker[mk] = None
+                if len(self._no_marker) > MARKER_CACHE:
+                    self._no_marker.pop(next(iter(self._no_marker)))
+                return None
+            job_id = int(r["id"])
+        urls = self._thumb_urls.get()
+        if job_id not in urls:
+            job = self.get(job_id)
+            urls[job_id] = f"/jobs/{job_id}/thumb.png" if job is not None and self.thumbnail_path(job) else None
+        return urls[job_id]
 
     def active_start(self, pid: str) -> Optional[Dict[str, Any]]:
-        r = self.db.one(
-            f"SELECT * FROM jobs WHERE printer_id = ? AND state IN ({','.join('?' * len(ACTIVE_START))})",
-            (pid, *ACTIVE_START),
-        )
-        return self._decode(r) if r else None
+        """The printer's job on its way to start (at most one). Read for every printer at once, until the next write
+        to the database, since every tile asks (performance review 2026-12-09)."""
+        d = self._active.get().get(pid)
+        return dict(d) if d is not None else None
 
     @staticmethod
     def _decode(r: Any) -> Dict[str, Any]:
@@ -759,9 +805,7 @@ class JobService:
         job_id = int(cur.lastrowid)
         if override_by:
             self.db.execute("UPDATE jobs SET override_by = ? WHERE id = ?", (override_by, job_id))
-        self._by_marker[name_marker(remote_name, job_key)] = job_id
-        if len(self._by_marker) > MARKER_CACHE:  # oldest out (dict keeps the insertion order)
-            self._by_marker.pop(next(iter(self._by_marker)))
+        self._remember_marker(job_id, remote_name, job_key)
         self.db.execute("INSERT INTO job_events (job_id, at, state, actor, detail) VALUES (?,?,?,?,?)",
                         (job_id, ts, state, user, (verdict.reasons[0] if verdict.reasons else Msg("job.ev.profile_ok")).to_json()))
         self._audit(user, "job_created", str(job_id), f"{pid} {verdict.status}")
@@ -1089,16 +1133,17 @@ class JobService:
         snap = self.manager.snapshot(job["printer_id"])
         self._queued_session[job_id] = snap.session
         name = snap.get("job_name")
-        self._queued_name[job_id] = name.value if name.known else None
+        # Unknown is stored as NULL, a known empty name as "" (the printer showed no job name).
+        self._queued_name[job_id] = (name.value or "") if name.known else None
         self.db.execute("UPDATE jobs SET queued_at = ?, queued_by = ?, queued_name = ? WHERE id = ?",
-                        (now_iso(), user, str(self._queued_name[job_id] or ""), job_id))
+                        (now_iso(), user, self._queued_name[job_id], job_id))
         self._event(job_id, Msg("job.ev.queued", user=user))
         self._audit(user, "job_queued", str(job_id), job["printer_id"])
         self._refresh_queue_view()
 
     def force_start(self, job_id: int, user: str) -> Dict[str, Any]:
-        """The operator forces the start: past the start rules (confirmed in a dialog). The printer's state still
-        applies.
+        """The operator forces the start: past the start rules (confirmed in a dialog). The printer's state and its
+        power circuit still apply.
         """
         job = self._require(job_id)
         if job["state"] not in QUEUEABLE:
@@ -1153,7 +1198,7 @@ class JobService:
                 reason = Msg("sched.wait.transfer")
             eta = None if w is None or w.at is None else max(0.0, w.at - now)
             out[j["id"]] = {"position": i, "total": len(q), "eta_s": eta,
-                            "reason": reason or (w.reason if w else None)}
+                            "reason": reason or (w.reason if w else None), "circuit": w.circuit if w else None}
         return out
 
     async def _schedule_loop(self) -> None:
@@ -1186,6 +1231,7 @@ class JobService:
         sent = 0
         decided: List[Tuple[float, str]] = []
         now = self.manager.clock()
+        self._round = self.scheduler.round()  # the circuits, read once per round (quality review M1)
         for job in self.queued():
             # One job that fails must not stop the rest of the queue (ChatGPT review 2026-12-01, item 4).
             try:
@@ -1213,18 +1259,23 @@ class JobService:
         snap = self.manager.snapshot(pid)
         # The send applies until the printer starts something else (docs/features/queue-and-start.md, K3). A new job name means
         # that, also when the app did not see the print because the contact was gone. If the printer is busy,
-        # the blocks below take the job out of the queue. After a restart of the app the name is unknown: then
-        # the name the printer reports now applies.
+        # the blocks below take the job out of the queue. A name that is not known yet (the first round after a
+        # restart of the app, or a reconnect whose first status has no name) never replaces a known one: before,
+        # it did, and the printer's unchanged name then looked new, so every queued job on a Bambu printer was
+        # dropped after an update (quality review 2026-12-10, H1). With no name remembered, the first known name
+        # is kept and is not a change; only a later, different known name takes the job out of the queue.
         name = snap.get("job_name")
         now_name = name.value if name.known else None
         st = snap.get("state")
         idle = st.known and st.value in IDLE_STATES[self.manager.configs[pid].vendor]
-        if idle and jid in self._queued_name and now_name and now_name != self._queued_name[jid]:
+        known = self._queued_name.get(jid)
+        if idle and now_name and known is not None and now_name != known:
             self.unqueue(jid, "system", Msg("job.ev.unqueued_reconnected"))
             return False
-        if self._queued_session.get(jid) != snap.session or jid not in self._queued_name:
-            self._queued_session[jid] = snap.session
+        self._queued_session[jid] = snap.session
+        if known is None and now_name is not None:
             self._queued_name[jid] = now_name
+            self.db.execute("UPDATE jobs SET queued_name = ? WHERE id = ?", (now_name, jid))
         if job["state"] in (VALIDATED, UPLOAD_FAILED):
             # Failed transfer: a new attempt after 1, 5 and 15 min, then the job is taken out of the queue
             # with a reason (finding 15). Before, it was retried every second without a limit.
@@ -1249,6 +1300,13 @@ class JobService:
         if job["state"] not in STARTABLE:
             self.unqueue(jid, "system", Msg("job.ev.unqueued_state"))
             return False
+        if self.scheduler.deciding(pid) or any(p == pid for _, p in decided):
+            # Another queued job for this printer was decided a moment ago and its start is on its way. This
+            # one waits for the next round, where the printer has that job and the blocks below apply. Before,
+            # it went on and was dropped with "start failed", and counted as one start too many (quality
+            # review 2026-12-10, L2).
+            self._wait(jid, Msg("sched.wait.other_start"))
+            return False
         blockers = self.start_blockers(job)
         hard = [b for b in blockers if b.key in QUEUE_DROP_BLOCKERS]
         if hard:
@@ -1268,7 +1326,14 @@ class JobService:
             return False
         # forced start: without the start rules. Multi-start with its own batches: the operation's choice
         # replaces the batch rule.
-        wait = None if job.get("force_by") else self.scheduler.check(pid, extra=decided, batch=self.batch_of(job))
+        # A forced start skips the batch, rack and heating rules, never the power circuit: that is an electrical
+        # limit an administrator set for a fuse (security review 2026-12-09).
+        ctx = getattr(self, "_round", False)
+        if job.get("force_by"):
+            wait = self.scheduler.circuit_wait(pid, extra=decided, now=now, ctx=ctx or None)
+        else:
+            wait = self.scheduler.check(pid, extra=decided, now=now, batch=self.batch_of(job), ctx=ctx,
+                                        extra_recorded=True)
         if wait is not None:
             self._wait(jid, wait.reason)
             return False
@@ -1276,7 +1341,8 @@ class JobService:
         self.db.execute("UPDATE jobs SET queued_at = NULL, queued_by = NULL WHERE id = ?", (jid,))
         self._forget_queue_state(jid, retry=True)
         decided.append((now, pid))
-        task = asyncio.ensure_future(self._start_from_queue(jid, user))
+        self.scheduler.decide(pid, now)  # counted now, before its task reaches record() (quality review P1)
+        task = asyncio.ensure_future(self._start_from_queue(jid, user, pid=pid, decided_at=now))
         self._tasks.append(task)
         task.add_done_callback(self._task_done)
         return True
@@ -1289,13 +1355,20 @@ class JobService:
         if not task.cancelled() and task.exception() is not None:
             log.error("Background task failed", exc_info=task.exception())
 
-    async def _start_from_queue(self, jid: int, user: str) -> None:
+    async def _start_from_queue(self, jid: int, user: str, *, pid: Optional[str] = None,
+                                decided_at: Optional[float] = None) -> None:
         try:
             await self.request_start(jid, user, plate_confirmed=True)
         except JobError as exc:
             self._event(jid, Msg("job.ev.queue_start_failed", reason=exc.messages[0].to_json()))
         except Exception:  # noqa: BLE001  an error in one start must not stop the queue
             log.error("Start from the queue failed (job %s)", jid, exc_info=True)
+        finally:
+            # request_start records the start before anything is sent to the printer. If it ended before that
+            # (a blocker, the feeder, another start already active), nothing was sent, and the decision is taken
+            # back so it does not hold the batch rule for an hour (quality review N1). After record() it stays.
+            if pid is not None and decided_at is not None:
+                self.scheduler.undecide(pid, decided_at)
 
     def _refresh_queue_view(self) -> None:
         plan = self.queue_plan()

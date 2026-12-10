@@ -1,8 +1,10 @@
 # Automatic slicing
 
-An administrator can switch Slicing off under Settings › Features ([tiles-and-control.md](tiles-and-control.md)). It is on by default.
+An administrator can switch Slicing on or off under Settings › Features ([user guide](../../app/web/help/user-guide.md#features-you-can-switch-off)). A new installation has it on only when it has a slicer (the slicer service, or the full OrcaSlicer's folder or gate); switched on without one, the Features page and Settings › Slicing say how to add one (Settings › Add-ons). An installation from before 1.0.16 keeps what it had.
 
-How the app slices files with OrcaSlicer. Licence clarification: [licence-slicing.md](../design/licence-slicing.md). Manual setup: [manual-slicing.md](../design/manual-slicing.md). The design history is in Git (`docs/design/slicing.md`).
+Settings › Slicing is in sections that fold, listed under its name in the Settings menu (Slicer service, Printer types, Own profiles, OrcaSlicer in the browser). On each printer type's card **Filament per material** starts folded, with the number of materials and how many are chosen by hand in its heading; **Save the printer types** saves every card and stands apart from the next section (operator 2026-12-09, items 19–21).
+
+How the app slices files with OrcaSlicer. Licence clarification: [licence-slicing.md](../design/licence-slicing.md). Manual setup: [manual-slicing.md](../design/manual-slicing.md).
 
 ## Structure
 
@@ -25,11 +27,16 @@ browser → printfarm (the app) ──HTTP──▶ printfarm-slicer (separate s
    "Slicer settings"): the app then sends `process_from`, and the slicing service carries that profile's
    `TRANSFER` settings (`slicer/printfarm_slicer/orca.py`) over to the printer's own process profile, or uses it
    as it is when it fits the printer.
+   A post-processing script in the project (`post_process`, in `Metadata/project_settings.config` or the
+   per-object and per-plate settings) is never sent: the app sends the slicer a copy without it and writes
+   "Removed a post-processing script from the project" in the Log (1.0.16). OrcaSlicer 2.5.2's command line
+   refuses such a project, and the slicing service must never run a user's script. The stored file is not
+   changed, and a project whose settings cannot be read is sent as it is.
 3. **Custom profiles** uploaded by the administrator. They are locked by checksum; a new version needs a new name.
 
 The slice form on a source file lists every model and nozzle in the farm; "Select all" ticks them all, and each one gets its own slice job. It has the same **Print quality** and **Adjust** as a project part (below); the ticked types show what the choice gives.
 
-Settings › Slicing shows the service status and, per model and nozzle in the farm, the default print quality, the filament per material and an exact process profile under **Process profile** (optional). The filament per material stands on the card as one line per material, for example "PETG → Bambu PETG Basic", with "(automatic)" when it follows the app's choice; **Change the filament profiles** opens the lists (1.0.14: before, they were folded under "Profiles" and looked missing). The material itself is never set here: it comes from the print, or from the filament loaded in the printer. The lists hold only the profiles made for that model; **Show all profiles** shows the rest. Defaults saved per model before 1.0.12 count for every nozzle of the model until the page is saved again. Each sliced file stores the slicer version, profile names and checksums, its print quality and what was added on top, and its source file.
+Settings › Slicing shows the service status and, per model and nozzle in the farm, the default print quality, the filament per material and an exact process profile under **Process profile** (optional). Under **Filament per material** (folded) the card has one line per material, for example "PETG → Bambu PETG Basic", with "(automatic)" when it follows the app's choice; **Change the filament profiles** opens the lists. The material itself is never set here: it comes from the print, or from the filament loaded in the printer. The lists hold only the profiles made for that model; **Show all profiles** shows the rest. Defaults saved per model before 1.0.12 count for every nozzle of the model until the page is saved again. Each sliced file stores the slicer version, profile names and checksums, its print quality and what was added on top, and its source file.
 
 ## Print quality
 
@@ -98,5 +105,5 @@ In both cases operators get the button "Open OrcaSlicer" at the top of the Files
 ## Verified
 
 - Simulated and tested against the real OrcaSlicer 2.5.2 on a Mac: a cube for P1S (`.gcode.3mf`) and CORE One (`.gcode`), and re-slicing a P1S file for P1S 0.6 mm and CORE One. All results pass the app's profile check.
-- On the Ubuntu VM (amd64, 2026-11-26): the slicer image loads, becomes healthy and slices for P1S and CORE One without a display.
+- On a Linux test server (amd64, 2026-11-26): the slicer image loads, becomes healthy and slices for P1S and CORE One without a display.
 - Open: printing a file the app has sliced, the arm64 image on a Pi, and time and memory on a Pi 5 ([roadmap.md](../roadmap.md)).

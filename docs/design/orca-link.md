@@ -2,7 +2,9 @@
 
 Asked by the operator 2026-12-07: OrcaSlicer runs on a PC on the same local network as the app. What can OrcaSlicer send to the app, and what can the app give back, **without changing OrcaSlicer**?
 
-This is a study with a proposal. Nothing is built, and nothing here is tried against a running OrcaSlicer. It builds on the upload proposal in [orca-gui.md](orca-gui.md).
+**Status:** K1 and K2 are built as the feature Slicer link ([features/slicer-link.md](../features/slicer-link.md)); K3–K5 are open ([roadmap.md](../roadmap.md)). The study below is kept as it was written.
+
+This is a study with a proposal. When it was written nothing was built, and nothing was tried against a running OrcaSlicer. It builds on the upload proposal in [orca-gui.md](orca-gui.md).
 
 ## How it was done
 

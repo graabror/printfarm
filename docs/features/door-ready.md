@@ -55,7 +55,8 @@ All must hold (`app/domain/door.py`, `DoorWatch.on_status`):
 - **The hold** after a failed, cancelled or early-stopped job from the app is released when the 30 seconds have
   passed (`released_by = 'door'`, event "Printer released for the queue: the door showed the plate was cleared").
   Other holds (an unresolved start, failed transfers, another print, lost contact) still need a person.
-- Nothing starts because of the door. With Projects (not merged), the same cycle is to count as **Accepted**.
+- Nothing starts because of the door. In a project the door releases the printer but does not set a verdict:
+  the plate still needs **Accepted** or **Rejected** ([projects.md](projects.md#with-the-door-as-the-ready-signal)).
 
 ## Not a safety check
 

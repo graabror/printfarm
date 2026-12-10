@@ -182,7 +182,7 @@ def register(
         return {"position": q.get("position"), "total": q.get("total"),
                 "eta_min": max(1, round(eta / 60)) if eta else (0 if eta == 0 else None),
                 "reason": tr.text(q["reason"], lang) if q.get("reason") is not None else None,
-                "by": job.get("queued_by")}
+                "by": job.get("queued_by"), "circuit": q.get("circuit")}
 
     WATCH = ("VALIDATED", "UPLOADED", "START_REJECTED", "NOT_STARTED")  # waiting for the operator
 

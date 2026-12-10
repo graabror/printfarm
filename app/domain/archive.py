@@ -29,6 +29,13 @@ from app.i18n import Msg
 # Jobs in these states are finished and do not hold the file. Others can be transferred or started again.
 FINAL_JOB_STATES = ("CANCELLED", "REJECTED", "START_OBSERVED")
 FOLDER_NAME_MAX = 80
+# The top folder the app keeps project files in (app/domain/projects.py). It stays "projects" on disk and in the
+# database; the app shows it translated, and it cannot be renamed (operator 2026-12-09, item 7).
+PROJECTS_FOLDER = "projects"
+
+
+def is_projects_folder(f: Optional[Dict[str, Any]]) -> bool:
+    return bool(f) and f.get("parent_id") is None and str(f.get("name", "")).lower() == PROJECTS_FOLDER
 SORTS = ("name", "date", "size", "time", "prints")
 # Print time in the archive filter (beta report #11): seconds [from, to)
 TIME_SPANS = {"short": (0, 2 * 3600), "mid": (2 * 3600, 8 * 3600), "long": (8 * 3600, float("inf"))}
@@ -497,6 +504,8 @@ class Archive:
 
     def rename_folder(self, folder_id: int, name: str, user: str) -> None:
         f = self._require_folder(folder_id)
+        if is_projects_folder(f):
+            raise ArchiveError(Msg("folder.err.fixed"))
         name = self._clean_name(name, f["parent_id"], exclude=folder_id)
         self.db.execute("UPDATE folders SET name = ? WHERE id = ?", (name, folder_id))
         self._audit(user, "folder_renamed", str(folder_id), name)

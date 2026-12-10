@@ -64,7 +64,7 @@ def test_install_from_the_stick_asks_desktop_or_text_and_names_the_admin_step():
 def test_the_first_visit_and_the_setup_code_are_named_where_an_install_ends():
     for f in ("README.md", "docs/operations/install-usb.md", "docs/operations/install-linux.md", "docs/operations/install-docker.md"):
         t = (ROOT / f).read_text(encoding="utf-8")
-        assert "opens the setup wizard: the language, a name for the farm, who must log in, and the first printers" in t, f
+        assert "opens the setup wizard: the language, a name for the farm, who must log in, the first printers and which features to use" in t, f
         assert "printfarm setup-code" in t, f
 
 

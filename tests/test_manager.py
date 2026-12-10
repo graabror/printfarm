@@ -35,8 +35,9 @@ async def test_missing_data_is_shown_as_unknown(clock):
         v = m.view("p1s")
         assert v["fields"]["progress_pct"] == {"known": False, "value": None}
         d = display(v)
-        for key in ("progress", "remaining", "job", "errors", "firmware", "nozzle_temp", "filament"):
+        for key in ("progress", "remaining", "job", "firmware", "filament"):
             assert d[key] == "ukjent", key
+        assert tile(v, TR, "nb")["temps"][0]["value"] == "ukjent"  # the nozzle (in "temps" since 1.0.16)
         assert d["state"] == "Skriver ut"
     finally:
         await m.stop()

@@ -1,7 +1,7 @@
 {% extends "settings_base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('racks.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/racks.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/racks.js') }}" defer></script>{% endblock %}
 {% block body_attrs %}data-csrf="{{ csrf }}"{% endblock %}
 {% block settings %}
 {# Settings › Racks, reworked after the 1.0.13 review (operator 2026-12-09): the main actions at the top, how to
@@ -38,7 +38,7 @@
           </form>
           <form method="post" action="/admin/racks/{{ r.id }}/delete" class="actions" data-confirm="{{ t('racks.delete_confirm', name=r.name) }}" data-confirm-danger>
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn danger">{{ t('racks.delete', name=r.name) }}</button>
+            <button type="submit" class="btn danger">{{ t('racks.delete', name=r.name) }}…</button>
           </form>
         </div>
       </details>
@@ -153,7 +153,7 @@
               <form method="post" action="/admin/rows" class="form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="rename"><input type="hidden" name="row" value="{{ w.id }}">
                 <label>{{ t('rows.name') }} <input name="name" required maxlength="40" value="{{ w.name }}"></label>
                 <div class="actions"><button class="btn primary" type="submit">{{ t('act.save') }}</button></div></form>
-              <form method="post" action="/admin/rows" class="actions" data-confirm="{{ t('rows.delete_confirm', name=w.name) }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="delete"><input type="hidden" name="row" value="{{ w.id }}"><button class="btn danger" type="submit">{{ t('rows.delete', name=w.name) }}</button></form>
+              <form method="post" action="/admin/rows" class="actions" data-confirm="{{ t('rows.delete_confirm', name=w.name) }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="delete"><input type="hidden" name="row" value="{{ w.id }}"><button class="btn danger" type="submit">{{ t('rows.delete', name=w.name) }}…</button></form>
             </div>
           </details>
         </div>

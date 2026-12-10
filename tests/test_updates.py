@@ -170,8 +170,9 @@ exit 0
 """
 
 
-@pytest.mark.parametrize("health, state", [("healthy", "ok"), ("starting", "rolled_back")])
-def test_docker_helper_installs_or_rolls_back(tmp_path, health, state):
+@pytest.mark.parametrize("health, state, port", [("healthy", "ok", "8000:8000"), ("starting", "rolled_back", "8000:8000"),
+                                                ("healthy", "ok", "8100:8000")])
+def test_docker_helper_installs_or_rolls_back(tmp_path, health, state, port):
     d = tmp_path / "farm"
     (d / "data" / "updates" / "approved").mkdir(parents=True)
     (d / "data" / "updates" / "staged").mkdir(parents=True)
@@ -180,7 +181,8 @@ def test_docker_helper_installs_or_rolls_back(tmp_path, health, state):
     b = _bundle(tmp_path)
     (d / "data" / "updates" / "staged" / b.name).write_bytes(b.read_bytes())
     (d / "data" / "updates" / "approved" / "request.json").write_text("{}")
-    (d / "compose.yaml").write_text("services:\n  printfarm:\n    image: printfarm:0.4.0-beta.1\n  slicer:\n    image: printfarm-slicer:0.4.0-beta.1\n")
+    (d / "compose.yaml").write_text("services:\n  printfarm:\n    image: printfarm:0.4.0-beta.1\n    ports:\n"
+                                    f'      - "{port}"\n  slicer:\n    image: printfarm-slicer:0.4.0-beta.1\n')
     helper = d / "printfarm-update"
     helper.write_text((ROOT / "packaging" / "docker" / "files" / "printfarm-update").read_text())
     helper.chmod(0o755)
@@ -209,10 +211,18 @@ def test_docker_helper_installs_or_rolls_back(tmp_path, health, state):
         assert [l for l in log.splitlines() if l.startswith("rmi")] == ["rmi printfarm:0.3.0", "rmi printfarm:0.2.0"]
         assert "Older images removed: 1." in st["detail"]
         # The farm's own slicer image from before 1.0.12 is named, never changed (it comes from ghcr.io now).
-        assert st["detail"].endswith("The slicer in compose.yaml is the old one: move it as Help says under "
-                                     "Files that do not fit.")
+        assert ("The slicer in compose.yaml is the old one: move it as Help says under "
+                "Files that do not fit.") in st["detail"]
+        # The port as it was shipped before 1.0.16 becomes IPv4 only (security review 2026-12-10, M3); a port
+        # someone changed is left alone.
+        if port == "8000:8000":
+            assert '      - "0.0.0.0:8000:8000"\n' in compose
+            assert st["detail"].endswith("The port is now published on IPv4 only (0.0.0.0:8000:8000), as since 1.0.16.")
+        else:
+            assert f'      - "{port}"\n' in compose and "IPv4 only" not in st["detail"]
     else:
         assert "image: printfarm:0.4.0-beta.1\n" in compose and "restore /data/backups/preupdate-1.zip --yes" in log
+        assert f'      - "{port}"\n' in compose  # the rollback puts the previous compose.yaml back
         assert "rmi" not in log  # nothing is removed when the update did not take
 
 

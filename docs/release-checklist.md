@@ -34,7 +34,7 @@ Done in the same commit as the change, not afterwards.
 | The update or backup format | `operations/update.md`; `features/updates.md` or `features/operations.md`; the user guide's "Keeping printfarm running" |
 | A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
 | A new term | `glossary.md`, and the same word in the app, the guides and the code |
-| A new page under Settings | The table in `app/web/help/user-guide.md`, section 8 |
+| A new page under Settings | The table in `app/web/help/user-guide.md`, section 9 |
 | A document that has a translation (`docs/uk/…`, `user-guide.uk.md`) | Nothing at once: the translation is behind until the next translation round. A heading added, removed or moved in `user-guide.md` makes Help show the English guide on a Ukrainian device until the translation has the same headings |
 | The version number | `app/__init__.py`, `pyproject.toml`, the version line in `README.md`, a new section in `CHANGELOG.md` |
 

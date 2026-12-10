@@ -119,7 +119,16 @@ if ! tar -xOf "$STAGE/package.tar" "$PAYLOAD" | docker load >/dev/null; then
   exit 1
 fi
 cp compose.yaml compose.yaml.before-update
-sed "s|^    image: printfarm:$OLD\$|    image: printfarm:$TAG|" compose.yaml.before-update > compose.yaml
+# Before 1.0.16 compose.yaml published the port on IPv6 as well, where Docker hands connections on from its own
+# gateway, a local address (security review 2026-12-10, M3). The line as it was shipped becomes IPv4 only; a port
+# someone changed is left alone. A rollback puts the previous compose.yaml back, this line included.
+portnote=""
+if grep -Eq '^[[:space:]]*-[[:space:]]*"8000:8000"[[:space:]]*$' compose.yaml.before-update; then
+  portnote=" The port is now published on IPv4 only (0.0.0.0:8000:8000), as since 1.0.16."
+fi
+sed -e "s|^    image: printfarm:$OLD\$|    image: printfarm:$TAG|" \
+    -e 's|^\([[:space:]]*-[[:space:]]*"\)8000:8000"[[:space:]]*$|\10.0.0.0:8000:8000"|' \
+    compose.yaml.before-update > compose.yaml
 status running "Starting $TAG"
 docker compose up -d printfarm
 
@@ -149,7 +158,7 @@ if [ $healthy = yes ]; then
   if grep -Eq '^    image: printfarm-slicer:' compose.yaml; then
     note=" The slicer in compose.yaml is the old one: move it as Help says under Files that do not fit."
   fi
-  status ok "Switched from $OLD to $TAG. Previous compose.yaml: compose.yaml.before-update. Older images removed: $gone.$note"
+  status ok "Switched from $OLD to $TAG. Previous compose.yaml: compose.yaml.before-update. Older images removed: $gone.$note$portnote"
   exit 0
 fi
 

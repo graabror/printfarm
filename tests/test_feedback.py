@@ -131,14 +131,16 @@ def test_mine_export_receipt_and_purge(clock, services, tmp_path):
     assert store.keep_days() == 7
 
 
-def test_button_is_on_until_the_administrator_turns_it_off(clock, services):
-    """The Feedback button is there on a new installation; the page says how reports reach the developers
-    when the app has no internet."""
+def test_button_is_off_in_a_new_installation_until_the_administrator_turns_it_on(clock, services):
+    """The Feedback button is off on a new installation (operator 2026-12-09); the page says how reports reach the
+    developers when the app has no internet."""
     from tests.conftest import csrf_of
     services.db.execute("DELETE FROM settings WHERE key = 'feedback.enabled'")
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
+        assert 'id="feedbackBtn"' not in c.get("/").text
+        c.post("/feedback/enabled", data={"csrf": csrf_of(c.get("/feedback").text), "on": "1"})
         assert 'id="feedbackBtn"' in c.get("/").text
         admin = c.get("/feedback").text
         tok = csrf_of(admin)
@@ -154,7 +156,7 @@ def test_button_is_on_until_the_administrator_turns_it_off(clock, services):
         c.post("/feedback/enabled", data={"csrf": tok, "on": "0"})
         assert 'id="feedbackBtn"' not in c.get("/").text
         services.db.execute("DELETE FROM settings WHERE key = 'feedback.enabled'")
-        assert 'id="feedbackBtn"' in c.get("/").text  # no choice made: on
+        assert 'id="feedbackBtn"' not in c.get("/").text  # no choice made: off in a new installation (1.0.16)
 
 
 def test_exported_reports_from_before_become_done_and_are_deleted_from_the_export(clock, services):

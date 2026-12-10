@@ -348,6 +348,7 @@ class SliceService:
         self.last_error: Optional[Msg] = None
         self.exchange: Any = None  # app/domain/orca_exchange.Exchange, when the folder is set up
         self.mirror: Any = None  # app/domain/orca_mirror.Mirror: the archive shown in the full OrcaSlicer
+        self.log_event: Callable[[Msg], None] = lambda msg: None  # a line in the event log (Log › App)
 
     @property
     def enabled(self) -> bool:
@@ -667,7 +668,16 @@ class SliceService:
         sent = json.dumps(payload, sort_keys=True) if payload and process else None
         if sent:
             fields["adjust"] = sent  # checked and limited again by the service
-        rid = await self.client.submit(Path(src["stored_path"]), src["original_name"], fields)
+        stored = Path(src["stored_path"])
+        clean = await asyncio.to_thread(without_scripts, stored, Path(self.archive.files_dir)) \
+            if str(src["original_name"]).lower().endswith(".3mf") else None
+        try:
+            rid = await self.client.submit(clean or stored, src["original_name"], fields)
+        finally:
+            if clean is not None:
+                clean.unlink(missing_ok=True)
+        if clean is not None:
+            self.log_event(Msg("log.ev.slice_script_removed", name=src["original_name"], job=job["id"]))
         self._set(job["id"], state="sent", remote_id=rid, printer_profile=printer, process_profile=process,
                   filament_profile=filament, adjust_sent=sent)
 
@@ -752,3 +762,86 @@ def _zip_has_mesh(path: Path) -> bool:
     except (OSError, zipfile.BadZipFile, KeyError):
         return False
     return False
+
+
+# --- post-processing scripts in a 3MF project (quality review 2026-12-10) --------------------------------------
+# A project saved from desktop OrcaSlicer may name a post-processing script (``post_process``). OrcaSlicer 2.5.2's
+# command line refuses such a project, and a later version might run the script on the slicing service. The app
+# sends a copy without it; the stored original is never changed.
+MAX_CONFIG = 8 * 1024 * 1024  # a settings file larger than this is not read (as in project_vendor)
+MAX_COPY = 4 * 1024 ** 3  # the unpacked size a cleaned copy may have; larger files are sent as they are
+_XML_SCRIPT = re.compile(r'(<metadata\s+key="post_process"\s+value=")([^"]*)(")')
+
+
+def _script_set(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(isinstance(v, str) and v.strip() for v in value)
+    return False
+
+
+def _clean_config(data: bytes) -> Optional[bytes]:
+    """The settings file without a post-processing script, or None when it has none or cannot be read. JSON
+    (project_settings.config) and the XML of per-object and per-plate settings (model_settings.config)."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    head = text.lstrip()[:1]
+    if head == "{":
+        try:
+            cfg = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(cfg, dict) or not _script_set(cfg.get("post_process")):
+            return None
+        cfg["post_process"] = "" if isinstance(cfg["post_process"], str) else []
+        return json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
+    if head == "<":
+        found = [m for m in _XML_SCRIPT.finditer(text) if m.group(2).strip()]
+        if not found:
+            return None
+        return _XML_SCRIPT.sub(r"\1\3", text).encode("utf-8")
+    return None
+
+
+def without_scripts(path: Path, dest_dir: Path) -> Optional[Path]:
+    """A copy of the 3MF project ``path`` in ``dest_dir`` with every post-processing script removed from its
+    settings (``Metadata/*.config``). Every other entry is copied unchanged. None when the file is not a 3MF, has
+    no script, or cannot be read safely: it is then sent as it is, as before."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = z.infolist()
+            changed: Dict[str, bytes] = {}
+            for info in infos:
+                name = info.filename
+                if name.startswith("Metadata/") and name.count("/") == 1 and name.endswith(".config") \
+                        and info.file_size <= MAX_CONFIG:
+                    clean = _clean_config(z.read(info))
+                    if clean is not None:
+                        changed[name] = clean
+            if not changed or sum(i.file_size for i in infos) > MAX_COPY:
+                return None
+            fd, tmp = tempfile.mkstemp(prefix="pf-noscript-", suffix=".3mf", dir=str(dest_dir))
+            os.close(fd)
+            out = Path(tmp)
+            try:
+                with zipfile.ZipFile(out, "w") as zo:
+                    for info in infos:
+                        if info.filename in changed:
+                            zo.writestr(info, changed[info.filename], compress_type=info.compress_type)
+                        else:
+                            with z.open(info) as src, zo.open(info, "w") as dst:
+                                while True:
+                                    chunk = src.read(1 << 20)
+                                    if not chunk:
+                                        break
+                                    dst.write(chunk)
+            except BaseException:
+                out.unlink(missing_ok=True)
+                raise
+            return out
+    except (OSError, zipfile.BadZipFile, KeyError, ValueError, NotImplementedError, RuntimeError):
+        log.info("Slicing: the project's settings could not be read; it is sent as it is", exc_info=True)
+        return None

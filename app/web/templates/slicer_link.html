@@ -28,7 +28,7 @@
   {% if key %}
   <form method="post" action="/settings/slicer-link/key" class="actions" data-confirm="{{ t('slicer_link.key.revoke_confirm') }}" data-confirm-danger>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revoke" value="">
-    <button type="submit" class="btn danger">{{ t('slicer_link.key.revoke') }}</button>
+    <button type="submit" class="btn danger">{{ t('slicer_link.key.revoke') }}…</button>
   </form>
   {% else %}
   <form method="post" action="/settings/slicer-link/key" class="actions">
@@ -50,7 +50,7 @@
         <td>{% if k.last_used_at %}<time datetime="{{ k.last_used_at }}" data-local="datetime">{{ k.last_used_at[:16].replace('T', ' ') }} UTC</time>{% else %}–{% endif %}</td>
         <td><form method="post" action="/settings/slicer-link/key" class="inline" data-confirm="{{ t('slicer_link.key.revoke_confirm') }}" data-confirm-danger>
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revoke" value="{{ k.username }}">
-          <button type="submit" class="btn danger">{{ t('slicer_link.key.revoke') }}</button></form></td>
+          <button type="submit" class="btn danger">{{ t('slicer_link.key.revoke') }}…</button></form></td>
       </tr>{% endfor %}
     </tbody>
   </table>

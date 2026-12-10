@@ -683,7 +683,7 @@ class PrintRequests:
 
     def force(self, pid: str, user: str) -> int:
         """The operator forces the next job to the printer now: ignores the hold, the waiting time and the start
-        rules.
+        rules, but not the power circuit (the job waits in the queue while its circuit is full).
         """
         if pid not in self.jobs.manager.configs:
             raise RequestError(Msg("job.err.printer_missing"))

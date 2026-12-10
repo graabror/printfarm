@@ -33,6 +33,31 @@ LOGIN_MODE_KEY = "access.login_mode"  # the administrator's choice in the app; w
 DEFAULT_LOCAL_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7")
 
 
+
+def docker_gateway(root: str = "/") -> Optional[str]:
+    """The default gateway of the container's network, when the app runs in Docker on a Linux host; else None.
+
+    On such a host Docker hands on connections it cannot pass with their own address (IPv6 to a network without
+    IPv6, and the machine's own browser on localhost) from this address, which is in private address space and so
+    counts as local (security review 2026-12-10, M3). Docker Desktop (Mac, Windows) hands on every connection that
+    way, so it gives None there: its kernel says linuxkit or microsoft (WSL2).
+    """
+    from pathlib import Path
+    base = Path(root)
+    try:
+        if not (base / ".dockerenv").exists():
+            return None
+        version = (base / "proc" / "version").read_text(encoding="utf-8", errors="replace").lower()
+        if "linuxkit" in version or "microsoft" in version:
+            return None
+        for line in (base / "proc" / "net" / "route").read_text(encoding="utf-8").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) > 2 and parts[1] == "00000000" and parts[2] != "00000000":
+                return str(ipaddress.IPv4Address(bytes.fromhex(parts[2])[::-1]))
+    except (OSError, ValueError):
+        return None
+    return None
+
 def normalize_mode(value: str) -> str:
     v = (value or "").strip().lower()
     if v in ("", "0", "off", "false", "no", "nei"):

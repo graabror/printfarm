@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
-  <script src="/static/js/theme.js"></script>
-  <link rel="stylesheet" href="/static/css/app.css">
-  <script src="/static/js/common.js" defer></script>
-  {% if HAS_JOBS %}<script src="/static/js/print.js" defer></script>{% endif %}
-  <script src="/static/js/feedback.js" defer></script>
+  <script src="{{ asset('js/theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+  <script src="{{ asset('js/common.js') }}" defer></script>
+  {% if HAS_JOBS %}<script src="{{ asset('js/print.js') }}" defer></script>{% endif %}
+  <script src="{{ asset('js/feedback.js') }}" data-lib="{{ asset('vendor/html2canvas-1.4.1/html2canvas.min.js') }}" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body data-l-pw-show="{{ t('pw.show') }}" data-l-pw-hide="{{ t('pw.hide') }}" {% block body_attrs %}{% endblock %}>

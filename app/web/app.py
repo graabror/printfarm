@@ -5,7 +5,9 @@ network. All user-visible texts go through ``Translator`` (app/i18n.py).
 """
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import hmac
 import html
 from datetime import datetime
@@ -20,17 +22,21 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional
-from urllib.parse import quote, urlencode, urlsplit
+from typing import Any, AsyncIterator, Dict, Iterator, List, Optional
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 from jinja2 import pass_context
 
-from app.auth import ROLES, AuthError, AuthService, Session, csrf_ok, now_iso
+from app.auth import ROLES, AuthError, AuthService, Session, csrf_ok, limiter_name, now_iso
+from app.db import PerWrite
+from app.domain.circuits import DEFAULT_DRAW_W, DEFAULT_LIMIT_PCT, FUSES, UNKNOWN_MODEL_W, VOLTS, CircuitError
 from app.domain.hours import HoursCounter
 from app.domain.printer_files import FetchError, PrinterFileFetches
 from app.domain.jobs import JobService
@@ -49,22 +55,25 @@ from app.printers import (
     ValidationError,
     feeder_choices,
 )
-from app.features import FEATURES, Features
+from app.features import REGISTRY as FEATURE_LIST, Features
 from app.racks import MAX_LEVEL, RackError, RackRepo
 from app.secretbox import mask_serial
 from app.camera import CameraService
 from app.temp_history import TempHistory
 from app.web.model_icons import model_mark
 from app.thumbs import JobThumbs
-from app.web.access import DEVICE_COOKIE, MODES, AccessPolicy, remote_access_on, set_remote_access
+from app.web.access import DEVICE_COOKIE, MODES, AccessPolicy, docker_gateway, remote_access_on, set_remote_access
 from app.web.flash import COOKIE as FLASH_COOKIE, read_flash, set_flash
 from app import install_track, setup_code
-from app.web import addons_web, firstrun_web, notify_web, settings_menu
-from app.web.tiles import feeder_text, fmt_duration, signature
+from app.web import addons_web, attention_web, firstrun_web, notify_web, settings_menu, full_screen
+from app.web.tiles import feeder_text, fmt_duration
+from app.web.tilehub import TileHub
+from app.web.assets import is_current, IMMUTABLE, asset
 from app import build_id
 from app.backup import BackupError, Backups
 from app.domain.control import ControlError, PrinterControl
-from app.domain.notify import Notifier
+from app.domain.notify import Event, Notifier
+from app.domain.retention import KINDS as KEEP_KINDS, MAX_DAYS as KEEP_MAX_DAYS, PAGE_KINDS as KEEP_PAGE_KINDS, Retention
 from app import printer_import, setup_io, upgrade
 from app import release_feed, setup_files, updates
 from app.domain.feedback import ISSUES_URL, FeedbackStore, clean_client
@@ -72,7 +81,9 @@ from app.domain.maintenance import Maintenance
 from app.power import KINDS as RELAY_KINDS, PowerService, RelayError
 from app.firmware import LATEST as FW_LATEST, FirmwareStore, guess as fw_guess, status as fw_status
 from app.domain.eventlog import SOURCES as LOG_SOURCES, EventLog
-from app.domain.stats import PERIODS as STAT_PERIODS, KEEP_RANGE as STAT_KEEP_RANGE, PrintStats, compute as compute_stats
+from app.domain import remote_signins as rsi
+from app.domain.stats import KEEP_RANGE as STAT_KEEP_RANGE, PrintStats, compute_range as compute_stats, finished_between, board_figures, ended_prints
+from app.domain import stats_period
 from app.web.tiles import tile as build_tile
 
 HERE = Path(__file__).parent
@@ -92,7 +103,7 @@ UPDATE_FEED_KEY = "update.feed"
 # Texts the browser needs (the status wall is drawn in JavaScript).
 JS_I18N_PREFIXES = ("wall.", "tile.", "detail.", "act.", "cls.", "attn.", "count.", "ui.", "nav.attention", "control.",
                     "attention.open_queue", "flash.maintenance_", "camera.", "time.",
-                    "requests.submit", "tuning.", "printer_files.", "project.tile.")
+                    "requests.submit", "tuning.", "printer_files.", "project.tile.", "fs.")
 _DEC_POINT = re.compile(r"(?<=\d)\.(?=\d)")  # the decimal point in "0.4 mm" and "P1S 0.4 mm", not a full stop in a sentence
 
 
@@ -139,13 +150,19 @@ def create_app(
     notifier: Optional[Notifier] = None,
 ) -> FastAPI:
     db = auth.db
-    features = Features(db)
+    # A slicer is there: the slicer service, the full OrcaSlicer's folder or its gate (the default of Slicing)
+    from app.web.orca import gate_on as orca_gate_on
+    slicer_there = {"fn": orca_gate_on}  # set below, once slicing is known
+    features = Features(db, has_slicer=lambda: slicer_there["fn"]())
+    # An installation from before 1.0.16 keeps the features it had on; a new one gets the new defaults
+    features.keep_what_was_on(new_install=getattr(db, "created", True))
     access = access or AccessPolicy(auth, mode="all")
     tr = translator or Translator(db)
     racks = racks or RackRepo(db)
     hms = hms or HmsCatalog(db)
     # Local notifications (step 5b): address and key are encrypted with the same key as the printer secrets.
     notifier = notifier or Notifier(db, tr, box=repo.box if repo is not None else None)
+    notifier.enabled = lambda: features.on("notify")  # off: nothing is sent (operator 2026-12-09)
     layout = {"version": 0}
 
     for cfg in manager.configs.values():  # simulated racks live in memory only
@@ -153,7 +170,15 @@ def create_app(
             racks.add_sim(cfg.rack_id[4:])
 
     eventlog = EventLog(db, manager)
-    stats = PrintStats(db, manager)  # statistikk (docs/features/statistics.md)
+    retention = Retention(db, lambda ip: access.is_remote(ip))  # how long history is kept (Settings › History)
+    # Settings › Remote access (app/domain/remote_signins.py); "All" is what is kept
+    signins = rsi.RemoteSignins(db, keep_days=lambda: retention.days("remote_logins"),
+                                remote_nets=lambda: access.remote_nets)
+    try:
+        signins.backfill(access.is_remote)  # once: sign-ins from before 1.0.16
+    except Exception:  # a database without the settings table (old tests)
+        logging.getLogger("app").warning("Sorting old sign-ins failed", exc_info=True)
+    stats = PrintStats(db, manager, on=lambda: features.on("stats"))  # docs/features/statistics.md
     APP_VERSION = build_id()
     feedback_dir = (Path(db.path).parent if db.path != ":memory:" else Path(tempfile.mkdtemp())) / "feedback"
     feedback = FeedbackStore(db, feedback_dir)
@@ -178,7 +203,9 @@ def create_app(
                                feature_on=lambda: features.on("slicing"))
         from app.domain.orca_exchange import Exchange
         slicing.exchange = Exchange.from_env(jobs.archive.max_file_bytes)
+        slicing.log_event = lambda msg: eventlog.add("info", "app", msg)
         jobs.slicing = slicing
+        slicer_there["fn"] = lambda: bool(slicing.client.cfg.enabled or slicing.exchange.configured or orca_gate_on())
     # The archive shown in the full OrcaSlicer, and files saved there taken in (app/domain/orca_mirror.py).
     orca_mirror = None
     if slicing is not None and slicing.exchange.configured:
@@ -218,12 +245,22 @@ def create_app(
                 target += 86400
             await asyncio.sleep(target - now)
             job_thumbs.prune()  # images of prints started outside the app (finding 40)
+            try:  # statistics older than "Keep for N days", after the nightly backup at 03:00
+                await stats.prune()
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app.stats").warning("Deleting old statistics failed", exc_info=True)
             try:
                 gone = feedback.purge()  # acknowledged feedback older than the chosen number of days
                 if gone:
                     eventlog.add("info", "app", Msg("log.ev.feedback_purged", n=gone))
             except Exception:  # noqa: BLE001
                 logging.getLogger("app.feedback").warning("Deleting old feedback failed", exc_info=True)
+            try:  # after the nightly backup at 03:00 (app/domain/retention.py)
+                gone_rows = await retention.prune()
+                if gone_rows:
+                    eventlog.add("info", "app", Msg("log.ev.history_pruned", n=sum(gone_rows.values())))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app.retention").warning("Deleting old history failed", exc_info=True)
             try:
                 n = jobs.hide_older(jobs.HIDE_AFTER_DAYS, "system") if jobs is not None else 0
                 if n:
@@ -274,7 +311,7 @@ def create_app(
         tasks.append(asyncio.ensure_future(stats.run()))
         tasks.append(asyncio.ensure_future(control_loop()))
         tasks.append(asyncio.ensure_future(temp_history.run()))
-        tasks.append(asyncio.ensure_future(notifier.run(manager, tile_for)))
+        tasks.append(hub.start())  # the tiles, built once for streams and notifications (tilehub.py)
         if slicing is not None and slicing.client.cfg.enabled:  # the loop rests while the feature is off
             tasks.append(asyncio.ensure_future(slicing.run()))
         if orca_mirror is not None:
@@ -298,6 +335,7 @@ def create_app(
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            await notifier.close()  # the notifications still being sent (code review 2026-12-09, N3)
             try:
                 hours.save()  # telt utskriftstid siden forrige lagring
             except Exception:  # noqa: BLE001
@@ -324,6 +362,7 @@ def create_app(
     app.state.hms = hms
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["HAS_JOBS"] = jobs is not None
+    templates.env.globals["asset"] = asset  # static addresses with the file's version (performance review L2)
     templates.env.globals["LANGS"] = LANGS
     templates.env.globals["LANG_SHORT"] = {"en": "EN", "nb": "NO", "uk": "УКР"}
     templates.env.globals["feeder_choices"] = feeder_choices
@@ -393,8 +432,27 @@ def create_app(
 
     sync_remote_state()
 
-    @app.middleware("http")
-    async def remote_gate(request: Request, call_next: Any) -> Any:
+    # The gates and the security headers, as one plain ASGI layer (performance review 2026-12-09, N3). They were
+    # five @app.middleware layers, and each passed every chunk of every response (the live stream too) through
+    # its own queue. The checks and their order are the same: host and origin, upload size, feature, remote
+    # access; the headers go on every answer, the gates' refusals too.
+    # Docker on a Linux host: a request from the container network's own gateway may be an IPv6 visitor from
+    # anywhere, handed on by Docker, when compose.yaml publishes "8000:8000" (security review 2026-12-10, M3). The
+    # address is classified as before; the first such request after start-up goes to the log and, for
+    # administrators, to Attention. Never on Docker Desktop, where every device comes that way (docker_gateway).
+    gateway = {"ip": docker_gateway(), "seen": False}
+    app.state.gateway = gateway
+
+    def note_gateway(request: Request) -> None:
+        peer = request.client.host if request.client else ""
+        if gateway["seen"] or peer != gateway["ip"] or access._trusted_proxy(peer):
+            return
+        gateway["seen"] = True
+        eventlog.add("warning", "app", Msg("log.ev.docker_gateway", ip=peer))
+
+    def remote_gate(request: Request) -> Optional[Response]:
+        if gateway["ip"]:
+            note_gateway(request)
         if not remote_state["on"] and (access.is_remote(access.client_ip(request))
                                        or access.forwarded_unverified(request)):
             lang = pick_lang(request.cookies.get(LANG_COOKIE))
@@ -404,25 +462,24 @@ def create_app(
             text = html.escape(tr.t("remote.blocked_text", lang))
             return HTMLResponse(f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>{title}</title>'
                                 f'<h1>{title}</h1><p>{text}</p></html>', status_code=403)
-        return await call_next(request)
+        return None
 
     # A feature that is switched off (Settings › Features) answers "not found" on its addresses.
-    @app.middleware("http")
-    async def feature_gate(request: Request, call_next: Any) -> Any:
+    def feature_gate(request: Request) -> Optional[Response]:
         name = features.for_path(request.url.path)
         if name and not features.on(name):
             return PlainTextResponse("Not found", status_code=404)
-        return await call_next(request)
+        return None
 
     # The largest upload per route (review 2026-11-25, finding 46). Without Content-Length (chunked) the
     # upload is rejected, so the server never buffers an unlimited body before the limit is checked.
     file_limit = (jobs.archive.max_file_bytes if jobs is not None else 1 << 30) + (1 << 20)
     UPLOAD_LIMITS = {"/files": file_limit, "/jobs": file_limit, "/firmware/upload": 3 << 30,
                      "/admin/backup/check": 50 << 30, "/admin/setup/check": 64 << 20, "/admin/printers/import/check": 2 << 20, "/api/feedback": 25 << 20,
+                     "/stock/import": 3 << 20,
                      "/admin/update/upload": updates.MAX_BUNDLE + (1 << 20)}
 
-    @app.middleware("http")
-    async def upload_limits(request: Request, call_next: Any) -> Any:
+    def upload_limits(request: Request) -> Optional[Response]:
         limit = UPLOAD_LIMITS.get(request.url.path) if request.method == "POST" else None
         if limit is not None and "multipart/form-data" in request.headers.get("content-type", ""):
             raw = request.headers.get("content-length")
@@ -430,12 +487,11 @@ def create_app(
                 return PlainTextResponse("Length required", status_code=411)
             if int(raw) > limit:
                 return PlainTextResponse("Too large", status_code=413)
-        return await call_next(request)
+        return None
 
-    @app.middleware("http")
-    async def host_and_origin_gate(request: Request, call_next: Any) -> Any:
+    def host_and_origin_gate(request: Request) -> Optional[Response]:
         """Review 2026-11-25, finding 2: reject foreign host names (DNS rebinding) and changing requests from
-                another origin. With login off the network is the only access control, so this must hold.
+        another origin. With login off the network is the only access control, so this must hold.
         """
         if not access.host_allowed(request.headers.get("host", "")):
             return PlainTextResponse("Unknown host. Add it to PRINTFARM_ALLOWED_HOSTS.", status_code=400)
@@ -445,25 +501,77 @@ def create_app(
             if site == "cross-site" or (origin and origin != "null"
                                         and origin.split("//", 1)[-1].lower() != request.headers.get("host", "").lower()):
                 return PlainTextResponse("Cross-origin request refused.", status_code=403)
-        return await call_next(request)
+        return None
 
-    @app.middleware("http")
-    async def security_headers(request: Request, call_next: Any) -> Any:
-        response = await call_next(request)
-        response.headers["Content-Security-Policy"] = CSP
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Frame-Options"] = "DENY"
+    GATES = (host_and_origin_gate, upload_limits, feature_gate, remote_gate)
+
+    def security_headers(request: Request, headers: MutableHeaders, status: int = 200) -> None:
+        headers["Content-Security-Policy"] = CSP
+        headers["X-Content-Type-Options"] = "nosniff"
+        headers["Referrer-Policy"] = "no-referrer"
+        headers["X-Frame-Options"] = "DENY"
         new_device = getattr(request.state, "new_device", None)
         if new_device:
-            response.set_cookie(DEVICE_COOKIE, new_device, max_age=10 * 365 * 86400, httponly=True,
-                                samesite="lax", secure=cookie_secure)
-        if request.url.path.startswith("/static"):
-            # Revalidate with ETag, so new versions are used without a forced reload.
-            response.headers["Cache-Control"] = "no-cache"
-        elif request.url.path != "/events":
-            response.headers["Cache-Control"] = "no-store"
-        return response
+            cookie = Response()
+            cookie.set_cookie(DEVICE_COOKIE, new_device, max_age=10 * 365 * 86400, httponly=True,
+                              samesite="lax", secure=cookie_secure)
+            for k, v in cookie.raw_headers:
+                if k == b"set-cookie":
+                    headers.append("set-cookie", v.decode("latin-1"))
+        path = request.url.path
+        if path.startswith("/static"):
+            # An address with the file's version in it (assets.py) never changes: kept for a year. Without it,
+            # revalidate with ETag, so new versions are used without a forced reload.
+            # Only a found file is kept: a refusal (remote gate, 403) or a 404 cached for a year by a browser or a
+            # proxy in front would break the page until the next release (security review 2026-12-09).
+            if status not in (200, 304):
+                headers["Cache-Control"] = "no-store"
+            else:
+                current = is_current(path, request.query_params.get("v", ""))
+                headers["Cache-Control"] = IMMUTABLE if current else "no-cache"
+        elif path != "/events":
+            headers["Cache-Control"] = "no-store"
+
+    class Gates:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            if scope["type"] != "http":
+                await self.inner(scope, receive, send)
+                return
+            request = Request(scope, receive)
+
+            async def send_with_headers(message: Any) -> None:
+                if message["type"] == "http.response.start":
+                    security_headers(request, MutableHeaders(scope=message), message.get("status", 200))
+                await send(message)
+
+            for gate in GATES:
+                refused = gate(request)
+                if refused is not None:
+                    await refused(scope, receive, send_with_headers)
+                    return
+            await self.inner(scope, receive, send_with_headers)
+
+    # Compressed: the app's own files (wall.js and app.css are 130 kB each) and the large JSON answers. Not the
+    # HTML pages, which carry the form token next to what a visitor typed (BREACH), and not the live stream.
+    GZIP_PATHS = ("/static/", "/api/wall", "/api/printers", "/api/temps")
+
+    class SomeGzip:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+            self.gzip = GZipMiddleware(inner, minimum_size=1024)
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            path = scope.get("path", "") if scope["type"] == "http" else ""
+            if path.startswith(GZIP_PATHS) and not path.startswith("/api/printers/"):
+                await self.gzip(scope, receive, send)
+            else:
+                await self.inner(scope, receive, send)
+
+    app.add_middleware(SomeGzip)
+    app.add_middleware(Gates)  # outermost: its headers go on the compressed answers too
 
     @app.exception_handler(NeedsLogin)
     async def _needs_login(request: Request, _exc: NeedsLogin) -> Response:
@@ -511,6 +619,11 @@ def create_app(
     attn_cache: Dict[str, Any] = {"at": 0.0, "n": 0}
 
     def attention_count() -> int:
+        """The number on Attention in the menu. Counted from the tiles the live stream keeps (tilehub.py), so a page
+        no longer builds every tile (performance review 2026-12-09, M3). Before that picture exists (the first
+        second after start-up, or an app without its background tasks) every tile is built, at most every 2 s."""
+        if DEFAULT_LANG in hub.tiles:
+            return hub.attention_count(DEFAULT_LANG)
         if time.monotonic() - attn_cache["at"] > 2.0:
             attn_cache["n"] = sum(1 for v in manager.views() if tile_for(v, DEFAULT_LANG)["attention"])
             attn_cache["at"] = time.monotonic()
@@ -706,10 +819,29 @@ def create_app(
         resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
         return resp
 
+    PAUSED_LINES = 5
+
+    def paused_lines(lang: str) -> List[Dict[str, str]]:
+        """Attention lines for users whose sign-ins from outside wait. Only names of real users, as the user has it,
+        and at most PAUSED_LINES and a line for the rest: the names typed on the login page are anyone's text
+        (security re-check of M2b, nit)."""
+        paused = auth.limiter.paused()
+        if not paused:
+            return []
+        users_by_key = {limiter_name(u.username): u.username for u in auth.users()}
+        found = [(users_by_key[k], m) for k, m in paused if k in users_by_key]
+        href = "/admin/remote?period=7#signins"
+        lines = [{"text": tr.t("attention.signins_paused", lang, user=name, minutes=minutes), "href": href}
+                 for name, minutes in found[:PAUSED_LINES]]
+        if len(found) > PAUSED_LINES:
+            lines.append({"text": tr.t("attention.signins_paused_more", lang, n=len(found) - PAUSED_LINES),
+                          "href": href})
+        return lines
+
     @app.post("/login", response_class=HTMLResponse)
     async def login(request: Request) -> Response:
         form = await request.form()
-        username, password = str(form.get("username", "")), str(form.get("password", ""))
+        username, password = str(form.get("username", "")).strip(), str(form.get("password", ""))
         cookie_token = request.cookies.get(LOGIN_CSRF_COOKIE, "")
         token = secrets.token_urlsafe(24)
         lang = lang_of(request)
@@ -718,18 +850,24 @@ def create_app(
         if not cookie_token or not csrf_ok(cookie_token, str(form.get("csrf", ""))):
             error, status = tr.t("login.err.expired", lang), 400
         else:
+            # The cap per name counts and applies only from outside, so nobody there can lock the farm's own
+            # people out (security review 2026-12-10, M2b).
+            outside = access.is_remote(ip) or access.forwarded_unverified(request)
             try:
-                user = auth.authenticate(username, password, ip)
+                user = auth.authenticate(username, password, ip, per_account=outside)
             except AuthError as exc:
                 error = err_text(exc, lang)
                 status = 429 if exc.msg.key == "auth.err.locked" else 401
-                auth.audit(username[:64] or None, "login_failed", detail=ip)
-                if access.is_remote(ip):
+                is_remote = access.is_remote(ip)
+                auth.audit(username[:64] or None, "login_failed", detail=ip,
+                           signin=rsi.columns(ip, is_remote, request.headers))
+                if is_remote:
                     eventlog.add("warning", "app", Msg("log.ev.remote_login_failed", user=username[:64], ip=ip))
             else:
                 session_token = auth.start_session(user)
-                auth.audit(user.username, "login", detail=ip)
-                if access.is_remote(ip):
+                is_remote = access.is_remote(ip)
+                auth.audit(user.username, "login", detail=ip, signin=rsi.columns(ip, is_remote, request.headers))
+                if is_remote:
                     eventlog.add("info", "app", Msg("log.ev.remote_login", user=user.username, ip=ip))
                 resp = RedirectResponse("/", status_code=303)
                 resp.set_cookie(SESSION_COOKIE, session_token, httponly=True, samesite="strict",
@@ -755,13 +893,20 @@ def create_app(
     # --- statusvegg -------------------------------------------------------------
     WHY_SHORT = {"queue.st.printing": "tile.why.printing"}
 
-    label_cache: Dict[str, Any] = {"key": None, "labels": {}}
+    label_cache: Dict[str, Any] = {"version": None, "key": None, "labels": {}}
 
     def farm_labels() -> Dict[str, str]:
-        """The model labels for the models in the farm now, so two that would share one are told apart."""
-        key = tuple(sorted({v["model"] or "" for v in manager.views()}))
-        if key != label_cache["key"]:
-            label_cache.update(key=key, labels=model_labels(key))
+        """The model labels for the models in the farm now, so two that would share one are told apart.
+
+        Read from the configs, and only when a printer was added, removed or moved: every tile asks. In 1.0.15 it
+        built every printer's view for every tile, so a full picture of 1000 printers took 16 s (performance
+        review 2026-12-09, H1 and N1; tests/test_tile_scaling.py)."""
+        version = (manager.config_version, len(manager.configs))
+        if version != label_cache["version"]:
+            key = tuple(sorted({c.model or "" for c in manager.configs.values()}))
+            if key != label_cache["key"]:
+                label_cache.update(key=key, labels=model_labels(key))
+            label_cache["version"] = version
         return label_cache["labels"]
 
     last_thumbs: Dict[str, Any] = {}  # printer → (job name, image address) of the newest job with an image
@@ -815,6 +960,10 @@ def create_app(
             q = jobs.queue_info(pid)
             if q:
                 t["queue_text"] = queue_text(q, lang)
+                if q.get("circuit"):  # a start held back by its power circuit (1.0.16): shown in Attention
+                    t["attention"] = True
+                    t["attention_text"] = t["attention_text"] + [tr.t("attn.circuit_wait", lang, circuit=q["circuit"])]
+                    t["attention_keys"] = t.get("attention_keys", []) + ["attn.circuit_wait"]
             nxt = jobs.requests.next_for(pid)
             t["next_request"] = None
             if nxt is not None:
@@ -870,12 +1019,16 @@ def create_app(
             out["stop_text"] = tr.t("project.tile.stopped", lang, reason=tr.text(pt["stop"], lang))
         return out
 
+    # The newest sent job waiting for Start, per printer: one read for every tile until the next write to the
+    # database (performance review 2026-12-09, N+1).
+    waiting_jobs = PerWrite(db, lambda: {r["printer_id"]: r["id"] for r in db.all(
+        "SELECT printer_id, MAX(id) AS id FROM jobs WHERE state = 'UPLOADED' AND outcome IS NULL "
+        "AND queued_at IS NULL GROUP BY printer_id")})
+
     def waiting_job(pid: str) -> Optional[int]:
         if jobs is None:
             return None
-        r = db.one("SELECT id FROM jobs WHERE printer_id = ? AND state = 'UPLOADED' AND outcome IS NULL "
-                   "AND queued_at IS NULL ORDER BY id DESC LIMIT 1", (pid,))
-        return r["id"] if r else None
+        return waiting_jobs.get().get(pid)
 
     def files_supported(pid: str) -> bool:
         a = manager.adapters.get(pid)
@@ -930,12 +1083,38 @@ def create_app(
             return head + " · " + tr.text(q["reason"], lang)
         return head
 
-    def snapshot(lang: str) -> Dict[str, Any]:
+    def picture_rest() -> Dict[str, Any]:
+        """Everything in a full picture but the tiles."""
         return {"racks": [r.to_dict() for r in racks.list()],
                 "rows": [w.to_dict() for w in racks.rows()] if racks.rows_on() else [],
-                "colour": racks.colour_mode(),
-                "tiles": [tile_for(v, lang) for v in manager.views()], "now": time.time(), "health": manager.health(),
-                "build": APP_VERSION}
+                "colour": racks.colour_mode(), "now": time.time(), "health": manager.health(), "build": APP_VERSION}
+
+    async def snapshot(lang: str) -> Dict[str, Any]:
+        """A full picture built now, in slices (tilehub.py): what /api/wall answers."""
+        return {**picture_rest(), "tiles": await hub.build_views(manager.views(), lang)}
+
+    # Each tile is built once per language and round and shared (performance review 2026-12-09, M1 and M3).
+    def tile_probe(pid: str) -> Any:
+        """What can change a tile without a status message, as a small key the hub compares every 2 s (code review
+        2026-12-09, L1): a hold in the background queue and what it takes next, maintenance, a start that is not
+        confirmed, the queue's next start, the door's undo, the newest job waiting for Start. All of it is in memory
+        or read once for every printer, so a look at 1000 printers costs a few milliseconds."""
+        if jobs is None:
+            return maintenance.is_on(pid)
+        ps = jobs.requests.printer_status.get(pid)
+        a = jobs.active_start(pid)
+        q = jobs.queue_info(pid)
+        return (maintenance.is_on(pid),
+                (ps.message.to_json(), ps.force, ps.next_request) if ps is not None else None,
+                (a["id"], a["state"]) if a else None,
+                tuple(sorted((k, str(v)) for k, v in q.items())) if q else None,
+                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid))
+
+    hub = TileHub(manager, tile_for, coalesce_s=coalesce_s, health=manager.health,
+                  base_langs=lambda: [DEFAULT_LANG, *notifier.langs()], probe=tile_probe)
+    hub.on_round.append(notifier.on_tiles)
+    app.state.hub = hub
+    app.state.retention = retention
 
     def i18n_bundle(lang: str) -> Dict[str, str]:
         return tr.bundle(lang, JS_I18N_PREFIXES)
@@ -948,20 +1127,181 @@ def create_app(
         lang = lang_of(request)
         can_admin = s.user.has_role("admin")
         start = firstrun_web.checklist(db, manager.configs, jobs is not None) if can_admin else None
+        # The Map view only while Floor map is on (a feature from 1.0.16; an installation without the key shows it)
+        map_on = features.on("floor_map")
         return render(request, "index.html", s, bundle=i18n_bundle(lang), getting_started=start,
-                      can_operate=s.user.has_role("operator"), can_admin=can_admin)
+                      can_operate=s.user.has_role("operator"), can_admin=can_admin, map_on=map_on)
+
+    def fs_feature_on(name: str) -> bool:
+        """Features as Full screen offers its boxes: "camera" is the camera tiles or any printer with a camera."""
+        if name == "camera":
+            return features.on("camera_tiles") or any(camera.available(pid) for pid in manager.configs)
+        return features.on(name)
+
+    def save_json_setting(key: str, value: Any, user: str) -> None:
+        db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE "
+                   "SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                   (key, json.dumps(value, ensure_ascii=False), now_iso(), user))
+
+    class BodyTooLarge(Exception):
+        pass
+
+    async def json_body(request: Request, limit: int) -> Any:
+        """A JSON body of at most limit bytes, refused before it is parsed (and before more than limit is read:
+        the Content-Length first, then the bytes as they come). Security review 2026-12-10, M1."""
+        raw = request.headers.get("content-length")
+        if raw is not None and (not raw.isdigit() or int(raw) > limit):
+            raise BodyTooLarge()
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > limit:
+                raise BodyTooLarge()
+        return json.loads(bytes(body))
+
+    def too_large(request: Request) -> JSONResponse:
+        return JSONResponse({"ok": False, "error": "too_large",
+                             "message": tr.t("fs.ed.too_large", lang_of(request))}, status_code=413)
+
+    fs_icon_tpl = templates.env.from_string(
+        '{% from "_icons.html" import icon %}{% for n in names %}<span data-icon="{{ n }}">{{ icon(n, 20) }}</span>{% endfor %}')
+
+    @app.get("/api/fullscreen/config")
+    async def fullscreen_config(request: Request) -> JSONResponse:
+        """What Full screen needs, read when it is opened rather than sent with every Status page (quality review
+        2026-12-10, P1): the box types offered with their options, the limits, the boards, what this user may change,
+        and for an editor the boxes' icons."""
+        s = require(request)
+        lang = lang_of(request)
+        can_edit = s.user.has_role("operator")
+        conf = full_screen.page_config(fs_feature_on, jobs is not None, lambda k: tr.t(k, lang),
+                                       await asyncio.to_thread(full_screen.load_boards, db), can_edit,
+                                       s.user.has_role("admin"))
+        if can_edit:
+            conf["icons"] = fs_icon_tpl.render(names=sorted({p["icon"] for p in conf["panels"]}))
+            conf["spare_msgs"] = full_screen.spare_messages(full_screen.load_messages(db), conf["boards"])
+        return JSONResponse(conf, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/fullscreen/boards")
+    async def fullscreen_boards(request: Request) -> JSONResponse:
+        """The boards Full screen shows, shared by every screen (operator 2026-12-10)."""
+        s = require(request)
+        return JSONResponse({"boards": full_screen.load_boards(db), "can_edit": s.user.has_role("operator")},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/fullscreen/boards")
+    async def fullscreen_boards_save(request: Request) -> JSONResponse:
+        """Operators and administrators change the boards; the whole list is sent and cleaned value by value."""
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        try:
+            data = await json_body(request, full_screen.BODY_MAX)
+            boards = full_screen.clean_boards(data.get("boards") if isinstance(data, dict) else None)
+        except (BodyTooLarge, full_screen.TooBig):
+            return too_large(request)
+        except (ValueError, TypeError, AttributeError, RecursionError):  # RecursionError: a deeply nested body
+            return JSONResponse({"ok": False}, status_code=400)
+        save_json_setting(full_screen.BOARDS_KEY, boards, s.user.username)
+        # A message whose box is removed is kept for a new Message box (full_screen.kept_messages): only an
+        # administrator clears a text.
+        msgs = full_screen.load_messages(db)
+        kept = full_screen.kept_messages(msgs, boards)
+        if kept != msgs:
+            save_json_setting(full_screen.MESSAGES_KEY, kept, s.user.username)
+        audit(request, s, "fs_boards_saved", None, ", ".join(f"{b['name']} ({len(b['boxes'])})" for b in boards)[:500])
+        return JSONResponse({"ok": True, "boards": boards})
+
+    @app.post("/api/fullscreen/message")
+    async def fullscreen_message_save(request: Request) -> JSONResponse:
+        """The text of a Message box. Administrators only; plain text, cut at full_screen.MESSAGE_MAX, and the old
+        and new text go to the audit log."""
+        s = require(request, "admin")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        try:
+            data = await json_body(request, full_screen.MESSAGE_BODY_MAX)
+            mid, text = str(data.get("id", "")), full_screen.clean_message(data.get("text"))
+        except BodyTooLarge:
+            return too_large(request)
+        except (ValueError, TypeError, AttributeError, RecursionError):  # RecursionError: a deeply nested body
+            return JSONResponse({"ok": False}, status_code=400)
+        if mid not in full_screen.message_ids(full_screen.load_boards(db)):
+            return JSONResponse({"ok": False}, status_code=404)
+        msgs = full_screen.load_messages(db)
+        old = msgs.get(mid, "")
+        msgs[mid] = text
+        save_json_setting(full_screen.MESSAGES_KEY, msgs, s.user.username)
+        audit(request, s, "fs_message_saved", mid, f"{old!r} → {text!r}"[:700])
+        return JSONResponse({"ok": True, "id": mid, "text": text})
+
+    @app.get("/api/fullscreen/data")
+    async def fullscreen_data(request: Request) -> JSONResponse:
+        """What the boxes of one board read from the server, in one request every 30 s for all of them
+        (full_screen.PARTS). The tiles come from the live stream; nothing here is per printer."""
+        require(request)
+        lang = lang_of(request)
+        q = request.query_params
+        parts = set(q.get("parts", "").split(",")) & set(full_screen.PARTS)
+        tz = stats_period.zone(unquote(request.cookies.get("pf_tz", ""))[:64])
+        now = time.time()
+        today = datetime.fromtimestamp(now, tz).date()
+        midnight = datetime(today.year, today.month, today.day, tzinfo=tz).timestamp()
+        stats_on = features.on("stats")
+        out: Dict[str, Any] = {}
+
+        def read() -> None:
+            if "today" in parts:
+                out["today"] = finished_between(db, midnight, now + 1) if stats_on else None
+            if "stats" in parts and stats_on:
+                out["stats"] = {}
+                for key in set(q.get("periods", "today").split(",")) & set(full_screen.PERIODS):
+                    start, _ = stats_period.preset_range(key, today) or (today, today)
+                    since = datetime(start.year, start.month, start.day, tzinfo=tz).timestamp()
+                    out["stats"][key] = board_figures(db, since, now + 1)
+            if "failed" in parts:
+                out["failed"] = {"n": board_figures(db, midnight, now + 1)["failed"],
+                                 "list": ended_prints(db, midnight, "FAILED", 20)}
+            if "events" in parts:
+                out["events"] = ended_prints(db, None, None, 10)
+            if "messages" in parts:
+                msgs = full_screen.load_messages(db)
+                out["messages"] = {k: msgs.get(k, "") for k in full_screen.message_ids(full_screen.load_boards(db))}
+            wall = getattr(request.app.state, "projects_wall", None)
+            if "projects" in parts and wall is not None and fs_feature_on("projects"):
+                out["projects"] = wall(lang, tz)
+        await asyncio.to_thread(read)
+        if "queue" in parts and jobs is not None:
+            plan = jobs.queue_plan()
+            rows = jobs.queued()
+            out["queue"] = {"n": len(rows), "list": [
+                {"id": j["id"], "file": j["original_name"], "printer": j["printer_id"], "printer_name": j["printer_name"],
+                 "eta_s": plan.get(j["id"], {}).get("eta_s"),
+                 "why": tr.text(plan.get(j["id"], {}).get("reason"), lang) if plan.get(j["id"], {}).get("reason") else ""}
+                for j in rows[:100]]}
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/wall")
-    async def api_wall(request: Request) -> JSONResponse:
+    async def api_wall(request: Request) -> Response:
+        """The hub's picture, the same text a new live stream gets, made once per round (improvement 4,
+        2026-12-09). Built fresh only when the hub does not run."""
         require(request)
-        return JSONResponse(snapshot(lang_of(request)))
+        lang = lang_of(request)
+        if hub.live():
+            await hub.flush()
+            _, text = await hub.picture_text(lang, None, picture_rest)
+            return Response(text, media_type="application/json")
+        return JSONResponse(await snapshot(lang))
 
     @app.get("/api/printers")
     async def api_printers(request: Request) -> JSONResponse:
         require(request)
         lang = lang_of(request)
-        return JSONResponse([{**tile_for(v, lang), "fields": v["fields"], "connection": v["connection"],
-                              "freshness": v["freshness"], "session": v["session"]} for v in manager.views()])
+        views = manager.views()
+        kept = await hub.kept(lang)  # improvement 4: the hub's tiles, at most about 2 s old
+        by_id = {t["id"]: t for t in (kept if kept is not None else await hub.build_views(views, lang))}
+        return JSONResponse([{**by_id[v["id"]], "fields": v["fields"], "connection": v["connection"],
+                              "freshness": v["freshness"], "session": v["session"]} for v in views if v["id"] in by_id])
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
@@ -975,9 +1315,12 @@ def create_app(
 
     @app.get("/events")
     async def events(request: Request) -> StreamingResponse:
+        """The live status stream (docs/features/tiles-and-control.md). A picture first, then only the fields that
+        changed (``patches``), built once and shared by every open stream (tilehub.py). ``?only=attention`` sends
+        only what the Attention page needs."""
         s = require(request)
         lang = lang_of(request)
-        sub = manager.subscribe_latest()
+        only = request.query_params.get("only") or None
 
         def still_allowed() -> bool:
             """A stream opened with a login ends when that session is taken back: the user was deleted, disabled,
@@ -987,13 +1330,13 @@ def create_app(
             return not s.token_hash or not auth.revoked(s)
 
         async def stream() -> AsyncIterator[str]:
-            seen_layout = layout["version"]
+            hub.start()
+            li = hub.listen(lang, only)
             last_tick = checked = time.monotonic()
             try:
                 yield "retry: 3000\n\n"
-                snap = snapshot(lang)
-                sigs = {t["id"]: signature(t) for t in snap["tiles"]}
-                yield sse("snapshot", snap)
+                at, text = await hub.picture_text(lang, only, picture_rest)
+                yield "event: snapshot\ndata: " + text + "\n\n"
                 while True:
                     if await request.is_disconnected():
                         break
@@ -1003,38 +1346,24 @@ def create_app(
                             yield sse("ended", {})  # the page reloads and meets the login
                             break
                     try:
-                        await asyncio.wait_for(sub.event.wait(), timeout=min(RECHECK_S, KEEPALIVE_S))
+                        await asyncio.wait_for(li.event.wait(), timeout=min(RECHECK_S, KEEPALIVE_S))
                     except asyncio.TimeoutError:
                         if time.monotonic() - last_tick >= KEEPALIVE_S:
                             last_tick = time.monotonic()
                             yield sse("tick", {"now": time.time(), "health": manager.health(), "build": APP_VERSION})
                         continue
-                    await asyncio.sleep(coalesce_s)  # merge updates within the window
-                    items = sub.take()
-                    if layout["version"] != seen_layout or any(i.get("layout") for i in items):
-                        seen_layout = layout["version"]
-                        snap = snapshot(lang)
-                        sigs = {t["id"]: signature(t) for t in snap["tiles"]}
-                        yield sse("snapshot", snap)
+                    if li.resync:  # the layout changed, or this stream fell behind: a new picture
+                        li.resync = False
+                        li.take(hub.round)
+                        at, text = await hub.picture_text(lang, only, picture_rest)
+                        yield "event: snapshot\ndata: " + text + "\n\n"
                         continue
-                    changed, removed = [], []
-                    for v in items:
-                        if v.get("removed"):
-                            removed.append(v["id"])
-                            sigs.pop(v["id"], None)
-                            continue
-                        if v["id"] not in manager.configs:
-                            continue
-                        tl = tile_for(v, lang)
-                        sg = signature(tl)
-                        if sigs.get(tl["id"]) != sg:
-                            sigs[tl["id"]] = sg
-                            changed.append(tl)
-                    if changed or removed:
-                        yield sse("update", {"tiles": changed, "removed": removed, "now": time.time(),
-                                             "health": manager.health()})
+                    out = li.take(at)
+                    if out:
+                        last_tick = time.monotonic()
+                        yield "".join(out)
             finally:
-                manager.unsubscribe_latest(sub)
+                hub.unlisten(li)
 
         return StreamingResponse(
             stream(), media_type="text/event-stream",
@@ -1444,6 +1773,8 @@ def create_app(
         if jobs is not None:
             from app.domain.scheduler import load_rules
             jobs.scheduler.rules = load_rules(db)
+            jobs.scheduler.circuits.reload()  # the circuits travel with the settings
+            jobs.scheduler.circuits.forget_feature()
         n = {k: len(v["new"]) + len(v["changed"]) for k, v in result["sections"].items()}
         audit(request, s, "setup_imported", safety.name, json.dumps(n))
         return set_flash(RedirectResponse("/admin/backup", status_code=303),
@@ -1550,8 +1881,25 @@ def create_app(
     async def attention_page(request: Request) -> HTMLResponse:
         s = require(request)
         lang = lang_of(request)
-        tiles = [t for t in (tile_for(v, lang) for v in manager.views()) if t["attention"]]
+        kept = await hub.kept(lang)
+        if kept is None:
+            tiles = [t for t in await hub.build_views(manager.views(), lang) if t["attention"]]
+        else:
+            # Only the printers the hub has with attention are built fresh (improvement 4, 2026-12-09); one that got
+            # attention in the last 2 s comes with the page's live stream.
+            tiles = [t for t in await hub.build_views([manager.view(t["id"]) for t in kept if t["attention"]], lang)
+                     if t["attention"]]
         tiles.sort(key=lambda t: t["name"].lower())
+        # A forced start still waits for a full power circuit, so Force start is not offered while it is full
+        # (security review 2026-12-09). Read fresh here: the tiles are shared and built every 2 s.
+        circuit_full: Dict[str, str] = {}
+        ctx = jobs.scheduler.round() if jobs is not None and any(t.get("hold_queue") for t in tiles) else None
+        if ctx is not None:  # one read of the circuits for the page, not one per held printer (quality review M2)
+            for t in tiles:
+                if t.get("hold_queue"):
+                    w = jobs.scheduler.circuit_wait(t["id"], ctx=ctx)
+                    if w is not None:
+                        circuit_full[t["id"]] = w.circuit
         groups: Dict[str, List[Dict[str, Any]]] = {}
         fold_keys: Dict[str, str] = {}  # each group's reason key (attn.*), the key its fold is remembered by
         for t in tiles:
@@ -1565,16 +1913,21 @@ def create_app(
         if jobs is not None and jobs.projects.enabled():
             plates = jobs.projects.waiting_to_be_cleared()  # Waiting to be cleared (docs/features/projects.md)
             # The printer types in a line ("P1S 0.4 mm") in the language's decimal sign, where the text is made for a person
-            project_lines = [{"text": tr.text(Msg(m.key, **{k: (dec_text(v, lang) if k == "types" else v)
-                                                             for k, v in m.params.items()}), lang), "href": href}
-                             for m, href in jobs.projects.attention_items()]
+            # Each line as a card like a printer's, with the button that fixes it (feedback 2026-12-09, item 1)
+            project_lines = attention_web.project_cards(jobs.projects.attention_items(), tr, lang, dec_text)
         app_lines = []  # about the app itself, not a printer
         if remote_state["forced_off"] and access.mode == "off" and s.user.has_role("admin"):  # gone once someone logs in
             app_lines.append({"text": tr.t("attention.remote_forced_off", lang), "href": "/admin/remote"})
-        return render(request, "attention.html", s, groups=list(groups.items()), fold_keys=fold_keys, total=len(tiles),  # the same number as the badge in the menu (design review L8)
+        if s.user.has_role("admin"):  # names whose sign-ins from outside wait after many wrong passwords (M2b)
+            app_lines.extend(paused_lines(lang))
+        if gateway["seen"] and s.user.has_role("admin"):  # until the next start (security review 2026-12-10, M3)
+            app_lines.append({"text": tr.t("attention.docker_gateway", lang), "href": "/log?level=warning"})
+        # Stock below the warn level (docs/features/stock.md, "Warnings"), when Stock is on and the setting is on
+        stock_lines = app.state.stock_attention(lang) if features.on("stock") else []
+        return render(request, "attention.html", s, circuit_full=circuit_full, groups=list(groups.items()), fold_keys=fold_keys, total=len(tiles),  # the same number as the badge in the menu (design review L8)
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
                       cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines,
-                      app_lines=app_lines)
+                      app_lines=app_lines, stock_lines=stock_lines)
 
     # --- power relays (P4b, administrator only) ---------------------------------------------
     async def relay_rows() -> List[Dict[str, Any]]:
@@ -1662,6 +2015,18 @@ def create_app(
             return JSONResponse({"error": "not found"}, status_code=404)
         return JSONResponse(temp_history.series(pid), headers={"Cache-Control": "no-store"})
 
+    TEMPS_BATCH = 100  # printers per request for the XL tiles' graphs
+
+    @app.get("/api/temps")
+    async def temps_batch(request: Request) -> JSONResponse:
+        """The temperature graphs of several printers in one answer: ``?ids=a,b,c`` (at most TEMPS_BATCH). The XL
+        tiles ask for the ones on the screen together, instead of one request per tile (performance review
+        2026-12-09, M4: 40 requests a second per browser at 1000 printers). Unknown printers are left out."""
+        require(request)
+        ids = [i for i in (request.query_params.get("ids") or "").split(",") if i][:TEMPS_BATCH]
+        return JSONResponse({pid: temp_history.series(pid) for pid in dict.fromkeys(ids) if pid in manager.configs},
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/api/printers/{pid}/job-thumb.png")
     async def printer_job_thumb(request: Request, pid: str) -> Response:
         require(request)
@@ -1688,19 +2053,54 @@ def create_app(
 
     # --- remote access -----------------------------------------------------------------------
     async def remote_page(request: Request, s: Session) -> HTMLResponse:
-        rows = db.all("SELECT at, actor, action, detail FROM audit_log WHERE action IN ('login', 'login_failed') "
-                      "ORDER BY id DESC LIMIT 1000")
-        logins = [dict(r) for r in rows if r["detail"] and access.is_remote(r["detail"])][:50]
+        q = request.query_params
+        period = q.get("period", rsi.DEFAULT_PERIOD)
+        period = period if period in rsi.PERIODS else rsi.DEFAULT_PERIOD
+        one_user = q.get("user")
+        one_user = one_user[:64] if one_user is not None else None
+        # Away from the event loop: with years of sign-ins the sums still take some milliseconds (quality review M1).
+        signin_ctx = await asyncio.to_thread(signins.panel, period, one_user)
+        signin_ctx.update({"period": period, "periods": rsi.periods(), "user_lines": rsi.USER_LINES,
+                           "one_user": one_user, "user_all": rsi.USER_ALL,
+                           "open": "period" in q or one_user is not None})
         ident = getattr(request.state, "ident", None)
         return render(request, "admin_remote.html", s, remote_on=remote_state["on"], mode=access.mode,
+                      logins_keep=retention.days("remote_logins"), logins_keep_choices=KEEP_KINDS["remote_logins"].choices,
                       local_nets=[str(n) for n in access.nets], remote_nets=[str(n) for n in access.remote_nets],
-                      trust_forwarded=access.trust_forwarded, logins=logins,
+                      trust_forwarded=access.trust_forwarded, si=signin_ctx,
                       here_remote=bool(ident and ident.remote), here_ip=access.client_ip(request),
                       has_admin=auth.active_admins() > 0, mode_from_app=access.mode_from_app)
 
     @app.get("/admin/remote", response_class=HTMLResponse)
     async def admin_remote(request: Request) -> HTMLResponse:
         return await remote_page(request, require(request, "admin"))
+
+    @app.get("/admin/remote/signins.csv")
+    async def admin_remote_signins_csv(request: Request, period: str = rsi.DEFAULT_PERIOD) -> Response:
+        """Every remote sign-in in the period as CSV, read in batches. Names typed on the login page are chosen by
+        whoever typed them, so a cell a spreadsheet would run as a formula gets an apostrophe (rsi.csv_cell)."""
+        s = require(request, "admin")
+        period = period if period in rsi.PERIODS else rsi.DEFAULT_PERIOD
+        lang = lang_of(request)
+        head = [tr.t("remote.csv.time", lang), tr.t("remote.user", lang), tr.t("remote.address", lang),
+                tr.t("remote.result", lang), tr.t("remote.csv.via", lang)]
+        ok, refused = tr.t("remote.ok", lang), tr.t("remote.failed", lang)
+        audit(request, s, "remote_signins_csv", None, period)
+
+        def lines() -> Iterator[str]:
+            buf = io.StringIO()
+            w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+            w.writerow(head)
+            yield "\ufeff" + buf.getvalue()
+            for r in signins.export(period):
+                buf.seek(0)
+                buf.truncate()
+                w.writerow([rsi.csv_cell(c) for c in (r["at"], r["actor"], r["detail"],
+                                                       ok if r["action"] == "login" else refused, r["via"])])
+                yield buf.getvalue()
+
+        return StreamingResponse(lines(), media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="remote-sign-ins-{period}.csv"', "Cache-Control": "no-store"})
 
     @app.post("/admin/remote")
     async def admin_remote_set(request: Request) -> Response:
@@ -1716,6 +2116,52 @@ def create_app(
         eventlog.add("warning" if not on else "info", "app",
                      Msg("log.ev.remote_on" if on else "log.ev.remote_off", user=s.user.username))
         return set_flash(RedirectResponse("/admin/remote", status_code=303), Msg("flash.saved"))
+
+    @app.post("/admin/remote/keep")
+    async def admin_remote_keep(request: Request) -> Response:
+        """How long the remote sign-ins are kept (30, 90, 365 or 730 days; operator 2026-12-09)."""
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        try:
+            ok = retention.set("remote_logins", int(f.get("days", "")), s.user.username)
+        except ValueError:
+            ok = False
+        if ok:
+            audit(request, s, "retention", "remote_logins", str(retention.days("remote_logins")))
+        return set_flash(RedirectResponse("/admin/remote?period=7#signins", status_code=303),
+                         Msg("flash.saved") if ok else Msg("flash.history_invalid"))
+
+    @app.get("/admin/history", response_class=HTMLResponse)
+    async def admin_history(request: Request) -> HTMLResponse:
+        """Settings › History: how long each kind of history is kept (app/domain/retention.py)."""
+        s = require(request, "admin")
+        return render(request, "admin_history.html", s, kinds=KEEP_PAGE_KINDS, days=retention.all(),
+                      defaults={k: KEEP_KINDS[k].default for k in KEEP_PAGE_KINDS}, max_days=KEEP_MAX_DAYS,
+                      choices={k: KEEP_KINDS[k].choices for k in KEEP_PAGE_KINDS},
+                      saved=request.query_params.get("saved") == "1")
+
+    @app.post("/admin/history")
+    async def admin_history_set(request: Request) -> Response:
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        # Every value is checked before any is saved: one that cannot be chosen keeps them all as they were and
+        # says so, like Remote access does (code review 2026-12-09, L3).
+        wanted: Dict[str, int] = {}
+        for k in KEEP_PAGE_KINDS:
+            try:
+                n = int(str(f.get(k, "")).strip())
+            except ValueError:
+                n = -1
+            if not retention.allowed(k, n):
+                return set_flash(RedirectResponse("/admin/history", status_code=303), Msg("flash.history_invalid"))
+            wanted[k] = n
+        changed = []
+        for k, n in wanted.items():
+            if n != retention.days(k) and retention.set(k, n, s.user.username):
+                changed.append(f"{k}={n}")
+        if changed:
+            audit(request, s, "retention", None, ", ".join(changed))
+        return RedirectResponse("/admin/history?saved=1", status_code=303)
 
     LOGIN_MODE_NEXT = ("/admin/remote", "/setup?step=2")
     LOGIN_MODE_LIMIT = "\x00login-mode:"  # the limiter's name for password tries in this form
@@ -2251,6 +2697,8 @@ def create_app(
                 if r.status == "update":
                     what = [t("pimport.changes", cols=", ".join(
                         t("pimport.secret") if c == "secret" else t(f"pimport.col.{c}") for c in r.changes))]
+                    if r.secret == "removed":
+                        what.append(t("pimport.secret_removed"))
                 else:
                     what = [f"{t('vendor.' + r.vendor)} {r.model}"]
                 if r.new_rack:
@@ -2370,6 +2818,8 @@ def create_app(
             audit(request, s, "printer_created", pid, "import")
         for pid in result["updated"]:
             audit(request, s, "printer_updated", pid, "import")
+        for pid, before in result.get("moved", {}).items():
+            audit(request, s, "printer_address_changed", pid, f"{before} -> {(r.get(pid) or {}).get('host')}")
         audit(request, s, "printers_imported", safety.name if safety else None, json.dumps(n))
         for pid in result["created"] + result["updated"]:
             await apply_to_manager(pid)
@@ -2764,10 +3214,14 @@ def create_app(
         row = r.get(pid)
         if row is None:
             return HTMLResponse("Not found", status_code=404)
+        # Only an administrator moves a printer to another address: the stored code goes to whatever answers
+        # there (security review 2026-12-10). Operators keep every other field.
+        if (data.get("host") or "").strip() != str(row["host"]) and not s.user.has_role("admin"):
+            return HTMLResponse("Only an administrator can change a printer's address.", status_code=403)
         try:
             placement = placement_from(data)
             base_hours = base_hours_from(data)
-            r.update(pid, input_from(data, row["vendor"]))
+            before = r.update(pid, input_from(data, row["vendor"]))
             racks.place(pid, *placement)
         except (ValidationError, RackError) as exc:
             safe = {**row, **{k: v for k, v in data.items() if k not in ("access_code", "password", "csrf")}}
@@ -2783,6 +3237,10 @@ def create_app(
             audit(request, s, "printer_hours_base", pid, "-" if base_hours is None else f"{base_hours:g}")
         audit(request, s, "printer_updated", pid,
               "secret changed" if data.get("access_code") or data.get("password") else None)
+        if before is not None:  # the addresses, never a code
+            audit(request, s, "printer_address_changed", pid,
+                  f"{before} -> {(r.get(pid) or {}).get('host')}"
+                  + ("" if r.has_secret(pid) else "; stored code removed"))
         await apply_to_manager(pid)
         bump_layout()
         if serial_odd(row["vendor"], data.get("serial")):
@@ -2853,10 +3311,7 @@ def create_app(
     @app.get("/settings", response_class=HTMLResponse)
     async def settings_page(request: Request) -> HTMLResponse:
         s = require(request)
-        ident = getattr(request.state, "ident", None)
-        nf = None if (ident is not None and ident.anonymous) else \
-            notify_web.form_ctx(notifier, str(s.user.id), tr, lang_of(request))
-        return render(request, "settings.html", s, racks=[r.to_dict() for r in racks.list()], nf=nf)
+        return render(request, "settings.html", s)
 
     search_index: Dict[str, Any] = {}  # language -> (texts version, texts, settings_menu index)
 
@@ -2877,7 +3332,7 @@ def create_app(
     firstrun_web.register(app, db=db, require=require, render=render, features=features, auth=auth, access=access,
                           printers=lambda: sorted(c.name for c in manager.configs.values()),
                           lang_switch=lang_switch, lang_switch_key=LANG_SWITCH_KEY, form_with_csrf=form_with_csrf,
-                          audit=audit, farm=farm, has_jobs=jobs is not None)
+                          audit=audit, farm=farm, has_jobs=jobs is not None, stats_started=stats.started)
 
     # --- projects (docs/features/projects.md) ------------------------------------------------------------------
     if jobs is not None:
@@ -2887,12 +3342,23 @@ def create_app(
 
     # --- stock (docs/features/stock.md, L1) -------------------------------------------------------------------
     from app.web import stock_web
+    def stock_went_low(items: List[Dict[str, Any]]) -> None:
+        """A notification when an item goes below its warn level (receivers that chose "Stock below the warn
+        level"). Sent from a page's request, so it must never fail the change that was saved."""
+        try:
+            langs = notifier.langs()
+            notifier.dispatch([Event("stock_low", f"stock:{x['item_id']}", x["text"], "", None,
+                                     {lg: tr.t("notify.body.stock_low", lg, n=x["n"], low=x["low"]) for lg in langs})
+                               for x in items])
+        except Exception:  # noqa: BLE001
+            logging.getLogger("app.stock").warning("Stock notification failed", exc_info=True)
+
     stock_web.register(app, db=db, require=require, render=render, forbidden=Forbidden, tr=tr, lang_of=lang_of,
-                       audit=audit, models=lambda: sorted({c.model for c in manager.configs.values() if c.model}))
+                       audit=audit, models=lambda: sorted({c.model for c in manager.configs.values() if c.model}),
+                       notify_low=stock_went_low, host_allowed=access.host_allowed)
 
     notify_web.register(app, notifier=notifier, require=require, render=render, forbidden=Forbidden, tr=tr,
-                        lang_of=lang_of, audit=audit,
-                        settings_ctx=lambda request, s: {"racks": [r.to_dict() for r in racks.list()]})
+                        lang_of=lang_of, audit=audit)
 
     # --- log: printer changes, job events and app errors -------------------------------------
     @app.get("/help", response_class=HTMLResponse)
@@ -3005,49 +3471,100 @@ def create_app(
 
     # --- statistics (operator 2026-11-30) ------------------------------------------------------
     @app.get("/stats", response_class=HTMLResponse)
-    async def stats_page(request: Request, p: str = "7d", saved: str = "", purged: str = "") -> HTMLResponse:
+    async def stats_page(request: Request) -> HTMLResponse:
         s = require(request)
         lang = lang_of(request)
-        period = p if p in STAT_PERIODS else "7d"
+        # The period is in the address (design round 2026-12-09, item 14), counted in the viewer's time zone,
+        # which the browser keeps in the cookie pf_tz (common.js); without it, the machine's.
+        tz_name = unquote(request.cookies.get("pf_tz", ""))[:64]
+        tz = stats_period.zone(tz_name)
+        per = stats_period.parse(request.query_params, time.time(), tz)
         # From the printer table, so also disabled printers are listed with a name (not id)
         names = {r["id"]: (r["name"], r["model"]) for r in db.all("SELECT id, name, model FROM printers")}
         names.update({pid: (c.name, c.model) for pid, c in manager.configs.items()})
 
         def text_for(code: str, pid: Optional[str]) -> Optional[str]:
             return hms.text(code, lang, tr, device=hms_device(pid)) if hms is not None and code else None
-        data = await asyncio.to_thread(compute_stats, db, period, time.time(), text_for=text_for,
-                                       purged=stats.purged_at(), printer_names=names)
-        return render(request, "stats.html", s, st=data, periods=list(STAT_PERIODS), keep_days=stats.keep_days(),
-                      keep_range=STAT_KEEP_RANGE, saved=bool(saved), purged=bool(purged))
 
-    @app.post("/stats/keep")
+        purged_at = stats.purged_at()
+        data = await asyncio.to_thread(compute_stats, db, per.since, per.until, text_for=text_for, purged=purged_at,
+                                       printer_names=names, compare=(per.prev_since, per.prev_until))
+        return render(request, "stats.html", s, st=data, before=data["before"], per=stats_period.to_dict(per),
+                      buttons=stats_period.BUTTONS, presets=stats_period.PRESETS, max_days=stats_period.MAX_DAYS,
+                      tz_used=tz_name, keep_days=stats.keep_days())
+
+    # Settings › Statistics (operator 2026-12-09, items 13 and 24): how long the statistics are kept, and deleting
+    # those older than a number of days. No "delete all": switching the feature off does that, after a question.
+    def stats_settings(request: Request, s: Session, *, saved: bool = False, deleted: int = -1,
+                       ask: Optional[Dict[str, Any]] = None, days: int = 0, status_code: int = 200) -> HTMLResponse:
+        return render(request, "settings_statistics.html", s, status_code=status_code, keep_days=stats.keep_days(),
+                      keep_range=STAT_KEEP_RANGE, saved=saved, deleted=deleted, ask=ask, days=days or 365)
+
+    @app.get("/settings/statistics", response_class=HTMLResponse)
+    async def statistics_settings(request: Request, saved: str = "", deleted: str = "") -> HTMLResponse:
+        s = require(request, "admin")
+        return stats_settings(request, s, saved=bool(saved), deleted=int(deleted) if deleted.isdigit() else -1)
+
+    @app.post("/settings/statistics/keep")
     async def stats_keep(request: Request) -> Response:
         s = require(request, "admin")
         f = await form_with_csrf(request, s)
         try:
             n = stats.set_keep_days(int(f.get("days", "")), s.user.username)
         except ValueError:
-            return RedirectResponse("/stats", status_code=303)
+            return stats_settings(request, s, status_code=400)
+        await stats.prune()
         audit(request, s, "stats_keep_days", None, str(n))
-        return RedirectResponse("/stats?saved=1#stats-admin", status_code=303)
+        return RedirectResponse("/settings/statistics?saved=1#keep", status_code=303)
 
-    @app.post("/stats/purge")
-    async def stats_purge(request: Request) -> Response:
+    @app.post("/settings/statistics/delete-older")
+    async def stats_delete_older(request: Request) -> Response:
+        """Asks first and says how much goes; deletes only with "confirm"."""
         s = require(request, "admin")
-        await form_with_csrf(request, s)
-        n = stats.purge_all(s.user.username)
-        audit(request, s, "stats_purged", None, str(n))
-        return RedirectResponse("/stats?purged=1#stats-admin", status_code=303)
+        f = await form_with_csrf(request, s)
+        try:
+            days = max(1, min(3650, int(f.get("days", ""))))
+        except ValueError:
+            return stats_settings(request, s, status_code=400)
+        if f.get("confirm") != "1":
+            before = datetime.fromtimestamp(time.time() - days * 86400).strftime("%Y-%m-%d %H:%M")
+            return stats_settings(request, s, ask={"days": days, "n": await stats.count_older(days), "before": before},
+                                  days=days)
+        n = await stats.delete_older(days)
+        audit(request, s, "stats_deleted_older", None, f"{days} d: {n}")
+        return RedirectResponse(f"/settings/statistics?deleted={n}#delete", status_code=303)
 
     # --- start rules (milestone C, part 2) ------------------------------------------------------
+    def rack_key(rid: str) -> str:
+        """A form name for a rack: simulated racks have ids such as "sim:Rack A"."""
+        return hashlib.sha1(rid.encode()).hexdigest()[:12]
+
+    def circuit_loads() -> List[Dict[str, Any]]:
+        """Each power circuit with its load now (Settings › Start rules and › Power circuits)."""
+        c = jobs.scheduler.circuits
+        hot = jobs.scheduler.hot_now()
+        out = []
+        for ci in c.circuits:
+            load = c.load(ci, manager.configs, jobs._rack_of, hot)
+            out.append({"id": ci.id, "name": ci.name, "fuse_a": ci.fuse_a, "limit_pct": ci.limit_pct,
+                        "racks": list(ci.racks), **load})
+        return out
+
     def start_rules_page(request: Request, s: Session, error: Optional[str] = None, saved: bool = False,
                          status_code: int = 200) -> HTMLResponse:
         rules = jobs.scheduler.rules
-        rack_rows = [{"id": r.id, "name": r.name, "rule": rules.groups.get(r.id)} for r in racks.list() if not r.simulated]
+        lang = lang_of(request)
+        # Every rack, the simulated ones too (item 18, 1.0.16): they are kept by their id like the others.
+        rack_rows = [{"id": r.id, "key": rack_key(r.id), "name": r.name, "simulated": r.simulated,
+                      "rule": rules.groups.get(r.id)} for r in racks.list()]
         from app.adapters.bambu.codec import DOOR_MODELS
+        from app.domain.scheduler import readback
         door_models = [{"model": m, "on": m in jobs.door.settings.models} for m in sorted(DOOR_MODELS)]
+        circuits = circuit_loads() if features.on("power_circuits") else None
         return render(request, "admin_start_rules.html", s, status_code=status_code, rules=rules, racks=rack_rows,
-                      heating=jobs.scheduler.heating(), error=error, saved=saved, door_models=door_models)
+                      heating=jobs.scheduler.heating(), error=error, saved=saved, door_models=door_models,
+                      printers=len(manager.configs), circuits=circuits,
+                      readback=[tr.text(m, lang) for m in readback(rules, len(manager.configs))])
 
     @app.get("/admin/start-rules", response_class=HTMLResponse)
     async def admin_start_rules(request: Request) -> HTMLResponse:
@@ -3080,12 +3597,13 @@ def create_app(
                                  else jobs.scheduler.rules.send_expire_min),
                 door_open_min_s=(num("door_open_min_s", 1, 600, float) if data.get("door_open_min_s")
                                  else jobs.scheduler.rules.door_open_min_s))
+            # A rack's rule is kept while the rack is gone for now (a simulated rack between restarts).
+            rules.groups = dict(jobs.scheduler.rules.groups)
             for r in racks.list():
-                if r.simulated:
-                    continue
-                if data.get(f"g_{r.id}_on") == "1" or data.get(f"g_{r.id}_n"):
-                    rules.groups[r.id] = GroupRule(data.get(f"g_{r.id}_on") == "1", num(f"g_{r.id}_n", 1, 500),
-                                                   num(f"g_{r.id}_gap", 0, 240, float))
+                k = rack_key(r.id)
+                if data.get(f"g_{k}_on") == "1" or data.get(f"g_{k}_n"):
+                    rules.groups[r.id] = GroupRule(data.get(f"g_{k}_on") == "1", num(f"g_{k}_n", 1, 500),
+                                                   num(f"g_{k}_gap", 0, 240, float))
         except (ValueError, TypeError):
             return start_rules_page(request, s, error=tr.t("rules.err.number", lang), status_code=400)
         jobs.scheduler.set_rules(rules, s.user.username)
@@ -3096,6 +3614,87 @@ def create_app(
             if on != (m in jobs.door.settings.models):
                 jobs.door.set_model(m, on, s.user.username)
         return start_rules_page(request, s, saved=True)
+
+    # --- power circuits (feature "power_circuits", 1.0.16) ----------------------------------------------
+    def circuits_page(request: Request, s: Session, error: Optional[str] = None, status_code: int = 200
+                      ) -> HTMLResponse:
+        c = jobs.scheduler.circuits
+        loads = circuit_loads()
+        on_circuit = {r: ci["name"] for ci in loads for r in ci["racks"]}
+        rack_list = [{"id": r.id, "key": rack_key(r.id), "name": r.name, "simulated": r.simulated,
+                      "circuit": on_circuit.get(r.id)} for r in racks.list()]
+        models = sorted({cfg.model for cfg in manager.configs.values() if cfg.model} |
+                        set(DEFAULT_DRAW_W) | set(c.draw_w))
+        draws = [{"model": m, "key": rack_key("model:" + m), "w": c.draw(m), "default": c.default_draw(m),
+                  "in_farm": sum(1 for cfg in manager.configs.values() if cfg.model == m)} for m in models]
+        return render(request, "admin_circuits.html", s, status_code=status_code, circuits=loads, racks=rack_list,
+                      draws=draws, fuses=FUSES, volts=VOLTS, unknown_w=UNKNOWN_MODEL_W, error=error)
+
+    @app.get("/admin/power-circuits", response_class=HTMLResponse)
+    async def admin_circuits(request: Request) -> HTMLResponse:
+        s = require(request, "admin")
+        if jobs is None:
+            return HTMLResponse("Not found", status_code=404)
+        return circuits_page(request, s)
+
+    @app.post("/admin/power-circuits", response_class=HTMLResponse)
+    async def save_circuit(request: Request) -> Response:
+        s = require(request, "admin")
+        if jobs is None:
+            return HTMLResponse("Not found", status_code=404)
+        data = await form_with_csrf(request, s)
+        lang = lang_of(request)
+        c = jobs.scheduler.circuits
+        cid = data.get("id") or None
+        keys = {rack_key(r.id): r.id for r in racks.list()}
+        chosen = [keys[k[2:]] for k in data.keys() if k.startswith("r_") and k[2:] in keys]
+        try:
+            fuse, pct = int(data.get("fuse_a", "")), int(data.get("limit_pct", "").strip() or DEFAULT_LIMIT_PCT)
+            cid = c.save_circuit(cid, name=data.get("name", ""), fuse_a=fuse, limit_pct=pct, racks=chosen,
+                                 user=s.user.username)
+        except CircuitError as exc:
+            return circuits_page(request, s, error=tr.t(str(exc), lang), status_code=400)
+        except ValueError:
+            return circuits_page(request, s, error=tr.t("rules.err.number", lang), status_code=400)
+        ci = c.get(cid)
+        audit(request, s, "circuit_saved", ci.name, json.dumps(ci.to_dict())[:500])
+        return set_flash(RedirectResponse("/admin/power-circuits", status_code=303), Msg("flash.saved"))
+
+    @app.post("/admin/power-circuits/{cid}/delete", response_class=HTMLResponse)
+    async def delete_circuit(request: Request, cid: str) -> Response:
+        s = require(request, "admin")
+        if jobs is None:
+            return HTMLResponse("Not found", status_code=404)
+        await form_with_csrf(request, s)
+        c = jobs.scheduler.circuits
+        ci = c.get(cid)
+        if ci is None:
+            return circuits_page(request, s, error=tr.t("circuits.err.unknown", lang_of(request)), status_code=404)
+        c.delete(cid, s.user.username)
+        audit(request, s, "circuit_deleted", ci.name, None)
+        return set_flash(RedirectResponse("/admin/power-circuits", status_code=303), Msg("flash.circuit_deleted", name=ci.name))
+
+    @app.post("/admin/power-circuits/draw", response_class=HTMLResponse)
+    async def save_circuit_draw(request: Request) -> Response:
+        s = require(request, "admin")
+        if jobs is None:
+            return HTMLResponse("Not found", status_code=404)
+        data = await form_with_csrf(request, s)
+        c = jobs.scheduler.circuits
+        models = {cfg.model for cfg in manager.configs.values() if cfg.model} | set(DEFAULT_DRAW_W) | set(c.draw_w)
+        values: Dict[str, Optional[int]] = {}
+        try:
+            for m in models:
+                raw = (data.get("w_" + rack_key("model:" + m)) or "").strip()
+                if raw:
+                    values[m] = int(raw)
+                    if not 0 <= values[m] <= 10000:
+                        raise ValueError(m)
+            c.set_draws(values, s.user.username)
+        except (ValueError, CircuitError):
+            return circuits_page(request, s, error=tr.t("circuits.err.watts", lang_of(request)), status_code=400)
+        audit(request, s, "circuit_draw_changed", None, json.dumps(c.draw_w)[:500])
+        return set_flash(RedirectResponse("/admin/power-circuits", status_code=303), Msg("flash.saved"))
 
     @app.get("/admin/racks", response_class=HTMLResponse)
     async def admin_racks(request: Request) -> HTMLResponse:
@@ -3180,23 +3779,44 @@ def create_app(
         where = f"rack-{rack_id}" if rack_id else f"row-{row_id}" if do != "delete" else "rows"
         return RedirectResponse(f"/admin/racks#{where}", status_code=303)
 
-    # --- features that can be switched off (operator 2026-12-07) --------------------------------
+    # --- features that can be switched off (operator 2026-12-07; layout B 2026-12-09) ------------------
+    def offered_features() -> List[str]:
+        return [f.name for f in FEATURE_LIST if jobs is not None or not f.jobs]
+
+    def features_page_for(request: Request, s: Session, *, saved: bool = False, state: Optional[Dict[str, bool]] = None,
+                          confirm_stats: int = -1) -> HTMLResponse:
+        return render(request, "admin_features.html", s, names=offered_features(), state=state or features.all(),
+                      saved=saved, pages={f.name: f.page.href for f in FEATURE_LIST if f.page is not None},
+                      has_slicer=slicer_there["fn"](), confirm_stats=confirm_stats)
+
     @app.get("/admin/features", response_class=HTMLResponse)
     async def features_page(request: Request, saved: str = "") -> HTMLResponse:
         s = require(request, "admin")
-        return render(request, "admin_features.html", s, names=list(FEATURES), state=features.all(), saved=bool(saved))
+        return features_page_for(request, s, saved=bool(saved))
 
     @app.post("/admin/features")
     async def save_features(request: Request) -> Response:
-        """The form sends every box: one that is not ticked is switched off."""
+        """The form sends every box: one that is not ticked is switched off. Switching Statistics off deletes every
+        statistic, so it is asked first: without "delete_stats" the page comes back with the question and nothing is
+        saved (operator 2026-12-09)."""
         s = require(request, "admin")
         data = await form_with_csrf(request, s)
-        for name in FEATURES:
-            on = data.get(name) == "1"
+        wanted = {name: data.get(name) == "1" for name in offered_features()}
+        if features.on("stats") and not wanted.get("stats", True) and data.get("delete_stats") != "1":
+            return features_page_for(request, s, state={**features.all(), **wanted}, confirm_stats=await stats.count())
+        for name, on in wanted.items():
             if features.set(name, on, s.user.username):
                 audit(request, s, "feature_changed", name, "on" if on else "off")
                 if name == "rows":
                     bump_layout()
+                if name == "stats":
+                    if on:
+                        stats.started(s.user.username)
+                    else:
+                        n = await stats.purge_all(s.user.username)
+                        audit(request, s, "stats_purged", None, str(n))
+                if name == "power_circuits" and jobs is not None:
+                    jobs.scheduler.circuits.forget_feature()  # the start scheduler sees it at once
         return RedirectResponse("/admin/features?saved=1", status_code=303)
 
     @app.post("/admin/racks/{rid}/delete")

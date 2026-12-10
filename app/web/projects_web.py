@@ -11,9 +11,9 @@ import csv
 import io
 import shutil
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import FastAPI, Request
@@ -21,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.datastructures import UploadFile
 
 from app.auth import csrf_ok
+from app.domain import stats_period
 from app.domain.archive import ArchiveError
 from app.domain.projects import PRIORITIES, NeedsConfirm, NeedsOrder, ProjectError, type_label
 from app.i18n import Msg, Translator
@@ -35,6 +36,18 @@ def _local(iso: Optional[str]) -> str:
         return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M")
     except ValueError:
         return iso
+
+
+def _short(iso: Optional[str], tz: Optional[tzinfo] = None) -> str:
+    """The time for Full screen's Active projects: "14:20" today, otherwise the date too (24-hour clock), in the viewer's time
+    zone (``tz``, from the cookie pf_tz as in Statistics; quality review 2026-12-09, N1), else the machine's."""
+    if not iso:
+        return ""
+    try:
+        t = datetime.fromisoformat(iso).astimezone(tz)
+    except ValueError:
+        return iso
+    return t.strftime("%H:%M") if t.date() == datetime.now(t.tzinfo).date() else t.strftime("%Y-%m-%d %H:%M")
 
 
 def _int(value: Any) -> Optional[int]:
@@ -134,6 +147,12 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
             return {"types": out, "unreachable": True}
         return {"types": out, "unreachable": False}
 
+    async def live_now() -> tuple:
+        """The cards and the shared printers now, built away from the event loop (quality review 2026-12-09, H1).
+        ``cards()`` is built once and kept until the next write or for a couple of seconds, for the page, its live
+        part and every screen in Full screen alike."""
+        return await asyncio.to_thread(lambda: (ps.cards(), ps.shared_rows()))
+
     @app.get("/projects", response_class=HTMLResponse)
     async def projects_page(request: Request) -> HTMLResponse:
         s = require(request)
@@ -141,11 +160,84 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         groups: Dict[str, List[Dict[str, Any]]] = {k: [] for k in ("active", "paused", "draft", "done", "cancelled")}
         for p in ps.list():
             p["pct"] = round(100 * p["good"] / p["target"]) if p["target"] else 0
-            p["forecast"] = ps.forecast(p["id"]) if p["state"] in ("active", "paused") else None
+            # The active projects are shown as cards, with their own forecast; the table has the paused ones.
+            p["forecast"] = ps.forecast(p["id"]) if p["state"] == "paused" else None
             groups[p["state"]].append(p)
+        cards, shared = await live_now()
         return render(request, "projects.html", s, groups=groups, priorities=PRIORITIES, pool=alloc_rows(None, lang),
                       scopes=scopes(lang), can_edit=s.user.has_role("operator"),
-                      waiting=ps.waiting_to_be_cleared(), local=_local)
+                      waiting=ps.waiting_to_be_cleared(), local=_local, cards=cards, shared=shared,
+                      root_name=tr.t("files.projects_root", lang))
+
+    @app.get("/projects/live", response_class=HTMLResponse)
+    async def projects_live(request: Request) -> HTMLResponse:
+        """The live part of the Projects page (the cards and the shared printers now), read again every 15 s."""
+        s = require(request)
+        cards, shared = await live_now()
+        resp = render(request, "_projects_live.html", s, cards=cards, shared=shared,
+                      can_edit=s.user.has_role("operator"), local=_local)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    def wall(lang: str, tz: Any) -> Dict[str, Any]:
+        """One entry per active project, texts ready to show: the Projects boxes of Full screen read it as the part
+        "projects" of the board's one data request (quality review 2026-12-10, L1), and the board editor through
+        /api/projects/wall. Runs in a worker thread."""
+        def t(key: str, **kw: Any) -> str:
+            return tr.t(key, lang, **kw)
+        out = []
+        for c in ps.cards():
+            needs = [needs_text(n, lang) for n in c["needs"]]
+            if c["needs_more"]:
+                needs.append(t("project.card.needs_more", n=c["needs_more"]))
+            out.append({"id": c["id"], "name": c["name"], "reference": c["reference"],
+                        "count": t("project.sbar.of", good=c["good"], target=c["target"]),
+                        "pct_good": c["pct_good"], "pct_progress": c["pct_progress"],
+                        "pct_rejected": c["pct_rejected"],
+                        "printing": t("project.card.printing_n", n=c["progress"]) if c["progress"] else "",
+                        "rejected": t("project.card.rejected_n", n=c["rejected"]) if c["rejected"] else "",
+                        "done": (t("project.card.done_about", when=_short(c["done_about"], tz)) if c["done_about"]
+                                 else t("project.card.done_unknown")),
+                        "pace": (t("project.card.pace", n=c["pace_h"]) if c["pace_h"] is not None
+                                 else t("project.card.pace_none")),
+                        "printers": t("project.card.printers", x=c["printing"], y=c["printers"]),
+                        "needs_title": t("project.card.needs"), "needs": needs})
+        return {"projects": out, "title": t("fs.box.projects"), "empty": t("project.wall.empty"),
+                "gone": t("fs.project_gone"), "rotate_s": 15}
+    app.state.projects_wall = wall
+
+    @app.get("/api/projects/wall")
+    async def projects_wall(request: Request) -> JSONResponse:
+        """The same, on its own: the board editor reads it once for its list of projects."""
+        require(request)
+        tz = stats_period.zone(unquote(request.cookies.get("pf_tz", ""))[:64])
+        resp = JSONResponse(await asyncio.to_thread(wall, lang_of(request), tz))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    def needs_text(n: Dict[str, Any], lang: str) -> str:
+        """One line under "Needs a person", as plain text (Full screen has no buttons)."""
+        t = lambda key, **kw: tr.t(key, lang, **kw)  # noqa: E731
+        k = n["kind"]
+        if k == "clear":
+            if n["stop"]:
+                what = t("project.tile.stopped", reason=tr.text(n["stop"], lang))
+            elif n["uncertain"]:
+                what = t("project.tile.finish_unseen", part=n["part"])
+            elif n["auto_rejected"]:
+                what = t("project.tile.failed", part=n["part"])
+            else:
+                what = t("project.tile.to_clear", part=n["part"], n=n["n"])
+            return f"{n['printer']}: {what}"
+        if k == "cannot":
+            return f"{n['printer']}: " + t("project.prn.cannot", reason=tr.text(n["why"], lang))
+        if k == "blocked":
+            return f"{n['printer']}: " + t("project.prn.blocked", part=n["part"])
+        if k == "no_file":
+            return t("project.card.no_file", part=n["part"], types=n["types"])
+        if k == "no_verdict":
+            return t("project.card.no_verdict", n=n["n"])
+        return t("project.card.no_printers")
 
     @app.post("/projects/new")
     async def project_new(request: Request) -> Response:
@@ -673,36 +765,6 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
         if not isinstance(body, dict):
             body = {}
         return s, body
-
-    @app.get("/api/projects/band")
-    async def api_band(request: Request) -> JSONResponse:
-        """The TV wall's band (phase 3): each active project's progress and finish, and those done today."""
-        require(request)
-        lang = lang_of(request)
-
-        def short(iso: Optional[str]) -> str:
-            if not iso:
-                return ""
-            try:
-                return datetime.fromisoformat(iso).astimezone().strftime("%d.%m %H:%M")
-            except ValueError:
-                return ""
-        rows = []
-        for b in ps.band():
-            if b["state"] == "done":
-                when = tr.t("project.band.done", lang, time=short(b["finished_at"]))
-            elif b["earliest"] or b["pace"]:
-                when = " – ".join(x for x in (short(b["earliest"]), short(b["pace"])) if x)
-            elif b.get("why"):  # say why instead of leaving the time empty (design review M4)
-                when = (tr.t("project.ov.why_no_file", lang, part=b.get("why_part") or "") if b["why"] == "no_file"
-                        else tr.t("project.ov.why_no_printers", lang))
-            else:
-                when = ""
-            rows.append({"name": b["name"], "reference": b["reference"], "state": b["state"], "pct": b["pct"],
-                         "count": tr.t("project.col.progress_label", lang, good=b["good"], target=b["target"]),
-                         "when": when, "priority": b["priority"],
-                         "waiting": tr.t("project.band.waiting", lang, n=b["waiting"]) if b.get("waiting") else ""})
-        return JSONResponse({"projects": rows}, headers={"Cache-Control": "no-store"})
 
     # --- choosing printers (operator 2026-12-08): the dialog's data and one Save --------------------------
     def layout() -> List[tuple]:

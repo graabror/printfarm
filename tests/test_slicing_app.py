@@ -224,11 +224,15 @@ def test_admin_page_defaults_and_file_page_slice(tmp_path):
         assert r.status_code == 303
         assert load_defaults(svc.db)["P1S 0.4"] == {"quality": "fine", "process": "0.20mm Standard @BBL X1C",
                                                      "filament": {"PETG": "Bambu PETG Basic @BBL X1C"}}
-        # the filament per material is on the card, not folded away under the profiles (operator 2026-12-09)
+        # the filament per material is on the card, in its own fold that starts folded (operator 2026-12-09,
+        # item 19); its summary says how many are chosen by hand
         card = c.get("/admin/slicer").text
         line = '<b>PETG</b> → <span data-fil-text>Bambu PETG Basic @BBL X1C</span>'
         assert line in card and card.index(line) < card.index('<select name="filament:P1S 0.4:PETG"')
-        assert card.index(line) < card.index("<details")
+        fold = card.index('<details class="fil-fold">')
+        assert fold < card.index(line) and "1 valgt for hånd" in card or "chosen by hand" in card
+        # Item 20: the button says what it saves; item 21: the sections fold and have ids for the sub-menu
+        assert 'id="types" data-section' in card and 'id="own" data-section' in card
         assert "data-fil-auto hidden>" in card  # chosen, so not "(automatic)"
         assert "Materialet kommer fra utskriften eller fra filamentet i skriveren" in card  # the page is in nb
         src = jobs.archive.add(_stl(tmp_path / "kube.stl"), "kube.stl", "admin")

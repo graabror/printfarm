@@ -240,6 +240,16 @@ function Install-Printfarm {
       Set-Content -Path 'printfarm.env' -Value $env_lines -Encoding ascii
     }
   }
+  # Before 1.0.16 compose.yaml published the port on IPv6 as well, where Docker hands connections on from its own
+  # gateway, a local address (security review 2026-12-10, M3). The line as it was shipped becomes IPv4 only; a line
+  # someone changed is left alone.
+  $oldPortLine = '^(\s*-\s*")(\$\{PRINTFARM_HOST_PORT:-8000\}|8000):8000"\s*$'
+  $composeLines = @(Get-Content 'compose.yaml')
+  if ($composeLines | Where-Object { $_ -match $oldPortLine }) {
+    $composeLines = $composeLines | ForEach-Object { if ($_ -match $oldPortLine) { "$($Matches[1])0.0.0.0:$($Matches[2]):8000`"" } else { $_ } }
+    [IO.File]::WriteAllLines((Join-Path (Get-Location) 'compose.yaml'), [string[]]$composeLines, (New-Object Text.UTF8Encoding $false))
+    Note "compose.yaml: the port is now published on IPv4 only (0.0.0.0), as since 1.0.16."
+  }
   if ($port -ne '8000' -or $env:PRINTFARM_TAG) {
     $lines = @()
     if ($port -ne '8000') { $lines += "PRINTFARM_HOST_PORT=$port" }

@@ -1,16 +1,19 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('slicer.title') }} · {{ t('app.title') }}{% endblock %}
 {% from "_quality.html" import quality_seg, resolution_list with context %}
-{% block head %}<script src="/static/js/quality.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/quality.js') }}" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('slicer.title') }}</h2>
 <p class="note">{{ t('slicer.help') }}</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{# Sections that fold, with a sub-menu in the Settings menu (operator 2026-12-09, items 19-21) #}
 {% if not enabled %}
-<section class="panel narrow"><p>{{ t('slice.not_configured_note') }}</p></section>
+{# Switched on without a slicer: how to get one (Settings › Add-ons) #}
+<section class="warn-box"><p>{{ t('slice.not_configured_note') }}</p>
+  <p><a href="/admin/addons">{{ t('features.slicing_install') }}</a></p></section>
 {% else %}
-<section class="panel narrow">
-  <h3>{{ t('slicer.status') }}</h3>
+<details class="panel narrow fold-sec" id="status" data-section open>
+  <summary><h3>{{ t('slicer.status') }}</h3></summary>
   {% if problem %}<p class="error" role="alert">{{ problem }}</p>
   {% elif health %}<dl class="kv">
     <dt>{{ t('slicer.state') }}</dt><dd>{{ t('slicer.ready') if health.ok else t('slicer.not_ready') }}</dd>
@@ -21,8 +24,10 @@
     <dt>{{ t('slicer.queued') }}</dt><dd class="tnum">{{ health.queued }}</dd>
   </dl>{% endif %}
   {% if too_old %}<p class="error" role="alert">{{ t('slicer.too_old', min=slicer_min) }} <a href="/help#files-that-do-not-fit">{{ t('slicer.too_old_how') }}</a></p>{% endif %}
-</section>
+</details>
 {% if rows %}
+<details class="fold-sec sec-group" id="types" data-section open>
+<summary><h3>{{ t('slicer.types_title') }}</h3></summary>
 <form method="post" action="/admin/slicer/defaults" class="form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="note">{{ t('slicer.defaults_help') }}</p>
@@ -35,8 +40,11 @@
     {{ resolution_list([r], r.quality) }}
     {# Filament per material, on the card (operator 2026-12-09): the material itself comes from the print or the
        loaded filament; this only says which filament profile is used for it. #}
+    {# Folded from the start (item 19): the summary says how many materials have a chosen profile #}
     {% if r.materials %}
-    <h4 class="fil-head">{{ t('slicer.filament_title') }}</h4>
+    {% set nchosen = r.materials | selectattr('chosen') | list | length %}
+    <details class="fil-fold">
+    <summary>{{ t('slicer.filament_title') }} <span class="muted small">({{ t('slicer.filament_count', n=r.materials | length, chosen=nchosen) }})</span></summary>
     <p class="muted small">{{ t('slicer.filament_help') }}</p>
     <ul class="quality-res fil-map">
       {% for m in r.materials %}<li data-fil="{{ m.m }}" data-auto="{{ m.auto or '–' }}"><b>{{ m.m }}</b> → <span data-fil-text>{{ m.chosen or m.auto or '–' }}</span> <span class="muted" data-fil-auto {% if m.chosen %}hidden{% endif %}>({{ t('slicer.filament_is_auto') }})</span></li>
@@ -54,6 +62,7 @@
       {% endfor %}
       <label class="check small"><input type="checkbox" data-show-all> {{ t('quality.advanced.show_all') }}</label>
     </details>
+    </details>
     {% endif %}
     <details class="quality-advanced" {% if r.exact %}open{% endif %}>
       <summary>{{ t('slicer.process_title') }}</summary>
@@ -68,22 +77,25 @@
     {% endif %}
   </section>
   {% endfor %}
-  <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+  {# Item 20: the button says what it saves, and stands apart from the next section #}
+  <div class="actions section-save"><button type="submit" class="btn primary">{{ t('slicer.types_save') }}</button>
+    <span class="muted small">{{ t('slicer.types_save_help') }}</span></div>
 </form>
+</details>
 {% endif %}
-<section class="panel narrow">
-  <h3>{{ t('slicer.upload_title') }}</h3>
+<details class="panel narrow fold-sec" id="own" data-section open>
+  <summary><h3>{{ t('slicer.upload_title') }}</h3></summary>
   <p class="note">{{ t('slicer.upload_help') }}</p>
   <form method="post" action="/admin/slicer/profile" enctype="multipart/form-data" class="form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('slicer.upload_file') }} <input type="file" name="file" accept=".json,application/json" required></label>
     <div class="actions"><button type="submit" class="btn primary">{{ t('slicer.upload') }}</button></div>
   </form>
-</section>
+</details>
 {% endif %}
 {# The full OrcaSlicer in the browser: optional and run by the operator. The app only links to it. #}
-<section class="panel narrow" id="slicerGui">
-  <h3>{{ t('slicer.gui.title') }}</h3>
+<details class="panel narrow fold-sec" id="slicerGui" data-section open>
+  <summary><h3>{{ t('slicer.gui.title') }}</h3></summary>
   {% if gate_on %}
   {# Behind the gate (docs/design/orca-gui.md, B1): the address is the gate's, and the login is printfarm's #}
   <p class="note">{{ t('slicer.gui.gate_on') }}</p>
@@ -110,5 +122,5 @@
     {% else %}{{ t('slicer.exchange.ok', n=exchange.waiting) }}{% endif %}</p>
   {% if mirror is not none and exchange.found %}<p class="small" id="mirrorStatus">{{ t('slicer.mirror.ok', n=mirror.links) }}</p>
   <p class="note">{{ t('slicer.mirror.mount') }}</p>{% endif %}
-</section>
+</details>
 {% endblock %}

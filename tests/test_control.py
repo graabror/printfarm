@@ -257,15 +257,15 @@ def test_card_badges_k2_text_and_unknown():
                 "freshness": "FRESH", "fields": fields, "last_contact_age_s": 0}
         return [(b["kind"], b["tone"], b["text"]) for b in tile(view, tr, "nb", maintenance=maintenance)["badges"]]
 
+    # Since 1.0.16 only what the tile's bottom line reads (improvement 8): connection, Wi-Fi, maintenance, hours.
     assert badges(errors=[], firmware="01.09.00.00", wifi_dbm=-52) == [
-        ("conn", "ok", "Tilkoblet"), ("wifi", "ok", "Wi-Fi sterkt"), ("fw", "plain", "Firmware 01.09.00.00")]
+        ("conn", "ok", "Tilkoblet"), ("wifi", "ok", "Wi-Fi sterkt")]
     got = badges(wifi_dbm=-78, errors=[{"code": "0300_4000", "message": "Dyse tett", "severity": "error"}],
                  maintenance=True)
-    assert ("wifi", "bad", "Wi-Fi svakt") in got and ("errors", "bad", "1 feil") in got
-    assert ("maint", "warn", "Til vedlikehold") in got and ("fw", "unknown", "Firmware ukjent") in got
-    assert ("errors", "unknown", "Feil: ukjent") in badges()  # connected, but the error list is unknown
+    assert got == [("conn", "ok", "Tilkoblet"), ("wifi", "bad", "Wi-Fi svakt"), ("maint", "warn", "Til vedlikehold")]
+    assert [b[0] for b in badges()] == ["conn", "wifi"]  # unknown errors and firmware: no badge
     off = badges(conn="DISCONNECTED")
-    assert off[0][1] == "bad" and ("wifi", "unknown", "Wi-Fi ukjent") in off and not [b for b in off if b[0] == "errors"]
+    assert off[0][1] == "bad" and ("wifi", "unknown", "Wi-Fi ukjent") in off
 
 async def test_leftover_cancel_code_does_not_block_new_start(clock, tmp_path):
     """P2S keeps PRINT_ERROR_0300_400C after a cancel. It does not block a new start; other errors do."""
@@ -346,6 +346,7 @@ def test_enclosed_bambu_models_use_the_operator_photos(tmp_path, monkeypatch):
     from app import models
     from app.models import model_photo
     monkeypatch.setattr(models, "PHOTO_DIR", tmp_path)
+    monkeypatch.setattr(models, "PHOTO_RECHECK_S", 0)  # a picture put in the folder counts at once here (app: 30 s)
     built_in = models.BUILT_IN_PHOTO_DIR
     monkeypatch.setattr(models, "BUILT_IN_PHOTO_DIR", None)
     # With no picture of the installation's own and none with the app: drawings.

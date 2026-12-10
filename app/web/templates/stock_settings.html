@@ -1,0 +1,123 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('stock.settings.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/combo.js') }}" defer></script>{% endblock %}
+{# Stock settings (docs/features/stock.md, "Stock settings"): everything about the stock that is set once and
+   changed seldom. Each section has its own form, so saving one leaves the others as they are. #}
+{% block settings %}
+<h2>{{ t('stock.settings.title') }}</h2>
+<p class="note">{{ t('stock.settings.help') }} <a href="/stock">{{ t('stock.back') }}</a></p>
+<script type="application/json" id="stockOptions">{{ all_options|safe }}</script>
+<p class="visually-hidden" id="comboStatus" aria-live="polite" data-n="{{ t('combo.count', n='{n}') }}" data-none="{{ t('combo.none') }}" data-new="{{ t('combo.use_new', v='{v}') }}"></p>
+
+<section class="panel" id="locations" aria-labelledby="stLoc">
+  <h3 id="stLoc">{{ t('stock.settings.locations') }}</h3>
+  <p class="note">{{ t('stock.settings.locations_help') }}</p>
+  <ul class="loc-list">
+  {% for l in locations %}
+    <li>
+      <form method="post" action="/stock/locations/{{ l.id }}" class="loc-row">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}#locations">
+        <label>{{ t('stock.loc_name') }} <input class="field" name="name" value="{{ l.name }}" required maxlength="40"></label>
+        <label>{{ t('stock.area') }} <input class="field" name="area" value="{{ l.area or '' }}" maxlength="40" data-combo="area" placeholder="{{ t('stock.optional') }}"></label>
+        <span class="muted tnum">{{ t('stock.loc_count', n=l.qty) }}</span>
+        <button type="submit" class="btn">{{ t('act.save') }}</button>
+      </form>
+      {% if can_admin and not l.qty and locations|length > 1 %}
+      <form method="post" action="/stock/locations/{{ l.id }}/delete" class="inline" data-confirm="{{ t('stock.loc_delete_confirm', name=l.name) }}" data-confirm-danger>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}#locations">
+        <button type="submit" class="btn danger" aria-label="{{ t('stock.loc_delete_named', name=l.name) }}">{{ t('stock.loc_delete') }}</button>
+      </form>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  <form method="post" action="/stock/locations" class="loc-row">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}#locations">
+    <label>{{ t('stock.loc_new') }} <input class="field" name="name" required maxlength="40"></label>
+    <label>{{ t('stock.area') }} <input class="field" name="area" maxlength="40" data-combo="area" placeholder="{{ t('stock.optional') }}"></label>
+    <button type="submit" class="btn primary">{{ t('act.create') }}</button>
+  </form>
+  <p class="note">{{ t('stock.loc_help') }}</p>
+</section>
+
+<section class="panel" id="options" aria-labelledby="stOpt">
+  <h3 id="stOpt">{{ t('stock.settings.options') }}</h3>
+  <p class="note">{{ t('stock.settings.options_help') }}</p>
+  {% for field, title, rows in options %}
+  <details class="stock-opt" {% if rows %}open{% endif %}>
+    <summary>{{ t(title) }} <span class="muted tnum">{{ rows | length }}</span></summary>
+    {% if rows %}
+    <ul class="opt-list">
+    {% for r in rows %}
+      <li>
+        <form method="post" action="/stock/options/{{ field }}/rename" class="loc-row">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="old" value="{{ r.value }}">
+          <label><span class="visually-hidden">{{ t('stock.opt_rename', v=r.value) }}</span>
+            <input class="field" name="new" value="{{ r.value }}" required maxlength="{{ 20 if field == 'unit' else 60 }}" data-combo="{{ field }}"></label>
+          <span class="muted tnum">{{ t('stock.opt_uses', n=r.n) }}</span>
+          <button type="submit" class="btn">{{ t('stock.opt_save') }}</button>
+        </form>
+        {% if not r.n %}
+        <form method="post" action="/stock/options/{{ field }}/remove" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="value" value="{{ r.value }}">
+          <button type="submit" class="btn" aria-label="{{ t('stock.opt_remove_named', v=r.value) }}">{{ t('stock.opt_remove') }}</button>
+        </form>
+        {% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ t('stock.opt_none') }}</p>{% endif %}
+  </details>
+  {% endfor %}
+</section>
+
+{% if can_admin %}
+<section class="panel" id="labels" aria-labelledby="stLab">
+  <h3 id="stLab">{{ t('stock.settings.labels') }}</h3>
+  <form method="post" action="/stock/settings" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="labels">
+    <label>{{ t('stock.label_format') }}
+      <select name="label_format">{% for f in formats %}<option value="{{ f }}" {% if cfg['stock.label_format'] == f %}selected{% endif %}>{{ t('stock.label_a4') if f == 'a4' else t('stock.label_roll', size=f.replace('x', ' × ')) }}</option>{% endfor %}</select></label>
+    <label>{{ t('stock.label_base') }} <input name="label_base" value="{{ cfg['stock.label_base'] }}" maxlength="200" inputmode="url" autocomplete="off" placeholder="{{ t('stock.label_base_ph') }}"><small>{{ t('stock.label_base_help') }}</small></label>
+    <div class="actions"><a class="btn" href="/stock/labels">{{ t('stock.labels') }}</a><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+  </form>
+</section>
+{% endif %}
+
+<section class="panel" id="import" aria-labelledby="stImp">
+  <h3 id="stImp">{{ t('stock.settings.import') }}</h3>
+  <p class="note">{{ t('stock.settings.import_help') }}</p>
+  <div class="actions">
+    <a class="btn" href="/stock/export.csv" download>{{ t('stock.csv_filament') }}</a>
+    <a class="btn" href="/stock/export.csv?tab=parts" download>{{ t('stock.csv_parts') }}</a>
+    <a class="btn primary" href="/stock/import">{{ t('stock.import') }}</a>
+  </div>
+  {% if batches %}
+  <h4>{{ t('stock.batches') }}</h4>
+  <ul class="small">{% for b in batches %}<li><time datetime="{{ b.at }}" data-local="datetime">{{ b.at[:16].replace('T', ' ') }} UTC</time> · {{ b.user|who }} · {{ t('stock.batch.' ~ b.kind) }}{% if b.state == 'undone' %} <span class="chip">{{ t('stock.undone') }}</span>{% endif %}</li>{% endfor %}</ul>
+  <p class="small"><a href="/stock/history">{{ t('stock.history') }}</a></p>
+  {% endif %}
+</section>
+
+<section class="panel" id="warnings" aria-labelledby="stWarn">
+  <h3 id="stWarn">{{ t('stock.settings.warnings') }}</h3>
+  <form method="post" action="/stock/settings" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="warnings">
+    <label class="check"><input type="checkbox" name="attention" value="1" {% if cfg['stock.attention'] == '1' %}checked{% endif %}> {{ t('stock.warn_attention') }}</label>
+    <p class="note">{{ t('stock.warn_attention_help') }}</p>
+    <label class="check"><input type="checkbox" name="notify" value="1" {% if cfg['stock.notify'] == '1' %}checked{% endif %}> {{ t('stock.warn_notify') }}</label>
+    <p class="note">{{ t('stock.warn_notify_help') }}</p>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+  </form>
+</section>
+
+<section class="panel" id="count" aria-labelledby="stCount">
+  <h3 id="stCount">{{ t('stock.settings.count') }}</h3>
+  <form method="post" action="/stock/settings" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="count">
+    <label class="check"><input type="checkbox" name="count_mode" value="1" {% if cfg['stock.count_mode'] == '1' %}checked{% endif %}> {{ t('stock.count_mode') }}</label>
+    <p class="note">{{ t('stock.count_mode_help') }}</p>
+    <div class="actions">{% if cfg['stock.count_mode'] == '1' %}<a class="btn" href="/stock/count">{{ t('stock.count') }}</a>{% endif %}<button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+  </form>
+</section>
+{% endblock %}

@@ -12,7 +12,7 @@ from app.domain.jobs import JobService, JobServiceConfig
 from app.domain.manager import StatusManager
 from app.domain.status import PrintState
 from app.web.app import create_app
-from tests.conftest import CORE, FAST, VIEWER_PW, Services, csrf_of, login
+from tests.conftest import CORE, FAST, VIEWER_PW, Services, csrf_of, features_on, login
 from tests.fakes import files
 
 PRUSA = dataclasses.replace(CORE, feeder="single")
@@ -144,6 +144,7 @@ def test_not_fitting_is_grouped_with_the_action_first(web):
         Without a slicer it says what must be done. The list per printer is behind "Show printers".
     """
     svc, factory, jobs, c, tmp = web
+    features_on(svc.db, "slicing")  # switched on without a slicer: the page says what must be done
     with c:
         login(c, "ola", "operatør-passord-1")
         c.get("/lang/nb")

@@ -1254,7 +1254,7 @@ EOF
         echo "services:"
         echo "  printfarm:"
         echo "    ports:"
-        for P in $EXTRA_PORTS; do echo "      - \"$P:8000\""; done
+        for P in $EXTRA_PORTS; do echo "      - \"0.0.0.0:$P:8000\""; done  # IPv4 only, as compose.yaml
       } > "$DDIR/compose.override.yaml"
       note "printfarm keeps answering on port 8000 and on:$EXTRA_PORTS."
     fi

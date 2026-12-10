@@ -54,7 +54,7 @@ def test_api_wall_tiles_unknowns_and_errors(clock, services):
     assert t["p1s"]["cls"] == "print" and t["p1s"]["d"]["progress"] == "42 %"
     assert t["p1s"]["d"]["job"] == "petg_<test>"  # raw text; the browser escapes it (esc in wall.js)
     assert t["p1s"]["errors"] == [{"code": "E1", "text": "Door open", "severity": "warning"}]
-    assert t["p1s"]["d"]["remaining"] == "ukjent" and t["p1s"]["d"]["nozzle_temp"] == "ukjent"
+    assert t["p1s"]["d"]["remaining"] == "ukjent" and t["p1s"]["temps"][0]["value"] == "ukjent"
     assert t["core"]["cls"] == "access" and t["core"]["attention"] is True  # B3: a rejected login needs a person
     assert t["core"]["d"]["connection"] == "Pålogging avvist"
     assert t["core"]["d"]["connection_detail"].startswith("Skriveren avviste påloggingen")
@@ -143,8 +143,8 @@ async def test_sse_snapshot_then_coalesced_update(clock, services):
     events = await _sse(app, "", lambda ev: len(ev) >= 2, push=burst)
     assert events[0][0] == "snapshot" and len(events[0][1]["tiles"]) == 2
     kind, upd = events[1]
-    assert kind == "update" and [t["id"] for t in upd["tiles"]] == ["p1s"]
-    assert upd["tiles"][0]["d"]["progress"] == "46 %"
+    assert kind == "update" and [t["id"] for t in upd["patches"]] == ["p1s"]
+    assert upd["patches"][0]["d"]["progress"] == "46 %"
 
 
 @pytest.mark.anyio
@@ -157,7 +157,7 @@ async def test_sse_skips_unchanged_tiles(clock, services):
         m.sink_for("p1s").update(StatusDelta(job_name="ny"))
 
     events = await _sse(app, "", lambda ev: len(ev) >= 2, push=same_then_change)
-    assert [t["id"] for t in events[1][1]["tiles"]] == ["p1s"]
+    assert [t["id"] for t in events[1][1]["patches"]] == ["p1s"]
 
 
 def test_phone_menu_and_wall_zoom_texts(clock, services):
@@ -169,8 +169,7 @@ def test_phone_menu_and_wall_zoom_texts(clock, services):
     assert 'id="menuBtn" aria-expanded="false" aria-controls="topmenu">Meny<' in page
     assert 'id="topmenu"' in page and 'aria-controls="tools">Visningsvalg<' in page
     bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', page, re.S).group(1))
-    assert bundle["wall.zoom"] == "Zoom {pct} %"
-    assert "Ctrl/Cmd" in bundle["wall.zoom_hint"]
+    assert bundle["wall.live"] == "Direkte"
 
 
 def test_navigation_has_four_main_items_and_settings(services):
@@ -198,7 +197,7 @@ def test_navigation_has_four_main_items_and_settings(services):
         # Firmware and Power are off until an administrator switches them on under Settings › Features
         menu = re.search(r'<nav class="settings-nav".*?</nav>', users, re.S).group(0)
         assert 'href="/firmware"' not in menu and 'href="/admin/power"' not in menu
-        assert 'href="/admin/remote"' in menu and 'href="/admin/notify"' in menu
+        assert 'href="/admin/remote"' in menu and 'href="/settings/notify"' not in menu  # Notifications: a feature, off
         assert c.get("/firmware").status_code == 404 and c.get("/admin/power").status_code == 404
 
 

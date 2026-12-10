@@ -16,13 +16,13 @@ Create the first administrator. The password is typed hidden and must have at le
 .venv/bin/python -m app.cli create-admin --username admin
 ```
 
-Log in at <http://127.0.0.1:8000>. Under **Users** you can create more users:
+Log in at <http://127.0.0.1:8000>. Under **Settings › Users** you can create more users:
 
 | Role | Access |
 |---|---|
 | Viewer | See status |
-| Operator | In addition send files to printers, cancel sends, control prints, keep the stock, change a printer's settings and accept its changed certificate |
-| Administrator | In addition register printers and users |
+| Operator | In addition send files to printers, cancel sends, control prints, manage projects and clear plates, keep the stock, change a printer's settings and accept its changed certificate |
+| Administrator | In addition register printers and users, and change the app's settings |
 
 If you have forgotten the password:
 
@@ -64,7 +64,7 @@ PRINTFARM_SIM_FLEET= ./scripts/start-sim.sh
      (an operator or an administrator; it asks once more, and the log says who). The button is under Attention and on
      the printer's settings page, and for an administrator also in the printers list.
 
-6. **The feeder for PETG** is the external spool by default. If PETG is in the AMS, choose the slot under **Printers → Edit**. The app asks the printer to use exactly this feeder.
+6. **The feeder for PETG** is the external spool by default. If PETG is in the AMS, choose the slot under **Settings › Printers**, **Edit** on the printer. The app asks the printer to use exactly this feeder.
 
 Ports the app needs from the server to the printer:
 - TCP 8883 for MQTT over TLS (status and start)
@@ -93,8 +93,19 @@ Restart the app afterwards. The command never prints secrets.
 
 | The app shows | Probable cause |
 |---|---|
-| Login rejected | Wrong access code or password. On Bambu it can also be the wrong serial number, or Developer Mode is off |
-| Disconnected / No connection | Wrong IP, the printer is off, a firewall, or VLAN routing from the server |
+| Code missing after a new address | A new address does not keep the stored code: enter it again under **Edit** (see "A new address" below) |
+| Access rejected | Wrong access code or password. On Bambu it can also be the wrong serial number, or Developer Mode is off |
+| No connection | Wrong IP, the printer is off, a firewall, or VLAN routing from the server |
 | Certificate changed | A firmware update, a reset, or another device on the same IP |
-| Connected, but stale | The printer answers, but does not send status. Record the firmware and report the deviation |
+| "last seen 14:02" on the tile | The printer is connected but has sent no status for a while (out of date). Record the firmware and report the deviation |
 | The printer answered with something the app does not understand | The firmware deviates from the known protocol. Record the firmware and report the deviation |
+
+## A new address
+
+Only an administrator can change a printer's address (**Settings › Printers**, **Edit**); operators can change
+everything else. A new address, or a new port, never keeps the stored access code or password and clears the stored
+certificate: enter the code again in the same form. Without it the stored code is removed and the printer shows the
+code as missing, so the code is never sent to whatever answers at the new address. The log records the change with
+the old and the new address, never the code. An import from a table or a setup file (Settings › Backup) follows the
+same rule and shows the new address and the removed code before saving. A setup file never carries the pinned
+certificate.

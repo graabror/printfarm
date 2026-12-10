@@ -1,17 +1,17 @@
 # Tiles and control from the app
 
-What the printer tiles show and how printers are controlled from the wall, the panel and Attention. The design history is in Git (`docs/design/kortstyring.md` and `docs/design/kort-l-xl-forslag.md`).
+What the printer tiles show and how printers are controlled from the wall, the panel and Attention.
 
 ## One action on the tile, every action in the panel
 
-A tile (M and larger, not in full screen) shows at most one safe action, the one that fits the printer's current state. The detail panel has all actions. The TV wall shows no buttons, and read-only printers show no control anywhere.
+A tile (M and larger) shows at most one safe action, the one that fits the printer's current state. The detail panel has all actions. Full screen shows no buttons, and read-only printers show no control anywhere.
 
 | State | On the tile | In the panel |
 |---|---|---|
 | Printing or preparing | **Pause** | Pause, Cancel print … |
 | Paused by the operator, no error | **Resume** | Resume, Cancel print … |
 | Paused by the printer (error, HMS, filament runout) | **Details** | Cause and codes first, Resume …, Cancel print …, Show log |
-| Idle, with a transferred file waiting for its start | **Start …** | Start … (asks for confirmation) |
+| Idle, with a transferred file waiting for its start | **Start** | Start (opens the job's page, which asks for confirmation) |
 | Idle, nothing waiting, not in maintenance | **Print** (opens the archive for the printer) | Print on this printer |
 | Held by the queue | **Details** | Release, Force start … |
 | Error without a print | **Details** | Show log |
@@ -19,7 +19,7 @@ A tile (M and larger, not in full screen) shows at most one safe action, the one
 
 "…" means the action needs a confirmation. **Details** (1.0.15, was "Show cause") only opens the panel; it never resumes. The XL tile also has "Cancel print …" at the bottom left, well away from Pause and Resume, always with a confirmation. The label is always "Cancel print", never "Stop" or "Cancel" alone.
 
-The head of the panel has a gear that opens the printer's settings page (`/admin/printers/<id>/edit`). It is shown to operators and administrators, and not on simulated printers. An operator can change everything on that page, also the address, the serial number and the access code; the values of the secrets are never shown. Adding, deleting and turning off a printer, and accepting a changed certificate, are for administrators.
+The head of the panel has a gear that opens the printer's settings page (`/admin/printers/<id>/edit`). It is shown to operators and administrators, and not on simulated printers. An operator can change everything on that page except the address, which only an administrator changes (1.0.16). A new address needs the access code or password again; without it the stored one is removed, so it never goes to another machine. The values of the secrets are never shown. Adding, deleting and turning off a printer, and accepting a changed certificate, are for administrators.
 
 ## Connected, but silent
 
@@ -39,20 +39,24 @@ The printer's settings page warns when a Bambu serial number does not have 15 ch
 A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1 = the bottom shelf, empty = the rack has no levels) and at a place (`printers.position`, the order on that level, from the left). `RackRepo.place` keeps every level close: a printer put in at a place moves the others along, and the level it left is closed up, so the places are always 1..n. The level is at most 20.
 
 - **Settings › Racks** shows each rack as its levels, the top one first, with an empty "New level" above. A printer is moved by dragging, by tapping it and then the destination, or with the keyboard: Enter chooses, Left and Right move along the level, Up and Down change level, Escape lets go. The same three values are fields on the printer's page.
-- **The wall** gives a rack with levels one row per level, the top level first. The number of columns is the longest level; shorter levels end in empty places. The one-screen view keeps that shape too. A rack without levels uses its column count as before.
+- **The wall** gives a rack with levels one row per level, the top level first. The number of columns is the longest level; shorter levels end in empty places. Full screen's Printers box keeps that shape too. A rack without levels uses its column count as before.
 - **The map** draws a rack with levels from the front, in the same rows. Turned a quarter, each level is a column, the top level to the left.
 - **Start order** ("Any free printer") follows the wall: rack, then the top level first, then the place.
 
 ## Features that can be switched off
 
-`app/features.py` names them and says which are on when nothing is saved: rows off, stock, statistics, slicing and the Feedback button on, firmware, power and the slicer link ([slicer-link.md](slicer-link.md)) off. The choice is a setting (`feature.<name>`, "1" or "0"; the Feedback button keeps its older key `feedback.enabled`), changed by an administrator on Settings › Features and written to the log. Off means hidden, never deleted.
+`app/features.py` lists them in `REGISTRY`: Statistics, Stock, Projects, Slicing, Slicer link ([slicer-link.md](slicer-link.md)), Notifications, Texts, Floor map, Camera on the tiles, Rows of racks, Firmware, Power relays and the Feedback button. The choice is a setting (`feature.<name>`, "1" or "0"; the Feedback button keeps its older key `feedback.enabled`), changed by an administrator on Settings › Features and written to the log. Off means hidden, never deleted, with one exception: switching Statistics off deletes the statistics, after a question (see [statistics.md](statistics.md)). Remote access and the start rules are not features.
 
-- **Addresses:** `Features.PATHS` maps the start of an address to a feature (`/stock`, `/stats`, `/admin/slicer`, `/slice-jobs`, `/orca`, `/print-host`, `/settings/slicer-link`, `/firmware`, `/admin/power`). A middleware answers 404 on them while the feature is off, for every method.
-- **Menus and pages:** templates ask `feature('name')`. The top menu leaves out Projects, Stock and Statistics, the Settings menu leaves out Slicing, Firmware and Power, and the file page leaves out the slicing part.
+- **Defaults (operator 2026-12-09):** a new installation has Camera on the tiles on, Slicing on only when there is a slicer (the slicer service, the full OrcaSlicer's folder or its gate), and the rest off. An installation from before 1.0.16 keeps what it had: at its first start with 1.0.16 (`Features.keep_what_was_on`, marked by `features.defaults`), every feature it never chose is saved as it was then (Statistics, Stock, Slicing, Notifications, Texts, Floor map, Camera on the tiles and the Feedback button on; the rest off). A database made at this start (`Database.created`) counts as a new installation.
+- **Layout B:** Settings › Features is the overview with the switches; each feature that is on and has a `page` gets that page in the Settings menu under **Features**, and a link to it on the overview. Switching it off takes the page away. Switching Slicing on without a slicer shows how to add one (Settings › Add-ons).
+
+- **Addresses:** each entry's `paths` are the starts of its addresses (`/stock`, `/stats`, `/settings/statistics`, `/admin/slicer`, `/slice-jobs`, `/orca`, `/print-host`, `/settings/slicer-link`, `/settings/notify`, `/admin/notify`, `/admin/translations`, `/api/floor`, `/firmware`, `/admin/power`, `/projects`). A middleware answers 404 on them while the feature is off, for every method.
+- **Menus and pages:** templates ask `feature('name')`. The top menu leaves out Projects, Stock and Statistics, the Settings menu leaves out each feature's page, Status leaves out the map view and Full screen's Floor map box (Floor map) and the camera button on the tiles (Camera on the tiles; the panel keeps the camera), and the file page leaves out the slicing part.
+- **Notifications:** off, nothing is sent (`Notifier.enabled`); receivers that are set up are kept.
 - **Slicing:** `SliceService.enabled` is false while the feature is off, whatever `PRINTFARM_SLICER_URL` says, so everything that asks it (the queue, the print dialog, "slice for this printer") behaves as on an installation without a slicer. The loop keeps running and does nothing.
-- **Statistics:** only the page is closed. Events and prints are stored as before.
+- **Statistics:** off, nothing is collected and the statistics are deleted when it is switched off; see [statistics.md](statistics.md).
 - **Power:** only the page is closed. Relays that are set up are not changed.
-- **A new feature** is one line in `FEATURES`, its addresses in `PATHS`, and the texts `features.<name>` and `features.<name>_help` (a test asks for them in every language).
+- **A new feature** is one entry in `REGISTRY` (name, `new`, `before`, `paths`, and `page` when it has settings of its own), and the texts `features.<name>` and `features.<name>_help` in `en.json`; Norwegian and Ukrainian come in the translation round.
 
 ## Rows of racks (optional)
 
@@ -61,19 +65,65 @@ Off by default: the setting `feature.rows` (see above). With it off, `RackRepo.l
 - **Data:** `rack_rows` (id, name unique without regard to case, sort) and `rack_row_members` (rack, row, sort). A rack is in one row or none. Membership is its own table and not a column on `racks`, so the simulator's racks can stand in rows too. Deleting a row or a rack removes the memberships; the racks of a deleted row stay.
 - **Order:** with rows on, `RackRepo.list` gives row by row, each row from its first rack, then the racks in no row. Everything that reads the rack order follows: the wall, lists, "Any free printer".
 - **Settings › Racks** (reworked in 1.0.14 after the operator found the one long page hard to use) groups the racks by row, the racks of a row side by side in their order, and the racks in no row last. New row and New rack are at the top; a row's name has ↑ ↓ and a pencil button (rename, delete); a rack in a row has ← → and × (out of the row), a rack in no row a list to put it in one. All through `POST /admin/rows` with `do`; after a change the page returns to the rack or row (`#rack-<id>`, `#row-<id>`). Without rows each rack has ↑ ↓ for its order. A rack's name, columns and Delete are behind its pencil button. The printers not in a rack stay beside the racks on a wide screen (above them on a narrow one), so a printer is dragged without scrolling the page, and the three ways to move a printer are written above the racks.
-- **The wall** draws a row as a section with its name and its racks side by side; a rack's share of the width decides its columns, so the racks of a row stay on one line where the screen allows, and wrap where it does not. Racks in no row come last under "Not in a row". The filter and the TV menu take `row:<id>`; the rotating TV view shows a row at a time; the one-screen view has a label per row.
+- **The wall** draws a row as a section with its name and its racks side by side; a rack's share of the width decides its columns, so the racks of a row stay on one line where the screen allows, and wrap where it does not. Racks in no row come last under "Not in a row". The filter takes `row:<id>`; Full screen's Printers box can show chosen rows, or one row at a time.
 - **The map:** "Place by rows" in edit mode places the racks row by row. It is a starting point, saved like any other move.
 - **The setup file** carries the rows by name with their racks (`rack_rows`), and the setting.
 
-## Full screen, everything at once
+## Full screen
 
-1.0.14 (operator review; with 104 printers the racks stood in one narrow column and about 80 % of the width was empty). Each rack is a block (`.fit-rack`) with its name above its own grid of equally large cards (13 × 8.3 em). The blocks flow side by side and wrap like text (`.fitgrid` is a wrapping flex box); a row's name takes a line of its own. A rack with levels, or with a fixed column count, keeps that shape; the others get one shared column count, at most their own number of printers. `fitNow` in `wall.js` tries each column count and, for each, the largest font that fits the screen in both width and height, and keeps the count that gives the largest font. Zoom multiplies that size.
+1.0.16 (operator 2026-12-10). **Full screen** on Status opens a short dialog; **Start** shows the chosen boards on
+this screen and asks the browser for its full screen. Esc or **Exit full screen** leaves it. There is no link that
+opens a TV straight into it: start it on the TV with the button. Code: `app/web/full_screen.py` (box types, options,
+limits, cleaning) and `app/web/static/js/fullscreen.js`.
 
-## The tile's name line
+- **A board** is a grid of **boxes**, 4 columns wide. A box is ¼, ½, ¾ or the full width, and Low, Medium or High.
+  Under 768 px wide the boxes stand one over the other. The boards are stored in the app (`fullscreen.boards`) and
+  shared by every screen. The default board, "Whole farm", has Farm figures, Clock and Printers.
+- **Each screen chooses** in the dialog which boards it shows, in what order, and how many seconds each (20 by
+  default, 5–3600). One board is a still picture. The choice is kept in the browser (`pf-fs`).
+- **The corner** (a dot per board and Exit) fades after 3 s without the mouse and comes back on a move, a key or
+  focus. A box it would cover gets room for it at its top.
+- **The boxes**, grouped as in the editor. A box whose feature is off is not offered; one already on a board stays,
+  hidden, until the feature is on again.
+  - *Printers:* **Printers** (the whole farm, chosen rows or racks, or a filter by state, model, material, nozzle
+    or project; all at once or one row or rack at a time; by rack, state or finish time; Fit, Small, Medium or
+    Large), **One printer, large**, and **Camera** (one printer, or as many as fit, up to nine).
+  - *Work:* **Attention**, **Starting soon** (within the hour), **Queue**, **Next free printer**, **Finishing soon**
+    (and the plates to take off), **Latest events** (the last ten starts, finishes and failures).
+  - *Projects* (while Projects is on): **Active projects**, in turn, and **One project**.
+  - *Figures:* **Farm figures**, **Statistics** (today, this week or this month; while Statistics is on), **Failed
+    today**, **Clock** (24 hours).
+  - *Other:* **Floor map** (while Floor map is on) and **Message**: plain text, at most 280 characters, written only
+    by an administrator and logged with the old and new text. Removing the box keeps the text; the last 10 are kept.
+- **The tile in a Printers box** shows what can be read across a room: the name and state, the percent, the time
+  left and the finish time, the job, the material and the error. Eight more fields can be switched on per box:
+  temperatures, nozzle, Wi-Fi, camera picture, model picture, next job, the job's project and layer. **Fit** gives
+  every tile the same shape and lets the racks flow side by side, choosing the column count that gives the largest
+  text.
+- **Editing** (**Edit boards**, operators and administrators; a viewer can only show boards): the boxes on the left,
+  the board in the middle (drag, or the arrow keys), and for the chosen box its width, height, **Edit…** and
+  **Remove box**. **Edit…** (or a double-click) opens the box's options with a live preview; **Done** keeps them,
+  **Cancel** or Esc drops them. Every change is saved at once and logged (`fs_boards_saved`).
+- **Limits** (security review 2026-12-10): every value is checked against a fixed list or is a short token (1–40
+  characters, no control characters or `< > " ' \``), at most 100 values per choice, the boards at most 256 KB
+  ("Not saved: the boards are too large"), a request at most 1 MB (16 KB for a message). Stored boards over the
+  limit are not read, and the default board is shown.
+- **Load:** the tiles come from the live stream Status already has; the other boxes of a board share one request
+  every 30 s (`GET /api/fullscreen/data`). Camera pictures: every 10 s for one camera, 30 s for several, at most 9
+  in a Camera box and 12 in a Printers box, none while the page is hidden. Exit stops every timer.
 
-1.0.15 replaced parts of this; see "The tile layout" above. 1.0.14 (operator review): a short model label (`model_short` in `app/models.py`: the model name, with the long ones shortened, "C1L" for CORE One L; an unknown long name keeps its first word and number,
+**A new box type** is a `BoxType` in `BOXES` in `app/web/full_screen.py`, with `fs.box.<id>` and `fs.box.<id>.about`
+in `en.json`, and a drawing registered as `window.pfFsPanels[<id>]` with `mount`, `update`, `data`, `resize` and
+`unmount` (which must stop every timer and listener it started). The comment at the top of `full_screen.py` has the
+details.
+
+**Views.** Tiles and Map are two views side by side before S, M, L and XL (`#views`); Map is no longer a size or a wall choice, and is shown only while the Floor map feature is on (`floor_map`). The sizes are hidden on the map. The browser keeps the view (`pf-view`) apart from the size (`pf-size`); a device that had chosen Map as a size keeps the map.
+
+## The model label and the last print
+
+A short model label (`model_short` in `app/models.py`: the model name, with the long ones shortened, "C1L" for CORE One L; an unknown long name keeps its first word and number,
 "Kobra2", and two models in the farm that would share a label get their remaining words too, "Kobra2 Pro" and
-"Kobra2 Max", by `model_labels`) in place of the drawn icon on S, M and full screen, with the full model in its title. M does not write the model again under the name; L and XL write it out and have the model image in the image box. The state dot has the state's name as its title. A connected printer whose status is out of date says "last seen 14:02" (the 24-hour clock; yesterday and older as for a printer without a connection) with an explanation in the title, in place of "out of date", which read like out-of-date firmware. The note under the tiles is removed; Help says what "unknown" and the dimmed values mean.
+"Kobra2 Max", by `model_labels`) in place of the drawn icon on S, M and on Full screen, with the full model in its title. M does not write the model again under the name; L and XL write it out and have the model image in the image box. The state dot has the state's name as its title. A connected printer whose status is out of date says "last seen 14:02" (the 24-hour clock; yesterday and older as for a printer without a connection) with an explanation in the title, in place of "out of date", which read like out-of-date firmware. The note under the tiles is removed; Help says what "unknown" and the dimmed values mean.
 
 The last print on an idle tile (L and XL; the operator chose this one of the proposals for the empty space): "Last: <job> · finished 14:02", "stopped …" or "failed …". `EventLog.last_print` keeps, per printer, how the last print ended (FINISHED, FAILED or STOPPED), when, and the job name seen while it ran (Prusa clears the name at the end). A new print clears it. After a restart the result and time come from the log, without the job name, unless a print started after that end. The line shows only while the printer is idle again: while it still says Finished or Stopped, its state line says so. It is left out when nothing is known.
 
@@ -81,12 +131,12 @@ The last print on an idle tile (L and XL; the operator chose this one of the pro
 
 The operator chose one layout per size on 2026-12-09, so every size reads in the same order: name and model; state; detail (the job and its progress, the error, or the last print); and the nozzle and loaded filament (`kitLine`) on the bottom line. `tileHTML` in `wall.js` writes only what the size shows; `app.css` places it.
 
-- **The bottom line** (`.t-bar`) lies over the foot of the tile, outside the tile's button: the nozzle and filament to the left (clicks pass through to the tile), then the camera button (`tile-cam`, only for a printer with a camera, on M, L and XL, not in full screen or while selecting) and the main button. It is in the same place on every tile.
-- **S** (also full screen): the short name and dot, the model label (`model_short`) as muted text in the top-right corner, then the bar and "38 %  27 min  19:12". Idle: "Idle" and "Last: <job>".
+- **The bottom line** (`.t-bar`) lies over the foot of the tile, outside the tile's button: the nozzle and filament to the left (clicks pass through to the tile), then the camera button (`tile-cam`, only for a printer with a camera, on M, L and XL, not while selecting) and the main button. It is in the same place on every tile.
+- **S**: the short name and dot, the model label (`model_short`) as muted text in the top-right corner, then the bar and "38 %  27 min  19:12". Idle: "Idle" and "Last: <job>".
 - **M**: the printer image (34 px) in the top-right corner, the full name and dot with the model under it, the job, the bar and "38 %  27 min  19:12  93/240". Idle: "Idle", then "Last: <job>".
 - **L**: the header as on M; the plate picture (64 px) beside the job, the bar, the times and "layer 93/240"; the temperatures on one row (each nozzle, bed, chamber, "–" when the printer has none; the tile shows the value now, the target is in the title); the spools; and one muted line from the tile's `badges` (the large badges are gone): "In maintenance" (only when no print runs: during a print the line "Maintenance after this print" says it) and "Last contact: 6 min ago" only when they apply (the contact by the panel's rule: more than 120 seconds without the tile being stale), then the operating hours. Firmware and error codes are in the panel only (the codes also in the error text's title). About 300 px high.
 - **XL**: L's content in two columns (the tile is at least 440 px wide): left the plate picture (80 px) with the job, and the spools; right the temperatures and the graph the panel has (`/api/printers/{id}/temps`, the app's memory, fetched at most every 25 seconds per tile; nothing is asked of the printer). The footer line carries the Wi-Fi symbol, nozzle · filament, then L's muted line. No camera picture on the tile.
-- **The Wi-Fi symbol** (operator 2026-12-09) stands first on the bottom line, at the bottom left, on every size and in full screen. It fills one, two or three arcs for a weak, fair or strong signal (the badge's `level`: 1–3; 0 when unknown, all arcs dimmed), and is struck through in the error colour when the printer has no connection. Its words, "Connected · Wi-Fi strong (-55 dBm)", are in its title and its `aria-label`.
+- **The Wi-Fi symbol** (operator 2026-12-09) stands first on the bottom line, at the bottom left, on every size; on Full screen it is a field a Printers box can switch on. It fills one, two or three arcs for a weak, fair or strong signal (the badge's `level`: 1–3; 0 when unknown, all arcs dimmed), and is struck through in the error colour when the printer has no connection. Its words, "Connected · Wi-Fi strong (-55 dBm)", are in its title and its `aria-label`.
 - **A warning on a tile that goes on** (printing, idle): the printer's warning or error as short yellow text on the detail line, on every size, cut to two lines like the error text, with the codes in its title; the progress stays and so does the "!" by the name.
 - **The bottom line** lets clicks through to the tile (a click there opens the panel), but the parts with a title (the kit, the Wi-Fi symbol, XL's muted line) answer the pointer. Without a plate picture (idle without a last job, an error, a picture the archive has pruned) there is no box: the job or state text takes the full width (operator 2026-12-09, option A). When the loaded filament is unknown the spools line says "Filament unknown".
 - **The error** stands on the tile itself: "Paused: <text>" (the state, then the error's text, or `error 0300-8000` when the app has none), cut to two lines on S and three on the others, with the whole text and the codes in its title and in the panel. It replaces the progress. A pause with a cause the printer reports is shown the same way. The button is **Details**.
@@ -97,7 +147,7 @@ The operator chose one layout per size on 2026-12-09, so every size reads in the
 
 ## A colour per rack or row (optional)
 
-Feedback #34, 1.0.14. The setting `wall.group_colour` (`RackRepo.colour_mode`): `off` (the default), `rack` or `row`; `row` counts as off while rows are switched off. Set under **Colours** in the top bar of **Settings › Racks** (a `details.pop` beside "+ New row" and "+ New rack"; `POST /admin/racks-colour`, administrators, comes back to `#colour`, which opens it again), carried by the setup file like the other settings, and sent to the wall as `colour` in `/api/wall` and the event stream. The wall gives each rack, or each row, one of six colours in order (`--grp-1` … `--grp-6`: teal, rose, clay brown, olive, steel, plum, with lighter versions in the dark theme), chosen to keep clear of the state colours; they repeat after the sixth. The colour marks the rack's edge and a square by its name on Status, full screen and the map, never a tile, and the name always stands beside it. Printers without a rack, and racks in no row, get none.
+Feedback #34, 1.0.14. The setting `wall.group_colour` (`RackRepo.colour_mode`): `off` (the default), `rack` or `row`; `row` counts as off while rows are switched off. Set under **Colours** in the top bar of **Settings › Racks** (a `details.pop` beside "+ New row" and "+ New rack"; `POST /admin/racks-colour`, administrators, comes back to `#colour`, which opens it again), carried by the setup file like the other settings, and sent to the wall as `colour` in `/api/wall` and the event stream. The wall gives each rack, or each row, one of six colours in order (`--grp-1` … `--grp-6`: teal, rose, clay brown, olive, steel, plum, with lighter versions in the dark theme), chosen to keep clear of the state colours; they repeat after the sixth. The colour marks the rack's edge and a square by its name on Status, Full screen and the map, never a tile, and the name always stands beside it. Printers without a rack, and racks in no row, get none.
 
 ## Confirmations and follow-up
 
@@ -120,7 +170,7 @@ The Bambu echo is a receipt, not proof; the effect is read from `gcode_state`. F
 
 ## Actions on selected printers
 
-"Select" on the wall (operators, not in full screen) gives checkboxes per tile and per rack. The action bar offers Pause, Resume (without confirmation), To maintenance and back, and Release, with counts. `POST /api/printers/bulk` checks each printer on the server, pauses at most eight at a time, reports done, skipped and failed, and writes the audit log. Cancel is never a bulk action.
+"Select" on the wall (operators) gives checkboxes per tile and per rack. Since 1.0.16 (feedback 2026-12-09, item 5; the operator ticked printers and saw no actions in the bar at the bottom of the screen) the filter row becomes the action bar while selecting, like a mail program's: it sits where the row was and stays at the top while the page scrolls (`.selbar`, sticky; `body[data-selecting] .tools` is hidden). It has the count, **All shown** (ticks the printers the search and filters show; when all are ticked the same button says **None** and clears), every action with how many of the selected it applies to, and **Done**. An action that applies to none is greyed (`aria-disabled`), stays reachable, and gives its reason (`wall.sel_why.*`) in its title, to a screen reader, and as a message when tapped. The actions are Pause, Resume (without confirmation), Set to maintenance and back, Release (with the queue), and Accepted and Rejected (with Projects). On a phone the count, All shown and Done take the first line and the actions a row that scrolls sideways. `POST /api/printers/bulk` checks each printer on the server, pauses at most eight at a time, reports done, skipped and failed, and writes the audit log. Cancel is never a bulk action.
 
 ## Nozzle and material on every tile
 
@@ -151,12 +201,91 @@ the wall names the filters that are on, with a button that clears them and the s
 - The file image on the left (72 px on L, 112 px on XL), also for prints started outside the app: Bambu reads the plate image from the 3mf over FTPS (REST + RETR), Prusa uses `refs.thumbnail`. Fetched once per job into `data/job-thumbs/`.
 - Print stage from Bambu `stg_cur` ("Heating bed"; unknown numbers as "Stage n"), layer "80 / 240", finish time ("finished 23:05", "tomorrow 00:57", always 24 h).
 - Separate fields for nozzle(s), bed and chamber, with a 30-minute graph in the panel (kept in memory only).
-- A badge line: connection, Wi-Fi, firmware (unknown as unknown), and errors and maintenance when they apply. Print hours counted by the app, with a start value under Edit printer.
+- Print hours counted by the app, with a start value on the printer's settings page. Firmware and error codes are in the panel.
 - In the panel: fans (Bambu in percent, Prusa in rpm), all feeders with colour, type and Bambu K value, and "Files on the printer" (Bambu FTPS `LIST`, Prusa `/api/v1/files/usb/`). "Print" from that list fetches the file to the archive and starts the normal way.
+
+## The live stream, and a farm of 1000 printers (1.0.16)
+
+Performance review 2026-12-09: with 1000 simulated printers every page took 30–50 s in 1.0.15, and the app used a
+whole processor core with no one looking. What the app does now:
+
+- **Each tile is built once per language** and shared (`app/web/tilehub.py`). The hub follows the status stream
+  and, once a second, builds the tiles of the printers that changed, for each language in use (the open browsers'
+  languages, the notification targets' languages and the default language). Every open browser, the notifications
+  and the number on **Attention** in the menu use those tiles; none builds its own. Every 2 s the hub looks, in
+  memory, at what can change a tile without a status message (a hold in the background queue, maintenance, an
+  unconfirmed start, the queue's next start, the door's undo, a job waiting for Start) and builds the tiles where
+  that changed, so the Attention count is at most about 2 s old. Every 60 s it builds the whole picture again, for
+  anything else.
+- **One printer cannot stop it.** A tile that cannot be built keeps its last picture and is logged (once a minute
+  per printer); a round that fails is logged, every open browser gets a new picture, and the next one goes on; and if the hub stops all the same, it is
+  started again after a second.
+- **The stream sends only what changed.** After the first picture, `/events` sends `update` with `patches`: per
+  printer its id, the fields that changed, and `_del` for fields that went away. The display texts `d` and the
+  temperatures `temps` come as patches of their own (only the texts, or the list entries by place, that changed,
+  and `_len` when the list's length changed), named in `_dm`. While a printer is connected, its last contact
+  (`seen_ts`) makes no patch, as it changes with every status message and the tile shows it only without a
+  connection; it is sent whenever the connection changes, and while there is none; the age is sent with any other change, and on its own once a minute. The text of each round is made
+  once per language and sent to every browser with that language. A browser that falls more than 30 rounds behind
+  gets a new picture instead. `/events?only=attention` sends only `id`, `attention` and `attention_text`, which is
+  all the Attention page reads.
+- **No long pauses for the event loop.** A full picture (`/api/wall`, `/api/printers`, the Attention page, a new
+  stream) is built in slices of 50 tiles with a pause in between, so other pages and static files are answered in
+  the meantime.
+- **Pages read the kept tiles.** `/api/wall` is the hub's picture text (the same a new stream gets),
+  `/api/printers` adds each printer's fields to the kept tiles, and `/attention` builds afresh only the printers
+  the hub has with attention. What the stream has published and the hub has not built yet is built first, so a
+  page asked for right after an action shows it. Without the hub running (an app used without its start-up), they
+  are built fresh as before.
+- **No more work than needed per status message.** The hub is told only the printer's id and builds its view
+  once; the event log and the statistics read a short view (state, errors, job, connection) every 2 s instead of
+  all 30 fields of every printer; and a new tile is compared with the kept one in the same pass that makes the
+  patch.
+- **The tile carries what is read.** Since 1.0.16 `d` has no `nozzle_temp`, `bed_temp` (they are in `temps`),
+  `errors` (in `errors`) or `class_label`, and `badges` has only `conn`, `wifi`, `maint` and `hours`, which the
+  tile's bottom line reads.
+- **One database read per picture, not per tile.** What every tile asks (the job on its way to start, the app's
+  started job, the job waiting for Start, whether Projects is on) is read for all printers at once and kept until
+  the next write to the database (`PerWrite` in `app/db.py`). The job's picture is found by the marker column
+  `jobs.name_marker` (migration 50, filled for old jobs at start-up), and a marker with no job is remembered.
+- **The wall in the browser** keeps a map from printer to tile, draws only the tiles in view (a tile out of view is
+  drawn when it comes into view; before printing, on Ctrl/Cmd+F and when the browser is idle, at most every 30 s, the
+  tiles out of view are brought up to date too, for Find, printing and a screen reader), and works out the layout and the counts again only when a field they read has
+  changed. The XL graphs are fetched for the tiles in view, up to 100 printers in one request (`/api/temps?ids=`).
+- **Static files** are named with a version from their content (`/static/js/wall.js?v=…`) and kept by the browser,
+  and by a proxy in front such as Cloudflare, for a year; a new version has a new address. Only an answer with the
+  file's current version and status 200 is kept so: an old version's address (a page from before an update) and a
+  refusal or "not found" are not. They, `/api/wall`,
+  `/api/printers` and `/api/temps` are compressed (gzip). HTML pages are not, as they carry the form token.
+- Smaller: the model labels are read from the printer list only when it changes, the printer pictures are looked up
+  at most every 30 s, one TLS setup is shared by every Bambu connection, and the firmware is stored when it changes
+  (and every 5 minutes as "last seen") instead of on every status message.
+
+Measured with `scripts/loadtest.py --fleet config/demo-fleet.json --printers 1056 --history 20000 --clients 3`
+(simulated printers in the process, on a Mac; the fleet file is repeated with unique ids and written to `data/`):
+
+| | Before (1.0.15) | After the review | After the improvements (median of 3) |
+|---|---|---|---|
+| `/` | 30 803 ms | 12 ms | 12 ms |
+| `/attention` | 48 588 ms | 72 ms | 30 ms |
+| `/api/wall` | 30 384 ms | 97 ms | 15 ms |
+| `/api/printers` | 27 927 ms | 91 ms | 60 ms |
+| CPU at rest | 89.7 % | 8.9 % | 5.7 % |
+| Longest block of the event loop at rest | 17 121 ms | 57 ms | 13 ms |
+| CPU with three open walls | 99.7 % | 9.2 % | 6.7 % |
+| Longest block of the event loop with three open walls | – | – | 40 ms |
+| Live stream to a wall | nothing arrived | patches once a second, after one full picture | 184 kB/s (239 kB/s before the improvements) |
+| Status updates handled | 18/s | 619/s | about 700/s |
+
+"After the improvements" are the follow-up items of the quality review on top of the first round. The load test counts the
+block of its own page requests apart (`pages_event_loop_max_block_ms`).
 
 ## Verified
 
 - Simulated: the nozzle and material line and the Status filter by material and nozzle (`tests/test_tile_kit.py`).
 - Simulated: actions per state, control with receipt, rejection, no answer and no effect, CANCELLED after FAILED, the PrusaLink job id check, bulk actions (`tests/test_control.py`, `tests/test_cards_k7_k12.py`).
+- Simulated: pages from the kept tiles, the short view, no view per status message, the patches of `temps` and `d` merged by wall.js's own code (run in JavaScriptCore), the trimmed tile (`tests/test_perf_1000.py`); the merge also checked live in the browser (L tiles against `/api/wall`).
+- Simulated: the live stream and the tiles at 1000 printers: each view built about once per picture, one build of a tile for every stream, patches with only the changed fields, the Attention stream, one database read per picture, the job picture by its marker column, versioned and compressed static files, the batched graphs (`tests/test_tile_scaling.py`, `tests/test_perf_1000.py`); timings with `scripts/loadtest.py`. Not measured on the real printers or on a TV-class screen.
+- Simulated: Full screen's boards, the box editor and every box type in a browser against the simulator, at desktop, TV and phone width, as an operator and a viewer; a board with Printers, Camera and Statistics at 1000 printers; the timers stop on Exit (`tests/test_full_screen.py`). Not tried on a real TV.
 - Verified on printer: pause, resume and cancel on P2S and CORE One (2026-11-24); pause and resume on selected printers (observed in use); "To maintenance" with a running print (B21). Both are in [checklist.md](../operations/checklist.md).
 - Open: print stage numbers, the file image for outside prints, AMS K values ([roadmap.md](../roadmap.md)).

@@ -132,3 +132,12 @@ def raises_key(exc_type, key):
     with pytest.raises(exc_type) as ei:
         yield ei
     assert key in keys_of(ei.value), (keys_of(ei.value), key)
+
+
+def features_on(db, *names: str) -> None:
+    """Switch features on, as an administrator would under Settings › Features. A new installation (every test
+    database) has most of them off since 1.0.16 (app/features.py)."""
+    from app.features import Features
+    f = Features(db)
+    for name in names:
+        f.set(name, True, "admin")

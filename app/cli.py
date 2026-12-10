@@ -309,6 +309,11 @@ def config_cli(args) -> int:
             print(f"{name}: {len(sec['new'])} new, {len(sec['changed'])} changed, {len(sec['same'])} the same")
         if info["printers_without_secret"]:
             print("Without access code (will be disabled): " + ", ".join(info["printers_without_secret"]))
+        if info.get("relays_skipped"):
+            print("Power relays skipped (their id is not a number): " + ", ".join(info["relays_skipped"]))
+        for m in info.get("printers_moved", []) + info.get("relays_moved", []):
+            print(f"{m['name']}: new address {m['old']} -> {m['new']}"
+                  + ("; the stored code is removed (none in the file)" if m["code_removed"] else ""))
         if not args.yes and input("Merge this setup? Type \"yes\": ").strip().lower() != "yes":
             print("Cancelled. Nothing has been changed.")
             return 1

@@ -6,7 +6,9 @@
   var btn = document.getElementById("feedbackBtn");
   if (!btn) return;
   var L = function (k) { return btn.getAttribute("data-l-" + k) || k; };
-  var LIB = "/static/vendor/html2canvas-1.4.1/html2canvas.min.js";
+  // The address with the file's version in it (assets.py), from the script tag; kept for a year like the others.
+  var me = document.querySelector("script[data-lib]");
+  var LIB = (me && me.getAttribute("data-lib")) || "/static/vendor/html2canvas-1.4.1/html2canvas.min.js";
 
   function loadLib() {
     if (window.html2canvas) return Promise.resolve(window.html2canvas);
@@ -72,7 +74,7 @@
     var theme = document.documentElement.getAttribute("data-theme") ||
       (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "system-dark" : "system-light");
     return { width: window.innerWidth, height: window.innerHeight, theme: theme, lang: document.documentElement.lang || "",
-      browser: navigator.userAgent.slice(0, 200), view: document.body.getAttribute("data-wall") || document.body.getAttribute("data-size") || "" };
+      browser: navigator.userAgent.slice(0, 200), view: document.body.hasAttribute("data-fs") ? "full screen" : document.body.getAttribute("data-size") || "" };
   }
 
   function el(tag, attrs, text) {

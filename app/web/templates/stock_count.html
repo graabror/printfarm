@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ t('stock.count') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/stock-count.js') }}" defer></script>{% endblock %}
+{# Counting mode (docs/features/stock.md, "Counting"), a first version to try: choose a shelf or everything, type
+   what is there (or scan a label to jump to it), see the differences, then save. Made for a phone. #}
+{% block main %}
+<div class="panel-head">
+  <h2>{{ t('stock.count') }}{% if scope %} <span class="muted">· {{ scope }}</span>{% endif %}</h2>
+  <a class="btn" href="/stock">{{ t('stock.back') }}</a>
+</div>
+{% if step == 'count' and not chosen %}
+<section class="panel narrow">
+  <p>{{ t('stock.count_choose') }}</p>
+  {% if areas %}
+  <h3>{{ t('stock.area') }}</h3>
+  <ul class="count-pick">{% for a in areas %}<li><a class="btn" href="/stock/count?area={{ a|urlencode }}">{{ a }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  <h3>{{ t('stock.col.location') }}</h3>
+  <ul class="count-pick">
+    {% for l in locations %}<li><a class="btn" href="/stock/count?loc={{ l.id }}">{{ l.name }} <span class="muted tnum">{{ t('stock.count_rows', n=l.rows_n) }}</span></a></li>{% endfor %}
+    <li><a class="btn primary" href="/stock/count?all=1">{{ t('stock.count_all') }}</a></li>
+  </ul>
+</section>
+{% elif step == 'count' %}
+<section class="panel">
+  {% if rows %}
+  <form method="post" action="/stock/count/preview" class="form" id="countForm" data-draft="{{ query }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ scope }}"><input type="hidden" name="query" value="{{ query }}">
+    <div class="count-scan" hidden>
+      <label>{{ t('stock.count_scan') }} <input id="countScan" autocomplete="off" inputmode="text" enterkeyhint="go" placeholder="S123"></label>
+      <p class="small muted" id="countScanMsg" role="status" data-miss="{{ t('stock.count_scan_miss') }}"></p>
+    </div>
+    <p class="note">{{ t('stock.count_help') }}</p>
+    <table class="table count-table">
+      <thead><tr><th>{{ t('stock.h.item') }}</th><th class="num">{{ t('stock.count_expected') }}</th><th class="num">{{ t('stock.count_counted') }}</th></tr></thead>
+      <tbody>
+      {% set ns = namespace(loc=none) %}
+      {% for r in rows %}
+      {% if r.loc_id != ns.loc %}{% set ns.loc = r.loc_id %}<tr class="count-loc"><th colspan="3" scope="colgroup">{{ r.loc_name }}{% if r.area %} <span class="muted">· {{ r.area }}</span>{% endif %}</th></tr>{% endif %}
+      <tr data-item="{{ r.id }}">
+        <td><a href="/stock/i/{{ r.id }}">{{ r.text }}</a> <span class="muted small mono">S{{ r.id }}</span></td>
+        <td class="num tnum">{{ r.qty }}</td>
+        <td class="num"><input class="count-in" name="c_{{ r.id }}_{{ r.loc_id }}" data-item="{{ r.id }}" inputmode="numeric" pattern="[0-9]{1,4}" autocomplete="off" aria-label="{{ t('stock.count_of', item=r.text, place=r.loc_name) }}"></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="actions"><a class="btn" href="/stock/count">{{ t('stock.count_other') }}</a><button type="submit" class="btn primary">{{ t('stock.count_preview') }}</button></div>
+  </form>
+  {% else %}
+  <p class="empty">{{ t('stock.count_empty') }}</p>
+  <p><a class="btn" href="/stock/count">{{ t('stock.count_other') }}</a></p>
+  {% endif %}
+</section>
+{% else %}
+<section class="panel">
+  <h3 role="status">{{ t('stock.count_diffs', n=n_diff, of=rows | length) }}</h3>
+  <form method="post" action="/stock/count/save" class="form" id="countSave">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ scope }}">
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>{{ t('stock.h.item') }}</th><th>{{ t('stock.col.location') }}</th><th class="num">{{ t('stock.count_expected') }}</th><th class="num">{{ t('stock.count_counted') }}</th><th class="num">{{ t('stock.count_diff') }}</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr{% if not r.diff %} class="muted"{% endif %}>
+        <td>{{ r.text }}<input type="hidden" name="c_{{ r.item_id }}_{{ r.loc_id }}" value="{{ r.counted }}"></td>
+        <td>{{ r.loc_name }}</td>
+        <td class="num tnum">{{ r.have }}</td>
+        <td class="num tnum">{{ r.counted }}</td>
+        <td class="num tnum">{% if r.diff > 0 %}<b>+{{ r.diff }}</b>{% elif r.diff < 0 %}<b>−{{ -r.diff }}</b>{% else %}0{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <p class="note">{{ t('stock.count_save_help') }}</p>
+    <div class="actions"><a class="btn" href="/stock/count?{{ query }}">{{ t('stock.count_continue') }}</a><button type="submit" class="btn primary">{{ t('stock.count_save') }}</button></div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

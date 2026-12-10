@@ -1,0 +1,22 @@
+{# The shared printers now (item 9): which project each prints for, with % and finish time. #}
+<div id="sharedNow" class="proj-shared-now" data-live-swap>
+  <h4 id="pshared-now-h">{{ t('project.shared.now') }} <span class="muted tnum">({{ shared.total }})</span></h4>
+  {% if shared.rows %}
+  <div class="table-wrap">
+  <table class="table proj-shared-table" aria-labelledby="pshared-now-h">
+    <thead><tr><th>{{ t('project.shared.printer') }}</th><th>{{ t('project.shared.project') }}</th><th class="tnum">{{ t('project.shared.pct') }}</th><th class="tnum">{{ t('project.shared.finish') }}</th></tr></thead>
+    <tbody>
+    {% for r in shared.rows %}
+      <tr>
+        <td>{{ r.name }}{% if r.rack %} <span class="muted">· {{ r.rack }}</span>{% endif %}</td>
+        <td><a href="/projects/{{ r.project_id }}">{{ r.project }}</a> <span class="muted">· {{ r.part }}</span></td>
+        <td class="tnum">{% if r.state == 'clear' %}<span class="proj-need-txt">{{ t('project.card.chip_clear') }}</span>{% elif r.pct is not none %}{{ r.pct }} %{% else %}–{% endif %}</td>
+        <td class="tnum">{% if r.finish %}<time datetime="{{ r.finish }}" data-local>{{ local(r.finish)[11:] }}</time>{% else %}–{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="muted">{{ t('project.shared.none_printing') }}</p>{% endif %}
+  {% if shared.other or shared.idle or shared.off %}<p class="muted tnum">{{ t('project.shared.rest', other=shared.other, idle=shared.idle, off=shared.off) }}</p>{% endif %}
+</div>

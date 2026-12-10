@@ -1,6 +1,6 @@
 # The door as the ready signal (design 2026-12-08)
 
-**Status:** design decided with the operator on 2026-12-08. Built 2026-12-08 for normal operation, simulated: [features/door-ready.md](../features/door-ready.md). The Projects part waits for Projects. This changes when a print may start, so it is proposed
+**Status:** design decided with the operator on 2026-12-08. Built 2026-12-08 for normal operation, simulated: [features/door-ready.md](../features/door-ready.md). In a project the door releases the printer, but the plate still needs a verdict. This changes when a print may start, so it is proposed
 first ([CLAUDE.md](../../CLAUDE.md)). The build starts only on the operator's OK.
 
 ## The idea

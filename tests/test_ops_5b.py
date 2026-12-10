@@ -15,7 +15,7 @@ from app.domain.notify import SHARED, Event, Notifier, Target, check_url
 from app.domain.status import PrintState
 from app.i18n import Translator
 from app.web.app import create_app
-from tests.conftest import CORE, FAST, P1S, VIEWER_PW, Services, csrf_of, login, make_manager, wait_until
+from tests.conftest import CORE, FAST, P1S, VIEWER_PW, Services, csrf_of, features_on, login, make_manager, wait_until
 
 PRUSA = dataclasses.replace(CORE, feeder="single")
 B2 = dataclasses.replace(P1S, id="p1s-2", name="P1S 2")
@@ -42,6 +42,7 @@ async def test_manager_health_reports_a_stalled_loop(clock):
 
 def _web(tmp_path, notifier=None, printers=None):
     svc = Services(str(tmp_path / "db.sqlite3"))
+    features_on(svc.db, "notify")
     notifier = notifier(svc) if callable(notifier) else notifier
     svc.auth.create_user("ola", "operatør-passord-1", "operator")
     factory = AdapterFactory()
@@ -236,9 +237,9 @@ def test_settings_pages_save_and_test(tmp_path):
         assert rec.requests[-1].headers["authorization"] == "Bearer abc"
         page = c.get("/admin/notify").text
         assert 'value="abc"' not in page and "Nøkkel er lagret" in page
-        # Own recipient under Settings
-        s = c.get("/settings").text
-        assert 'id="notify"' in s and "Mine varsler" in s
+        # Own recipient on the same page (one feature since 2026-12-09)
+        s = c.get("/settings/notify").text
+        assert 'id="mine"' in s and "Mine varsler" in s and 'id="notify"' not in c.get("/settings").text
         r = c.post("/settings/notify", data={"csrf": csrf_of(s), "url": "http://192.168.0.9/hook", "fmt": "json",
                                              "lang": "en", "events": ["done"], "enabled": "1", "op": "save"})
         assert r.status_code == 200 and "Varslene er lagret" in r.text

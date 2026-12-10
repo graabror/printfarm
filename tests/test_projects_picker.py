@@ -183,9 +183,9 @@ def test_the_dialog_through_the_web_app(tmp_path):
         login(c, "ola", "operatør-passord-1")
         page = c.get(f"/projects/{pid}?tab=printers").text
         assert 'id="pickDlg"' in page and 'data-pick-open="res"' in page and "project_picker.js" in page
-        assert 'id="pickL"' in page and "Reserved for Brackets" in page
+        assert 'id="pickL"' in page and "Own printers of Brackets" in page
         lst = c.get("/projects").text
-        assert 'data-pick-open="pool"' in lst and "No printers in the pool." in lst
+        assert 'data-pick-open="pool"' in lst and "No shared printers yet." in lst
         d = c.get(f"/api/projects/picker?project={pid}").json()
         assert [p["id"] for p in d["printers"]] == ["core"] and d["printers"][0]["chosen"] is False
         assert c.get("/api/projects/picker?project=999").status_code == 404

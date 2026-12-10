@@ -1,4 +1,4 @@
-{# - Form for local notifications (step 5b). Used by Administration › Notifications and Settings › My notifications. - #}
+{# - Form for local notifications (step 5b). Used twice on Settings › Notifications: the own receiver and the shared one. - #}
 {% macro notify_form(action, nf, csrf, lang, can_delete) -%}
 {% set tg = nf.target %}
 <form method="post" action="{{ action }}" class="form">
@@ -33,7 +33,7 @@
 {% if can_delete %}
 <form method="post" action="{{ action }}" class="inline" data-confirm="{{ t('notify.delete_confirm') }}" data-confirm-ok="{{ t('notify.delete') }}" data-confirm-danger>
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="op" value="delete">
-  <button type="submit" class="btn danger">{{ t('notify.delete') }}</button>
+  <button type="submit" class="btn danger">{{ t('notify.delete') }}…</button>
 </form>
 {% endif %}
 {%- endmacro %}

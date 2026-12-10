@@ -380,6 +380,47 @@ document.addEventListener("click", function (e) {
   });
 })();
 
+// Sub-menu (operator 2026-12-09, item 21): a Settings page in several sections (<details class="fold-sec"
+// data-section id=…>) gets a list of them under its entry in the menu. A click opens the section and jumps to it;
+// the section in view is marked. Without scripts the sections still fold, and there is no sub-menu.
+(function () {
+  "use strict";
+  var nav = document.querySelector("nav.settings-nav");
+  var cur = nav && nav.querySelector('a[aria-current="page"]');
+  var secs = Array.prototype.slice.call(document.querySelectorAll(".settings-main details[data-section][id]"));
+  if (!cur || secs.length < 2) return;
+  var ul = document.createElement("ul");
+  ul.className = "settings-sub";
+  ul.setAttribute("aria-label", cur.textContent.trim());
+  var links = secs.map(function (d) {
+    var li = document.createElement("li"), a = document.createElement("a");
+    var head = d.querySelector("summary");
+    a.href = "#" + d.id;
+    a.textContent = (head ? head.textContent : d.id).trim();
+    a.addEventListener("click", function () { d.open = true; });
+    li.appendChild(a); ul.appendChild(li);
+    return a;
+  });
+  cur.parentNode.insertBefore(ul, cur.nextSibling);
+  function mark(i) {
+    links.forEach(function (a, j) { if (j === i) a.setAttribute("aria-current", "location"); else a.removeAttribute("aria-current"); });
+  }
+  // An address with #section opens that section (a link from elsewhere, or after a save)
+  function openHash() {
+    var d = location.hash && document.getElementById(location.hash.slice(1));
+    if (d && d.tagName === "DETAILS") d.open = true;
+  }
+  openHash();
+  window.addEventListener("hashchange", openHash);
+  function onScroll() {
+    var best = 0;
+    secs.forEach(function (d, i) { if (d.getBoundingClientRect().top < window.innerHeight * 0.35) best = i; });
+    mark(best);
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+})();
+
 // The Settings menu keeps its place (operator 2026-12-09): on the wide layout the menu scrolls by itself, so
 // the next page opens with the menu where it was, and the current page is always in view. Only the menu
 // scrolls here, never the page. On the narrow layout the menu is in the page's flow and folds to one line.

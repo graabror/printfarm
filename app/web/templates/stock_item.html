@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ item.text if item else t('stock.err.item') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/stock-count.js') }}" defer></script>{% endblock %}
+{# One item: the page a label's QR code opens (docs/features/stock.md, "Labels"). With counting mode on, an
+   operator can type the count here, so a label scanned with the phone's camera is enough to count it. #}
+{% block main %}
+{% if not item %}
+<div class="panel-head"><h2>{{ t('stock.err.item') }}</h2><a class="btn" href="/stock">{{ t('stock.back') }}</a></div>
+{% else %}
+<div class="panel-head">
+  <h2>{{ item.text }}</h2>
+  <div class="actions">
+    <a class="btn" href="{{ list_url }}">{{ t('stock.item_in_list') }}</a>
+    <a class="btn" href="{{ labels_url }}">{{ t('stock.label_one') }}</a>
+  </div>
+</div>
+<p class="note" id="countBack" hidden><a class="btn" href="/stock/count">{{ t('stock.count_back') }}</a></p>
+<section class="panel narrow">
+  <dl class="kv">
+    <dt>{{ t('stock.col.kind') }}</dt><dd>{{ kind }}</dd>
+    {% if item.kind == 'filament' %}
+    <dt>{{ t('stock.col.maker') }}</dt><dd>{{ item.maker }}</dd>
+    <dt>{{ t('stock.col.material') }}</dt><dd>{{ item.material }}</dd>
+    <dt>{{ t('stock.col.color') }}</dt><dd>{{ item.color_name or t('stock.unknown') }}</dd>
+    <dt>{{ t('stock.col.spool') }}</dt><dd class="tnum">{{ dec('%g' % (item.spool_g / 1000)) ~ ' kg' if item.spool_g >= 1000 else item.spool_g ~ ' g' }}</dd>
+    {% else %}
+    {% if item.type %}<dt>{{ t('stock.col.type') }}</dt><dd>{{ item.type }}</dd>{% endif %}
+    <dt>{{ t('stock.col.fits') }}</dt><dd>{{ item.fits | join(', ') if item.fits else t('stock.fits_all') }}</dd>
+    {% if item.unit %}<dt>{{ t('stock.unit') }}</dt><dd>{{ item.unit }}</dd>{% endif %}
+    {% endif %}
+    {% if item.supplier %}<dt>{{ t('stock.col.supplier') }}</dt><dd>{{ item.supplier }}</dd>{% endif %}
+    {% if item.part_no %}<dt>{{ t('stock.col.part_no') }}</dt><dd class="mono">{{ item.part_no }}</dd>{% endif %}
+    {% if item.price is not none %}<dt>{{ t('stock.price') }}</dt><dd class="tnum">{{ dec('%.2f' % item.price) }}</dd>{% endif %}
+    <dt>{{ t('stock.low_below') }}</dt><dd class="tnum">{{ item.low_below if item.low_below is not none else t('stock.no_limit') }}</dd>
+    {% if item.order_up_to is not none %}<dt>{{ t('stock.order_up_to') }}</dt><dd class="tnum">{{ item.order_up_to }}</dd>{% endif %}
+    {% if item.note %}<dt>{{ t('stock.note') }}</dt><dd>{{ item.note }}</dd>{% endif %}
+    <dt>{{ t('stock.item_code') }}</dt><dd class="mono">S{{ item.id }}</dd>
+  </dl>
+</section>
+<section class="panel narrow" aria-labelledby="whereTitle">
+  <h3 id="whereTitle">{{ t('stock.item_where', n=item.total) }}
+    {% if item.low_below is not none and item.total < item.low_below %}<span class="chip busy">{{ t('stock.low') }}</span>{% endif %}</h3>
+  {% if counting and can_edit and item.levels %}
+  <form method="post" action="/stock/i/{{ item.id }}/count" class="form" id="itemCount">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <table class="table">
+      <thead><tr><th>{{ t('stock.col.location') }}</th><th class="num">{{ t('stock.count_expected') }}</th><th class="num">{{ t('stock.count_counted') }}</th></tr></thead>
+      <tbody>
+      {% for lv in item.levels %}
+      <tr><td>{{ lv.loc_name }}{% if lv.area %} <span class="muted">· {{ lv.area }}</span>{% endif %}</td><td class="num tnum">{{ lv.qty }}</td>
+        <td class="num"><input class="count-in" name="c_{{ lv.loc_id }}" inputmode="numeric" pattern="[0-9]{1,4}" autocomplete="off" aria-label="{{ t('stock.count_at', place=lv.loc_name) }}"></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="note">{{ t('stock.count_item_help') }}</p>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('stock.count_save') }}</button></div>
+  </form>
+  {% else %}
+  <ul class="kv-list">{% for lv in item.levels %}<li>{{ lv.loc_name }}{% if lv.area %} <span class="muted">· {{ lv.area }}</span>{% endif %}: <b class="tnum">{{ lv.qty }}</b></li>{% else %}<li class="muted">{{ t('stock.item_nowhere') }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

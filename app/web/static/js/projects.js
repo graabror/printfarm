@@ -6,6 +6,13 @@
 // reads it again every 15 seconds while nobody is ticking or has focus in it.
 (function () {
   "use strict";
+  // A link to a folded part of the Projects page (/projects#ppool) opens it.
+  function openHash() {
+    var el = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (el && el.tagName === "DETAILS") el.open = true;
+  }
+  openHash();
+  window.addEventListener("hashchange", openHash);
   var box = document.querySelector("[data-plates]");
   if (!box) return;
   var csrf = box.getAttribute("data-csrf");
@@ -29,11 +36,23 @@
         if (html === null) return;
         // Keep the place of the focus: a button that was tapped is gone, so focus goes to the list's heading.
         var had = box.contains(document.activeElement);
-        box.innerHTML = html;
-        if (window.pfLocalize) window.pfLocalize(box);
+        // The Projects page: the parts marked data-live-swap are swapped one by one by their id (the cards, and the
+        // shared printers further down the page, outside the box).
+        var tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        var parts = tpl.content.querySelectorAll("[data-live-swap][id]");
+        if (parts.length) {
+          parts.forEach(function (p) {
+            var cur = document.getElementById(p.id);
+            if (cur) { cur.innerHTML = p.innerHTML; if (window.pfLocalize) window.pfLocalize(cur); }
+          });
+        } else {
+          box.innerHTML = html;
+          if (window.pfLocalize) window.pfLocalize(box);
+        }
         count();
         if (had) {
-          var h = box.querySelector("#pwait-h") || box.querySelector("#pprn-h");
+          var h = box.querySelector("#pwait-h") || box.querySelector("#pprn-h") || box.querySelector("h3");
           if (h) { h.setAttribute("tabindex", "-1"); h.focus(); }
         }
       })

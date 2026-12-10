@@ -1,0 +1,77 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('circuits.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+<h2>{{ t('circuits.title') }}</h2>
+<p class="note">{{ t('circuits.intro', volts=volts) }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+{% macro circuit_form(c) %}
+<form method="post" action="/admin/power-circuits" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if c %}<input type="hidden" name="id" value="{{ c.id }}">{% endif %}
+  <label>{{ t('circuits.name') }} <input name="name" required maxlength="60" value="{{ c.name if c else '' }}"></label>
+  <div class="row2">
+    <label>{{ t('circuits.fuse') }}
+      <select name="fuse_a">
+        {% for a in fuses %}<option value="{{ a }}" {% if (c and c.fuse_a == a) or (not c and a == 16) %}selected{% endif %}>{{ t('circuits.fuse_option', a=a, w=a * volts) }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>{{ t('circuits.limit_pct') }} <input name="limit_pct" inputmode="numeric" size="3" value="{{ c.limit_pct if c else 80 }}"></label>
+  </div>
+  <fieldset>
+    <legend>{{ t('circuits.racks') }}</legend>
+    {% if not racks %}<p class="empty">{{ t('rules.rack_none') }}</p>{% endif %}
+    {% for r in racks %}
+    <label class="check"><input type="checkbox" name="r_{{ r.key }}" value="1" {% if c and r.id in c.racks %}checked{% endif %}>
+      {{ r.name }}{% if r.simulated %} <span class="muted small">({{ t('rules.rack_simulated') }})</span>{% endif %}
+      {% if r.circuit and not (c and r.id in c.racks) %}<span class="muted small">{{ t('circuits.rack_on', name=r.circuit) }}</span>{% endif %}
+    </label>
+    {% endfor %}
+  </fieldset>
+  <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') if c else t('circuits.add') }}</button></div>
+</form>
+{% endmacro %}
+
+{% for c in circuits %}
+<section class="panel narrow">
+  {% include "_circuit_meter.html" %}
+  <details>
+    <summary>{{ t('circuits.edit', name=c.name) }}</summary>
+    {{ circuit_form(c) }}
+    <form method="post" action="/admin/power-circuits/{{ c.id }}/delete" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="btn danger">{{ t('circuits.delete') }}</button>
+    </form>
+  </details>
+</section>
+{% endfor %}
+
+<section class="panel narrow">
+  <h3>{{ t('circuits.new') }}</h3>
+  {{ circuit_form(none) }}
+</section>
+
+<section class="panel">
+  <h3>{{ t('circuits.draw_title') }}</h3>
+  <p class="note">{{ t('circuits.draw_help', w=unknown_w) }}</p>
+  <form method="post" action="/admin/power-circuits/draw" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>{{ t('circuits.model') }}</th><th>{{ t('circuits.in_farm') }}</th><th>{{ t('circuits.watts') }}</th><th>{{ t('circuits.default') }}</th></tr></thead>
+      <tbody>
+      {% for d in draws %}
+        <tr>
+          <td>{{ d.model }}</td>
+          <td>{{ d.in_farm }}</td>
+          <td><input name="w_{{ d.key }}" inputmode="numeric" size="5" value="{{ d.w }}" aria-label="{{ t('circuits.watts') }}: {{ d.model }}"></td>
+          <td class="muted">{{ d.default }} W</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+  </form>
+</section>
+{% endblock %}

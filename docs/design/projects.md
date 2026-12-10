@@ -1,8 +1,12 @@
 # Projects: orders with parts, counts and clearing the plate (design 2026-12-08)
 
-**Status:** design decided with the operator on 2026-12-08. Phase 1 is built ([features/projects.md](../features/projects.md)). Changes to how a print starts or
+**Status:** design decided with the operator on 2026-12-08. All three phases are built ([features/projects.md](../features/projects.md)). Changes to how a print starts or
 queues are in this document so they can be checked before any code; the build starts only on the operator's OK.
 It is the roadmap's P10 "Orders and traceability". It replaces the three-step proposal of the same day (in Git).
+
+**Words since 1.0.16** (operator 2026-12-09): the **pool** below is called **Shared printers** in the app, and a
+printer **dedicated** (reserved) to a project is one of its **Own printers**. This design keeps the words it was
+decided in.
 
 ## Goal
 
@@ -315,8 +319,9 @@ Sketches go to the operator before the screens are built ([direction.md](../dire
 
 ### TV wall
 
-- A band with each active project's progress (name, bar, good of target, forecast). The finished notice shows on the
-  wall and in the app's messages; nothing is sent out.
+- First a band with each active project's progress (name, bar, good of target, forecast) over the racks. Since 1.0.16
+  Full screen's "Active projects" shows one project at a time instead (`/api/projects/wall`), and the band and
+  `/api/projects/band` are gone. The finished notice shows in the app's messages; nothing is sent out.
 
 ## Problems and how each is handled
 

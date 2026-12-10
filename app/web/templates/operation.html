@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ heading }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/files.js') }}" defer></script>{% endblock %}
 {% block main %}
 <p class="note"><a href="/files">← {{ t('files.title') }}</a>{% if f %} · <a href="/files/{{ f.id }}">{{ f.original_name }}</a>{% endif %}</p>
 <section class="panel" id="op" {% if busy %}data-busy{% endif %}>
@@ -74,7 +74,7 @@
 {% if can_cancel %}
 <form method="post" action="/operations/{{ op.id }}/cancel" class="actions spaced" data-confirm="{{ t('op.cancel_confirm') }}" data-confirm-danger>
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button type="submit" class="btn danger">{{ t('op.cancel') }}</button>
+  <button type="submit" class="btn danger">{{ t('op.cancel') }}…</button>
 </form>
 {% endif %}
 {% endif %}

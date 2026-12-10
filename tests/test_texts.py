@@ -94,7 +94,7 @@ def _src(rel):
 def test_decimals_follow_the_language():
     """1: kg on Stock and MB/GB on Firmware use the language's decimal sign."""
     assert '"dec": lambda v: dec_text(v, lang)' in _src("app/web/app.py")
-    assert _src("app/web/templates/stock.html").count("dec(") == 2
+    assert _src("app/web/templates/stock.html").count("dec(") == 4  # kg twice, and the price per piece in the rows (1.0.16)
     assert _src("app/web/templates/admin_firmware.html").count("dec(") == 2
 
 

@@ -75,12 +75,21 @@ def fingerprint(der: bytes) -> str:
     return ":".join(f"{b:02X}" for b in hashlib.sha256(der).digest())
 
 
+_TLS: Optional[ssl.SSLContext] = None
+
+
 def tls_context() -> ssl.SSLContext:
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE  # self-signed; replaced by the fingerprint check
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
+    """One context for every Bambu connection: making one loads the system's settings each time, and 1000
+    printers reconnecting made 1000 of them (performance review 2026-12-09, N4). It holds no per-printer state:
+    the certificate is checked against the printer's own fingerprint after the handshake."""
+    global _TLS
+    if _TLS is None:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE  # self-signed; replaced by the fingerprint check
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        _TLS = ctx
+    return _TLS
 
 
 class BambuLanAdapter(PrinterAdapter):

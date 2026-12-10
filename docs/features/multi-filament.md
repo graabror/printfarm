@@ -1,6 +1,6 @@
 # Multi-filament with AMS
 
-How a file with several filaments is mapped to AMS slots on Bambu printers. Started from beta wish #23 (2026-12-04). The design history is in Git (`docs/design/multi-filament.md`).
+How a file with several filaments is mapped to AMS slots on Bambu printers. Started from beta wish #23 (2026-12-04).
 
 ## Scope
 

@@ -1,6 +1,6 @@
 # Design rules
 
-The look follows Apple's design principles, adapted to a web app: "calm in the hall". What the app should look and feel like for the operators is in [direction.md](../direction.md). The reviews from 2026-11-24 and 2026-11-25 are in Git history (`docs/design/ui-vurdering-2026-11-24.md`, `apple-design-review-2026-11-24.md`, `gjennomgang-2026-11-25.md`).
+The look follows Apple's design principles, adapted to a web app: "calm in the hall". What the app should look and feel like for the operators is in [direction.md](../direction.md). The reviews from 2026-11-24 and 2026-11-25 are in the Git history.
 
 ## The rules
 

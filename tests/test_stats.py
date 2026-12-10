@@ -3,9 +3,11 @@ numbers.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.domain.status import PrinterError, StatusDelta
@@ -81,6 +83,8 @@ class FakeManager:
     def views(self):
         return self.v
 
+    briefs = views
+
 
 def test_a_disconnect_mid_print_keeps_the_print_open(services):
     fm = FakeManager()
@@ -111,7 +115,7 @@ def test_backfill_from_the_log_once_and_purge(clock, services):
     assert st.backfill() == 0  # only once
     assert [(r["outcome"], r["source"], r["job_name"]) for r in _rows(db)] == [("FAILED", "log", None),
                                                                               ("FINISHED", "log", None)]
-    assert st.purge_all("admin") == 2 and _rows(db) == []
+    assert asyncio.run(st.purge_all("admin")) == 2 and _rows(db) == []
     assert st.backfill() == 0  # not rebuilt after deletion
 
 
@@ -126,7 +130,7 @@ def test_keep_days_is_clamped_and_old_prints_are_pruned(clock, services):
     for age in (40, 10):
         db.execute("INSERT INTO prints (printer_id, printer_name, model, ended_at, outcome) VALUES "
                    "('p1s', 'P1S', 'P1S', ?, 'FINISHED')", (_iso(T0 - age * 86400),))
-    assert st.prune() == 1 and len(_rows(db)) == 1
+    assert asyncio.run(st.prune()) == 1 and len(_rows(db)) == 1
 
 
 def test_numbers_success_utilization_problems_and_files(services):
@@ -160,17 +164,19 @@ def test_numbers_success_utilization_problems_and_files(services):
     assert [u["name"] for u in d["utilization"]] == ["1-01", "4-01"]
 
 
-def test_stats_page_and_admin_only_purge(services):
+def test_stats_page_and_admin_only_settings(services):
+    from app.features import Features
+    Features(services.db).set("stats", True, "admin")
     with TestClient(create_app(*_app(services))) as c:
         login(c)
         c.get("/lang/nb")
         page = c.get("/stats").text
         assert "Statistikk" in page and "Suksessrate" in page and 'href="/stats"' in page
         assert c.get("/stats?p=30d").status_code == 200 and c.get("/stats?p=tull").status_code == 200
-        assert c.post("/stats/purge", data={"csrf": "feil"}).status_code == 403
-        r = c.post("/stats/purge", data={"csrf": csrf_of(page)}, follow_redirects=False)
-        assert r.status_code == 303 and "purged=1" in r.headers["location"]
-        r = c.post("/stats/keep", data={"csrf": csrf_of(page), "days": "45"}, follow_redirects=False)
+        # "Delete all" is gone (operator 2026-12-09): switching the feature off does that, after a question
+        assert c.post("/stats/purge", data={"csrf": csrf_of(page)}).status_code == 404
+        assert c.post("/settings/statistics/keep", data={"csrf": "feil", "days": "45"}).status_code == 403
+        r = c.post("/settings/statistics/keep", data={"csrf": csrf_of(page), "days": "45"}, follow_redirects=False)
         assert r.status_code == 303
         assert "45 dager" in c.get("/stats").text
         assert "0 per dag" in c.get("/stats").text  # numbers with a comma in Norwegian (25,6), not a point
@@ -230,3 +236,45 @@ def test_utilization_reads_only_the_period_and_starts_from_what_each_printer_was
     finally:
         db.read_all = real
     assert all("at >= ?" in s or "DISTINCT" in s for s in seen)  # no read of the log without a lower limit
+
+
+@pytest.mark.anyio
+async def test_deleting_and_counting_leave_the_event_loop_free(clock, services, monkeypatch):
+    """Quality review 2026-12-09, M2: a million prints took seconds to count and delete. Now in batches, off the
+    event loop, with a pause between: other work goes on in between."""
+    from app.domain import stats as stats_mod
+    monkeypatch.setattr(stats_mod, "DELETE_BATCH", 4)
+    db = services.auth.db
+    m, _ = make_manager(clock)
+    st = PrintStats(db, m, clock=Tick(T0))
+    for i in range(10):
+        db.execute("INSERT INTO prints (printer_id, printer_name, model, ended_at, outcome) VALUES "
+                   "('p1s', 'P1S', 'P1S', ?, 'FINISHED')", (_iso(T0 - (40 + i) * 86400),))
+    db.execute("INSERT INTO prints (printer_id, printer_name, model, ended_at, outcome) VALUES "
+               "('p1s', 'P1S', 'P1S', ?, 'FINISHED')", (_iso(T0 - 86400),))
+    turns = []
+    batches = []
+    real = db.execute
+
+    def spy(sql, params=()):
+        if sql.startswith("DELETE FROM prints"):
+            batches.append(len(turns))
+        return real(sql, params)
+
+    monkeypatch.setattr(db, "execute", spy)
+
+    async def other():
+        while True:
+            turns.append(1)
+            await asyncio.sleep(0)
+
+    t = asyncio.create_task(other())
+    try:
+        assert await st.count() == 11 and await st.count_older(30) == 10
+        assert await st.delete_older(30) == 10
+    finally:
+        t.cancel()
+    assert len(batches) == 3  # 4 + 4 + 2
+    assert batches[0] < batches[1] < batches[2]  # the other task ran between the batches
+    assert await st.count() == 1
+    assert await st.purge_all("admin") == 1 and await st.count() == 0

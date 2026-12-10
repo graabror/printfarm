@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t('jobs.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/files.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/files.js') }}" defer></script>{% endblock %}
 {% block main %}
 <h2>{{ t('jobs.title') }}</h2>
 {# B6: one way to a new job: from the archive, where the file is checked against the printers before anything is sent #}
@@ -38,7 +38,7 @@
           <form method="post" action="/requests/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="up"><button class="btn" type="submit" aria-label="{{ t('requests.up') }}">↑</button></form>
           <form method="post" action="/requests/{{ r.id }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="down"><button class="btn" type="submit" aria-label="{{ t('requests.down') }}">↓</button></form>
           {% endif %}
-          {% if r.owed and user.has_role('operator') %}<form method="post" action="/requests/{{ r.id }}/cancel" class="inline" data-confirm="{{ t('requests.cancel_confirm', n=r.owed) }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger" type="submit">{{ t('requests.cancel') }} …</button></form>{% endif %}
+          {% if r.owed and user.has_role('operator') %}<form method="post" action="/requests/{{ r.id }}/cancel" class="inline" data-confirm="{{ t('requests.cancel_confirm', n=r.owed) }}" data-confirm-danger><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger" type="submit">{{ t('requests.cancel') }}…</button></form>{% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -121,7 +121,7 @@
   <form method="post" action="/jobs/delete-hidden" class="log-filters" data-confirm="{{ t('jobs.delete_confirm') }}" data-confirm-ok="{{ t('jobs.delete') }}" data-confirm-danger>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('jobs.hidden_for') }} <input type="number" name="days" min="0" max="3650" value="90" required></label>
-    <button type="submit" class="btn danger">{{ t('jobs.delete') }} …</button>
+    <button type="submit" class="btn danger">{{ t('jobs.delete') }}…</button>
   </form>
 </section>
 {% endif %}

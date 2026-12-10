@@ -51,7 +51,8 @@ nozzle itself.
   `import-printers` and the setup import). If the serial number and the address point at two different printers,
   the row is an error.
 - **On a printer here** a filled cell overwrites and an empty cell keeps what is there, the access code and
-  password included. An archived printer is updated and stays archived.
+  password included, except when the address changes: then the row must bring the access code or password, or
+  the stored one is removed (1.0.16). The check names such rows before anything is saved. An archived printer is updated and stays archived.
 - **The same printer twice in the file** (serial number, vendor and address, or two rows that find the same
   printer here by different keys): the later row is an error. So is a second row for the same rack, level and
   position, or the same short name.

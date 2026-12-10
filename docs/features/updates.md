@@ -49,7 +49,7 @@ The backups taken before an update (`preupdate-…zip`) are kept five back. With
 - The app runs without root and cannot replace itself. A helper does it, and checks the package again with `printfarm update-verify`:
   - **.deb:** `printfarm-updater.service` (root), started by a `.path` unit, runs `apt install ./package.deb`.
   - **Docker:** `printfarm-update` on the host runs `docker load`, sets the new tag in `compose.yaml` and runs `docker compose up -d`. The app has no access to the Docker socket.
-- A request whose version, or a newer one, already runs is old: for example one made before the helper was installed, after which the same version was installed by hand. The app removes it by itself when it starts and when the Update page opens, and says so; it is kept while the helper is installing it. If the helper meets one first, `update-verify --request` answers with code 4, and the helper writes "Not needed" instead of "Failed" (feedback from the home demo 2026-12-08).
+- A request whose version, or a newer one, already runs is old: for example one made before the helper was installed, after which the same version was installed by hand. The app removes it by itself when it starts and when the Update page opens, and says so; it is kept while the helper is installing it. If the helper meets one first, `update-verify --request` answers with code 4, and the helper writes "Not needed" instead of "Failed" (2026-12-08).
 - After the restart the helper checks `/healthz`. If the app does not answer within 2 minutes, the previous version and the backup are put back, and the app shows what happened.
 
 ## Verified

@@ -10,26 +10,9 @@
     Object.keys(p || {}).forEach(function (n) { s = s.split("{" + n + "}").join(String(p[n])); });
     return s;
   };
-  var FIELDS_KEY = "pf.print.fields";
-  function fields() {
-    var d = { ip: false, nozzle: true, material: true, rack: true };
-    try { Object.assign(d, JSON.parse(localStorage.getItem(FIELDS_KEY) || "{}")); } catch (e) { /* standard */ }
-    return d;
-  }
-  // Settings: what the printer card shows (per browser, IP off by default)
-  var form = document.getElementById("printFields");
-  if (form) {
-    var f0 = fields();
-    Array.prototype.forEach.call(form.querySelectorAll("input[name]"), function (i) {
-      i.checked = !!f0[i.name];
-      i.addEventListener("change", function () {
-        var cur = fields(); cur[i.name] = i.checked;
-        try { localStorage.setItem(FIELDS_KEY, JSON.stringify(cur)); } catch (e2) { /* private mode */ }
-      });
-    });
-  }
   if (!dlg) return;
-  function esc(v) { var d = document.createElement("div"); d.textContent = v == null ? "" : String(v); return d.innerHTML; }
+  // For text and for attribute values alike, so also the quotes (a printer named 'Rack "A"' stays inside title="…").
+  function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   var data = null, mode = "printers", showAll = false, picked = {}, confirmStep = null, confirmKey = null, anyCount = 1;
   // Multi-filament (docs/features/multi-filament.md): slots the operator has chosen, printer → {filament: slot}
   var chosen = {};
@@ -48,12 +31,12 @@
     var label = p.status === "ready" ? L("ready") : p.status === "offline" ? L("offline") : p.state;
     return '<span class="chip ' + cls + '">' + esc(label) + "</span>";
   }
+  // The card under the printer's name: model, nozzle and the material in the printer, always; the rack is the
+  // heading the card stands under, and the address is not shown (operator 2026-12-09, item 16).
   function sub(p) {
-    var f = fields(), parts = [p.model];
-    if (f.nozzle && p.nozzle) parts.push(window.pfDec(p.nozzle) + " mm");
-    if (f.material && p.material) parts.push(p.material);
-    if (f.rack && p.rack) parts.push(L("rack") + " " + p.rack);  // "Rack 1", not only "1" (measured 2026-12-06)
-    if (f.ip && p.ip) parts.push(p.ip);
+    var parts = [p.model];
+    if (p.nozzle) parts.push(window.pfDec(p.nozzle) + " mm");
+    if (p.material) parts.push(p.material);
     return parts.map(esc).join(" · ");
   }
   function selectable(p) { return p.status === "ready" || p.status === "warn"; }
@@ -237,7 +220,7 @@
     body.hidden = false;
     send.hidden = false;
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
-    fetch("/api/print-options?files=" + encodeURIComponent(ids) + (fields().ip ? "&ip=1" : ""),
+    fetch("/api/print-options?files=" + encodeURIComponent(ids),
       { headers: { Accept: "application/json" }, cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(function (d) {

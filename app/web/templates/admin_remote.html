@@ -9,7 +9,7 @@
   <p><span class="chip {{ 'ok' if remote_on else 'bad' }}">{{ t('remote.on') if remote_on else t('remote.off') }}</span></p>
   <form method="post" action="/admin/remote" class="inline"{% if remote_on %} data-confirm="{{ t('remote.off_confirm') }}" data-confirm-ok="{{ t('remote.turn_off') }}" data-confirm-danger{% endif %}>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ 0 if remote_on else 1 }}">
-    <button type="submit" class="btn{{ ' danger' if remote_on else ' primary' }}">{{ t('remote.turn_off') if remote_on else t('remote.turn_on') }}</button>
+    <button type="submit" class="btn{{ ' danger' if remote_on else ' primary' }}">{{ t('remote.turn_off') if remote_on else t('remote.turn_on') }}{% if remote_on %}…{% endif %}</button>
   </form>
   {% if here_remote %}<p class="error-text">{{ t('remote.you_are_remote') }}</p>{% endif %}
   <dl class="kv">
@@ -27,15 +27,65 @@
   <p class="muted small">{{ t('loginmode.where_app') if mode_from_app else t('loginmode.where_env') }}</p>
 </section>
 
-<section class="panel" aria-labelledby="rm-log">
-  <h3 id="rm-log">{{ t('remote.logins') }}</h3>
-  {% if not logins %}<p class="empty">{{ t('remote.no_logins') }}</p>{% else %}
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th scope="col">{{ t('remote.when') }}</th><th scope="col">{{ t('remote.user') }}</th><th scope="col">{{ t('remote.address') }}</th><th scope="col">{{ t('remote.result') }}</th></tr></thead>
-    <tbody>{% for l in logins %}
-      <tr><td class="tnum"><time datetime="{{ l.at }}" data-local="datetime">{{ l.at[:16].replace('T', ' ') }} UTC</time></td><td>{{ (l.actor or '–') | who }}</td><td class="tnum">{{ l.detail }}</td>
-      <td><span class="chip {{ 'ok' if l.action == 'login' else 'bad' }}">{{ t('remote.ok') if l.action == 'login' else t('remote.failed') }}</span></td></tr>
-    {% endfor %}</tbody>
-  </table></div>{% endif %}
-</section>
+{# Remote sign-ins (feedback round 2026-12-09, item 22): folded, the sums first, then one line per user. Every number is an
+   aggregate query (app/domain/remote_signins.py), so years of rows stay fast. #}
+{% set sm = si.summary %}{% set wk = si.week or si.summary %}
+<details class="panel signins" id="signins"{% if si.open %} open{% endif %}>
+  <summary class="signins-head"><h3 id="rm-log">{{ t('remote.logins') }}</h3>
+    <span class="muted small">{{ t('remote.si.week', refused=wk.refused, ok=wk.logged_in) }}</span></summary>
+  <div class="signins-bar">
+    <nav class="seg" aria-label="{{ t('remote.si.period') }}">{% for p in si.periods %}
+      <a href="/admin/remote?period={{ p }}#signins"{% if p == si.period %} aria-current="true"{% endif %}>{{ t('remote.si.period.' ~ p) }}</a>{% endfor %}
+    </nav>
+    {% if sm.total %}<a class="btn" href="/admin/remote/signins.csv?period={{ si.period }}" download>{{ t('remote.si.csv') }}</a>{% endif %}
+  </div>
+  <dl class="kv signins-sum">
+    <dt>{{ t('remote.si.refused') }}</dt><dd class="tnum">{% if sm.refused %}<span class="chip bad">{{ sm.refused }}</span>{% else %}0{% endif %}</dd>
+    <dt>{{ t('remote.si.logged_in') }}</dt><dd class="tnum">{{ sm.logged_in }}</dd>
+    <dt>{{ t('remote.si.users') }}</dt><dd class="tnum">{{ sm.users }}</dd>
+  </dl>
+  <form method="post" action="/admin/remote/keep" class="actions signins-keep">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('remote.logins_keep') }}
+      <select name="days">{% for n in logins_keep_choices %}<option value="{{ n }}"{% if n == logins_keep %} selected{% endif %}>{{ t('remote.logins_keep_days', n=n) }}{% if n == 90 %} {{ t('remote.logins_keep_recommended') }}{% endif %}</option>{% endfor %}</select>
+    </label>
+    <button type="submit" class="btn">{{ t('history.save') }}</button>
+  </form>
+  {% if sm.warning %}<div class="warn-note signins-warn" role="note">
+    <p>{{ t('remote.si.proxy_header') if sm.warning == 'header' else t('remote.si.proxy_network', net=sm.net) }}</p>
+    <p class="small">{{ t('remote.si.proxy_fix') }}</p>
+  </div>{% endif %}
+  {% if si.one_user is not none %}
+    <h4>{{ t('remote.si.one_user', user=(si.one_user or '–')) }}</h4>
+    <p><a href="/admin/remote?period={{ si.period }}#signins">{{ t('remote.si.all_users') }}</a></p>
+    {% if not si.user_rows %}<p class="empty">{{ t('remote.no_logins') }}</p>{% else %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th scope="col">{{ t('remote.when') }}</th><th scope="col">{{ t('remote.address') }}</th><th scope="col">{{ t('remote.result') }}</th></tr></thead>
+      <tbody>{% for l in si.user_rows %}
+        <tr><td class="tnum"><time datetime="{{ l.at }}" data-local="datetime">{{ l.at[:16].replace('T', ' ') }} UTC</time></td><td class="tnum">{{ l.detail }}</td>
+        <td><span class="chip {{ 'ok' if l.action == 'login' else 'bad' }}">{{ t('remote.ok') if l.action == 'login' else t('remote.failed') }}</span></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% if si.user_rows | length >= si.user_all %}<p class="muted small">{{ t('remote.si.capped', n=si.user_all) }}</p>{% endif %}{% endif %}
+  {% elif not si.users %}<p class="empty">{{ t('remote.no_logins') }}</p>
+  {% else %}
+    <ul class="signins-users">{% for u in si.users %}
+      <li><details class="si-user">
+        <summary><span class="si-name">{{ (u.user or '–') | who }}</span>
+          {% if u.refused %}<span class="chip bad">{{ t('remote.si.n_refused', n=u.refused) }}</span>{% endif %}
+          {% if u.ok %}<span class="chip ok">{{ t('remote.si.n_ok', n=u.ok) }}</span>{% endif %}
+          <span class="muted small tnum">{{ t('remote.si.last') }} <time datetime="{{ u.last }}" data-local="datetime">{{ u.last[:16].replace('T', ' ') }} UTC</time></span></summary>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th scope="col">{{ t('remote.when') }}</th><th scope="col">{{ t('remote.address') }}</th><th scope="col">{{ t('remote.result') }}</th></tr></thead>
+          <tbody>{% for l in u.rows %}
+            <tr><td class="tnum"><time datetime="{{ l.at }}" data-local="datetime">{{ l.at[:16].replace('T', ' ') }} UTC</time></td><td class="tnum">{{ l.detail }}</td>
+            <td><span class="chip {{ 'ok' if l.action == 'login' else 'bad' }}">{{ t('remote.ok') if l.action == 'login' else t('remote.failed') }}</span></td></tr>
+          {% endfor %}</tbody>
+        </table></div>
+        {% if u.more %}<p><a href="/admin/remote?period={{ si.period }}&amp;user={{ u.user | urlencode }}#signins">{{ t('remote.si.show_all', n=u.ok + u.refused) }}</a></p>{% endif %}
+      </details></li>{% endfor %}
+    </ul>
+    {% if si.users | length >= si.user_lines %}<p class="muted small">{{ t('remote.si.more_users', n=si.user_lines) }}</p>{% endif %}
+  {% endif %}
+</details>
 {% endblock %}

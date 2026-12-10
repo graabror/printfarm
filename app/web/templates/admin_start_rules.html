@@ -1,36 +1,45 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('rules.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/start_rules.js') }}" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('rules.title') }}</h2>
-<p class="note">{{ t('rules.help') }}</p>
+<p class="note">{{ t('rules.intro') }}</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if saved %}<p class="note" role="status">{{ t('rules.saved') }}</p>{% endif %}
-<form method="post" action="/admin/start-rules" class="form">
+<form method="post" action="/admin/start-rules" class="form" id="startRules"
+      data-printers="{{ printers }}"
+      data-t-steps="{{ t('rules.readback', p='{p}', min='{min}', n='{n}', gap='{gap}') }}"
+      data-t-once="{{ t('rules.readback.at_once', p='{p}') }}"
+      data-t-heat="{{ t('rules.readback.heat', h='{h}') }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <section class="panel narrow">
-    <h3>{{ t('rules.batch_title') }}</h3>
-    <label class="check"><input type="checkbox" name="batch_on" value="1" {% if rules.batch_on %}checked{% endif %}> {{ t('rules.on') }}</label>
-    <div class="row2">
-      <label>{{ t('rules.n_starts') }} <input name="batch_n" inputmode="numeric" required value="{{ rules.batch_n }}"></label>
-      <label>{{ t('rules.gap_min') }} <input name="batch_gap_min" inputmode="decimal" required value="{{ dec('%g' % rules.batch_gap_min) }}"></label>
-    </div>
-    <p class="note">{{ t('rules.batch_help') }}</p>
+    <h3>{{ t('rules.simple_title') }}</h3>
+    <label class="check"><input type="checkbox" name="batch_on" value="1" {% if rules.batch_on %}checked{% endif %}> {{ t('rules.simple_on') }}</label>
+    <p class="rule-sentence">
+      {{ t('rules.simple_a') }}
+      <input name="batch_n" inputmode="numeric" size="3" required value="{{ rules.batch_n }}" aria-label="{{ t('rules.n_label') }}">
+      {{ t('rules.simple_b') }}
+      <input name="batch_gap_min" inputmode="decimal" size="3" required value="{{ dec('%g' % rules.batch_gap_min) }}" aria-label="{{ t('rules.gap_label') }}">
+      {{ t('rules.simple_c') }}
+    </p>
+    <p class="ok-box" id="readback" aria-live="polite">{% for m in readback %}{{ m }} {% endfor %}</p>
+    <p class="note">{{ t('rules.simple_help') }}</p>
   </section>
 
   <section class="panel">
-    <h3>{{ t('rules.group_title') }}</h3>
-    <p class="note">{{ t('rules.group_help') }}</p>
-    {% if not racks %}<p class="empty">{{ t('rules.no_racks') }}</p>{% else %}
+    <h3>{{ t('rules.rack_title') }}</h3>
+    <p class="note">{{ t('rules.rack_help') }}</p>
+    {% if not racks %}<p class="empty">{{ t('rules.rack_none') }}</p>{% else %}
     <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>{{ t('nav.racks') }}</th><th>{{ t('rules.on') }}</th><th>{{ t('rules.n_starts') }}</th><th>{{ t('rules.gap_min') }}</th></tr></thead>
+      <thead><tr><th>{{ t('nav.racks') }}</th><th>{{ t('rules.rack_own') }}</th><th>{{ t('rules.n_label') }}</th><th>{{ t('rules.gap_label') }}</th></tr></thead>
       <tbody>
         {% for r in racks %}
         <tr>
-          <td>{{ r.name }}</td>
-          <td><input type="checkbox" name="g_{{ r.id }}_on" value="1" {% if r.rule and r.rule.on %}checked{% endif %} aria-label="{{ t('rules.on') }} {{ r.name }}"></td>
-          <td><input name="g_{{ r.id }}_n" inputmode="numeric" size="4" value="{{ r.rule.n if r.rule else 2 }}" aria-label="{{ t('rules.n_starts') }} {{ r.name }}"></td>
-          <td><input name="g_{{ r.id }}_gap" inputmode="decimal" size="4" value="{{ dec('%g' % r.rule.gap_min) if r.rule else 2 }}" aria-label="{{ t('rules.gap_min') }} {{ r.name }}"></td>
+          <td>{{ r.name }}{% if r.simulated %} <span class="muted small">({{ t('rules.rack_simulated') }})</span>{% endif %}</td>
+          <td><input type="checkbox" name="g_{{ r.key }}_on" value="1" {% if r.rule and r.rule.on %}checked{% endif %} aria-label="{{ t('rules.rack_own') }}: {{ r.name }}"></td>
+          <td><input name="g_{{ r.key }}_n" inputmode="numeric" size="4" value="{{ r.rule.n if r.rule else 2 }}" aria-label="{{ t('rules.n_label') }}: {{ r.name }}"></td>
+          <td><input name="g_{{ r.key }}_gap" inputmode="decimal" size="4" value="{{ dec('%g' % r.rule.gap_min) if r.rule else 2 }}" aria-label="{{ t('rules.gap_label') }}: {{ r.name }}"></td>
         </tr>
         {% endfor %}
       </tbody>
@@ -40,11 +49,23 @@
   </section>
 
   <section class="panel narrow">
-    <h3>{{ t('rules.heat_title') }}</h3>
-    <label class="check"><input type="checkbox" name="heat_on" value="1" {% if rules.heat_on %}checked{% endif %}> {{ t('rules.on') }}</label>
-    <label>{{ t('rules.heat_n') }} <input name="heat_n" inputmode="numeric" required value="{{ rules.heat_n }}"></label>
-    <p class="note">{{ t('rules.heat_help') }}</p>
+    <h3>{{ t('rules.heat2_title') }}</h3>
+    <label class="check"><input type="checkbox" name="heat_on" value="1" {% if rules.heat_on %}checked{% endif %}> {{ t('rules.heat2_on') }}</label>
+    <label>{{ t('rules.heat2_n') }} <input name="heat_n" inputmode="numeric" required value="{{ rules.heat_n }}"></label>
+    <p class="note">{{ t('rules.heat2_help') }}</p>
     <p class="muted">{{ t('rules.heating_now', n=heating|length) }}</p>
+  </section>
+
+  <section class="panel narrow">
+    <h3>{{ t('circuits.title') }}</h3>
+    {% if circuits is none %}
+    <p class="note">{{ t('rules.circuits_off') }} <a href="/admin/features">{{ t('features.title') }}</a></p>
+    {% elif not circuits %}
+    <p class="note">{{ t('rules.circuits_none') }} <a href="/admin/power-circuits">{{ t('circuits.set_up') }}</a></p>
+    {% else %}
+    {% for c in circuits %}{% include "_circuit_meter.html" %}{% endfor %}
+    <p><a href="/admin/power-circuits">{{ t('circuits.set_up') }}</a></p>
+    {% endif %}
   </section>
 
   <section class="panel narrow">

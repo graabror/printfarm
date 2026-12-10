@@ -313,6 +313,15 @@ main() {
       fi
     fi
   done
+  # Before 1.0.16 compose.yaml published the port on IPv6 as well, where Docker hands connections on from its own
+  # gateway, a local address (security review 2026-12-10, M3). The line as it was shipped becomes IPv4 only; a line
+  # someone changed is left alone.
+  OLD_PORT_LINE='^[[:space:]]*-[[:space:]]*"(\$\{PRINTFARM_HOST_PORT:-8000\}|8000):8000"[[:space:]]*$'
+  if grep -Eq "$OLD_PORT_LINE" compose.yaml; then
+    sed -E 's/^([[:space:]]*-[[:space:]]*")(\$\{PRINTFARM_HOST_PORT:-8000\}|8000):8000"[[:space:]]*$/\10.0.0.0:\2:8000"/' \
+      compose.yaml > compose.yaml.part && mv compose.yaml.part compose.yaml
+    note "compose.yaml: the port is now published on IPv4 only (0.0.0.0), as since 1.0.16."
+  fi
   if [ "$PORT" != 8000 ] || [ -n "${PRINTFARM_TAG:-}" ]; then
     : > .env.part
     [ "$PORT" = 8000 ] || echo "PRINTFARM_HOST_PORT=$PORT" >> .env.part

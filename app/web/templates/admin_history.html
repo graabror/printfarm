@@ -1,0 +1,33 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ t('history.title') }} · {{ t('app.title') }}{% endblock %}
+{% block settings %}
+{# How long history is kept (docs/features/operations.md, "How long history is kept"). One self-contained page,
+   so it can move in the menu without changes. #}
+<h2>{{ t('history.title') }}</h2>
+<p class="note">{{ t('history.help') }}</p>
+{% if saved %}<p class="ok-box" role="status">{{ t('history.saved') }}</p>{% endif %}
+<section class="panel narrow" aria-labelledby="hist-keep">
+  <h3 id="hist-keep">{{ t('history.keep') }}</h3>
+  <form method="post" action="/admin/history" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for k in kinds %}
+    <div class="field">
+      <label for="keep-{{ k }}">{{ t('history.kind.' ~ k) }}</label>
+      {% if choices[k] %}
+      <select id="keep-{{ k }}" name="{{ k }}" aria-describedby="keep-{{ k }}-help">
+        {% for n in choices[k] %}
+        <option value="{{ n }}"{% if n == days[k] %} selected{% endif %}>{% if n == 0 %}{{ t('history.forever') }}{% else %}{{ t('remote.logins_keep_days', n=n) }}{% endif %}{% if n == defaults[k] %} {{ t('remote.logins_keep_recommended') }}{% endif %}</option>
+        {% endfor %}
+      </select>
+      {% else %}
+      <input type="number" id="keep-{{ k }}" name="{{ k }}" min="0" max="{{ max_days }}" value="{{ days[k] }}" required aria-describedby="keep-{{ k }}-help">
+      {% endif %}
+      <p class="muted small" id="keep-{{ k }}-help">{{ t('history.kind_help.' ~ k, n=defaults[k]) }}</p>
+    </div>
+    {% endfor %}
+    <p class="muted small">{{ t('history.zero') }}</p>
+    <button type="submit" class="btn primary">{{ t('history.save') }}</button>
+  </form>
+  <p class="note">{{ t('history.when') }}</p>
+</section>
+{% endblock %}

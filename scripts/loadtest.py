@@ -1,6 +1,11 @@
 """Load test for the status wall: N simulated printers and K browsers on the status stream.
 
 Usage:  .venv/bin/python scripts/loadtest.py --printers 700 --clients 10 --seconds 60
+        .venv/bin/python scripts/loadtest.py --fleet config/demo-fleet.json --printers 1056 --history 20000
+
+With --fleet the printers are the ones in that fleet file, repeated with unique ids, names and racks until there
+are --printers of them. The repeated fleet is written to data/ (ignored by Git), so the same fleet can be started
+in the app with PRINTFARM_SIM_FLEET (performance review 2026-12-09).
 
 With --history N the database is filled with N old jobs (10 events each), and the job service and the
 background queue run as in production. Then /api/wall (the same code the stream uses), requests.tick and how
@@ -18,15 +23,17 @@ import asyncio
 import json
 import random
 import resource
+import statistics
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.adapters.base import PrinterConfig  # noqa: E402
-from app.adapters.registry import AdapterFactory  # noqa: E402
+from app.adapters.registry import AdapterFactory, load_fleet  # noqa: E402
 from app.auth import AuthService  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.domain.manager import StatusManager  # noqa: E402
@@ -34,6 +41,7 @@ from app.domain.status import PrintState  # noqa: E402
 from app.web.access import AccessPolicy  # noqa: E402
 from app.web.app import create_app  # noqa: E402
 
+PAGE_ROUNDS = 3  # rounds of the pages; the report gives the median longest block
 MODELS = [("bambu", "P1S"), ("bambu", "P2S"), ("bambu", "H2S"), ("prusa", "CORE One"), ("prusa", "CORE One L")]
 
 
@@ -47,6 +55,37 @@ def fleet(n: int):
                                  model=model, transport="sim", stale_after_s=30, rack_id=f"sim:RACK_{rack}",
                                  position=pos, short_name=f"{rack}-{pos:02d}", feeder="external"))
     return out
+
+
+def fleet_from(path: Path, n: int) -> list:
+    """The fleet file repeated until there are n printers: copy 2 and later get "-c2" on id, name and rack."""
+    src = json.loads(path.read_text(encoding="utf-8"))["printers"]
+    out = []
+    copy = 1
+    while len(out) < n:
+        for raw in src:
+            if len(out) >= n:
+                break
+            if copy == 1:
+                out.append(dict(raw))
+                continue
+            sfx = f"-c{copy}"
+            out.append({**raw, "id": raw["id"] + sfx, "name": raw["name"] + sfx,
+                        **({"rack": raw["rack"] + sfx} if raw.get("rack") else {}),
+                        **({"short": raw["short"] + sfx} if raw.get("short") else {})})
+        copy += 1
+    root = Path(__file__).resolve().parent.parent / "data"
+    root.mkdir(exist_ok=True)
+    dest = root / f"perf-fleet-{n}.json"
+    dest.write_text(json.dumps({"_comment": f"{n} simulated printers from {path.name}, for scripts/loadtest.py",
+                                "printers": out}, indent=1), encoding="utf-8")
+    print(f"fleet: {n} printers from {path} written to {dest}", file=sys.stderr)
+    return load_fleet(dest)
+
+
+def cpu_s() -> float:
+    ru = resource.getrusage(resource.RUSAGE_SELF)
+    return ru.ru_utime + ru.ru_stime
 
 
 async def drive(factory: AdapterFactory, cfgs, stop: asyncio.Event, counter: dict) -> None:
@@ -86,8 +125,9 @@ async def client(app, stop: asyncio.Event, stats: dict) -> None:
             stats["events"] += text.count("event: update")
             stats["snapshots"] += text.count("event: snapshot")
             for line in text.split("\n"):
-                if line.startswith("data: {\"tiles\""):
-                    stats["tiles_sent"] += len(json.loads(line[6:])["tiles"])
+                if line.startswith("data: {"):
+                    d = json.loads(line[6:])
+                    stats["tiles_sent"] += len(d.get("tiles") or d.get("patches") or [])
 
     scope = {"type": "http", "method": "GET", "path": "/events", "raw_path": b"/events", "query_string": b"",
              "headers": [(b"host", b"load")], "client": ("10.0.0.5", 1), "server": ("load", 80), "scheme": "http",
@@ -123,12 +163,22 @@ async def loop_lag(stop: asyncio.Event, out: dict) -> None:
         out["max_ms"] = max(out.get("max_ms", 0.0), (time.perf_counter() - t - 0.01) * 1000)
 
 
-async def main(n: int, k: int, seconds: float, history: int = 0) -> None:
+async def timed_get(hc, path: str, n: int = 3) -> dict:
+    t0 = time.perf_counter()
+    r = None
+    for _ in range(n):
+        r = await hc.get(path)
+    return {"ms": round((time.perf_counter() - t0) / n * 1000, 1), "kb": round(len(r.content) / 1024),
+            "status": r.status_code}
+
+
+async def main(n: int, k: int, seconds: float, history: int = 0, fleet_file: str = "", idle_s: float = 10.0) -> None:
+    import httpx
     tmp = Path(tempfile.mkdtemp())
     db = Database(str(tmp / "db.sqlite3"))
     auth = AuthService(db)
     factory = AdapterFactory()
-    cfgs = fleet(n)
+    cfgs = fleet_from(Path(fleet_file), n) if fleet_file else fleet(n)
     manager = StatusManager(cfgs, factory)
     jobs = None
     if history:
@@ -139,64 +189,73 @@ async def main(n: int, k: int, seconds: float, history: int = 0) -> None:
               file=sys.stderr)
         jobs = JobService(db, manager, JobServiceConfig(files_dir=tmp / "files"))
     app = create_app(manager, auth, None, start_manager=False, access=AccessPolicy(auth, mode="off"), jobs=jobs)
-    await manager.start()
-    if jobs is not None:
-        await jobs.start()
     lag: dict = {}
     counter = {"updates": 0}
     stop = asyncio.Event()
-    driver = asyncio.ensure_future(drive(factory, cfgs, stop, counter))
-    await asyncio.sleep(2)  # connection of all simulated printers
-    connected = sum(1 for v in manager.views() if v["connection"] == "CONNECTED")
+    # The app's own background tasks run as in production (the notifications follow the status stream too).
+    async with app.router.lifespan_context(app):
+        await manager.start()
+        driver = asyncio.ensure_future(drive(factory, cfgs, stop, counter))
+        await asyncio.sleep(3)  # connection of all simulated printers
+        connected = sum(1 for v in manager.views() if v["connection"] == "CONNECTED")
+        lagger = asyncio.ensure_future(loop_lag(stop, lag))
 
-    # Time for a full picture (what the browser gets on connection and on a changed setup)
-    from app.web.tiles import tile
-    tr = app.state.translator
-    t0 = time.perf_counter()
-    for _ in range(5):
-        snap = [tile(v, tr, "nb", hms=app.state.hms) for v in manager.views()]
-    snap_ms = (time.perf_counter() - t0) / 5 * 1000
-    snap_bytes = len(json.dumps({"tiles": snap}, ensure_ascii=False))
+        # CPU with no visitors: only the printers' status, the notifications and the other background work.
+        c0, w0 = cpu_s(), time.perf_counter()
+        await asyncio.sleep(idle_s)
+        idle_cpu = round((cpu_s() - c0) / (time.perf_counter() - w0) * 100, 1)
+        idle_lag = round(lag.get("max_ms", 0.0), 1)
 
-    extra = {}
-    if jobs is not None:
-        import httpx
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as hc:
+        pages: Dict[str, Any] = {}
+        page_lags: List[float] = []
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+                                     timeout=600) as hc:
+            # Three rounds of the pages; the report gives the median round's longest block (code review
+            # 2026-12-10, N2), as one round can meet a full refresh of the tiles or a collection by chance.
+            for _ in range(PAGE_ROUNDS):
+                lag["max_ms"] = 0.0
+                for path in ("/", "/attention", "/api/wall", "/api/printers"):
+                    pages[path] = await timed_get(hc, path)
+                    await asyncio.sleep(0.05)  # the loop's watcher counts this page's block before the next one
+                # The pages run in this task without real I/O (httpx's ASGI transport): their block is counted
+                # here, and the watcher wakes before the count for the browsers starts, so it is not put on them.
+                await asyncio.sleep(0.1)
+                page_lags.append(round(lag.get("max_ms", 0.0), 1))
+        pages_lag = statistics.median(page_lags)
+        extra = {}
+        if jobs is not None:
             t0 = time.perf_counter()
-            for _ in range(3):
-                r = await hc.get("/api/wall")
-            extra["api_wall_ms"] = round((time.perf_counter() - t0) / 3 * 1000, 1)
-            extra["api_wall_kb"] = round(len(r.content) / 1024)
-        t0 = time.perf_counter()
-        for _ in range(10):
-            jobs.requests.tick()
-        extra["requests_tick_ms"] = round((time.perf_counter() - t0) / 10 * 1000, 2)
+            for _ in range(10):
+                jobs.requests.tick()
+            extra["requests_tick_ms"] = round((time.perf_counter() - t0) / 10 * 1000, 2)
 
-    stats = [{"bytes": 0, "events": 0, "snapshots": 0, "tiles_sent": 0} for _ in range(k)]
-    ru0 = resource.getrusage(resource.RUSAGE_SELF)
-    wall0 = time.perf_counter()
-    upd0 = counter["updates"]
-    clients = [asyncio.ensure_future(client(app, stop, s)) for s in stats]
-    lagger = asyncio.ensure_future(loop_lag(stop, lag))
-    await asyncio.sleep(seconds)
-    stop.set()
-    await asyncio.gather(*clients, driver, lagger, return_exceptions=True)
-    if jobs is not None:
-        await jobs.stop()
-    elapsed = time.perf_counter() - wall0
-    ru1 = resource.getrusage(resource.RUSAGE_SELF)
-    await manager.stop()
+        stats = [{"bytes": 0, "events": 0, "snapshots": 0, "tiles_sent": 0} for _ in range(k)]
+        lag["max_ms"] = 0.0
+        c0, wall0 = cpu_s(), time.perf_counter()
+        upd0 = counter["updates"]
+        cstop = asyncio.Event()
+        clients = [asyncio.ensure_future(client(app, cstop, s)) for s in stats]
+        await asyncio.sleep(seconds)
+        cstop.set()
+        await asyncio.gather(*clients, return_exceptions=True)
+        elapsed = time.perf_counter() - wall0
+        cpu = cpu_s() - c0
+        stop.set()
+        await asyncio.gather(driver, lagger, return_exceptions=True)
+        await manager.stop()
 
-    cpu = (ru1.ru_utime - ru0.ru_utime) + (ru1.ru_stime - ru0.ru_stime)
-    rss_mb = ru1.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
-    per = stats[0]
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+    per = stats[0] if stats else {"bytes": 0, "events": 0, "snapshots": 0, "tiles_sent": 0}
     print(json.dumps({
         "printers": n, "connected": connected, "clients": k, "seconds": round(elapsed, 1),
         "status_updates_per_s": round((counter["updates"] - upd0) / elapsed),
-        "cpu_percent_of_one_core": round(cpu / elapsed * 100, 1),
-        "max_rss_mb": round(rss_mb),
-        "snapshot_build_ms": round(snap_ms, 1), "snapshot_kb": round(snap_bytes / 1024),
-        "event_loop_max_block_ms": round(lag.get("max_ms", 0.0), 1), **extra,
+        "idle": {"cpu_percent_of_one_core": idle_cpu, "event_loop_max_block_ms": idle_lag},
+        "pages_event_loop_max_block_ms": pages_lag,  # the median of PAGE_ROUNDS rounds
+        "pages_event_loop_max_block_ms_rounds": page_lags,
+        "pages": pages,
+        "with_clients": {"cpu_percent_of_one_core": round(cpu / elapsed * 100, 1),
+                         "event_loop_max_block_ms": round(lag.get("max_ms", 0.0), 1)},
+        "max_rss_mb": round(rss_mb), **extra,
         "per_client": {
             "update_messages_per_s": round(per["events"] / elapsed, 2),
             "tiles_per_s": round(per["tiles_sent"] / elapsed),
@@ -212,5 +271,7 @@ if __name__ == "__main__":
     ap.add_argument("--clients", type=int, default=10)
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--history", type=int, default=0, help="old jobs in the database (0 = without the job service)")
+    ap.add_argument("--fleet", default="", help="a fleet file (config/demo-fleet.json), repeated to --printers")
+    ap.add_argument("--idle-seconds", type=float, default=10, help="how long CPU is measured with no visitors")
     a = ap.parse_args()
-    asyncio.run(main(a.printers, a.clients, a.seconds, a.history))
+    asyncio.run(main(a.printers, a.clients, a.seconds, a.history, a.fleet, a.idle_seconds))

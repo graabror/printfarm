@@ -1,19 +1,44 @@
 {% extends "base.html" %}
 {% block title %}{{ t('project.list.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/projects.js') }}" defer></script>{% endblock %}
 {% block main %}
-<h2>{{ t('project.list.title') }}</h2>
+{# The Projects page (operator 2026-12-09, item 8 option C): a live card for each active project first; New project
+   behind a button; Drafts, Paused, Finished and Shared printers folded below. #}
+<div class="page-head proj-head">
+  <h2>{{ t('project.list.title') }}</h2>
+  {% if can_edit and not missing %}
+  <details class="proj-newbox" id="pnewbox">
+    <summary class="btn primary">{{ t('project.new.open') }}</summary>
+    <section class="panel" aria-labelledby="pnew">
+      <h3 id="pnew">{{ t('project.new.title') }}</h3>
+      <form method="post" action="/projects/new" class="proj-form proj-new">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>{{ t('project.f.name') }} <input name="name" required maxlength="80"></label>
+        <label>{{ t('project.f.reference') }} <input name="reference" maxlength="80" aria-describedby="ref-help"></label>
+        <label class="o-prio">{{ t('project.f.priority') }}
+          <select name="priority">{% for pr in priorities %}<option value="{{ pr }}" {% if pr == 'medium' %}selected{% endif %}>{{ t('project.prio.' ~ pr) }}</option>{% endfor %}</select></label>
+        {# The help text under the row, so the labels of the row stay on one line (operator 2026-12-08) #}
+        <p class="muted proj-hint wide" id="ref-help">{{ t('project.f.reference_help') }}</p>
+        <label class="wide o-after">{{ t('project.f.note') }} <textarea name="note" maxlength="1000" rows="2"></textarea></label>
+        <div class="wide o-after"><button type="submit" class="btn primary">{{ t('project.new.submit') }}</button></div>
+      </form>
+    </section>
+  </details>
+  {% endif %}
+</div>
 {% if missing %}<p class="note" role="alert">{{ t('project.err.not_found') }}</p>{% endif %}
 <p class="note">{{ t('project.list.help') }}</p>
 
-{% if waiting %}
-<section class="panel" role="status">
-  <p>{{ t('project.list.waiting', n=waiting | length) }} <a href="/attention#attn-plates">{{ t('project.attn.waiting') }}</a></p>
-</section>
+{% if not missing %}
+<div id="projLive" data-plates data-live-url="/projects/live" data-csrf="{{ csrf }}"
+     data-l-undo="{{ t('act.undo') }}" data-l-network="{{ t('control.err.network') }}" data-l-not-now="{{ t('control.not_now') }}">
+{% include "_projects_cards.html" %}
+</div>
 {% endif %}
 
-{% for state in ('active', 'paused', 'draft', 'done', 'cancelled') %}{% if groups.get(state) %}
-<section class="panel" aria-labelledby="pg-{{ state }}">
-  <h3 id="pg-{{ state }}">{{ t('project.state.' ~ state) }} <span class="muted tnum">{{ groups[state] | length }}</span></h3>
+{% for state, key in (('draft', 'project.fold.draft'), ('paused', 'project.fold.paused'), ('done', 'project.fold.done'), ('cancelled', 'project.fold.cancelled')) %}{% if groups.get(state) %}
+<details class="panel proj-fold" id="pg-{{ state }}">
+  <summary><h3>{{ t(key) }} <span class="muted tnum">{{ groups[state] | length }}</span></h3></summary>
   <div class="table-wrap">
   <table class="table proj-table">
     <thead><tr><th>{{ t('project.f.name') }}</th><th>{{ t('project.f.reference') }}</th><th>{{ t('project.f.priority') }}</th><th>{{ t('project.col.progress') }}</th><th>{{ t('project.ov.finished') }}</th><th class="tnum">{{ t('project.col.parts') }}</th></tr></thead>
@@ -32,29 +57,13 @@
     </tbody>
   </table>
   </div>
-</section>
+</details>
 {% endif %}{% endfor %}
 {% if not missing and not (groups.values() | sum(start=[])) %}<p class="muted">{{ t('project.list.empty') }}</p>{% endif %}
 
-{% if can_edit %}
-<section class="panel" aria-labelledby="pnew">
-  <h3 id="pnew">{{ t('project.new.title') }}</h3>
-  <form method="post" action="/projects/new" class="proj-form proj-new">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>{{ t('project.f.name') }} <input name="name" required maxlength="80"></label>
-    <label>{{ t('project.f.reference') }} <input name="reference" maxlength="80" aria-describedby="ref-help"></label>
-    <label class="o-prio">{{ t('project.f.priority') }}
-      <select name="priority">{% for pr in priorities %}<option value="{{ pr }}" {% if pr == 'medium' %}selected{% endif %}>{{ t('project.prio.' ~ pr) }}</option>{% endfor %}</select></label>
-    {# The help text under the row, so the labels of the row stay on one line (operator 2026-12-08) #}
-    <p class="muted proj-hint wide" id="ref-help">{{ t('project.f.reference_help') }}</p>
-    <label class="wide o-after">{{ t('project.f.note') }} <textarea name="note" maxlength="1000" rows="2"></textarea></label>
-    <div class="wide o-after"><button type="submit" class="btn primary">{{ t('project.new.submit') }}</button></div>
-  </form>
-</section>
-{% endif %}
-
-<section class="panel" id="ppool" aria-labelledby="ppool-h">
-  <h3 id="ppool-h">{{ t('project.pool.title') }}</h3>
+{% if not missing %}
+<details class="panel proj-fold" id="ppool">
+  <summary><h3 id="ppool-h">{{ t('project.pool.title') }} <span class="muted tnum">{{ shared.total }}</span></h3></summary>
   <p class="note">{{ t('project.pool.help') }}</p>
   <p>{% if pool %}{{ t('project.alloc.printers', n=pool | sum(attribute='printers')) }}: {% for a in pool %}{{ t('project.scope.row') ~ ' ' ~ a.name if a.scope == 'row' else a.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">{{ t('project.pool.empty') }}</span>{% endif %}
     {% if can_edit %}<button type="button" class="btn" data-pick-open="pool" hidden>{{ t('project.pick.open_pool') }}</button>{% endif %}</p>
@@ -63,7 +72,9 @@
   <ul>{% for a in pool %}<li>{{ t('project.scope.' ~ a.scope) }}: {{ a.name }} <form method="post" action="/projects/pool" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ a.id }}"><button type="submit" class="btn link">{{ t('project.alloc.remove') }}</button></form></li>{% endfor %}</ul>
   {% with action='/projects/pool' %}{% include "_project_alloc.html" %}{% endwith %}
   </noscript>
-  {% with pick_project=none, pick_back='' %}{% include "_project_picker.html" %}{% endwith %}
   {% endif %}
-</section>
+  {% include "_projects_shared.html" %}
+</details>
+{% if can_edit %}{% with pick_project=none, pick_back='' %}{% include "_project_picker.html" %}{% endwith %}{% endif %}
+{% endif %}
 {% endblock %}

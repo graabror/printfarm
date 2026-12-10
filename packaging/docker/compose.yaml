@@ -13,8 +13,9 @@ services:
     restart: unless-stopped       # starts again after a crash, a restart of the machine and a restore from a copy
     init: true
     env_file: printfarm.env
+    # IPv4 only (0.0.0.0): see "Security in the setup" in docs/operations/docker.md
     ports:
-      - "8000:8000"
+      - "0.0.0.0:8000:8000"
     volumes:
       - ./data:/data              # database, file archive, images, backups and secret.key
       - /media:/usb:ro,rslave     # USB sticks with updates (Settings → Update), read only

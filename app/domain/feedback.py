@@ -92,12 +92,12 @@ class FeedbackStore:
             return DEFAULT_KEEP_DAYS
 
     def enabled(self) -> bool:
-        """Whether the Feedback button is shown and reports are taken. On until an administrator turns it off
-        (operator 2026-12-07): reports never leave the installation by themselves, and are exported as a ZIP file
-        that can be carried on a USB stick when the app has no internet.
+        """Whether the Feedback button is shown and reports are taken. Off in a new installation (operator
+        2026-12-09); an installation from before 1.0.16 keeps what it had (app/features.py). Reports never leave the
+        installation by themselves, and are exported as a ZIP file that can be carried on a USB stick.
         """
         r = self.db.one("SELECT value FROM settings WHERE key = ?", (ENABLED_KEY,))
-        return r is None or r["value"] == "on"
+        return r is not None and r["value"] == "on"
 
     def set_enabled(self, on: bool, user: str) -> None:
         self.db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "

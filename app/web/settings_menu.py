@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from app.features import REGISTRY
+
 
 @dataclass(frozen=True)
 class Page:
@@ -26,49 +28,51 @@ class Page:
     words: Tuple[str, ...] = field(default=())
 
 
+def _feature_pages() -> List[Page]:
+    """Layout B (operator 2026-12-09): under Features, the overview with the switches and then one page per feature
+    that is on and has settings of its own (app/features.py, REGISTRY). A feature switched off takes its page away."""
+    out = [Page("features", "/admin/features", "features.title", role="admin", words=("features",))]
+    for f in REGISTRY:
+        if f.page is not None:
+            out.append(Page(f.name, f.page.href, f.page.title, role=f.page.role, feature=f.name, jobs=f.jobs,
+                            exact=f.page.exact, words=f.page.words))
+    return out
+
+
 # (group text key or None, pages). Grouped by what one comes to do (operator 2026-12-09).
 GROUPS: List[Tuple[Optional[str], List[Page]]] = [
     (None, [
         Page("general", "/settings", "settings.general", exact=True,
-             words=("settings", "pref", "device", "activity.toggle", "wall.mode", "wall.size",
+             words=("settings", "pref", "device", "activity.toggle", "device.status", "wall.size",
                     # sections of General that only some roles see (settings.html): searched only for them
-                    "pref.switch:admin", "pref.for_everyone:admin", "notify.mine:operator",
-                    "print.field")),
+                    "pref.switch:admin", "pref.for_everyone:admin")),
     ]),
     ("settings.group.printers", [
         Page("printers", "/admin/printers", "nav.printers", role="admin",
              words=("printers", "printer", "setupfile", "pimport")),
         Page("racks", "/admin/racks", "nav.racks", role="admin", words=("racks", "rack", "rows")),
         Page("hms", "/admin/hms", "nav.hms", role="admin", words=("hms",)),
-        Page("firmware", "/firmware", "firmware.title", role="operator", feature="firmware", words=("firmware",)),
-        Page("power", "/admin/power", "power.title", role="admin", feature="power", words=("power",)),
     ]),
     ("settings.group.printing", [
         Page("start_rules", "/admin/start-rules", "nav.start_rules", role="admin", jobs=True,
              words=("rules", "sched")),
-        Page("slicer", "/admin/slicer", "slicer.title", role="admin", jobs=True, feature="slicing",
-             words=("slicer", "quality")),
-        Page("slicer_link", "/settings/slicer-link", "slicer_link.title", role="operator", jobs=True,
-             feature="slicer_link", words=("slicer_link",)),
     ]),
     ("settings.group.people", [
         Page("users", "/admin/users", "nav.users", role="admin", words=("users", "role")),
         Page("remote", "/admin/remote", "remote.title", role="admin", words=("remote",)),
-        Page("notify", "/admin/notify", "notify.title", role="admin", words=("notify",)),
     ]),
-    ("settings.group.addons", [
-        Page("features", "/admin/features", "features.title", role="admin", words=("features",)),
-        Page("addons", "/admin/addons", "addons.title", role="admin", words=("addons",)),
-    ]),
+    ("settings.group.features", _feature_pages()),
     ("settings.group.running", [
-        Page("setup", "/setup", "firstrun.title", role="admin", words=("firstrun",)),
+        Page("addons", "/admin/addons", "addons.title", role="admin", words=("addons",)),
         Page("update", "/admin/update", "update.title", role="admin", words=("update", "upgrade")),
         Page("backup", "/admin/backup", "nav.backup", role="admin", words=("backup", "setup")),
-        Page("texts", "/admin/translations", "nav.texts", role="admin", words=("texts",)),
+        # How long the history is kept (retention, 1.0.16): part of running the farm, not a feature
+        Page("history", "/admin/history", "history.title", role="admin", words=("history",)),
         # Log names every kind of event; only its name and help are searched, so "backup" finds Backup, not Log.
         Page("log", "/log", "log.title", exact=True, words=("log.title", "log.help")),
         Page("feedback", "/feedback", "feedback.list_title", role="operator", exact=True, words=("feedback",)),
-        Page("about", "/about", "about.title", exact=True, words=("about",)),
+        # The setup wizard is a button on this page, not a menu entry (operator 2026-12-09)
+        Page("about", "/about", "about.title", exact=True, words=("about", "firstrun.run_again")),
     ]),
 ]
 

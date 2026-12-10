@@ -19,10 +19,11 @@ SUMMARY_KEYS = (
 # I tillegg i detaljvisningen.
 DETAIL_KEYS = SUMMARY_KEYS + ("rack", "pos", "no_job", "cls", "camera", "speed", "hours", "since_ts")
 # Display texts (d) that are safe.
+# Since 1.0.16 the tile's "d" has no nozzle_temp, bed_temp, errors or class_label: the temperatures are made below
+# from the tile's "temps", the errors are in "errors", and the state is "state".
 DISPLAY_KEYS = (
     "state", "stage", "progress", "remaining", "job", "job_full", "nozzle", "firmware", "wifi", "layers",
-    "nozzle_temp", "bed_temp", "chamber", "filament", "errors", "connection", "connection_detail", "freshness",
-    "class_label", "ams",
+    "chamber", "filament", "connection", "connection_detail", "freshness", "ams",
 )
 # Raw data from the printer (fields). camera_lan and similar are deliberately not listed here.
 FIELD_KEYS = (
@@ -81,6 +82,10 @@ def printer_detail(p: Dict[str, Any]) -> Dict[str, Any]:
         out["since"] = clock(out.pop("since_ts"))
     out["errors"] = _errors(p.get("errors"))
     out["display"] = pick(p.get("d") or {}, DISPLAY_KEYS)
+    temps_ = [{"label": str(x.get("label", "")), "value": str(x.get("value", UNKNOWN))}
+              for x in (p.get("temps") or []) if isinstance(x, dict)]
+    if temps_:
+        out["display"]["temperatures"] = temps_  # "Nozzle: 215 °C → 220 °C", as on the printer's panel
     out["fields"] = _fields(p.get("fields"))
     out["connection"] = p.get("connection", UNKNOWN)
     out["freshness"] = p.get("freshness", UNKNOWN)

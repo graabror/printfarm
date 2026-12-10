@@ -105,7 +105,7 @@ docker compose up -d</code></pre>
         <form method="post" action="/admin/update/install" class="inline"
               data-confirm="{{ t('update.confirm', version=c.version) }}{% if printing %} {{ t('update.confirm_printing', n=printing) }}{% endif %}" data-confirm-ok="{{ t('update.install') }}" data-confirm-cancel="{{ t('act.cancel') }}">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ c.file }}">
-          <button type="submit" class="btn primary" {% if blockers or request_info %}disabled{% endif %}>{{ t('update.install') }} …</button>
+          <button type="submit" class="btn primary" {% if blockers or request_info %}disabled{% endif %}>{{ t('update.install') }}…</button>
         </form>
         {% endif %}
         <form method="post" action="/admin/update/remove" class="inline">
@@ -120,7 +120,7 @@ docker compose up -d</code></pre>
   <form method="post" action="/admin/update/remove-old" class="actions spaced"
         data-confirm="{{ t('update.remove_old_confirm', n=old) }}" data-confirm-ok="{{ t('update.remove_old') }}" data-confirm-cancel="{{ t('act.cancel') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit" class="btn">{{ t('update.remove_old') }} ({{ old }})</button>
+    <button type="submit" class="btn">{{ t('update.remove_old') }} ({{ old }})…</button>
     <span class="muted small">{{ t('update.remove_old_help') }}</span>
   </form>
   {% endif %}

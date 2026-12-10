@@ -16,6 +16,23 @@ You own the file: an update never overwrites it. It holds no printer secrets. Th
 
 A restart does not stop prints in progress. The status wall is away while the app starts.
 
+### Start rules and power circuits
+
+These are set in the app, not in this file: **Settings › Start rules** and **Settings › Power circuits**. A change takes effect within a second, without a restart. The defaults work for a small farm:
+
+| Setting | Default | Range |
+|---|---|---|
+| Start at most N printers, then wait X minutes | on, 3 printers, 2 minutes | 1–500 printers, 0–240 minutes |
+| Per rack: its own N and X | off for every rack | as above |
+| At most N printers heating at once | off, 5 | 1–500 |
+| Transfers at once / attempts before a hold | 4 / 3 | 1–32 / 1–20 |
+| Cancel a send that has waited N minutes | 60 (0 = never) | 0–10080 |
+| Power circuits (Settings › Features) | off | |
+| A circuit's fuse / limit | 16 A / 80 % of the fuse | 10, 16 or 20 A at 230 V / 10–100 % |
+| Heating draw per model | P1S, P1P, X1C 1100 W; H2S 1800 W; H2D 2200 W; CORE One 240 W; any other model 1100 W | 0–10000 W |
+
+How each rule works, and what counts as heating: [features/queue-and-start.md](../features/queue-and-start.md), "Start rules".
+
 ## The app
 
 ### Address and storage
@@ -50,6 +67,14 @@ A restart does not stop prints in progress. The status wall is away while the ap
 The app always answers to IP addresses, to names without a dot (`printfarm`) and to names that end in `.local`, `.localhost`, `.lan`, `.home.arpa`, `.internal` or `.localdomain`. Any other name, for example `printfarm.example.com`, must be listed in `PRINTFARM_ALLOWED_HOSTS`, or the app refuses the request. This protects against a web page on the internet that points its own name at the farm machine.
 
 A tunnel or proxy that sends no forwarding header (a plain TCP tunnel, `ssh -R`, a funnel) makes every visitor from the internet look like the machine itself, so with `PRINTFARM_REQUIRE_LOGIN` `off` or `remote` they get in without logging in, whatever Remote access is set to. Use a proxy that sends `X-Forwarded-For`, with `PRINTFARM_TRUST_FORWARDED=1` and `PRINTFARM_TRUSTED_PROXIES`, or choose that everyone logs in (`all`).
+
+### Behind a CDN or a second proxy
+
+A CDN (Cloudflare, Fastly, Akamai and the like) or a second proxy in front of the first one is one more hop. The app walks back through `X-Forwarded-For` only past the proxies in `PRINTFARM_TRUSTED_PROXIES`, so when only the proxy on the machine is trusted, the app stops at the CDN and sees the CDN's address for every visitor. The remote sign-ins under Settings › Remote access then list the CDN's addresses, and a lock-out after wrong passwords hits everyone who comes through the same CDN address.
+
+Settings › Remote access warns that this may be so when every successful remote sign-in in the period (at least three) points that way: either a header such as `CF-Connecting-IP`, `True-Client-IP` or `Fastly-Client-IP` named another client than the address the app used, or at least three users signed in from one network (`/16`) that is not a private range, the carriers' shared range `100.64.0.0/10` or a network in `PRINTFARM_REMOTE_NETS`. Refused sign-ins are not counted, since anyone can send such a header with a wrong password. The app fetches nothing to find this out and ships no CDN's address list. The warning is a hint, not proof: check with whoever runs the proxy before changing anything.
+
+To fix it, keep `PRINTFARM_TRUST_FORWARDED=1` and add the CDN's published address ranges to `PRINTFARM_TRUSTED_PROXIES`, after the proxy on the machine, for example `127.0.0.1,::1,` followed by the CDN's ranges, comma-separated (Cloudflare lists its ranges on its own site, under "IP ranges"). Take the list from the CDN itself, and update it when the CDN changes it: a range left out makes those visitors look like the CDN again. Only trust ranges that the CDN itself publishes, never the addresses in the sign-in list: a trusted address can name any visitor it likes, including one on the local network. When the CDN is trusted, the address in its header and the address the app uses are the same, and the warning goes.
 
 Remote access as a whole is described in [features/camera-and-remote.md](../features/camera-and-remote.md).
 

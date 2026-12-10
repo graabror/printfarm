@@ -1,6 +1,6 @@
-# Watchdog and local notifications
+# Watchdog, notifications and how long history is kept
 
-Built 2026-11-25 (step 5b of the final phase). The design history is in Git (`docs/design/drift-5b.md`). Selected-printer actions are in [tiles-and-control.md](tiles-and-control.md).
+Built 2026-11-25; history periods 2026-12-09. Selected-printer actions are in [tiles-and-control.md](tiles-and-control.md).
 
 ## Watchdog
 
@@ -11,7 +11,7 @@ Built 2026-11-25 (step 5b of the final phase). The design history is in Git (`do
 
 ## Local notifications
 
-- **Receivers:** one shared receiver (Settings › Notifications) and one per logged-in operator or administrator ("My notifications" under Settings › General). Device access without a user has no receiver of its own.
+- **Receivers:** one shared receiver and one per logged-in operator or administrator, both on Settings › Notifications (`/settings/notify`; the shared one for administrators only). Device access without a user has no receiver of its own. Notifications is a feature, off in a new installation (operator 2026-12-09); off, nothing is sent and the receivers are kept.
 - **Events**, chosen per receiver: a new error that needs attention, job failed or cancelled, job finished, printer lost contact, the queue holds a printer, and a printer put into or taken out of maintenance.
 - **Formats:** generic JSON (`title`, `message`, `priority`, `printer`) for Home Assistant webhooks and Gotify `/message`, and ntfy JSON publishing. An optional key is sent as `Authorization: Bearer`.
 - **Only inside the network:** the address must be localhost, a private IP or a local name (`.lan`, `.local`, `.home.arpa`, `.internal`, or no dot). The name is resolved before sending and stopped if it points outside. No credentials in the URL, no redirects. Address and key are encrypted like the printer secrets and never logged.
@@ -21,7 +21,32 @@ Built 2026-11-25 (step 5b of the final phase). The design history is in Git (`do
 
 Browser notifications per device (Attention, finished, failed or cancelled, maintenance) are set under Settings › General › This device.
 
+## How long history is kept
+
+Performance review 2026-12-09 (L3), periods chosen by the operator 2026-12-09. Some history grew without end: at
+1000 printers about 50 000 job events a day. Each kind is kept for a number of days, and older entries are deleted
+every night at 03:30, after the nightly backup at 03:00, in batches of 5 000 rows with a pause for the app between
+them. The event log says how many were deleted. `app/domain/retention.py`; stored in `settings` as
+`retention.<kind>`; carried by a backup like the other settings.
+
+| Kind | Default | Set under |
+|---|---|---|
+| Events of ended jobs (`job_events` of jobs with an outcome; an open job keeps all its events) | 365 days | Settings › History |
+| Who did what (`audit_log`, without sign-ins from outside) | 730 days; 90, 365, 730 or for ever | Settings › History |
+| Sends to many printers (`operations` no job refers to any more) | 365 days | Settings › History |
+| Stock movements (`stock_moves`; the levels are kept) | 730 days | Settings › History |
+| Remote sign-ins (sign-ins and refused ones from outside the local network) | 90 days; 30, 90, 365 or 730 | Settings › Remote access, beside the list |
+
+0 days keeps a kind for ever (not for the remote sign-ins). Who did what has a fixed list with nothing under 90
+days, so a stolen administrator session cannot set it to a day and wipe the trail the next night; a shorter period
+for any kind is written to the app's log (`retention_shortened`) and to who did what. The jobs themselves are always kept: they are the history
+per file and per printer, and the status tiles no longer slow down as the table grows (the job picture is found by
+the indexed `jobs.name_marker`, migration 50). The event log keeps its 90 days, the statistics and feedback their
+own settings, as before. The first night after the update deletes what is already older than the defaults; the
+backup made at 03:00 that night still has it.
+
 ## Verified
 
+- Simulated: the periods, their limits and the nightly deletion per kind, the remote sign-ins apart from the local ones, open jobs keep their events, the fixed list for who did what and the log line when a period is shortened (`tests/test_retention.py`).
 - Simulated: the wall turns grey after 45 s with the server stopped, `/healthz`, notifications to a real HTTP receiver on 127.0.0.1 in both formats.
 - Open: pulling the power to the server with the wall on the TV, and the farm's own ntfy, Gotify or Home Assistant ([roadmap.md](../roadmap.md)).

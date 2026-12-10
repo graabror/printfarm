@@ -7,7 +7,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -72,33 +72,69 @@ def validate_username(name: str) -> str:
     return name
 
 
+def limiter_name(username: str) -> str:
+    """The name the login limiter counts under: without surrounding whitespace and case-folded, so "admin",
+    " Admin" and "admin" with 40 spaces after it share one counter (whole-project security review, M2). Cut to 64
+    characters, the longest a user name can be.
+    """
+    return username.strip().casefold()[:64]  # no user name is longer, and it bounds what the limiter keeps
+
+
 class LoginLimiter:
     """After ``max_failures`` failures on the same user name/address, attempts are blocked for ``lockout_s``.
+
+    Sign-ins from outside also have a cap per user name over every outside address together (``per_account=True``):
+    after ``account_max`` failures within ``account_window_s`` the name is blocked from outside until that window
+    has passed, so a source that changes address on every try (a block of IPv6 addresses) cannot keep guessing
+    (whole-project security review, M2). Sign-ins from the local network neither count towards it nor meet it,
+    and a local success leaves it, so nobody outside can lock an administrator out of the farm (M2b). The name is
+    normalised with ``limiter_name``.
     """
 
     def __init__(self, max_failures: int = 5, lockout_s: float = 60.0,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, account_max: int = 20,
+                 account_window_s: float = 900.0) -> None:
         self.max_failures = max_failures
         self.lockout_s = lockout_s
         self.clock = clock
+        self.account_max = account_max
+        self.account_window_s = account_window_s
         self._state: Dict[Tuple[str, str], Tuple[int, float]] = {}
+        self._accounts: Dict[str, Tuple[int, float]] = {}  # name: (failures, when the window began)
 
-    def blocked(self, username: str, addr: str) -> bool:
-        n, since = self._state.get((username.lower(), addr), (0, 0.0))
+    def _account_blocked(self, name: str) -> bool:
+        n, since = self._accounts.get(name, (0, 0.0))
+        if self.clock() - since > self.account_window_s:
+            self._accounts.pop(name, None)
+            return False
+        return n >= self.account_max
+
+    def blocked(self, username: str, addr: str, per_account: bool = False) -> bool:
+        name = limiter_name(username)
+        if per_account and self._account_blocked(name):
+            return True
+        n, since = self._state.get((name, addr), (0, 0.0))
         if n < self.max_failures:
             return False
         if self.clock() - since > self.lockout_s:
-            self._state.pop((username.lower(), addr), None)
+            self._state.pop((name, addr), None)
             return False
         return True
 
     MAX_ENTRIES = 5000
 
-    def failure(self, username: str, addr: str) -> None:
-        key = (username.lower(), addr)
+    def failure(self, username: str, addr: str, per_account: bool = False) -> None:
+        name = limiter_name(username)
+        key = (name, addr)
+        now = self.clock()
         n, _ = self._state.get(key, (0, 0.0))
-        self._state[key] = (n + 1, self.clock())
-        if len(self._state) > self.MAX_ENTRIES:
+        self._state[key] = (n + 1, now)
+        if per_account:
+            an, since = self._accounts.get(name, (0, now))
+            if now - since > self.account_window_s:
+                an, since = 0, now
+            self._accounts[name] = (an + 1, since)
+        if len(self._state) > self.MAX_ENTRIES or len(self._accounts) > self.MAX_ENTRIES:
             self._prune()
 
     def _prune(self) -> None:
@@ -108,9 +144,27 @@ class LoginLimiter:
         if len(self._state) > self.MAX_ENTRIES:
             keep = sorted(self._state.items(), key=lambda kv: kv[1][1])[-self.MAX_ENTRIES // 2:]
             self._state = dict(keep)
+        self._accounts = {k: v for k, v in self._accounts.items() if now - v[1] <= self.account_window_s}
+        if len(self._accounts) > self.MAX_ENTRIES:
+            # keep the names under the most pressure, so flooding with new names cannot free a guessed one
+            keep = sorted(self._accounts.items(), key=lambda kv: kv[1][0])[-self.MAX_ENTRIES // 2:]
+            self._accounts = dict(keep)
 
-    def success(self, username: str, addr: str) -> None:
-        self._state.pop((username.lower(), addr), None)
+    def paused(self) -> List[Tuple[str, int]]:
+        """The names blocked by the cap per name now, each with the whole minutes left (rounded up)."""
+        now = self.clock()
+        out = []
+        for name, (n, since) in sorted(self._accounts.items()):
+            left = self.account_window_s - (now - since)
+            if n >= self.account_max and left > 0:
+                out.append((name, max(1, int(-(-left // 60)))))
+        return out
+
+    def success(self, username: str, addr: str, per_account: bool = False) -> None:
+        name = limiter_name(username)
+        self._state.pop((name, addr), None)
+        if per_account:
+            self._accounts.pop(name, None)
 
 
 class AuthService:
@@ -242,19 +296,21 @@ class AuthService:
         return self.db.one("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1")[0]
 
     # --- innlogging ---------------------------------------------------------
-    def authenticate(self, username: str, password: str, addr: str) -> User:
-        if self.limiter.blocked(username, addr):
+    def authenticate(self, username: str, password: str, addr: str, per_account: bool = False) -> User:
+        """``per_account``: the sign-in comes from outside, so the cap per name counts and applies (M2, M2b)."""
+        username = username.strip()  # once, for both the limiter and the lookup (security review, M2)
+        if self.limiter.blocked(username, addr, per_account=per_account):
             raise AuthError(Msg("auth.err.locked"))
-        row = self.db.one("SELECT * FROM users WHERE username = ?", (username.strip(),))
+        row = self.db.one("SELECT * FROM users WHERE username = ?", (username,))
         try:
             _ph.verify(row["pw_hash"] if row else _DUMMY_HASH, password)
             ok = row is not None and bool(row["active"])
         except (VerificationError, InvalidHashError):
             ok = False
         if not ok:
-            self.limiter.failure(username, addr)
+            self.limiter.failure(username, addr, per_account=per_account)
             raise AuthError(Msg("auth.err.wrong"))
-        self.limiter.success(username, addr)
+        self.limiter.success(username, addr, per_account=per_account)
         if _ph.check_needs_rehash(row["pw_hash"]):
             self.db.execute("UPDATE users SET pw_hash = ? WHERE id = ?", (_ph.hash(password), row["id"]))
         return User(row["id"], row["username"], row["role"], True)
@@ -316,12 +372,16 @@ class AuthService:
             self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),))
 
     def audit(self, actor: Optional[str], action: str, target: Optional[str] = None,
-              detail: Optional[str] = None, *, device: Optional[str] = None, origin: Optional[str] = None) -> None:
+              detail: Optional[str] = None, *, device: Optional[str] = None, origin: Optional[str] = None,
+              signin: Optional[Dict[str, Any]] = None) -> None:
         """Audit log. ``device`` and ``origin`` (device and network) are set by the web layer; otherwise empty.
+        ``signin`` is a sign-in's ``remote``, ``net`` and ``via`` (app/domain/remote_signins.py ``columns``).
         """
+        sg = signin or {}
         self.db.execute(
-            "INSERT INTO audit_log (at, actor, action, target, detail, device, origin) VALUES (?,?,?,?,?,?,?)",
-            (now_iso(), actor, action, target, detail, device, origin),
+            "INSERT INTO audit_log (at, actor, action, target, detail, device, origin, remote, net, via) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (now_iso(), actor, action, target, detail, device, origin, sg.get("remote"), sg.get("net"), sg.get("via")),
         )
 
 

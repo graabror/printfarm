@@ -56,7 +56,7 @@ def test_help_is_in_the_top_bar_of_every_page_and_opens_where_you_came_from(tmp_
         menu = c.get("/settings").text
         menu = menu[menu.index('class="settings-nav"'):menu.index("</nav>", menu.index('class="settings-nav"'))]
         # the test app has no job system, so Printing (start rules, slicing) is not there
-        groups = ["Printers and racks", "People and access", "Add-ons and features", "Running the farm"]
+        groups = ["Printers and racks", "People and access", "Features", "Running the farm"]
         assert [h for h in groups if f'<p class="settings-group">{h}</p>' in menu] == groups
         assert menu.index('href="/admin/printers"') < menu.index('href="/admin/users"') < menu.index('href="/admin/features"') < menu.index('href="/about"')
         # on a phone the menu folds to one line: the button is there, hidden until the script has named it

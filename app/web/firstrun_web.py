@@ -81,7 +81,7 @@ def checklist(db: Any, configs: Any, has_jobs: bool) -> Optional[List[Dict[str, 
 def register(app: Any, *, db: Any, require: Callable, render: Callable, features: Any,
              auth: Any, access: Any, printers: Callable[[], List[str]], lang_switch: Callable[[], List[str]],
              lang_switch_key: str, form_with_csrf: Callable, audit: Callable, farm: Dict[str, str],
-             has_jobs: bool) -> None:
+             has_jobs: bool, stats_started: Callable[[str], None] = lambda user: None) -> None:
 
     def step_of(raw: str) -> int:
         try:
@@ -121,7 +121,13 @@ def register(app: Any, *, db: Any, require: Callable, render: Callable, features
         s = require(request, "admin")
         f = await form_with_csrf(request, s)
         asked = [q for q in QUESTIONS if has_jobs or q not in NEEDS_JOBS]
+        # Switching Statistics off deletes every statistic, so that is done under Settings › Features, which asks
+        # first; here it is only switched on (operator 2026-12-09).
+        if features.on("stats"):
+            asked = [q for q in asked if q != "stats"]
         changed = [q for q in asked if features.set(q, f.get(q) == "1", s.user.username)]
+        if "stats" in changed:
+            stats_started(s.user.username)
         if changed:
             audit(request, s, "features", None, ",".join(changed))
         return RedirectResponse("/setup?step=5", status_code=303)

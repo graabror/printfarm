@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t('job.title', id=job.id) }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/job.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/job.js') }}" defer></script>{% endblock %}
 {% block main %}
 <span hidden data-printer-id="{{ job.printer_id }}"></span>
 <p><a href="/jobs">← {{ t('jobs.title') }}</a></p>
@@ -77,9 +77,11 @@
   <div class="actions">
   <form method="post" action="/jobs/{{ job.id }}/unqueue" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="btn">{{ t('job.unqueue') }}</button></form>
-  {% if not job.force_by %}
-  <form method="post" action="/jobs/{{ job.id }}/force" class="inline" data-confirm="{{ t('job.force_confirm', printer=job.printer_name) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit" class="btn override">{{ t('job.force') }}</button></form>
+  {% if job.queue.circuit %}
+  <p class="note">{{ t('job.circuit_full', circuit=job.queue.circuit) }}</p>
+  {% elif not job.force_by %}
+  <form method="post" action="/jobs/{{ job.id }}/force" class="inline" data-confirm="{{ t('job.force_confirm_rules', printer=job.printer_name) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn override">{{ t('job.force') }}…</button></form>
   {% endif %}
   </div>
   {% endif %}
@@ -95,7 +97,7 @@
     {% if job.last_stopped %}<p class="note warn-note">{{ t('job.last_stopped', printer=job.printer_name) }}</p>{% endif %}
     {% if job.feeder_known_material %}<p class="note">{{ t('job.feeder_verified', feeder=job.feeder_label, material=job.feeder_known_material) }}{% if job.feeder_auto %} {{ t('job.feeder_auto_note') }}{% endif %}</p>
     {% else %}<p class="note">{{ t('job.feeder_unverified') }}</p>{% endif %}
-    <div class="actions"><button type="submit" class="btn primary">{{ t('job.start') }}</button></div>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('job.start') }}…</button></div>
   </form>
   {% endif %}
   {% endif %}
@@ -106,11 +108,11 @@
   <div class="actions">
     <form method="post" action="/jobs/{{ job.id }}/resolve" class="inline" data-confirm="{{ t('job.resolve_started_confirm') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="outcome" value="observed">
-      <button type="submit" class="btn">{{ t('job.resolve_started') }}</button>
+      <button type="submit" class="btn">{{ t('job.resolve_started') }}…</button>
     </form>
     <form method="post" action="/jobs/{{ job.id }}/resolve" class="inline" data-confirm="{{ t('job.resolve_not_started_confirm') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="outcome" value="not_started">
-      <button type="submit" class="btn">{{ t('job.resolve_not_started') }}</button>
+      <button type="submit" class="btn">{{ t('job.resolve_not_started') }}…</button>
     </form>
   </div>
   {% endif %}
@@ -118,7 +120,7 @@
   {% if job.state in ('VALIDATED', 'REJECTED', 'UPLOADED', 'UPLOAD_FAILED', 'START_REJECTED', 'NOT_STARTED') %}
   <form method="post" action="/jobs/{{ job.id }}/cancel" class="actions" data-confirm="{{ t('job.discard_confirm') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit" class="btn link">{{ t('job.discard') }}</button>
+    <button type="submit" class="btn link">{{ t('job.discard') }}…</button>
   </form>
   {% endif %}
 </section>

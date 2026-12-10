@@ -1,7 +1,7 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('about.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/css/credits.css">
-<script src="/static/js/credits.js" defer></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('css/credits.css') }}">
+<script src="{{ asset('js/credits.js') }}" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('about.title') }}</h2>
 {# A "created by" screen in the style of the small tools of around 2000. Deliberately outside the design rules
@@ -46,4 +46,16 @@
     <dt>{{ t('about.third_party') }}</dt><dd><a href="{{ source_url }}/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">THIRD_PARTY.md</a></dd>
   </dl>
 </section>
+{# The setup wizard is not a menu entry (operator 2026-12-09, item 25): it is started again from here, after a
+   question. Administrators only, as the wizard itself. #}
+{% if user and user.has_role('admin') %}
+<section class="panel narrow spaced" id="setup" aria-labelledby="setup-title">
+  <h3 id="setup-title">{{ t('firstrun.title') }}</h3>
+  <p class="note">{{ t('firstrun.run_again_help') }}</p>
+  <form method="get" action="/setup" class="actions" data-confirm="{{ t('firstrun.run_again_confirm') }}" data-confirm-ok="{{ t('firstrun.run_again') }}">
+    <button type="submit" class="btn">{{ t('firstrun.run_again') }}…</button>
+    <span class="muted small">{{ t('firstrun.run_again_kept') }}</span>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

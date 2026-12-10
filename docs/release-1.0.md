@@ -1,5 +1,7 @@
 # Release 1.0: what it was released with (2026-12-07)
 
+A record of where 1.0.0 stood; it is not updated. What changed since is in [CHANGELOG.md](../CHANGELOG.md), and what is verified per model in [compat-matrix.md](compat-matrix.md).
+
 `1.0.0` was released 2026-12-07 as the first public version (operator 2026-12-07). It has everything that was planned for 1.0 in the code. It was released with the items under "Before 1.0" either done, decided, or **assumed to work and not verified**: those are listed below as they stood at the release and stay open until someone has run them.
 
 - Every automated test passes.

@@ -60,7 +60,7 @@ Automatic slicing means printfarm makes the print file itself from a 3D model (a
 
 ## When it is done
 
-The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser on a device on the same network. The first visit (after logging in, if you must) opens the setup wizard: the language, a name for the farm, who must log in, and the first printers. Every step can be skipped, and printers can also be added later under Settings › Printers. If no administrator was made and the login page asks for a setup code, run `sudo printfarm setup-code` on the printfarm machine and type the code it shows. The [user guide](../../app/web/help/user-guide.md) takes it from there.
+The installer prints the addresses where printfarm answers, for example `http://printfarm.local` and `http://192.168.1.50:8000`. Open one of them in a browser on a device on the same network. The first visit (after logging in, if you must) opens the setup wizard: the language, a name for the farm, who must log in, the first printers and which features to use. Every step can be skipped, and printers can also be added later under Settings › Printers. If no administrator was made and the login page asks for a setup code, run `sudo printfarm setup-code` on the printfarm machine and type the code it shows. The [user guide](../../app/web/help/user-guide.md) takes it from there.
 
 The same stick updates a machine that already has printfarm: make it again with a newer stick maker, and do steps 1 to 4 of "Install from the stick". It then asks nothing and keeps your settings and data.
 

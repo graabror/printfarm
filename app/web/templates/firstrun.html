@@ -68,7 +68,10 @@
     <form method="post" action="/setup/4" class="form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% for q, on in questions %}
-      <label class="check"><input type="checkbox" name="{{ q }}" value="1" {% if on %}checked{% endif %}> <span>{{ t('firstrun.q.' ~ q) }} <span class="muted small">· {{ t('features.' ~ q) }}</span></span></label>
+      {# Statistics is switched off only under Settings › Features, which asks first: it deletes them #}
+      {% set locked = q == 'stats' and on %}
+      <label class="check"><input type="checkbox" name="{{ q }}" value="1" {% if on %}checked{% endif %} {% if locked %}disabled aria-describedby="fr-stats-off"{% endif %}> <span>{{ t('firstrun.q.' ~ q) }} <span class="muted small">· {{ t('features.' ~ q) }}</span></span></label>
+      {% if locked %}<p class="muted small" id="fr-stats-off">{{ t('firstrun.stats_off_where') }}</p>{% endif %}
       {% endfor %}
       {% if has_jobs %}
       <h4>{{ t('firstrun.slicing') }}</h4>

@@ -11,6 +11,7 @@ and the job cannot be transferred. See docs/compat-matrix.md.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -145,12 +146,28 @@ PHOTO_DIR: Optional[Path] = None  # the installation's own pictures; set by the 
 BUILT_IN_PHOTO_DIR: Optional[Path] = Path(__file__).parent / "web" / "static" / "img" / "printers"
 
 
+PHOTO_RECHECK_S = 30.0  # how long the answer for a name is kept (a picture put in the folder shows after this)
+_photo_seen: Dict[str, Tuple[float, tuple, Optional[Path]]] = {}  # name → (when, the folders, answer)
+
+
 def photo_file(name: str) -> Optional[Path]:
     """The picture by this name: the installation's own when it is there, is a plain file and is small enough,
-    else the one that comes with the app.
+    else the one that comes with the app. Kept for PHOTO_RECHECK_S: every tile asks, and each answer took three
+    file checks (performance review 2026-12-09, N2).
     """
     if name not in PHOTO_NAMES:
         return None
+    now = time.monotonic()
+    folders = (PHOTO_DIR, BUILT_IN_PHOTO_DIR)
+    got = _photo_seen.get(name)
+    if got is not None and got[1] == folders and now - got[0] < PHOTO_RECHECK_S:
+        return got[2]
+    found = _photo_lookup(name)
+    _photo_seen[name] = (now, folders, found)
+    return found
+
+
+def _photo_lookup(name: str) -> Optional[Path]:
     for folder in (PHOTO_DIR, BUILT_IN_PHOTO_DIR):
         if folder is None:
             continue

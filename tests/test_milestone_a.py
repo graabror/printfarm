@@ -17,7 +17,7 @@ from app.racks import RackError, RackRepo
 from app.web.access import AccessPolicy, normalize_mode
 from app.web.app import create_app
 from app.web.tiles import classify, tile
-from tests.conftest import Services, csrf_of, login, make_manager
+from tests.conftest import Services, csrf_of, features_on, login, make_manager
 
 ROOT = Path(__file__).resolve().parent.parent
 I18N = ROOT / "app" / "web" / "i18n"
@@ -66,7 +66,9 @@ def test_tile_texts_temperatures_filament_and_unknowns():
              bed_temp=70.0, bed_target=0.0, filament={"source": "ams:1", "type": "PETG", "color": "#1f6feb"})
     d = tile(v, TR, "nb", now=0)
     assert d["d"]["remaining"] == "1 t 2 min" and d["d"]["progress"] == "50 %"
-    assert d["d"]["nozzle_temp"] == "250 / 250 °C" and d["d"]["bed_temp"] == "70 °C"  # target 0 = off
+    # The temperatures are in "temps" (the copy in "d" went in 1.0.16, as nothing read it); target 0 = off
+    assert [(x["label"], x["value"]) for x in d["temps"]] == [("Dyse", "250 °C"), ("Plate", "70 °C")]
+    assert "nozzle_temp" not in d["d"] and "bed_temp" not in d["d"] and "class_label" not in d["d"]
     assert d["d"]["filament"] == "PETG · AMS 1, spor 2" and d["color"] == "#1f6feb"
     assert d["d"]["firmware"] == "ukjent" and d["d"]["chamber"] == ""
     assert d["eta_ts"] == 3720  # rounded to the minute
@@ -311,6 +313,7 @@ def test_messages_render_per_language_and_overrides_win():
 
 
 def test_translation_admin_page_overrides_live_text(clock, services):
+    features_on(services.db, "texts")
     m, f = make_manager(clock)
     app = create_app(m, services.auth, services.repo, start_manager=False)
     with TestClient(app) as c:
@@ -386,13 +389,14 @@ def test_floor_plan_api(tmp_path):
         values outside the frame are washed out.
     """
     svc = Services(str(tmp_path / "db.sqlite3"))
+    features_on(svc.db, "floor_map")
     from tests.conftest import FakeClock
     m, _ = make_manager(FakeClock())
     rid = RackRepo(svc.auth.db).create("Reol 1")
     with TestClient(create_app(m, svc.auth, svc.repo)) as c:
         login(c)
         page = c.get("/").text
-        assert 'data-size="MAP"' in page
+        assert 'data-view="map"' in page  # Map is a view beside Tiles (1.0.16)
         d = c.get("/api/floor").json()
         assert d == {"racks": {}, "labels": [], "can_edit": True}
         body = {"racks": {"finnes-ikke": {"x": 1, "y": 1, "rot": 0}, rid: {"x": 3, "y": 4, "rot": 90}},

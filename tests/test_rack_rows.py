@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import setup_io
 from app.racks import ROWS_KEY, RackError, RackRepo
-from tests.conftest import Services, csrf_of, login
+from tests.conftest import Services, csrf_of, features_on, login
 from tests.test_web import build
 
 
@@ -72,7 +72,7 @@ def test_off_by_default_and_switched_on_under_features(clock, services):
         assert c.get("/api/wall").json()["rows"] == []
         assert 'id="rows"' not in c.get("/admin/racks").text
         page = c.get("/admin/features")
-        assert page.status_code == 200 and 'name="rows" value="1" >' in page.text  # not ticked
+        assert page.status_code == 200 and 'name="rows" value="1"  aria-describedby' in page.text  # not ticked
         r = c.post("/admin/features", data={"csrf": csrf_of(page.text), "rows": "1"}, follow_redirects=False)
         assert r.status_code == 303
         snap = c.get("/api/wall").json()
@@ -94,13 +94,17 @@ def test_off_by_default_and_switched_on_under_features(clock, services):
 
 
 def test_only_an_administrator_changes_rows_and_features(clock, services):
+    features_on(services.db, "rows")
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c, "leser", "viewer-passord-123")
         assert c.get("/admin/features", follow_redirects=False).status_code in (303, 403)
         assert c.post("/admin/rows", data={"do": "create", "name": "X"}, follow_redirects=False).status_code in (303, 403)
         assert c.post("/admin/features", data={"rows": "1"}, follow_redirects=False).status_code in (303, 403)
-    assert RackRepo(services.db).rows() == [] and not RackRepo(services.db).rows_on()
+        assert c.post("/admin/features", data={"power_circuits": "1"}, follow_redirects=False).status_code in (303, 403)
+    assert RackRepo(services.db).rows() == []  # nothing was created
+    from app.features import Features
+    assert not Features(services.db).on("power_circuits")  # a feature that was off stays off after a viewer's post
 
 
 def test_rows_follow_the_setup_file(services):

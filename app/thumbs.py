@@ -40,6 +40,7 @@ class JobThumbs:
         self.on_ready = on_ready
         self._failed: Dict[str, float] = {}
         self._running: Set[str] = set()
+        self._have: Set[str] = set()  # images known to be on disk: no file check per tile (performance review N2)
         self._sem: Optional[asyncio.Semaphore] = None
 
     @staticmethod
@@ -67,7 +68,8 @@ class JobThumbs:
         k = self.key(view)
         if k is None:
             return None
-        if self.path(k).exists():
+        if k in self._have or self.path(k).exists():
+            self._have.add(k)
             return f"/api/printers/{view['id']}/job-thumb.png?k={k}"
         self._schedule(view, k)
         return None
@@ -121,6 +123,7 @@ class JobThumbs:
         night.
         """
         n = 0
+        self._have.clear()
         cutoff = time.time() - max_age_s
         if self.dir.is_dir():
             for p in self.dir.glob("*.png"):

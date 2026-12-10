@@ -23,8 +23,16 @@
   var filter = null, query = "", modelFilter = "", matFilter = "", nozFilter = "";
   var rackFilter = store.get("pf-wall-racks", "");
   var defaultSize = window.matchMedia && window.matchMedia("(max-width: 600px)").matches ? "S" : "M";
-  var size = store.get("pf-size", defaultSize);
-  var wallMode = "off", rotateIdx = 0, rotateTimer = null, openId = null;
+  // Features (Settings › Features, 2026-12-09): the camera button on the tiles can be off
+  var camTiles = body.dataset.camTiles !== "0";
+  // Views (feedback 2026-12-09, item 4): Tiles or Map (only while Floor map is on), and the tile size. The map is
+  // drawn as the size "MAP" inside this file; the browser keeps the view (pf-view) apart from the size (pf-size).
+  var mapOn = !!document.getElementById("views");
+  if (store.get("pf-size", "") === "MAP") { store.set("pf-view", "map"); store.set("pf-size", defaultSize); }  // before 1.0.16
+  var tileSize = function () { var z = store.get("pf-size", defaultSize); return /^(S|M|L|XL)$/.test(z) ? z : defaultSize; };
+  var size = mapOn && store.get("pf-view", "tiles") === "map" ? "MAP" : tileSize();
+  // Full screen (Status › Full screen, fullscreen.js): while it is on, the page's own tiles are not drawn.
+  var fsOn = false, openId = null;
   // Actions on selected printers (step 5b): selection mode with checkboxes on cards and racks.
   var selecting = false, selected = {};
   var notify = store.get("pf-notify", "0") === "1";
@@ -80,7 +88,7 @@
   function age(tile) {
     if (tile.seen_ts && (tile.cls === "off" || tile.cls === "access" || tile.age_s == null)) return seenText(tile.seen_ts);
     if (tile.age_s == null) return t("tile.never");
-    var a = Math.max(0, Math.round(tile.age_s + (Date.now() - received) / 1000));
+    var a = Math.max(0, Math.round(tile.age_s + (Date.now() - (tile._rx || received)) / 1000));
     if (a < 60) return t("tile.age_s", { n: a });
     if (a < 3600) return t("tile.age_m", { n: Math.floor(a / 60) });
     return t("tile.age_h", { n: Math.floor(a / 3600) });
@@ -140,7 +148,7 @@
   // was last heard from: "last seen 14:02" (yesterday and older as on a printer without a connection).
   function seenAt(p) {
     if (p.age_s == null) return p.seen_ts ? seenText(p.seen_ts) : t("tile.never");
-    return seenText(received / 1000 + serverSkew - p.age_s);
+    return seenText((p._rx || received) / 1000 + serverSkew - p.age_s);
   }
   function warnMark(p) {
     if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
@@ -429,11 +437,11 @@
   }
   // XL's graph is asked for after the tiles are drawn, not while their HTML is made (review N4)
   function chartFetch(roots) {
-    if (size !== "XL" || wallMode !== "off") return;
+    if (size !== "XL" || fsOn) return;
     roots.forEach(function (r) {
       r.querySelectorAll(".t-chart").forEach(function (c) {
         var tile = c.closest(".tile");
-        if (tile) fetchTemps(tile.dataset.id, false);
+        if (tile && onScreen[tile.dataset.id] !== false) fetchTemps(tile.dataset.id, false);  // off screen: when seen
       });
     });
   }
@@ -449,17 +457,35 @@
   // An unknown temperature gives a gap in the line.
   var hist = {}, histAt = {};
   var SERIES = [{ k: 1, key: "tile.nozzle" }, { k: 2, key: "tile.bed" }, { k: 3, key: "tile.chamber" }];
+  // The graphs wanted are gathered for a moment and fetched together, up to 100 printers a request (performance
+  // review 2026-12-09, M4: one request per XL tile made 40 a second at 1000 printers).
+  var tempWant = {}, tempTimer = null;
   function fetchTemps(id, force) {
     if (!force && histAt[id] && Date.now() - histAt[id] < 25000) return;
     histAt[id] = Date.now();
-    fetch("/api/printers/" + encodeURIComponent(id) + "/temps", { credentials: "same-origin" })
+    tempWant[id] = true;
+    if (force && tempTimer) { clearTimeout(tempTimer); tempTimer = null; }
+    if (!tempTimer) tempTimer = setTimeout(fetchTempBatch, force ? 0 : 500);
+  }
+  function fetchTempBatch() {
+    tempTimer = null;
+    var ids = Object.keys(tempWant);
+    tempWant = {};
+    for (var i = 0; i < ids.length; i += 100) fetchTempIds(ids.slice(i, i + 100));
+  }
+  function fetchTempIds(ids) {
+    fetch("/api/temps?ids=" + ids.map(encodeURIComponent).join(","), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (h) {
-        if (!h) return;
-        hist[id] = h.points || [];
-        var slot = openId === id && $drawer.querySelector(".pd-chart-wrap");
-        if (slot) slot.innerHTML = chartHtml(id);
-        if (size === "XL" && wallMode === "off" && tiles[id]) update([id]);  // the graph on the XL tile (1.0.15)
+      .then(function (all) {
+        if (!all) return;
+        var drawn = [];
+        Object.keys(all).forEach(function (id) {
+          hist[id] = (all[id] || {}).points || [];
+          var slot = openId === id && $drawer.querySelector(".pd-chart-wrap");
+          if (slot) slot.innerHTML = chartHtml(id);
+          if (tiles[id]) drawn.push(id);
+        });
+        if (drawn.length && size === "XL" && !fsOn) redraw(drawn);  // the graph on the XL tile (1.0.15)
       })
       .catch(function () { /* without contact: the graph stays as it was */ });
   }
@@ -546,7 +572,7 @@
   // Camera (phase 5): hidden until someone asks for it. An icon on the tile opens the image in its own
   // window.
   var CAM_SVG = '<svg class="ico" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
-  function hasCam(p) { return !selecting && p.camera && p.cls !== "off" && p.cls !== "access" && size !== "S" && wallMode === "off"; }
+  function hasCam(p) { return camTiles && !selecting && p.camera && p.cls !== "off" && p.cls !== "access" && size !== "S"; }
   function camIcon(p) {
     if (!hasCam(p)) return "";
     return '<button type="button" class="tile-cam" data-cam-for="' + esc(p.id) + '" aria-label="' + esc(t("camera.show_for", { name: p.name })) + '">' + CAM_SVG + "</button>";
@@ -595,7 +621,7 @@
   // Control (docs/features/tiles-and-control.md): at most one safe action on the card. Not on S, not in wall view, and
   // only for operators. Cancel is never on the card.
   function cardAction(p) {
-    if (size === "S" || wallMode !== "off" || selecting) return "";
+    if (size === "S" || selecting) return "";
     if (!canOperate) return "";
     if (p.control_pending) return '<span class="card-act pending" role="status">' + esc(p.control_pending) + "</span>";
     var a = p.card_action;
@@ -613,11 +639,13 @@
     if (a === "try_again") return cbtn("try_again", "", t("project.tile.try_again"));
     var label = { pause: t("control.action.pause"), resume: t("control.action.resume"), show_cause: t("detail.details"),
       start: t("control.start"), print: t("requests.submit"), door_undo: t("act.undo") }[a];
+    // "…" when the action asks first (a dialog opens), as everywhere in the app (operator 2026-12-09).
+    if (p.control_confirm && p.control_confirm[a]) label += "…";
     var html = '<button type="button" class="btn card-act" data-card-act="' + a + '" data-for="' + esc(p.id) + '">' + esc(label) + "</button>";
     // K10 (operator 2026-11-26): on XL Stop is next to Pause and Resume, always with a confirmation.
     if (size === "XL" && (a === "pause" || a === "resume") && (p.control || []).indexOf("stop") >= 0)
       html += '<button type="button" class="btn danger card-act card-stop" data-card-act="stop" data-for="' + esc(p.id) + '">' +
-        esc(t("control.action.stop") + " …") + "</button>";
+        esc(t("control.action.stop") + "…") + "</button>";
     return html;
   }
 
@@ -648,7 +676,7 @@
     if (modelFilter && p.model !== modelFilter) return false;
     if (matFilter && !(p.materials || []).some(function (m) { return m.toLowerCase() === matFilter; })) return false;
     if (nozFilter && ((p.kit || {}).nozzles || []).indexOf(nozFilter) < 0) return false;  // either nozzle (L2)
-    var rf = wallMode === "group" || rackFilter ? rackFilter : "";
+    var rf = rackFilter;
     if (rf && (rf.indexOf("row:") === 0 ? (racksById()[p.rack] || {}).row !== rf.slice(4) : (p.rack || "") !== rf)) return false;
     if (query) {
       var q = query.toLowerCase();
@@ -659,7 +687,7 @@
 
   // Even rows: preferably a column count that divides the number (16 → 8×2 or 4×4). "Everything on one
   // screen": each rack gets √(1.5·n) columns with equally wide cards, so the racks can stand side by side.
-  function tileMin() { return wallMode !== "off" ? 150 : ({ S: 128, M: 210, L: 250, XL: 440 }[size] || 210); }
+  function tileMin() { return ({ S: 128, M: 210, L: 250, XL: 440 }[size] || 210); }
   // Rows of racks (optional, Settings › Features): a rack that stands in a row shares the width with its
   // neighbours, so it gets a column count of its own, as in "Everything on one screen".
   function rowOf(rack) { return rows.length && rack && rack.row ? rack.row : ""; }
@@ -677,9 +705,8 @@
     var w = rows.filter(function (x) { return x.id === id; })[0], n = String((w && w.name) || "");
     return /^[0-9A-Za-z][0-9A-Za-z-]{0,5}$/.test(n) ? t("wall.row") + " " + n : n;
   }
-  function columnsFor(rack, n, width, height) {
+  function columnsFor(rack, n, width) {
     if (rack && rack.cols) return Math.min(rack.cols, n);
-    if (wallMode === "fit") return Math.max(1, Math.min(n, Math.round(Math.sqrt(n * 1.5))));
     // In a row: as many columns as the rack's share of the width has room for, and two at the least (the
     // racks then wrap onto a new line instead of becoming one long column).
     if (rowOf(rack)) return Math.max(Math.min(2, n), Math.min(n, Math.floor((width + 6) / (tileMin() + 6))));
@@ -771,58 +798,24 @@
   // replaced.
   function layout() {
     var gs = groups();
-    if (wallMode === "rotate" && gs.length) {
-      // One rack at a time; with rows in use one row at a time, and the racks in no row one by one after them
-      var units = [];
-      gs.forEach(function (g) {
-        var w = rowOf(g.rack), last = units[units.length - 1];
-        if (w && last && last.row === w) last.gs.push(g); else units.push({ row: w, gs: [g] });
-      });
-      gs = units[rotateIdx % units.length].gs;
-    }
-    var rackCols = wallMode === "fit" ? Math.max(1, Math.min(3, Math.round(Math.sqrt(gs.length / 1.5)))) : 1;
-    var width = ($racks.clientWidth || window.innerWidth) / rackCols - 50;
-    // The height each rack gets in "Everything on one screen": the screen minus the counter line, divided by
-    // the rows of racks.
-    var height = Math.max(200, (window.innerHeight - 90) / Math.max(1, Math.ceil(gs.length / rackCols)));
+    var width = ($racks.clientWidth || window.innerWidth) - 50;
     var parts = [];
     // How many racks with something to show share each row: they share the width of the page between them
     var inRow = {};
     gs.forEach(function (g) { var w = rowOf(g.rack); if (w && g.list.some(visible)) inRow[w] = (inRow[w] || 0) + 1; });
     gs = gs.map(function (g) {
       var list = g.list.filter(visible), sh = shape(list), w = rowOf(g.rack);
-      var share = w && wallMode !== "fit" ? (($racks.clientWidth || window.innerWidth) - 10 * (inRow[w] - 1)) / inRow[w] - 48 : width;
-      var cols = sh ? sh.cols : list.length ? columnsFor(g.rack, list.length, share, height) : 0;
+      var share = w ? (($racks.clientWidth || window.innerWidth) - 10 * (inRow[w] - 1)) / inRow[w] - 48 : width;
+      var cols = sh ? sh.cols : list.length ? columnsFor(g.rack, list.length, share) : 0;
       var cells = sh ? sh.cells : list;
       parts.push(g.rack.id + ":" + rowOf(g.rack) + ":" + cols + ":" + cells.map(function (p) { return p ? p.id : "-"; }).join(","));
       return { rack: g.rack, list: list, cols: cols, cells: cells, rows: sh ? sh.rows : null };
     });
-    return { gs: gs, rackCols: rackCols, key: [wallMode, size, rackCols, canOperate, selecting, groupColour,
+    return { gs: gs, key: [size, canOperate, selecting, groupColour,
       rows.map(function (w) { return w.id + "=" + w.name; }).join(",")].concat(parts).join("|") };
   }
   var lastLayout = "", tileCache = {};
 
-  // "Everything on one screen" (operator 2026-11-26): all cards have the same width and height. 1.0.14
-  // (operator review): the racks are blocks that flow side by side and wrap like text, so the screen is filled
-  // before the cards shrink. A rack with levels or a fixed column count keeps its shape; the others get the
-  // column count fitNow() finds gives the largest text. The name of a row starts a new line.
-  function fitGridHTML(L) {
-    var lastRow = null;
-    return '<div class="fitgrid">' + L.gs.map(function (g) {
-      if (!g.list.length) return "";
-      var w = rowOf(g.rack), rowLabel = "";
-      if (rows.length && w !== lastRow) {
-        rowLabel = '<div class="fit-label fit-row" role="heading" aria-level="3">' + esc(w ? rowName(w) : t("wall.no_row")) + "</div>";
-        lastRow = w;
-      }
-      var fixed = g.rows || (g.rack && g.rack.cols), cells = g.rows ? g.cells : g.list;
-      var title = rackTitle(g.rack);
-      return rowLabel + '<section class="fit-rack" data-rack="' + esc(g.rack.id) + '"' + grpAttr(g.rack) + ' aria-label="' + esc(title) + '">' +
-        '<div class="fit-label" role="heading" aria-level="' + (rows.length ? 4 : 3) + '">' + esc(title) + "</div>" +
-        '<div class="fit-tiles" ' + (fixed ? 'data-cols="' + g.cols + '"' : 'data-n="' + g.list.length + '"') + ">" +
-        cells.map(function (p) { return p ? (tileCache[p.id] = tileHTML(p)) : EMPTY_TILE; }).join("") + "</div></section>";
-    }).join("") + "</div>";
-  }
   // Feedback 9: short rack names ("1", "2B") are shown with the word for rack in the user's language ("Rack
   // 1", "Reol 1"). Longer names the operator has written themselves are shown as they are.
   function rackTitle(r) {
@@ -877,17 +870,18 @@
     });
     return out;
   }
-  function mapCell(p) {
+  function mapCell(p, fs) {
     var running = (p.cls === "print" || p.cls === "pause") && p.progress_value != null;
     var lbl = tileLabel(p, true);
-    return '<button type="button" class="map-p c-' + esc(p.cls) + (visible(p) ? "" : " map-dim") + (p.attention ? " map-attn" : "") +
+    return '<button type="button" class="map-p c-' + esc(p.cls) + (fs || visible(p) ? "" : " map-dim") + (p.attention ? " map-attn" : "") +
       '" data-id="' + esc(p.id) + '" title="' + esc(lbl) + '" aria-label="' + esc(lbl) + '"><b>' + esc(label(p)) + "</b>" +
       (running ? '<i><u data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></u></i>' : "") + "</button>";
   }
-  function mapHTML() {
+  // fs: the copy in a Full screen panel (fullscreen.js): no editing, no filter, and no id (Status keeps #floor).
+  function mapHTML(fs) {
     var gs = groups(), pos = placements(gs), src = (floorEdit ? draft : floor) || {}, lbls = src.labels || [];
     var bar = "";
-    if (floor && floor.can_edit && wallMode === "off") {
+    if (floor && floor.can_edit && !fs) {
       bar = floorEdit
         ? '<button type="button" class="btn primary" data-map="done">' + esc(t("wall.map_done")) + '</button><button type="button" class="btn" data-map="cancel">' +
           esc(t("wall.map_cancel")) + '</button><button type="button" class="btn" data-map="label">' + esc(t("wall.map_add_label")) +
@@ -895,23 +889,24 @@
           '<span class="muted">' + esc(t("wall.map_help")) + "</span>"
         : '<button type="button" class="btn" data-map="edit">' + esc(t("wall.map_edit")) + "</button>";
     }
-    var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (floorEdit ? " editing" : "") + '" id="floor">';
+    var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (floorEdit && !fs ? " editing" : "") + '"' + (fs ? "" : ' id="floor"') + ">";
     gs.forEach(function (g) {
       var key = g.rack.id || "_", p = pos[key], d = rackDims(g, p.rot);
       html += '<section class="map-rack" data-rack="' + esc(key) + '"' + grpAttr(g.rack) + ' data-x="' + p.x + '" data-y="' + p.y + '" data-wpx="' + d.w + '" data-hpx="' + d.h + '"' +
         (p.rot === 90 ? ' data-rot="90"' : "") + ' aria-label="' + esc(rackTitle(g.rack)) + '"><h3>' + esc(rackTitle(g.rack)) + "</h3>" +
-        (floorEdit && g.rack.id ? '<button type="button" class="map-rot" data-map="rot" data-rack-id="' + esc(g.rack.id) + '" aria-label="' + esc(t("wall.map_rotate")) + '" title="' + esc(t("wall.map_rotate")) + '">↻</button>' : "") +
+        (floorEdit && !fs && g.rack.id ? '<button type="button" class="map-rot" data-map="rot" data-rack-id="' + esc(g.rack.id) + '" aria-label="' + esc(t("wall.map_rotate")) + '" title="' + esc(t("wall.map_rotate")) + '">↻</button>' : "") +
         '<div class="map-cells" data-cols="' + d.cols + '" data-rows="' + d.rows + '">' +
-        mapCells(g, p.rot).map(function (p) { return p ? mapCell(p) : '<span class="map-empty" aria-hidden="true"></span>'; }).join("") + "</div></section>";
+        mapCells(g, p.rot).map(function (p) { return p ? mapCell(p, fs) : '<span class="map-empty" aria-hidden="true"></span>'; }).join("") + "</div></section>";
     });
     lbls.forEach(function (l, i) {
       html += '<div class="map-lbl" data-label="' + i + '" data-x="' + l.x + '" data-y="' + l.y + '">' + esc(l.text) +
-        (floorEdit ? '<button type="button" data-map="dellabel" data-label-i="' + i + '" aria-label="' + esc(t("wall.map_del_label")) + '">×</button>' : "") + "</div>";
+        (floorEdit && !fs ? '<button type="button" data-map="dellabel" data-label-i="' + i + '" aria-label="' + esc(t("wall.map_del_label")) + '">×</button>' : "") + "</div>";
     });
     return html + "</div></div>";
   }
-  function placeFloor() {
-    var fl = document.getElementById("floor");
+  // fitH: the height a Full screen panel has for the map; the map is then scaled to fill it (up to 4×).
+  function placeFloor(fl, fitH) {
+    fl = fl || document.getElementById("floor");
     if (!fl) return;
     var maxX = 0, maxY = 0;
     fl.querySelectorAll("[data-x]").forEach(function (el) {
@@ -927,13 +922,20 @@
       c.style.gridAutoFlow = c.parentNode.dataset.rot === "90" ? "column" : "row";
     });
     var w = maxX + 2 * UNIT, h = maxY + 2 * UNIT;
-    if (floorEdit) { w += 30 * UNIT; h += 20 * UNIT; }  // space to drag the racks out onto
+    if (floorEdit && !fitH) { w += 30 * UNIT; h += 20 * UNIT; }  // space to drag the racks out onto
     fl.style.width = w + "px"; fl.style.height = h + "px";
-    var wrap = fl.parentNode, scale = Math.min(wallMode === "map" ? 4 : 1, wrap.clientWidth / w);  // TV-kartet fyller skjermen
-    if (wallMode !== "off") scale = Math.min(scale, Math.max(0.2, (window.innerHeight - wrap.getBoundingClientRect().top - 8) / h));
+    var wrap = fl.parentNode, scale = Math.min(fitH ? 4 : 1, wrap.clientWidth / w);
+    if (fitH) scale = Math.min(scale, Math.max(0.1, fitH / h));
     fl.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
     wrap.style.height = Math.ceil(h * scale) + "px";
     fl.dataset.scale = String(scale);
+  }
+  // Which view and size are pressed. The sizes are hidden on the map, where they do not apply.
+  function markViews() {
+    document.querySelectorAll("#sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === size)); });
+    document.querySelectorAll("#views button").forEach(function (b) { b.setAttribute("aria-pressed", String((b.dataset.view === "map") === (size === "MAP"))); });
+    var sz = document.getElementById("sizes");
+    if (sz) sz.hidden = size === "MAP";
   }
   function renderMap() {
     if (!floor) {
@@ -945,7 +947,7 @@
     applyStyles($racks);
     placeFloor();
     lastLayout = "map";
-    document.querySelectorAll("#sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === size)); });
+    markViews();
     refreshDrawer();
   }
   function mapAction(b) {
@@ -1034,10 +1036,10 @@
   function render() { keepScroll(renderNow); }
   function renderNow() {
     renderCounts();
+    if (fsOn) { fsTell(null, null); return; }
     if (isPressed($racks)) { deferred = true; return; }
     if (size === "MAP") { renderMap(); return; }
     var L = layout();
-    body.style.setProperty("--rack-cols", L.rackCols);
     tileCache = {};
     var rackHTML = function (g) {
       if (!g.list.length) return "";
@@ -1062,16 +1064,16 @@
           '</div><div class="row-racks" data-tile-min="' + tileMin() + '">' + x.html.join("") + "</div></section>";
       }).join("");
     };
-    var html = wallMode === "fit" ? fitGridHTML(L) : rows.length ? rowsHTML() : L.gs.map(rackHTML).join("");
+    var html = rows.length ? rowsHTML() : L.gs.map(rackHTML).join("");
     keepFocus($racks, function () {
       $racks.innerHTML = html || (Object.keys(tiles).length ? noMatchHTML() : '<p class="empty">' + esc(t("wall.no_printers")) + "</p>");
     });
     lastLayout = L.key;
+    indexTiles();
     applyStyles($racks);
     equalize();
     chartFetch([$racks]);
-    document.querySelectorAll("#sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === size)); });
-    if (wallMode === "fit") fitToScreen();
+    markViews();
     syncSelection();
     refreshDrawer();
   }
@@ -1103,11 +1105,9 @@
   function setTileH() {
     var max = 0;
     Object.keys(tileH).forEach(function (id) { max = Math.max(max, tileH[id]); });
-    if (wallMode === "fit") max = 0;
     if (max === tileHSet) return;
     tileHSet = max;
-    // "Everything on one screen" sets the tile height in em itself; a height in px would stop the fit.
-    if (max && wallMode !== "fit") $racks.style.setProperty("--tile-h", max + "px"); else $racks.style.removeProperty("--tile-h");
+    if (max) $racks.style.setProperty("--tile-h", max + "px"); else $racks.style.removeProperty("--tile-h");
   }
   function equalize() {
     $racks.querySelectorAll(".tile .job").forEach(function (el) { if (el.offsetParent) fitMiddle(el); });
@@ -1135,38 +1135,105 @@
   }
   idleFull();
 
-  // Live update: replace only the tiles that have changed, and leave the rest (and focus) as they are.
-  function update(ids) {
+  // Performance review 2026-12-09 (L1): a map from printer to its tile, so an update finds it without searching
+  // the wall; tiles outside the screen are drawn when they come into view; and the layout and the counts are
+  // worked out again only when a field they read has changed.
+  var tileEl = {}, onScreen = {}, offStale = {};
+  var seer = window.IntersectionObserver ? new IntersectionObserver(function (entries) {
+    var due = [];
+    entries.forEach(function (e) {
+      var id = wrapId(e.target);
+      if (!id) return;
+      onScreen[id] = e.isIntersecting;
+      if (e.isIntersecting && offStale[id]) { delete offStale[id]; due.push(id); }
+      else if (e.isIntersecting) chartFetch([e.target]);
+    });
+    if (due.length) redraw(due);
+  }, { rootMargin: "200px" }) : null;
+  function indexTiles() {
+    tileEl = {}; offStale = {};
+    if (seer) seer.disconnect();
+    $racks.querySelectorAll(".tile-wrap").forEach(function (w) {
+      var id = wrapId(w);
+      if (!id) return;
+      tileEl[id] = w;
+      if (seer) seer.observe(w);
+    });
+  }
+  // What the layout reads (layout(), visible(), groups(), shape()), and what the counts above the wall read.
+  var LAYOUT_KEYS = ["rack", "pos", "level", "name"], FILTER_KEYS = ["cls", "model", "materials", "kit", "short", "d"];
+  var COUNT_KEYS = ["cls", "attention", "maintenance", "eta_ts", "read_only", "name", "short"];
+  function touches(keys, list) {
+    if (!keys) return true;  // unknown: assume it does
+    for (var i = 0; i < list.length; i++) if (keys[list[i]]) return true;
+    return false;
+  }
+  function filtering() { return !!(filter || modelFilter || matFilter || nozFilter || query || rackFilter); }
+
+  // Live update: replace only the tiles that have changed, and leave the rest (and focus) as they are. ``keys``
+  // is the set of fields that changed (from the stream's patches), or null when not known.
+  function update(ids, keys) {
+    if (fsOn) { if (touches(keys, COUNT_KEYS)) renderCounts(); fsTell(ids, keys); return; }
     if (size === "MAP") {  // the map is redrawn (small), but not while someone is editing or dragging
       renderCounts();
       if (!floorEdit && !drag) render();
       return;
     }
-    var L = layout();
-    if (L.key !== lastLayout) { render(); return; }
-    renderCounts();
+    if (touches(keys, LAYOUT_KEYS) || (filtering() && touches(keys, FILTER_KEYS))) {
+      var L = layout();
+      if (L.key !== lastLayout) { render(); return; }
+    }
+    if (touches(keys, COUNT_KEYS)) renderCounts();
+    redraw(ids);
+    if (openId && ids.indexOf(openId) >= 0) refreshDrawer();  // finding 62: only when the printer in the panel has changed
+    if (selecting) syncSelection();
+  }
+  function redraw(ids, all) {
     var changed = [];
     ids.forEach(function (id) {
-      var p = tiles[id];
-      var old = p && $racks.querySelector('.tile[data-id="' + CSS.escape(id) + '"]');
-      if (!old) return;
+      var p = tiles[id], wrap = p && tileEl[id];
+      if (!wrap || !wrap.isConnected) return;
+      if (!all && seer && onScreen[id] === false) { offStale[id] = true; return; }  // drawn when seen
       var html = tileHTML(p);
       if (html === tileCache[id]) return;
-      var wrap = old.closest(".tile-wrap");
       if (isPressed(wrap)) { deferred = true; return; }
       var tpl = document.createElement("template");
       tpl.innerHTML = html;
       var fresh = tpl.content.firstElementChild;
       keepFocus($racks, function () { wrap.replaceWith(fresh); });
       tileCache[id] = html;
+      tileEl[id] = fresh;
+      if (seer) { seer.unobserve(wrap); seer.observe(fresh); }
       applyStyles(fresh);
       changed.push(fresh);
     });
     if (changed.length) { equalizeSome(changed); chartFetch(changed); }
-    if (wallMode === "fit" && document.documentElement.scrollHeight > window.innerHeight) fitToScreen();  // finding 41: measure only when something overflows
-    if (openId && ids.indexOf(openId) >= 0) refreshDrawer();  // finding 62: only when the printer in the panel has changed
-    if (selecting) syncSelection();
   }
+  // The tiles outside the screen are brought up to date as well (code review 2026-12-09, L5), so the browser's Find,
+  // printing and a screen reader's browse mode read today's text: at once before printing and on Ctrl/Cmd+F, and
+  // otherwise when the browser is idle, at most every 30 s, a few at a time.
+  function flushStale() {
+    var ids = Object.keys(offStale);
+    offStale = {};
+    if (ids.length) redraw(ids, true);
+  }
+  function idleStale() {
+    var ids = Object.keys(offStale);
+    if (!ids.length) return;
+    var run = window.requestIdleCallback || function (fn) { return setTimeout(function () { fn({ timeRemaining: function () { return 8; } }); }, 200); };
+    run(function step(deadline) {
+      while (ids.length && deadline.timeRemaining() > 2) {
+        var id = ids.shift();
+        if (offStale[id]) { delete offStale[id]; redraw([id], true); }
+      }
+      if (ids.length) run(step);
+    });
+  }
+  setInterval(idleStale, 30000);
+  window.addEventListener("beforeprint", flushStale);
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "F")) flushStale();
+  });
   function refreshDrawer() {
     if (!openId || !tiles[openId] || $drawer.hidden) return;
     if (isPressed($drawer)) { deferred = true; return; }
@@ -1210,16 +1277,6 @@
       return '<option value="' + esc(r.id) + '"' + (r.id === rackFilter ? " selected" : "") + ">" + esc(rackTitle(r)) + "</option>";
     }).join("");
     if (rackFilter.indexOf("row:") === 0 && !rows.some(function (w) { return "row:" + w.id === rackFilter; })) rackFilter = "";  // the row is gone
-    var rotHelp = document.querySelector('#tvPop [data-wall="rotate"] .muted');
-    if (rotHelp) rotHelp.textContent = t(rows.length ? "wall.rotate_rows" : "wall.tv_rotate_help");
-    // The TV menu: one line per rack
-    var tr = document.getElementById("tvRacks");
-    document.getElementById("tvRacksHead").hidden = !racks.length;
-    tr.innerHTML = rows.map(function (w) {
-      return '<button type="button" class="pop-item" data-wall-rack="row:' + esc(w.id) + '">' + esc(rowName(w.id)) + "</button>";
-    }).join("") + racks.map(function (r) {
-      return '<button type="button" class="pop-item" data-wall-rack="' + esc(r.id) + '">' + esc(rackTitle(r)) + "</button>";
-    }).join("");
     filterLabel();
   }
   // "Filter (2)" when model and rack are chosen (and material and nozzle, #31)
@@ -1228,85 +1285,6 @@
     document.getElementById("filterLabel").textContent = t("wall.filter") + (n ? " (" + n + ")" : "");
     var b = document.getElementById("filterBtn");
     if (n) b.setAttribute("data-active", ""); else b.removeAttribute("data-active");
-  }
-
-  // Zoom in "everything on one screen". The font size there is computed from the screen, so ordinary browser
-  // zoom would be cancelled out. Therefore the wall catches the usual zoom keys (Ctrl/Cmd + − 0) and Ctrl +
-  // scroll wheel or pinch, and stores the level per device. Zoom from the browser menu in the session is also
-  // taken into account.
-  var ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-  var wallZoom = parseFloat(store.get("pf-wall-zoom", "1")) || 1;
-  var dpr0 = window.devicePixelRatio || 1;
-  var $zoomInfo = document.getElementById("zoomInfo"), zoomInfoTimer = null;
-  function browserZoom() {
-    var z = (window.devicePixelRatio || 1) / dpr0;
-    return Math.abs(z - 1) < 0.02 ? 1 : z;
-  }
-  function stepZoom(dir) {
-    var i = 0;
-    while (i < ZOOM_STEPS.length - 1 && ZOOM_STEPS[i] < wallZoom - 0.001) i++;
-    if (dir > 0 && ZOOM_STEPS[i] <= wallZoom + 0.001) i = Math.min(ZOOM_STEPS.length - 1, i + 1);
-    if (dir < 0) i = Math.max(0, i - 1);
-    setZoom(dir === 0 ? 1 : ZOOM_STEPS[i]);
-  }
-  function setZoom(z) {
-    wallZoom = z;
-    fitReset();  // new font size: measure again how many groups are needed
-    store.set("pf-wall-zoom", String(z));
-    $zoomInfo.textContent = t("wall.zoom", { pct: Math.round(z * 100) });
-    $zoomInfo.hidden = false;
-    clearTimeout(zoomInfoTimer);
-    zoomInfoTimer = setTimeout(function () { $zoomInfo.hidden = true; }, 1500);
-    render();
-  }
-  document.addEventListener("keydown", function (e) {
-    if (wallMode !== "fit" || !(e.ctrlKey || e.metaKey) || e.altKey) return;
-    var dir = { "+": 1, "=": 1, "-": -1, "_": -1, "0": 0 }[e.key];
-    if (dir === undefined) return;
-    e.preventDefault();
-    stepZoom(dir);
-  });
-  var wheelAt = 0;
-  window.addEventListener("wheel", function (e) {
-    if (wallMode !== "fit" || !e.ctrlKey) return;  // a pinch on a trackpad also arrives as Ctrl + scroll wheel
-    e.preventDefault();
-    if (Date.now() - wheelAt < 120 || !e.deltaY) return;
-    wheelAt = Date.now();
-    stepZoom(e.deltaY < 0 ? 1 : -1);
-  }, { passive: false });
-
-  // Wall view "everything on one screen": find the font size that fits everything on the screen without
-  // scrolling, and multiply by the zoom level. Zoom in gives larger tiles (and scrolling), zoom out gives
-  // smaller ones. "Everything on one screen" always shows all the printers at the same time (operator
-  // 2026-11-26: groups that rotated were misleading). The racks stand next to each other and wrap like text,
-  // all cards are equally wide (em), and the font is set as large as possible without anything going outside
-  // the screen, in either width or height.
-  function fitReset() { /* kept for the calls on zoom and resize */ }
-  function fitSize() {
-    var lo = 3, hi = 40, doc = document.documentElement;
-    for (var i = 0; i < 10; i++) {
-      var mid = (lo + hi) / 2;
-      $racks.style.fontSize = mid + "px";
-      if (doc.scrollHeight <= window.innerHeight && doc.scrollWidth <= window.innerWidth) lo = mid; else hi = mid;
-    }
-    return lo;
-  }
-  // The column count of the racks without a shape of their own is chosen so that the text becomes as large as
-  // possible without anything going outside the screen. A rack never gets more columns than it has printers.
-  function fitToScreen() { keepScroll(fitNow); }
-  function fitNow() {
-    var free = Array.prototype.slice.call($racks.querySelectorAll(".fit-tiles[data-n]"));
-    if (!$racks.querySelector(".fitgrid")) return;
-    var most = free.reduce(function (m, el) { return Math.max(m, +el.getAttribute("data-n")); }, 1);
-    var set = function (c) { free.forEach(function (el) { el.style.setProperty("--cols", Math.min(c, +el.getAttribute("data-n"))); }); };
-    var best = { px: -1, c: 1 };
-    for (var c = 1; c <= Math.min(most, 24); c++) {
-      set(c);
-      var px = fitSize();
-      if (px > best.px + 0.05) best = { px: px, c: c };
-    }
-    set(best.c);
-    $racks.style.fontSize = (best.px * wallZoom * browserZoom()).toFixed(2) + "px";
   }
 
   // --- detail panel ---------------------------------------------------------------
@@ -1451,7 +1429,7 @@
       (p.next_why ? '<p class="small">' + esc(p.next_why) + "</p>" : "") +
       (p.next_any ? '<p class="small muted">' + esc(t("detail.unqueue_any")) + "</p>" : "") +
       (canOperate ? '<button type="button" class="btn" data-act="unqueue" data-rid="' + esc(String(p.next_request)) + '" data-file="' + esc(p.next_file || "") + '">' +
-      esc(t("detail.unqueue")) + " …</button>" : "") + "</section>" : "";
+      esc(t("detail.unqueue")) + "…</button>" : "") + "</section>" : "";
     var status = '<section class="pd-status">' +
       (p.thumb && running ? '<span class="jb-img pd-img"><img class="pd-thumb" alt="" src="' + esc(p.thumb) + '">' + modelVisual(p, 28, "jb-model") + "</span>" : "") +
       '<div class="pd-status-main"><p class="pd-state">' + esc(stateText(p)) + stageSpan(p) +
@@ -1464,7 +1442,7 @@
       (p.control || []).forEach(function (a) {
         var html = '<button type="button" class="' + (a === "stop" ? "btn danger" : (a === primary ? "btn primary" : "btn")) +
           '" data-act="control" data-action="' + a + '">' +
-          esc(t("control.action." + a) + (p.control_confirm && p.control_confirm[a] ? " …" : "")) + "</button>";
+          esc(t("control.action." + a) + (p.control_confirm && p.control_confirm[a] ? "…" : "")) + "</button>";
         // B4: Cancel is on its own row at the bottom of the panel, with space to Pause and Resume.
         if (a === "stop") danger = '<div class="pd-danger">' + html + "</div>"; else acts.push(html);
       });
@@ -1785,9 +1763,9 @@
     rows = s.rows || [];
     groupColour = s.colour || "off";
     tiles = {};
-    (s.tiles || []).forEach(function (p) { tiles[p.id] = p; });
-    serverSkew = (s.now || Date.now() / 1000) - Date.now() / 1000;
     received = Date.now();
+    (s.tiles || []).forEach(function (p) { p._rx = received; tiles[p.id] = p; });
+    serverSkew = (s.now || Date.now() / 1000) - Date.now() / 1000;
     fillSelects();
     render();
     // "/?printer=<id>" opens that printer's panel once, for links from other pages such as Attention
@@ -1806,11 +1784,35 @@
     es.addEventListener("update", function (ev) {
       var u = JSON.parse(ev.data);
       beat(u.health);
-      var changed = [];
-      (u.tiles || []).forEach(function (p) { changed.push([tiles[p.id], p]); tiles[p.id] = p; });
+      var changed = [], keys = {}, rx = Date.now();
+      // Only the fields that changed come (performance review 2026-12-09, M1); "_del" lists the ones that went.
+      (u.patches || u.tiles || []).forEach(function (q) {
+        var old = tiles[q.id], p = old ? Object.assign({}, old, q) : q;
+        (q._del || []).forEach(function (k) { delete p[k]; keys[k] = true; });
+        // "_dm" names fields that came as a patch of their own (the display texts "d", code review N4): merged.
+        // A list ("temps") comes as its changed entries by place, and "_len" when its length changed.
+        (q._dm || []).forEach(function (k) {
+          var was = old && old[k], sub;
+          if (Array.isArray(was)) {
+            sub = was.slice();
+            Object.keys(q[k]).forEach(function (i) { if (i !== "_len") sub[+i] = q[k][i]; });
+            if (q[k]._len !== undefined) sub.length = q[k]._len;
+          } else {
+            sub = Object.assign({}, was || {}, q[k]);
+            (q[k]._del || []).forEach(function (dk) { delete sub[dk]; });
+            delete sub._del;
+          }
+          p[k] = sub;
+        });
+        delete p._del; delete p._dm;
+        Object.keys(q).forEach(function (k) { if (k !== "_dm") keys[k] = true; });
+        if (!old) keys.rack = true;  // a printer not seen before: its place is worked out
+        if (q.age_s !== undefined) p._rx = rx;
+        changed.push([old, p]);
+        tiles[q.id] = p;
+      });
       (u.removed || []).forEach(function (id) { delete tiles[id]; });
-      received = Date.now();
-      if ((u.removed || []).length) render(); else update(changed.map(function (pair) { return pair[1].id; }));
+      if ((u.removed || []).length) render(); else update(changed.map(function (pair) { return pair[1].id; }), keys);
       changed.forEach(function (pair) { maybeNotify(pair[0], pair[1]); });
     });
     es.addEventListener("tick", function (ev) {
@@ -1845,6 +1847,13 @@
     var b = e.target.closest("[data-size]");
     if (!b) return;
     size = b.dataset.size; body.dataset.size = size; store.set("pf-size", size); render();
+  });
+  var $views = document.getElementById("views");
+  if ($views) $views.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-view]");
+    if (!b) return;
+    store.set("pf-view", b.dataset.view);
+    size = b.dataset.view === "map" ? "MAP" : tileSize(); body.dataset.size = size; render();
   });
   document.getElementById("q").addEventListener("input", function (e) { query = e.target.value.trim(); render(); });
   document.getElementById("model").addEventListener("change", function (e) { modelFilter = e.target.value; filterLabel(); render(); });
@@ -1937,7 +1946,11 @@
     // Not a printer that stopped during a print: that one is cleared on its own, with a confirmation.
     ["accept", "project.tile.accepted", function (p) { return !!(p.project && p.project.clear && !p.project.clear.stopped); }],
     ["reject", "project.tile.rejected", function (p) { return !!(p.project && p.project.clear && !p.project.clear.stopped); }],
-  ];
+  ].filter(function (b) {  // Release needs the queue, Accepted and Rejected the Projects feature
+    if (b[0] === "release") return hasJobs;
+    if (b[0] === "accept" || b[0] === "reject") return body.dataset.projects === "1";
+    return true;
+  });
   var $selbar = document.getElementById("selbar"), $selectBtn = document.getElementById("selectBtn");
   function selIds() { return Object.keys(selected).filter(function (id) { return tiles[id]; }); }
   function setSelecting(on) {
@@ -1953,7 +1966,7 @@
     $selectBtn.setAttribute("aria-pressed", String(on));
     if (on && openId) closeDrawer();
     render();
-    if (on) renderSelbar();
+    if (on) { renderSelbar(); document.getElementById("selAll").focus(); }  // the bar takes the filter row's place
   }
   function toggleSel(ids, on) {
     ids.forEach(function (id) { if (on) selected[id] = 1; else delete selected[id]; });
@@ -1971,17 +1984,25 @@
     });
     renderSelbar();
   }
+  // Item 5 (feedback 2026-12-09): every action is in the bar, with how many of the selected it applies to. One that
+  // applies to none is greyed, stays reachable, and says why (on hover, to a screen reader, and when tapped).
+  function bulkWhy(action, n) {
+    return n ? "" : selIds().length ? t("wall.sel_why." + action) : t("wall.sel_why.none");
+  }
+  function shownIds() { return Array.prototype.map.call($racks.querySelectorAll(".tile[data-id]"), function (el) { return el.dataset.id; }); }
+  function allShownSelected() { var ids = shownIds(); return ids.length > 0 && ids.every(function (id) { return selected[id]; }); }
   function renderSelbar() {
     if (!selecting) return;
     var ids = selIds();
     document.getElementById("selCount").textContent = t("wall.sel_count", { n: ids.length });
+    var $all = document.getElementById("selAll"), allLabel = t(allShownSelected() ? "wall.sel_none" : "wall.sel_all");
+    if ($all.textContent !== allLabel) $all.textContent = allLabel;
     // Choosing printers for a project (pick mode): only ticking, no actions on the printers (review of part B, M1).
     var html = pick ? "" : BULK.map(function (b) {
-      var n = ids.filter(function (id) { return b[2](tiles[id]); }).length;
-      if (!n) return "";
-      return '<button type="button" class="btn" data-bulk="' + b[0] + '">' + esc(t(b[1])) + ' <span class="muted">' + n + "</span></button>";
+      var n = ids.filter(function (id) { return b[2](tiles[id]); }).length, why = bulkWhy(b[0], n);
+      return '<button type="button" class="btn" data-bulk="' + b[0] + '"' + (why ? ' aria-disabled="true" title="' + esc(why) + '"' : "") + ">" +
+        esc(t(b[1])) + (b[0] === "accept" || b[0] === "reject" ? "" : "…") + ' <span class="sel-n tnum">' + n + "</span>" + (why ? '<span class="visually-hidden">. ' + esc(why) + "</span>" : "") + "</button>";
     }).join("");
-    if (!html && ids.length && !pick) html = '<span class="muted">' + esc(t("wall.sel_nothing")) + "</span>";
     var $acts = document.getElementById("selActs");
     if ($acts.innerHTML !== html) keepFocus($acts, function () { $acts.innerHTML = html; });
   }
@@ -1989,7 +2010,7 @@
     if (pick) return;  // no actions while choosing printers for a project
     var b = BULK.filter(function (x) { return x[0] === action; })[0];
     var all = selIds(), ids = all.filter(function (id) { return b[2](tiles[id]); });
-    if (!ids.length) return;
+    if (!ids.length) { say(bulkWhy(action, 0)); return; }  // a greyed action: tapping it says why
     var label = t(b[1]);
     var text = ids.length === all.length ? t("wall.sel_confirm_all", { action: label, n: ids.length })
       : t("wall.sel_confirm", { action: label, n: ids.length, total: all.length });
@@ -2043,9 +2064,10 @@
   if ($selbar) {
     $selectBtn.addEventListener("click", function () { setSelecting(!selecting); });
     document.getElementById("selDone").addEventListener("click", function () { setSelecting(false); $selectBtn.focus(); });
-    document.getElementById("selNone").addEventListener("click", function () { var ids = selIds(); selected = {}; update(ids); syncSelection(); });
+    // "All shown" ticks every printer the filters show; when they all are, the same button clears the selection.
     document.getElementById("selAll").addEventListener("click", function () {
-      toggleSel(Array.prototype.map.call($racks.querySelectorAll(".tile[data-id]"), function (el) { return el.dataset.id; }), true);
+      if (allShownSelected()) { var ids = selIds(); selected = {}; update(ids); syncSelection(); }
+      else toggleSel(shownIds(), true);
     });
     document.getElementById("selActs").addEventListener("click", function (e) {
       var b = e.target.closest("[data-bulk]");
@@ -2062,100 +2084,74 @@
     });
   }
 
-  // B2: wall view is for TVs and large screens. Below 768 px it does not apply (the choice in the browser is
-  // kept).
-  var narrowMq = window.matchMedia ? window.matchMedia("(max-width: 767px)") : { matches: false };
-  // Projects on the TV wall (docs/features/projects.md, phase 3): each active project's progress and finish,
-  // read every 30 seconds while the wall view is on.
-  var $band = document.getElementById("projBand"), bandTimer = null;
-  function loadBand() {
-    if (!$band) return;
-    fetch("/api/projects/band", { headers: { Accept: "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : { projects: [] }; })
-      .then(function (d) {
-        var rows = (d.projects || []).map(function (b) {
-          return '<div class="pb-row' + (b.state === "done" ? " pb-done" : "") + '"><span class="pb-name">' + esc(b.name) +
-            (b.reference ? ' <span class="muted">' + esc(b.reference) + "</span>" : "") + "</span>" +
-            '<span class="proj-bar" aria-hidden="true"><i data-w="' + Math.max(0, Math.min(100, b.pct)) + '"></i></span>' +
-            '<span class="pb-count tnum">' + esc(b.count) + "</span>" +
-            '<span class="pb-wait tnum">' + (b.waiting ? esc(b.waiting) : "") + "</span>" +
-            '<span class="pb-when tnum">' + esc(b.when) + "</span></div>";
-        }).join("");
-        $band.innerHTML = rows;
-        $band.querySelectorAll("[data-w]").forEach(function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
-        $band.hidden = !rows;
-      })
-      .catch(function () {});
+  // --- Full screen (Status › Full screen; fullscreen.js, docs/features/tiles-and-control.md) ---------------------
+  // fullscreen.js draws Full screen in its own element from the same tiles. While it is on, this page draws no
+  // tiles of its own and passes every change on instead. pfStatus is all fullscreen.js gets from here.
+  var fsListen = null;
+  function fsTell(ids, keys) { if (fsListen) { try { fsListen(ids, keys); } catch (e) { /* Status goes on */ } } }
+  // A Full screen tile shows only what is read across a room (operator 2026-12-10): the name and state, the
+  // progress, time left and finish clock, the job, the material and its colour, the error, and the model name.
+  function fsTile(p) {
+    var d = p.d, run = printing(p), k = p.kit || {};
+    var job = p.cls !== "off" && p.cls !== "access" && d.job && !p.no_job && (p.cls !== "idle" || p.state_code === "FINISHED") ? d.job : "";
+    var nums = [];
+    if (run && p.progress_value != null) nums.push('<span class="pct">' + esc(d.progress) + "</span>");
+    if (run && p.remaining_known) nums.push('<span class="left">' + esc(d.remaining) + "</span>");
+    if (run && p.cls !== "pause" && p.eta_ts) nums.push('<span class="eta">' + esc(when(p.eta_ts)) + "</span>");
+    var err = p.errors && p.errors.length && p.cls !== "off" && p.cls !== "access"
+      ? p.errors.map(function (e) { return e.text || t("tile.err_code", { code: errCode(e.code) }); }).join("; ") : "";
+    return '<div class="fs-tile c-' + esc(p.cls) + '" role="listitem" data-id="' + esc(p.id) + '"' + (p.attention ? " data-attn" : "") +
+      ' aria-label="' + esc(tileLabel(p, !!job)) + '"><div class="fs-head"><span class="fs-name">' + esc(label(p)) + "</span>" +
+      '<span class="fs-model">' + esc(p.model_short || p.model || "") + "</span></div>" +
+      '<div class="fs-state"><i class="dot"></i><span>' + esc(stateLine(p) || stateText(p)) + "</span></div>" +
+      (job ? '<div class="fs-job">' + esc(job) + "</div>" : "") +
+      (run && p.progress_value != null ? '<div class="bar"><i data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></i></div>' : "") +
+      (nums.length ? '<div class="fs-time">' + nums.join("") + "</div>" : "") +
+      (err ? '<div class="fs-err">' + esc(err) + "</div>" : "") +
+      (k.material ? '<div class="fs-kit">' + kitDot(k.color) + "<span>" + esc(k.material) + "</span></div>" : "") + "</div>";
   }
-  function bandOn(on) {
-    if (!$band) return;
-    clearInterval(bandTimer);
-    if (on) { loadBand(); bandTimer = setInterval(loadBand, 30000); } else { $band.hidden = true; }
-  }
-
-  function setWall(mode, keep) {
-    if (narrowMq.matches) mode = "off";
-    if (mode !== "off" && selecting) setSelecting(false);
-    wallMode = mode;
-    clearInterval(rotateTimer);
-    fitReset();
-    $racks.style.fontSize = "";
-    bandOn(mode !== "off" && mode !== "map");
-    if (mode === "off") {
-      body.removeAttribute("data-wall");
-      size = store.get("pf-size", defaultSize);
-    } else {
-      body.dataset.wall = mode;
-      size = mode === "map" ? "MAP" : "S";  // "Map" in the TV menu: the map of the room on the whole screen (operator 2026-12-03)
-      if (mode === "rotate") rotateTimer = setInterval(function () { rotateIdx++; render(); }, 10000);
-      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
-    }
-    body.dataset.size = size;
-    if (!keep) store.set("pf-wall", mode);
-    render();
-  }
-  // TV view: menu choice. A rack in the menu = "chosen rack" with that rack.
-  var $tvPop = document.getElementById("tvPop"), $filterPop = document.getElementById("filterPop");
+  window.pfStatus = {
+    tiles: function () { return tiles; },
+    racks: function () { return racks; },
+    rows: function () { return rows; },
+    groups: groups, rowOf: rowOf, rowName: rowName, rackTitle: rackTitle, grpAttr: grpAttr,
+    tile: fsTile, applyStyles: applyStyles, now: now, hhmm: hhmm, t: t, esc: esc,
+    // The floor map in el, scaled to fit fitH pixels. False while the map is still being read (a change follows).
+    floor: function (el, fitH) {
+      if (!floor) { loadFloor(); return false; }
+      el.innerHTML = mapHTML(true);
+      applyStyles(el);
+      placeFloor(el.querySelector(".floor"), fitH);
+      return true;
+    },
+    enter: function (listen) {
+      if (selecting) setSelecting(false);
+      if (!$drawer.hidden) closeDrawer();
+      fsOn = true; fsListen = listen;
+      if (seer) seer.disconnect();
+      tileEl = {}; offStale = {}; tileCache = {}; lastLayout = "";
+      $racks.innerHTML = "";  // the page's own tiles go while Full screen draws its own
+    },
+    leave: function () { fsOn = false; fsListen = null; render(); }
+  };
+  var $filterPop = document.getElementById("filterPop");
   // #31: the materials and nozzles change with live updates, so the lists are built again when the menu opens
   $filterPop.addEventListener("toggle", function () { if ($filterPop.open) fillSelects(); });
-  $tvPop.addEventListener("click", function (e) {
-    var b = e.target.closest("[data-wall], [data-wall-rack]");
-    if (!b) return;
-    $tvPop.open = false;
-    if (b.dataset.wallRack != null) {
-      rackFilter = b.dataset.wallRack;
-      store.set("pf-wall-racks", rackFilter);
-      fillSelects();
-      setWall("group");
-    } else setWall(b.dataset.wall);
-  });
-  // The menus are closed on a click outside and with Esc, and only one is open at a time.
+  // The filter menu is closed on a click outside and with Esc.
   document.addEventListener("click", function (e) {
-    [$tvPop, $filterPop].forEach(function (d) { if (d.open && !d.contains(e.target)) d.open = false; });
+    [$filterPop].forEach(function (d) { if (d.open && !d.contains(e.target)) d.open = false; });
   });
-  [$tvPop, $filterPop].forEach(function (d) {
-    d.addEventListener("toggle", function () {
-      if (d.open) [$tvPop, $filterPop].forEach(function (o) { if (o !== d) o.open = false; });
-    });
+  [$filterPop].forEach(function (d) {
     d.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && d.open) { e.stopPropagation(); d.open = false; d.querySelector("summary").focus(); }
     });
   });
-  document.getElementById("exitWall").addEventListener("click", function () { setWall("off"); });
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
-    if (!$drawer.hidden) closeDrawer(); else if (wallMode !== "off") setWall("off");
+    if (e.key === "Escape" && !$drawer.hidden) closeDrawer();
   });
   var resizeTimer = null;
-  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { fitReset(); render(); }, 150); });
+  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { if (!fsOn) render(); }, 150); });
 
   body.dataset.size = size;
-  // The wall view is remembered per device (the TV starts in the right mode after a restart).
-  var savedWall = store.get("pf-wall", "off");
   connect();
-  if (savedWall !== "off") setWall(savedWall, true);
-  if (narrowMq.addEventListener) narrowMq.addEventListener("change", function () {
-    if (narrowMq.matches && wallMode !== "off") setWall("off", true);
-    else if (!narrowMq.matches && wallMode === "off" && store.get("pf-wall", "off") !== "off") setWall(store.get("pf-wall", "off"), true);
-  });
 })();

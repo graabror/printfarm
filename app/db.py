@@ -5,7 +5,9 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, List, Optional, Union
+from typing import Any, Callable, Generic, Iterable, List, Optional, TypeVar, Union
+
+T = TypeVar("T")
 
 SCHEMA = [
     # versjon 1
@@ -834,7 +836,144 @@ SCHEMA = [
     ALTER TABLE project_plates ADD COLUMN stopped_at TEXT;
     ALTER TABLE project_plates ADD COLUMN stop_reason TEXT;
     """,
+    # 50: the marker in the job's name on the printer (pf + 8 hex), as its own column with an index (performance
+    # review 2026-12-09, M2). The tiles look a printer's job up by it; before, an older job was found with
+    # LIKE '%pf…%', which reads every job ever made (31 ms with 300 000 jobs, per tile). Filled for old jobs by
+    # the job service at start-up (app/domain/jobs.py), since SQL cannot pick the marker out of the name.
+    """
+    ALTER TABLE jobs ADD COLUMN name_marker TEXT;
+    CREATE INDEX jobs_name_marker ON jobs(name_marker, id);
+    """,
+    # 51: remote sign-ins on Settings › Remote access (feedback round 2026-12-09, item 22). A sign-in row in the audit
+    # log says whether it came from outside (remote), from which network (net, /16 or /48, for the proxy warning)
+    # and which forwarding header named another client (via). The triggers keep sums so every period stays quick
+    # with years of rows (app/domain/remote_signins.py): per UTC day and user, per user over everything kept (for
+    # "All"; the nightly deletion subtracts what it deletes), and per day and network of the successful ones. A
+    # user's own sign-ins are read through the partial index on (actor, at).
+    """
+    ALTER TABLE audit_log ADD COLUMN remote INTEGER;
+    ALTER TABLE audit_log ADD COLUMN net TEXT;
+    ALTER TABLE audit_log ADD COLUMN via TEXT;
+    CREATE INDEX audit_log_remote_at ON audit_log(at) WHERE remote = 1;
+    CREATE INDEX audit_log_remote_actor ON audit_log(actor, at) WHERE remote = 1;
+    CREATE TABLE remote_signin_days (
+        day TEXT NOT NULL,
+        user TEXT NOT NULL,
+        ok INTEGER NOT NULL DEFAULT 0,
+        refused INTEGER NOT NULL DEFAULT 0,
+        ok_via INTEGER NOT NULL DEFAULT 0,
+        last TEXT NOT NULL,
+        PRIMARY KEY (day, user)
+    );
+    CREATE INDEX remote_signin_days_user ON remote_signin_days(user, day);
+    CREATE TABLE remote_signin_users (
+        user TEXT PRIMARY KEY,
+        ok INTEGER NOT NULL DEFAULT 0,
+        refused INTEGER NOT NULL DEFAULT 0,
+        ok_via INTEGER NOT NULL DEFAULT 0,
+        last TEXT NOT NULL
+    );
+    CREATE TABLE remote_signin_nets (
+        day TEXT NOT NULL,
+        net TEXT NOT NULL,
+        ok INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, net)
+    );
+    CREATE TRIGGER audit_log_remote_signin AFTER INSERT ON audit_log
+    WHEN NEW.remote = 1 AND NEW.action IN ('login', 'login_failed')
+    BEGIN
+        INSERT OR IGNORE INTO remote_signin_days (day, user, last) VALUES (substr(NEW.at, 1, 10), COALESCE(NEW.actor, ''), NEW.at);
+        UPDATE remote_signin_days SET ok = ok + (NEW.action = 'login'), refused = refused + (NEW.action = 'login_failed'),
+                ok_via = ok_via + (NEW.action = 'login' AND NEW.via IS NOT NULL), last = max(last, NEW.at)
+            WHERE day = substr(NEW.at, 1, 10) AND user = COALESCE(NEW.actor, '');
+        INSERT OR IGNORE INTO remote_signin_users (user, last) VALUES (COALESCE(NEW.actor, ''), NEW.at);
+        UPDATE remote_signin_users SET ok = ok + (NEW.action = 'login'), refused = refused + (NEW.action = 'login_failed'),
+                ok_via = ok_via + (NEW.action = 'login' AND NEW.via IS NOT NULL), last = max(last, NEW.at)
+            WHERE user = COALESCE(NEW.actor, '');
+        INSERT OR IGNORE INTO remote_signin_nets (day, net)
+            SELECT substr(NEW.at, 1, 10), NEW.net WHERE NEW.action = 'login' AND NEW.net IS NOT NULL;
+        UPDATE remote_signin_nets SET ok = ok + 1
+            WHERE NEW.action = 'login' AND day = substr(NEW.at, 1, 10) AND net = NEW.net;
+    END;
+    CREATE TRIGGER audit_log_remote_signin_sorted AFTER UPDATE OF remote ON audit_log
+    WHEN OLD.remote IS NULL AND NEW.remote = 1 AND NEW.action IN ('login', 'login_failed')
+    BEGIN
+        INSERT OR IGNORE INTO remote_signin_days (day, user, last) VALUES (substr(NEW.at, 1, 10), COALESCE(NEW.actor, ''), NEW.at);
+        UPDATE remote_signin_days SET ok = ok + (NEW.action = 'login'), refused = refused + (NEW.action = 'login_failed'),
+                ok_via = ok_via + (NEW.action = 'login' AND NEW.via IS NOT NULL), last = max(last, NEW.at)
+            WHERE day = substr(NEW.at, 1, 10) AND user = COALESCE(NEW.actor, '');
+        INSERT OR IGNORE INTO remote_signin_users (user, last) VALUES (COALESCE(NEW.actor, ''), NEW.at);
+        UPDATE remote_signin_users SET ok = ok + (NEW.action = 'login'), refused = refused + (NEW.action = 'login_failed'),
+                ok_via = ok_via + (NEW.action = 'login' AND NEW.via IS NOT NULL), last = max(last, NEW.at)
+            WHERE user = COALESCE(NEW.actor, '');
+        INSERT OR IGNORE INTO remote_signin_nets (day, net)
+            SELECT substr(NEW.at, 1, 10), NEW.net WHERE NEW.action = 'login' AND NEW.net IS NOT NULL;
+        UPDATE remote_signin_nets SET ok = ok + 1
+            WHERE NEW.action = 'login' AND day = substr(NEW.at, 1, 10) AND net = NEW.net;
+    END;
+    """,
+    # 52: stock, the 1.0.16 round (docs/features/stock.md). Every item that is not filament keeps kind 'part' and
+    # gets a category: 'part', 'consumable', 'tool' or a name an operator made. New fields for the add form (type,
+    # supplier, unit, price per piece, order up to); part_no is now the supplier's part number. Locations get an
+    # optional area, so shelves can be grouped. stock_options keeps the values an operator added in an open
+    # choice field. An import or a count is a batch: its movements carry the batch, and the batch keeps what is
+    # needed to undo it (a pending import waits there for "Save").
+    """
+    ALTER TABLE stock_items ADD COLUMN category TEXT;
+    ALTER TABLE stock_items ADD COLUMN type TEXT;
+    ALTER TABLE stock_items ADD COLUMN supplier TEXT;
+    ALTER TABLE stock_items ADD COLUMN unit TEXT;
+    ALTER TABLE stock_items ADD COLUMN price REAL CHECK (price IS NULL OR price >= 0);
+    ALTER TABLE stock_items ADD COLUMN order_up_to INTEGER CHECK (order_up_to IS NULL OR order_up_to >= 0);
+    UPDATE stock_items SET category = 'part' WHERE kind = 'part';
+    ALTER TABLE stock_locations ADD COLUMN area TEXT;
+    CREATE TABLE stock_options (
+        field TEXT NOT NULL,
+        value TEXT NOT NULL COLLATE NOCASE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (field, value)
+    );
+    CREATE TABLE stock_batches (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        user TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('import', 'count')),
+        state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'undone')),
+        summary TEXT,
+        data TEXT
+    );
+    ALTER TABLE stock_moves ADD COLUMN batch_id INTEGER;
+    CREATE INDEX stock_moves_batch ON stock_moves(batch_id) WHERE batch_id IS NOT NULL;
+    """,
 ]
+
+
+class PerWrite(Generic[T]):
+    """A value read from the database, kept until the next write to it (any table, any row).
+
+    For what the status tiles ask for every printer (performance review 2026-12-09): one query answers all of
+    them, instead of one query per tile. A full picture is built with no write in between, so 1000 tiles cost one
+    read; the live updates read again only after something was written.
+    """
+
+    def __init__(self, db: "Database", load: Callable[[], T]) -> None:
+        self.db = db
+        self.load = load
+        self._at: Optional[int] = None
+        self._value: Optional[T] = None
+
+    def get(self) -> T:
+        now = self.db.changes()
+        if self._at != now:
+            self._value = self.load()
+            # The count from before the load: a write that lands while it reads (from a worker thread on the same
+            # connection) makes the next get read again, instead of keeping what was read before it as fresh (code
+            # review 2026-12-09, M2).
+            self._at = now
+        return self._value  # type: ignore[return-value]
+
+    def clear(self) -> None:
+        self._at = None
 
 
 class DatabaseTooNew(RuntimeError):
@@ -866,6 +1005,8 @@ class Database:
 
     def _migrate(self) -> None:
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        # A database made now belongs to a new installation (app/features.py: new defaults only for those)
+        self.created = version == 0
         if version > len(SCHEMA):
             # Block against downgrades (step 6): an older version must never write to a newer database.
             raise DatabaseTooNew(f"database schema {version} is newer than this version ({len(SCHEMA)})")
@@ -876,6 +1017,11 @@ class Database:
                 if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")  # each migration is all or nothing
                 raise
+
+    def changes(self) -> int:
+        """How many rows have been written through this connection since it opened. Every write goes through it,
+        so a value read from the database is still true while this number stays the same (``PerWrite``)."""
+        return self._conn.total_changes
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
         with self._lock:

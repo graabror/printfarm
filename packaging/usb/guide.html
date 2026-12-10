@@ -192,6 +192,10 @@ above and run the installer as in Part 2. It asks whether to update printfarm or
 printfarm is away for a few minutes while it happens, and prints in progress go on at the printers. The installation you had
 is stopped and kept, and a backup is put on the USB stick. If something goes wrong, the installer starts printfarm again as it
 was. The address is the same afterwards.</p>
+<div class="note">Installed with Docker before version 1.0.16? Change one line so printfarm is not reached over IPv6
+from outside: in a terminal on the machine, type
+<div class="cmd">cd /opt/printfarm-docker && sudo sed -i 's/"8000:8000"/"0.0.0.0:8000:8000"/' compose.yaml && sudo docker compose up -d</div>
+This file does not change an installation in Docker.</div>
 <div class="note">An installation that is already on the machine is never changed to the other way by this file. A simple
 installation stays simple when you update it.</div>
 

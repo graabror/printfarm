@@ -52,13 +52,12 @@ async def test_the_rows_put_what_needs_a_person_first_and_the_bar_keeps_rejected
                                                                                                     "Bracket", 2)
         [w] = [w for w in ps.waiting_to_be_cleared() if w["project_id"] == pid]
         assert w["printer_id"] == "p2"
-        [b] = ps.band()
-        assert b["waiting"] == 1
+        assert [n["printer_id"] for n in ps.card(pid)["needs"] if n["kind"] == "clear"] == ["p2"]
         ps.clear("p2", "rejected", "ola")
         sm = ps.summary(pid)
         assert (sm["good"], sm["progress"], sm["rejected"], sm["target"]) == (0, 2, 2, 10)
         assert sm["left"] == 8 and sm["forecast"]["earliest"]
-        assert ps.band()[0]["waiting"] == 0
+        assert [n for n in ps.card(pid)["needs"] if n["kind"] == "clear"] == []
 
 
 @anyio
@@ -128,8 +127,7 @@ def test_the_overview_and_its_live_part_through_the_web_app(tmp_path):
         assert live.status_code == 200 and "<html" not in live.text and "Bracket × 2" in live.text
         assert live.headers["cache-control"] == "no-store"
         assert c.get("/projects/9999/live").status_code == 404
-        band = c.get("/api/projects/band").json()["projects"][0]
-        assert band["waiting"] == "1 waiting to be cleared"
+        assert c.get("/api/projects/band").status_code == 404  # the band is gone; the cards say this now
         # Clearing from the overview uses the endpoints that already exist.
         tok = csrf_of(page)
         r = c.post("/api/printers/bulk", json={"action": "accept", "ids": ["core"]}, headers={"x-csrf-token": tok})
@@ -246,7 +244,7 @@ def test_project_pages_keep_the_tab_open_drafts_on_parts_and_warn_of_an_empty_po
                    follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"].endswith("?tab=printers")
         printers = c.get(f"/projects/{pid}?tab=printers").text
-        assert "the pool is empty" in printers and 'href="/projects#ppool"' in printers
+        assert "and no shared printers" in printers and 'href="/projects#ppool"' in printers
 
 
 def test_forecast_says_why_it_cannot_be_said(tmp_path):

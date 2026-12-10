@@ -36,8 +36,8 @@ def test_the_setup_opens_once_on_a_new_farm_and_never_after_skip(tmp_path):
         assert "Welcome to printfarm" in page and 'aria-current="step"' in page
         c.post("/setup/finish", data={"csrf": _csrf(page), "how": "skip"})
         assert c.get("/", follow_redirects=False).status_code == 200
-        # still there under Settings, for whoever missed it
-        assert re.search(r'<a href="/setup"\s*>Setup wizard</a>', c.get("/settings").text)
+        # still there, as a button on About and setup, for whoever missed it (operator 2026-12-09)
+        assert 'action="/setup"' in c.get("/about").text and 'href="/setup"' not in c.get("/settings").text
         assert "<h2>Setup wizard</h2>" in c.get("/setup").text
         assert c.get("/setup?step=3").status_code == 200
 
@@ -290,9 +290,8 @@ def test_getting_started_ticks_itself_off_and_hides_for_the_farm(tmp_path):
 def test_getting_started_is_never_on_full_screen():
     from pathlib import Path
     css = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "app.css").read_text(encoding="utf-8")
-    assert "body[data-wall] .getting-started, html[data-wall-start] .getting-started { display: none; }" in css
-    theme = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "theme.js").read_text(encoding="utf-8")
-    assert 'getItem("pf-wall")' in theme and "data-wall-start" in theme  # set before the page is drawn
+    # Full screen is started from its button on Status and hides the whole page under it, Getting started included
+    assert "body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link" in css
 
 
 def test_a_farm_that_ran_before_this_version_sees_neither_the_setup_nor_getting_started(tmp_path):

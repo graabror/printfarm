@@ -4,7 +4,7 @@ Thank you for wanting to help. printfarm runs real machines that get hot and mov
 
 ## Before you start
 
-- **A bug:** open an issue with what you did, what you expected and what happened, the printfarm version (Settings › About) and the printer model and firmware. Take out addresses, serial numbers and access codes first.
+- **A bug:** open an issue with what you did, what you expected and what happened, the printfarm version (Settings › About and setup) and the printer model and firmware. Take out addresses, serial numbers and access codes first.
 - **A new function or a change in behaviour:** open an issue before you write code. Changes to how a print is started, queued or stopped are discussed first, always.
 - **A security problem:** do not open an issue. See [SECURITY.md](SECURITY.md).
 

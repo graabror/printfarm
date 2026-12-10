@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('files.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="/static/js/files.js" defer></script><script src="/static/js/quality.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/files.js') }}" defer></script><script src="{{ asset('js/quality.js') }}" defer></script>{% endblock %}
 {% macro keep(extra={}) -%}
 {%- set p = {'folder': folder_id if folder_id is not none else '', 'q': flt.q, 'model': flt.model, 'material': flt.material, 'nozzle': flt.nozzle, 'time': flt.time, 'sort': flt.sort, 'order': flt.order, 'view': flt.view, 'printer': send_to.id if send_to else ''} -%}
 {%- for k, v in extra.items() %}{% set _ = p.update({k: v}) %}{% endfor -%}
@@ -234,14 +234,15 @@
     {% if folder_id is not none and user.has_role('operator') %}
     <details class="panel spaced files-folder-settings">
       <summary>{{ t('files.folder_settings') }}</summary>
+      {% if crumbs[-1].fixed %}<p class="note">{{ t('files.projects_root_fixed') }}</p>{% else %}
       <form method="post" action="/folders/{{ folder_id }}/rename" class="form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>{{ t('files.rename_folder') }} <input name="name" required maxlength="80" value="{{ crumbs[-1].name }}"></label>
         <div class="actions"><button type="submit" class="btn">{{ t('act.save') }}</button></div>
-      </form>
+      </form>{% endif %}
       <form method="post" action="/folders/{{ folder_id }}/delete" class="actions" data-confirm="{{ t('files.delete_folder_confirm', name=crumbs[-1].name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button type="submit" class="btn danger">{{ t('files.delete_folder') }}</button>
+        <button type="submit" class="btn danger">{{ t('files.delete_folder') }}…</button>
       </form>
     </details>
     {% endif %}

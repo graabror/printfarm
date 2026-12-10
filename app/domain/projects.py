@@ -16,7 +16,11 @@ Design: docs/design/projects.md (decided with the operator 2026-12-08). Phase 1.
 """
 from __future__ import annotations
 
+import bisect
 import json
+import threading
+import time
+from collections import Counter
 
 import logging
 import re
@@ -30,8 +34,10 @@ from urllib.parse import quote
 from app.auth import now_iso
 from app.domain.jobs import MARKER_RE, name_marker
 from app.domain.status import PrintState, errors_list
+from app.db import PerWrite
 from app.features import Features
 from app.domain import quality
+from app.domain.archive import PROJECTS_FOLDER
 from app.i18n import Msg
 from app.models import display_model, file_key
 
@@ -53,7 +59,7 @@ def _job_key(name: Any) -> str:
     """A job name as the printer and the app both write it: the file name, without folders and extensions."""
     base = re.split(r"[\\/]", str(name or ""))[-1].lower()
     return re.sub(r"(\.gcode)?\.(3mf|gcode|bgcode)$", "", base)
-ROOT_FOLDER = "projects"  # the archive's top folder for project files
+ROOT_FOLDER = PROJECTS_FOLDER  # the archive's top folder for project files ("projects", shown translated)
 BLOCK_AFTER = 3  # Rejected in a row on one printer for one part
 MAX_NAME = 80
 MAX_NOTE = 1000
@@ -159,7 +165,13 @@ class ProjectService:
     def __init__(self, jobs: "JobService") -> None:
         self.jobs = jobs
         self.db = jobs.db
-        self.enabled: Callable[[], bool] = lambda: Features(self.db).on("projects")  # Settings › Features
+        # Settings › Features. Read once until the next write to the database: every tile asks (performance review
+        # 2026-12-09, M3).
+        self._enabled = PerWrite(self.db, lambda: Features(self.db).on("projects"))
+        self._cards_cache: Optional[Tuple[int, float, List[Dict[str, Any]]]] = None
+        self._cards_lock = threading.Lock()
+        self._local = threading.local()  # the cards are built in a worker thread; one build at a time
+        self.enabled: Callable[[], bool] = self._enabled.get
         self.status: Dict[str, Msg] = {}  # ready printer → why it did not pull a plate this round
         self.tiles: Dict[str, Dict[str, Any]] = {}  # printer → what its tile shows (rebuilt every round)
         self._undo: Dict[str, Dict[str, Any]] = {}  # printer → what the last clear changed (10 s)
@@ -198,9 +210,21 @@ class ProjectService:
         self.jobs._audit(user, "project_changed", str(project_id), name)
         self._rename_folder(self.require(project_id), user)
 
+    def _memo(self, key: tuple, fn):
+        """While a page of cards is built (``cards``), each project, its parts and files are read once; outside
+        that build, every call reads afresh. The values are shared there, so the cards only read them."""
+        m = getattr(self._local, "memo", None)
+        if m is None:
+            return fn()
+        if key not in m:
+            m[key] = fn()
+        return m[key]
+
     def get(self, project_id: int) -> Optional[Dict[str, Any]]:
-        r = self.db.one("SELECT * FROM projects WHERE id = ?", (project_id,))
-        return dict(r) if r else None
+        def read() -> Optional[Dict[str, Any]]:
+            r = self.db.one("SELECT * FROM projects WHERE id = ?", (project_id,))
+            return dict(r) if r else None
+        return self._memo(("project", project_id), read)
 
     def require(self, project_id: int) -> Dict[str, Any]:
         p = self.get(project_id)
@@ -366,8 +390,8 @@ class ProjectService:
 
     # --- parts ------------------------------------------------------------------------------------------
     def parts(self, project_id: int) -> List[Dict[str, Any]]:
-        return [dict(r) for r in self.db.all("SELECT * FROM project_parts WHERE project_id = ? ORDER BY sort, id",
-                                             (project_id,))]
+        return self._memo(("parts", project_id), lambda: [dict(r) for r in self.db.all(
+            "SELECT * FROM project_parts WHERE project_id = ? ORDER BY sort, id", (project_id,))])
 
     def part(self, part_id: int) -> Dict[str, Any]:
         r = self.db.one("SELECT * FROM project_parts WHERE id = ?", (part_id,))
@@ -436,7 +460,8 @@ class ProjectService:
         return out
 
     def approved_files(self, part_id: int) -> List[Dict[str, Any]]:
-        return [f for f in self.files(part_id) if f["state"] == "approved"]
+        return self._memo(("approved", part_id),
+                          lambda: [f for f in self.files(part_id) if f["state"] == "approved"])
 
     def add_file(self, part_id: int, file_id: int, user: str) -> int:
         """A sliced file for one printer type. A source file goes in as the part's source instead (set_source)."""
@@ -946,6 +971,9 @@ class ProjectService:
 
     # --- printers ---------------------------------------------------------------------------------------
     def allocations(self, project_id: Optional[int]) -> List[Dict[str, Any]]:
+        return self._memo(("alloc", project_id), lambda: self._allocations(project_id))
+
+    def _allocations(self, project_id: Optional[int]) -> List[Dict[str, Any]]:
         if project_id is None:
             rows = self.db.all("SELECT * FROM project_printers WHERE project_id IS NULL ORDER BY scope, ref")
         else:
@@ -954,7 +982,8 @@ class ProjectService:
 
     def _rack_rows(self) -> Dict[str, str]:
         """rack → row (Settings › Racks › Rows)."""
-        return {r["rack_id"]: r["row_id"] for r in self.db.all("SELECT rack_id, row_id FROM rack_row_members")}
+        return self._memo(("rack_rows",), lambda: {r["rack_id"]: r["row_id"] for r in self.db.all(
+            "SELECT rack_id, row_id FROM rack_row_members")})
 
     def printers_of(self, entry: Dict[str, Any], rack_rows: Optional[Dict[str, str]] = None) -> List[str]:
         cfgs = self.jobs.manager.configs
@@ -1379,27 +1408,6 @@ class ProjectService:
         sql += " ORDER BY pp.job_id DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self.db.all(sql, args)]
-
-    def band(self) -> List[Dict[str, Any]]:
-        """The TV wall's band: each active project, and those done in the last 12 hours (phase 3)."""
-        since = _iso(_now() - timedelta(hours=12))
-        out = []
-        rows = [dict(r) for r in self.db.all("SELECT * FROM projects WHERE state = 'active' OR (state = 'done' AND "
-                                             "finished_at >= ?)", (since,))]
-        order = {p["id"]: i for i, p in enumerate(self.ordered_active())}
-        waiting: Dict[int, int] = {}
-        for w in self.waiting_to_be_cleared():
-            waiting[w["project_id"]] = waiting.get(w["project_id"], 0) + 1
-        rows.sort(key=lambda p: (p["state"] != "active", order.get(p["id"], 0), -(p["id"])))
-        for p in rows:
-            prog = self.progress(p["id"])
-            target = sum(r["target"] for r in prog)
-            good = sum(min(r["good"], r["target"]) for r in prog)
-            out.append({"id": p["id"], "name": p["name"], "reference": p["reference"], "state": p["state"],
-                        "priority": p["priority"], "good": good, "target": target,
-                        "pct": round(100 * good / target) if target else 0, "finished_at": p["finished_at"],
-                        "waiting": waiting.get(p["id"], 0), **self.forecast(p["id"])})
-        return out
 
     def can_ready(self, pid: str) -> bool:
         """"Ready for projects": an idle printer that works for an active project, with no plate to judge."""
@@ -1846,6 +1854,7 @@ class ProjectService:
         cur = self.db.execute(f"INSERT INTO jobs ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                               tuple(cols.values()))
         jid = int(cur.lastrowid)
+        self.jobs._remember_marker(jid, cols.get("remote_name") or "", cols["marker"])
         self.db.execute("INSERT INTO job_events (job_id, at, state, actor, detail) VALUES (?,?,?,?,?)",
                         (jid, now, "START_OBSERVED", "printer", Msg("job.ev.adopted").to_json()))
         self.jobs._observed(jid)  # followed to its end like a start from the app
@@ -2013,7 +2022,7 @@ class ProjectService:
                 p = self.get(pr)
                 if p is not None:
                     good, target = prog(pr)
-                    t["badge"] = {"project": p["name"], "good": good, "target": target}
+                    t["badge"] = {"project": p["name"], "id": pr, "good": good, "target": target}
             elif projects:
                 t["badge"] = {"project": None, "pool": True}
             if plate is not None:
@@ -2049,16 +2058,22 @@ class ProjectService:
         self.tiles = tiles
 
     # --- the overview (sketch approved by the operator 2026-12-08) ---------------------------------------
-    def project_printers(self, project_id: int) -> List[str]:
+    def project_printers(self, project_id: int, rc: Optional[Dict[str, Any]] = None) -> List[str]:
         """The printers that work for the project: those reserved for it, and the pool while it is active."""
+        if rc is not None and project_id in rc.setdefault("pp", {}):
+            return rc["pp"][project_id]
         p = self.require(project_id)
         mine = {x for a in self.allocations(project_id) for x in self.printers_of(a)}
         if p["state"] == "active":
-            held = self._held()
-            mine |= {x for x in self.pool() if x not in held or held[x]["state"] != "active"}
-        return sorted(x for x in mine if x in self.jobs.manager.configs)
+            held = rc["held"] if rc is not None else self._held()
+            mine |= {x for x in (rc["pool"] if rc is not None else self.pool())
+                     if x not in held or held[x]["state"] != "active"}
+        out = sorted(x for x in mine if x in self.jobs.manager.configs)
+        if rc is not None:
+            rc["pp"][project_id] = out
+        return out
 
-    def summary(self, project_id: int) -> Dict[str, Any]:
+    def summary(self, project_id: int, rc: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """The status bar at the top of the Overview tab: Accepted, in progress and left of the target, the parts on
         Rejected plates (not counted, shown apart), and the earliest finish (operator 2026-12-08)."""
         p = self.require(project_id)
@@ -2076,12 +2091,61 @@ class ProjectService:
             return round(100 * n / target, 1) if target else 0.0
         return {"target": target, "good": good, "progress": progress, "left": left,
                 "rejected": int(rejected or 0), "pct_good": pct(good), "pct_progress": pct(progress),
-                "forecast": self.forecast(project_id) if p["state"] in ("active", "paused") else None}
+                "forecast": self.forecast(project_id, rc) if p["state"] in ("active", "paused") else None}
 
     # The order of the rows in "Printers in the project": what needs a person first, then printing, then the rest.
     ROW_ORDER = ("stopped", "unseen", "to_clear", "cannot", "blocked", "printing", "busy", "ready", "idle", "off")
 
-    def printer_rows(self, project_id: int) -> List[Dict[str, Any]]:
+    def _round(self) -> Dict[str, Any]:
+        """What every project's printer rows read alike, read once for a whole page of cards (quality review
+        2026-12-09, H1): racks, maintenance, ready, the plates waiting to be cleared, the blocks, and the printers
+        with a held plate (so ``end_unseen`` is asked only for those, not for every printer)."""
+        return {
+            "racks": {r["id"]: r["name"] for r in self.db.all("SELECT id, name FROM racks")},
+            "maint": {r["printer_id"] for r in self.db.all("SELECT printer_id FROM printer_maintenance")},
+            "ready": {r["printer_id"] for r in self.db.all("SELECT printer_id FROM printer_ready")},
+            "waiting": {w["printer_id"]: w for w in self.waiting_to_be_cleared()},
+            "blocked": sorted(self.blocked(active_only=False)),
+            "held_ids": {r["printer_id"] for r in self.db.all(
+                "SELECT pp.printer_id FROM project_plates pp JOIN jobs j ON j.id = pp.job_id WHERE pp.stopped_at IS NOT "
+                "NULL AND pp.cleared_at IS NOT NULL AND pp.cleared_by <> 'system' AND pp.verdict_auto = 1 AND "
+                "j.outcome IS NULL AND j.state = 'START_OBSERVED'")},
+            "held": self._held(), "pool": self.pool(), "types": {},
+        }
+
+    def _type_in(self, pid: str, rc: Optional[Dict[str, Any]]) -> Tuple[Optional[str], Optional[float]]:
+        """``printer_type``, kept for the round when there is one (a card asks for every shared printer)."""
+        if rc is None:
+            return self.printer_type(pid)
+        t = rc["types"].get(pid)
+        if t is None:
+            t = rc["types"][pid] = self.printer_type(pid)
+        return t
+
+    def _type_counts(self, ids: List[str], rc: Optional[Dict[str, Any]]) -> Counter:
+        """How many of these printers there are of each type; kept for the round, since every active project
+        has the same shared printers."""
+        if rc is None:
+            return Counter(self.printer_type(pid) for pid in ids)
+        k = frozenset(ids)
+        memo = rc.setdefault("type_counts", {})
+        if k not in memo:
+            memo[k] = Counter(self._type_in(pid, rc) for pid in ids)
+        return memo[k]
+
+    def _base(self, pid: str, racks: Dict[str, str]) -> tuple:
+        """A printer's name, rack, contact, print state, % and seconds left, and the file it prints."""
+        cfg = self.jobs.manager.configs[pid]
+        snap = self.jobs.manager.snapshot(pid)
+        st = snap.get("state")
+        sv = getattr(st.value, "value", st.value) if st.known else None
+        jn, pr, rem = snap.get("job_name"), snap.get("progress_pct"), snap.get("remaining_s")
+        return (cfg.name, racks.get(cfg.rack_id or "", ""), snap.connection.value == "CONNECTED", sv,
+                max(0, min(100, round(float(pr.value)))) if pr.known and pr.value is not None else None,
+                max(0, int(rem.value)) if rem.known and rem.value is not None else None,
+                jn.value if jn.known and jn.value else None)
+
+    def printer_rows(self, project_id: int, rc: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """One row per printer working for the project, for the Overview tab (operator 2026-12-08).
 
         ``state``: ``to_clear`` (a plate waits for a verdict), ``cannot`` (ready, but cannot start: ``why``),
@@ -2092,17 +2156,15 @@ class ProjectService:
         p = self.require(project_id)
         m = self.jobs.manager
         cfgs = m.configs
-        mine = set(self.project_printers(project_id))
+        rc = rc if rc is not None else self._round()
+        mine = set(self.project_printers(project_id, rc))
         if p["state"] != "active":  # a paused or draft project: its reserved printers, nothing from the pool
             mine |= {x for a in self.allocations(project_id) for x in self.printers_of(a) if x in cfgs}
         reserved = {x for a in self.allocations(project_id) for x in self.printers_of(a)}
-        racks = {r["id"]: r["name"] for r in self.db.all("SELECT id, name FROM racks")}
-        maint = {r["printer_id"] for r in self.db.all("SELECT printer_id FROM printer_maintenance")}
-        ready = {r["printer_id"] for r in self.db.all("SELECT printer_id FROM printer_ready")}
-        waiting = {w["printer_id"]: w for w in self.waiting_to_be_cleared()}
+        racks, maint, ready, waiting = rc["racks"], rc["maint"], rc["ready"], rc["waiting"]
         part_names = {r["id"]: r["name"] for r in self.parts(project_id)}
         blocked: Dict[str, List[Dict[str, Any]]] = {}
-        for part, pid in sorted(self.blocked(active_only=False)):
+        for part, pid in rc["blocked"]:
             if part in part_names:
                 blocked.setdefault(pid, []).append({"part_id": part, "part": part_names[part]})
         # The plate each printer prints for this project now: sent or printing, not ended.
@@ -2116,12 +2178,24 @@ class ProjectService:
             live[r["printer_id"]] = dict(r)
         now = _now()
         out = []
+        base = rc.setdefault("base", {})
+        printing_states = STARTED_STATES + (PrintState.PAUSED.value,)
+        busy = PrintState.BUSY.value
+        # A shared printer with nothing of this project on it reads the same for every project: one row per round,
+        # shared by every card (read-only there).
+        generic = rc.setdefault("generic", {})
+        shared: Set[str] = set()  # rows taken from the round, put in order below
         for pid in mine:
-            cfg = cfgs[pid]
-            snap = m.snapshot(pid)
-            st = snap.get("state")
-            sv = getattr(st.value, "value", st.value) if st.known else None
-            row: Dict[str, Any] = {"id": pid, "name": cfg.name, "rack": racks.get(cfg.rack_id or "", ""),
+            plain = (pid not in reserved and pid not in waiting and pid not in live and pid not in blocked
+                     and pid not in rc["held_ids"])
+            if plain and pid in generic:
+                shared.add(pid)
+                continue
+            b = base.get(pid)
+            if b is None:  # what a printer reads alike for every project, once per round
+                b = base[pid] = self._base(pid, racks)
+            name, rack, conn_ok, sv, pr_pct, rem_s, jname = b
+            row: Dict[str, Any] = {"id": pid, "name": name, "rack": rack,
                                    "reserved": pid in reserved, "part": None, "file": None, "parts_per_plate": None,
                                    "pct": None, "finish": None, "left_s": None, "why": None, "since": None,
                                    "auto_rejected": False, "other_project": None, "blocked": blocked.get(pid, []),
@@ -2134,7 +2208,7 @@ class ProjectService:
                            auto_rejected=w["auto_rejected"], stop=Msg.parse(w["stop_reason"]) if w["stop_reason"] else None,
                            uncertain=w["uncertain"],
                            other_project=w["project"] if w["project_id"] != project_id else None)
-            elif (un := self.end_unseen(pid)) is not None and pid in mine:
+            elif pid in rc["held_ids"] and (un := self.end_unseen(pid)) is not None and pid in mine:
                 row.update(state="unseen", part=un["part"], file=un["file_name"], parts_per_plate=un["parts_per_plate"],
                            auto_rejected=True)
             elif halt is not None:
@@ -2142,24 +2216,21 @@ class ProjectService:
                 # which asks for a confirmation.
                 row.update(state="stopped", part=lp["part"], file=lp["file_name"], parts_per_plate=lp["parts_per_plate"],
                            stop=halt, auto_rejected=True)
-            elif pid in maint or snap.connection.value != "CONNECTED":
+            elif pid in maint or not conn_ok:
                 row["state"] = "off"
                 row["why"] = "maintenance" if pid in maint else None
             # Printing as in _sync: started or paused. BUSY alone (a Prusa right after a clear) is not "printing
             # something else"; with a plate of this project on its way it is that plate.
-            elif sv in STARTED_STATES + (PrintState.PAUSED.value,) or (sv == PrintState.BUSY.value and lp is not None):
+            elif sv in printing_states or (sv == busy and lp is not None):
                 row["state"] = "printing" if lp is not None else "busy"
                 if lp is not None:
                     row.update(part=lp["part"], file=lp["file_name"], parts_per_plate=lp["parts_per_plate"])
                 else:
-                    jn = snap.get("job_name")
-                    row["file"] = jn.value if jn.known and jn.value else None
-                pr, rem = snap.get("progress_pct"), snap.get("remaining_s")
-                if pr.known and pr.value is not None:
-                    row["pct"] = max(0, min(100, round(float(pr.value))))
-                if rem.known and rem.value is not None:
-                    row["left_s"] = max(0, int(rem.value))
-                    row["finish"] = _iso(now + timedelta(seconds=row["left_s"]))
+                    row["file"] = jname
+                row["pct"] = pr_pct
+                if rem_s is not None:
+                    row["left_s"] = rem_s
+                    row["finish"] = _iso(now + timedelta(seconds=rem_s))
             elif pid in ready and self.status.get(pid) is not None:
                 row.update(state="cannot", why=self.status[pid])
             elif pid in ready:
@@ -2169,19 +2240,33 @@ class ProjectService:
             else:
                 row["state"] = "idle"
                 row["can_ready"] = bool(self.tiles.get(pid, {}).get("can_ready"))
-            out.append(row)
+            item = (self._row_key(row), row)
+            out.append(item)
+            if plain:
+                generic[pid] = item
+                rc.pop("generic_order", None)
+        # The round's shared rows are sorted once; this project's own rows go in among them. The keys end in the
+        # printer id, so no two are alike.
+        order = rc.get("generic_order")
+        if order is None:
+            order = rc["generic_order"] = sorted(generic.values(), key=lambda kr: kr[0])
+        merged = [kr for kr in order if kr[1]["id"] in shared]
+        keys = [k for k, _ in merged]
+        for kr in out:
+            i = bisect.bisect(keys, kr[0])
+            keys.insert(i, kr[0])
+            merged.insert(i, kr)
+        return [r for _, r in merged]
 
-        def key(r: Dict[str, Any]) -> tuple:
-            rank = self.ROW_ORDER.index("printing" if r["state"] == "busy" else r["state"])
-            if r["state"] == "to_clear":
-                return rank, r["since"] or "", r["name"].lower()
-            if r["state"] in ("printing", "busy"):
-                return rank, r["left_s"] if r["left_s"] is not None else 10 ** 9, r["name"].lower()
-            return rank, 0, r["name"].lower()
-        out.sort(key=key)
-        return out
+    def _row_key(self, r: Dict[str, Any]) -> tuple:
+        rank = self.ROW_ORDER.index("printing" if r["state"] == "busy" else r["state"])
+        if r["state"] == "to_clear":
+            return rank, r["since"] or "", r["name"].lower(), r["id"]
+        if r["state"] in ("printing", "busy"):
+            return rank, r["left_s"] if r["left_s"] is not None else 10 ** 9, r["name"].lower(), r["id"]
+        return rank, 0, r["name"].lower(), r["id"]
 
-    def forecast(self, project_id: int) -> Dict[str, Optional[str]]:
+    def forecast(self, project_id: int, rc: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
         """When the project is finished (phase 3), as ISO times, or None where it cannot be said.
 
         - ``earliest``: every printer working for the project prints the part's fastest approved file for its
@@ -2200,9 +2285,10 @@ class ProjectService:
         now = _now()
         if total_left == 0:
             return out
-        printers = self.project_printers(project_id) if p["state"] == "active" else \
+        printers = self.project_printers(project_id, rc) if p["state"] == "active" else \
             sorted({x for a in self.allocations(project_id) for x in self.printers_of(a)})
-        types = [self.printer_type(pid) for pid in printers]
+        # Each type once, with how many printers have it: the same sum, without a loop over every printer per file.
+        types = self._type_counts(printers, rc)
         seconds = 0.0
         possible = True
         if not types:
@@ -2213,10 +2299,10 @@ class ProjectService:
                 continue
             files = self.approved_files(part_id)
             rate = 0.0  # parts per second over all the printers
-            for t in types:
+            for t, n_of in types.items():
                 best = max(((f["parts_per_plate"] or 1) / f["estimated_s"] for f in files
                             if f["estimated_s"] and self._type_fits(f, t)), default=0.0)
-                rate += best
+                rate += best * n_of
             if rate <= 0:
                 possible = False
                 if types:
@@ -2232,6 +2318,148 @@ class ProjectService:
         if last24 > 0:
             out["pace"] = _iso(now + timedelta(seconds=total_left / (last24 / 86400)))
         return out
+
+    # --- the Projects page: a live card per active project (operator 2026-12-09, item 8 option C) -------------
+    CHIP_MAX = 24  # chips on a card; the rest are "+N more" (a farm of hundreds of printers)
+    NEEDS_MAX = 6  # lines under "Needs a person" on a card; the rest link to the project
+
+    def pace_per_hour(self, project_id: int) -> Optional[float]:
+        """Accepted parts per hour over the last 24 hours, or None when none were accepted."""
+        since = _iso(_now() - timedelta(hours=24))
+        n = self.db.one("SELECT COALESCE(SUM(pp.parts_per_plate), 0) AS n FROM project_plates pp "
+                        "JOIN project_parts pt ON pt.id = pp.part_id WHERE pt.project_id = ? "
+                        "AND pp.verdict = 'accepted' AND pp.verdict_at >= ?", (project_id, since))["n"]
+        return round(int(n or 0) / 24, 1) if n else None
+
+    def card(self, project_id: int, rc: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """One project as its card on the Projects page and on the Wall display: the bar (Accepted, printing,
+        Rejected), when it is done about, the pace, the printers working for it with one chip each, and what
+        needs a person, each with what fixes it."""
+        p = self.require(project_id)
+        rc = rc if rc is not None else self._round()
+        sm = self.summary(project_id, rc)
+        fc = sm["forecast"] or {}
+        whole = max(sm["target"], sm["good"] + sm["progress"] + sm["rejected"]) or 1
+
+        def pct(n: int) -> float:
+            return round(100 * n / whole, 1)
+        rows = self.printer_rows(project_id, rc)
+        chips = []
+        for r in rows[:self.CHIP_MAX]:  # only the chips that are shown (review N2)
+            kind = {"to_clear": "clear", "stopped": "clear", "unseen": "clear", "cannot": "attn", "blocked": "attn",
+                    "printing": "print", "busy": "busy", "ready": "idle", "idle": "idle", "off": "off"}[r["state"]]
+            chips.append({"id": r["id"], "name": r["name"], "kind": kind, "pct": r["pct"], "finish": r["finish"],
+                          "state": r["state"]})
+        needs: List[Dict[str, Any]] = []
+        for r in rows:
+            if r["state"] in ("to_clear", "stopped", "unseen"):
+                needs.append({"kind": "clear", "printer_id": r["id"], "printer": r["name"], "part": r["part"],
+                              "n": r["parts_per_plate"], "stop": r["stop"], "auto_rejected": r["auto_rejected"],
+                              "uncertain": r.get("uncertain", False) or r["state"] == "unseen"})
+            elif r["state"] == "cannot":
+                needs.append({"kind": "cannot", "printer_id": r["id"], "printer": r["name"], "why": r["why"]})
+            elif r["state"] == "blocked":
+                needs.append({"kind": "blocked", "printer_id": r["id"], "printer": r["name"],
+                              "part": r["blocked"][0]["part"], "part_id": r["blocked"][0]["part_id"]})
+        if p["state"] == "active":
+            types = {t for t in self._type_counts([r["id"] for r in rows], rc) if t[0] and t[1]}
+            for pt in self.parts(project_id):
+                if pt["paused"]:
+                    continue
+                have = {(f["printer_key"], round(float(f["nozzle"] or 0), 2)) for f in self.approved_files(pt["id"])}
+                missing = sorted(type_label(k, n) for k, n in types if (k, round(n, 2)) not in have)
+                if missing:
+                    needs.append({"kind": "no_file", "part": pt["name"], "types": ", ".join(missing),
+                                  "href": f"/projects/{project_id}?tab=parts#part-{pt['id']}"})
+            if not rows:
+                needs.append({"kind": "no_printers", "href": f"/projects/{project_id}?tab=printers"})
+        nv = self.db.one("SELECT COUNT(*) AS n FROM project_plates pp JOIN project_parts pt ON pt.id = pp.part_id "
+                         "WHERE pt.project_id = ? AND pp.verdict IS NULL AND pp.cleared_by = 'system'",
+                         (project_id,))["n"]
+        if nv:
+            needs.append({"kind": "no_verdict", "n": int(nv),
+                          "href": f"/projects/{project_id}?tab=plates&verdict=no_verdict"})
+        done_about = fc.get("pace") or fc.get("earliest")
+        return {"id": p["id"], "name": p["name"], "reference": p["reference"], "priority": p["priority"],
+                "state": p["state"], "good": sm["good"], "progress": sm["progress"], "rejected": sm["rejected"],
+                "left": sm["left"], "target": sm["target"], "pct_good": pct(sm["good"]),
+                "pct_progress": pct(sm["progress"]), "pct_rejected": pct(sm["rejected"]),
+                "done_about": done_about, "done_by": ("pace" if fc.get("pace") else "earliest") if done_about else None,
+                "why": fc.get("why"), "why_part": fc.get("why_part"), "pace_h": self.pace_per_hour(project_id),
+                "printing": sum(1 for r in rows if r["state"] == "printing"), "printers": len(rows),
+                "chips": chips, "chips_more": max(0, len(rows) - self.CHIP_MAX),
+                "needs": needs[:self.NEEDS_MAX], "needs_more": max(0, len(needs) - self.NEEDS_MAX),
+                "needs_n": len(needs)}
+
+    CARDS_FRESH_S = 2.0  # the cards follow the printers (%, finish time), which change without a write
+
+    def cards(self) -> List[Dict[str, Any]]:
+        """A card for each active project, the highest priority first (the order printers pull in).
+
+        Built once for the Projects page, its live part and every TV on the Wall display (quality review
+        2026-12-09, H1): what they all read is read once (``_round``), and the result is kept until the next write
+        or for ``CARDS_FRESH_S`` seconds, whichever comes first."""
+        key = self.db.changes()
+        now = time.monotonic()
+        with self._cards_lock:
+            c = self._cards_cache
+            if c is not None and c[0] == key and now - c[1] < self.CARDS_FRESH_S:
+                return c[2]
+            self._local.memo = {}
+            try:
+                rc = self._round()
+                out = [self.card(p["id"], rc) for p in self.ordered_active()]
+            finally:
+                self._local.memo = None
+            self._cards_cache = (key, now, out)
+            return out
+
+    def shared_rows(self) -> Dict[str, Any]:
+        """The shared printers now (item 9): which project each prints for, with % and finish time. Printing for a
+        project first (least time left first), then waiting to be cleared; the rest only counted."""
+        m = self.jobs.manager
+        cfgs = m.configs
+        pool = sorted(x for x in self.pool() if x in cfgs)
+        dead = ",".join("?" * len(DEAD_JOB))
+        live: Dict[str, Dict[str, Any]] = {}
+        for r in self.db.all(f"SELECT pp.printer_id, p.id AS project_id, p.name AS project, pt.name AS part "
+                             f"FROM project_plates pp JOIN jobs j ON j.id = pp.job_id "
+                             f"JOIN project_parts pt ON pt.id = pp.part_id JOIN projects p ON p.id = pt.project_id "
+                             f"WHERE pp.cleared_at IS NULL AND j.outcome IS NULL AND j.state NOT IN ({dead}) "
+                             f"ORDER BY pp.job_id", DEAD_JOB):
+            live[r["printer_id"]] = dict(r)
+        waiting = {w["printer_id"]: w for w in self.waiting_to_be_cleared()}
+        racks = {r["id"]: r["name"] for r in self.db.all("SELECT id, name FROM racks")}
+        now = _now()
+        rows: List[Dict[str, Any]] = []
+        counts = {"other": 0, "idle": 0, "off": 0}
+        for pid in pool:
+            cfg = cfgs[pid]
+            snap = m.snapshot(pid)
+            st = snap.get("state")
+            sv = getattr(st.value, "value", st.value) if st.known else None
+            base = {"id": pid, "name": cfg.name, "rack": racks.get(cfg.rack_id or "", "")}
+            w = waiting.get(pid)
+            lp = live.get(pid)
+            if w is not None:
+                rows.append({**base, "state": "clear", "project": w["project"], "project_id": w["project_id"],
+                             "part": w["part"], "pct": None, "finish": None, "left_s": None})
+            elif snap.connection.value != "CONNECTED":
+                counts["off"] += 1
+            elif lp is not None and (sv in STARTED_STATES + (PrintState.PAUSED.value, PrintState.BUSY.value)):
+                pr, rem = snap.get("progress_pct"), snap.get("remaining_s")
+                left = max(0, int(rem.value)) if rem.known and rem.value is not None else None
+                rows.append({**base, "state": "print", "project": lp["project"], "project_id": lp["project_id"],
+                             "part": lp["part"],
+                             "pct": max(0, min(100, round(float(pr.value)))) if pr.known and pr.value is not None else None,
+                             "finish": _iso(now + timedelta(seconds=left)) if left is not None else None, "left_s": left})
+            elif sv in BUSY_STATES:
+                counts["other"] += 1
+            else:
+                counts["idle"] += 1
+        rows.sort(key=lambda r: (r["state"] != "print", r["left_s"] if r["left_s"] is not None else 10 ** 9,
+                                 r["name"].lower()))
+        return {"rows": rows, "total": len(pool), **counts}
 
     def overview(self, project_id: int, days: int = 7) -> Dict[str, Any]:
         """Everything the Overview tab shows, read from the plates and jobs already stored."""

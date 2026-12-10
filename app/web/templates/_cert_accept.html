@@ -4,6 +4,6 @@
 {% macro cert_accept(pid, back, primary=False) %}
 <form method="post" action="/admin/printers/{{ pid | urlencode }}/accept-cert" class="inline" data-confirm="{{ t('printers.accept_cert_confirm') }}">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
-  <button type="submit" class="btn{% if primary %} primary{% endif %}">{{ t('printers.accept_cert') }}</button>
+  <button type="submit" class="btn{% if primary %} primary{% endif %}">{{ t('printers.accept_cert') }}…</button>
 </form>
 {% endmacro %}

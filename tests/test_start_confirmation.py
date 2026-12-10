@@ -275,9 +275,9 @@ def test_print_options_list_printers_alternatives_and_hide_address(web):  # noqa
         core = next(p for p in d["printers"] if p["id"] == "core")
         assert core["status"] == "ready" and core["file_id"] == fid and "ip" not in core
         assert d["models"] == ["CORE One"] and d["files"][0]["name"] == "brikke.bgcode" and "PETG" in d["materials"]
-        assert "ip" in next(p for p in c.get(f"/api/print-options?files={fid}&ip=1").json()["printers"] if p["id"] == "core")
-        page = c.get("/settings").text
-        assert 'id="printFields"' in page and 'name="ip"' in page
+        # Item 16 (2026-12-09): no choice of what the cards show, and never the address
+        assert "ip" not in next(p for p in c.get(f"/api/print-options?files={fid}&ip=1").json()["printers"] if p["id"] == "core")
+        assert 'id="printFields"' not in c.get("/settings").text
         r = c.post("/api/requests", json={"file_ids": [fid], "printers": ["core"]},
                    headers={"X-CSRF-Token": d["csrf"]})
         assert r.json()["ok"] and len(r.json()["requests"]) == 1

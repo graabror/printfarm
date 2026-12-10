@@ -49,7 +49,7 @@ def test_dot_names_its_state_and_stale_says_when_last_seen():
     assert "tile.stale" not in EN and '"tile.stale"' not in WALL
     assert EN["tile.seen_at"] == "last seen {time}" and "{time}" in EN["tile.stale_help"]
     # The time is a 24-hour clock from the age of the last news, as for a printer without a connection
-    assert "seenText(received / 1000 + serverSkew - p.age_s)" in WALL
+    assert "seenText((p._rx || received) / 1000 + serverSkew - p.age_s)" in WALL
 
 
 def test_note_under_the_tiles_is_gone_and_its_meaning_is_in_help():
@@ -98,7 +98,7 @@ def test_colour_is_chosen_on_settings_racks_and_reaches_the_wall(clock, services
 
 
 def test_group_colours_keep_clear_of_the_state_colours():
-    assert "grpAttr(g.rack)" in WALL and WALL.count("grpAttr(g.rack)") == 3  # rack, full screen, map
+    assert "grpAttr(g.rack)" in WALL and WALL.count("grpAttr(g.rack)") == 2  # rack and map
     assert "return i < 0 ? 0 : i % 6 + 1;" in WALL
     light = ["#0e7c7b", "#c0457a", "#86604f", "#6d7a1d", "#3d6e8f", "#8b5a8c"]
     for n, col in enumerate(light, 1):

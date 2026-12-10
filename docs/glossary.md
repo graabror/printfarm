@@ -2,6 +2,10 @@
 
 The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term from `nb.json`. Docs, the installer, the command line and log messages use the same words. If a term is missing here, use the one in `en.json`, and add it.
 
+**Buttons and "…":** a button or menu item ends in "…" only when it opens a dialog that asks for more before
+anything happens (**Choose printers…**, **Custom…**). A button that acts at once, opens another page or folds a part
+of the page open has no "…" (**+ New project**, **Choose on Status**). The same in every language.
+
 ## Printers and the farm
 
 | English | Norwegian | Notes |
@@ -13,9 +17,14 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | model key | modellnøkkel | The key in a sliced file that names the printer model (`C12`, `COREONE`, `XLP2T` …) |
 | rack | reol | Racks group the printers on the status wall |
 | row (of racks) | rad | Racks that stand next to each other, in order. Optional. Not the same as a level, which is a shelf inside one rack |
-| feature | funksjon | A part of the app an administrator can switch on or off under Settings › Features. Off means hidden, never deleted |
+| feature | funksjon | A part of the app an administrator can switch on or off under Settings › Features. Off means hidden, never deleted, except Statistics, which is deleted after a question. A feature that is on and has settings has its own page under Features in the Settings menu |
 | status wall, wall | statusvegg, vegg | **Status** in the menu |
-| full screen | fullskjerm | The Status page filling a whole screen, for a screen on the wall (was "TV view" and "wall view") |
+| full screen | fullskjerm | **Full screen** on Status: boards on a screen on the wall, one at a time, started from its button on Status. It also puts the browser in full screen. Not "wall display", "TV view" or "wall view" (older names) |
+| board | tavle | What full screen shows at one time: a name and a grid of boxes. Boards are shared by every screen; each screen chooses which it shows and for how long |
+| box | boks | One part of a board, showing one thing: Printers, Clock, Queue, Camera, Message … Not "panel" or "widget" |
+| view (Tiles, Map) | visning (fliser, kart) | The two ways Status draws the farm; Map only while Floor map is on |
+| floor map | kart over rommet | The feature that draws the racks as they stand in the room: the Map view |
+| camera on the tiles | kamera på flisene | The feature that puts a camera button on each tile; the printer's panel always has the camera |
 | tile, tile size | flis, flisstørrelse | S/M/L/XL |
 | test printer | testskriver | A printer the operator has approved for tests |
 | production printer | produksjonsskriver | |
@@ -46,7 +55,7 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 | transfer, transferred | overføring, overført | Copying the file to the printer. A confirmed transfer is not a confirmed start |
 | start, started | start, startet | |
 | unresolved start (in the app: "Start unclear") | uavklart start | Stop and reconcile against the printer's status |
-| plate confirmation | platebekreftelse | The operator confirms a start by hand. Asked when a job that did not start is started from its own page or from "Start …" on the tile, not on a send from the print dialog |
+| plate confirmation | platebekreftelse | The operator confirms a start by hand. Asked when a job that did not start is started from its own page or from "Start" on the tile, not on a send from the print dialog |
 | send | sending | One file to one printer from the print dialog. To send is to start: it starts when the printer is ready |
 | hold | hold | The queue stops sends to one printer until the operator releases it or forces a start |
 | queue, print queue | kø, utskriftskø | |
@@ -56,7 +65,7 @@ The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term
 
 ## Projects (P10)
 
-Phase 1 is built ([features/projects.md](features/projects.md)); the design is in [design/projects.md](design/projects.md). The Norwegian words for clearing, the verdicts and the pool were chosen by the operator on 2026-12-08. The door uses the same words: "Ryddet via døra" (cleared by the door). In Ukrainian a plate is «стіл», as in the app's other texts.
+Phase 1 is built ([features/projects.md](features/projects.md)); the design is in [design/projects.md](design/projects.md). The Norwegian words for clearing and the verdicts were chosen by the operator on 2026-12-08. The door uses the same words: "Ryddet via døra" (cleared by the door). In Ukrainian a plate is «стіл», as in the app's other texts.
 
 | English | Norwegian | Notes |
 |---|---|---|
@@ -69,8 +78,10 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | clear the plate, cleared | rydd platen, ryddet | The operator's tap on a finished printer: the plate is empty, the verdict recorded, the printer released and the next plate pulled. **Waiting to be cleared** ("Venter på rydding") under Attention |
 | verdict: Accepted / Rejected | vurdering: Godtatt / Forkastet | Only Accepted counts toward the target. A failed or cancelled print is Rejected by itself. Not "Approved", which is the file approval. In Norwegian "Godtatt", so it is never confused with "Godkjent" (operator 2026-12-08) |
 | approve a file, Approved | godkjenn en fil, Godkjent | A project file checked by a person before printers may pull it. Not the verdict on a plate |
-| pool | fellesgruppe | Printers shared by all active projects; they may take normal sends when idle (decided) |
-| dedicated | reservert | Printers given to one project only |
+| shared printers | delte skrivere | Printers shared by all active projects, the highest priority first; they take ordinary sends when no project needs them. Was "pool" before 1.0.16 (operator 2026-12-09) |
+| own printers, own printer of a project | egne skrivere | Printers given to one project only. Was "reserved" before 1.0.16 (operator 2026-12-09) |
+| Choose printers… | Velg skrivere… | The button that opens the dialog for a project's own printers, or for the shared printers |
+| Projects (folder) | Prosjekter | The archive folder for project files. It is "projects" on disk; the app shows it translated, and it cannot be renamed |
 
 ## Operation
 
@@ -80,7 +91,8 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | administrator, administration | administrator, administrasjon | |
 | settings | innstillinger | **Settings** in the menu |
 | backup | sikkerhetskopi | |
-| setup wizard | oppsettsveiviser | The five skippable steps on a new farm, **Settings › Setup wizard** (`/setup`). Called "Setup" until 1.0.13. Not the setup file for a printer (`setupfile.*`), not the setup code, and not "Move the setup to another farm" under Backup, where "the setup" means the farm's settings |
+| history (how long it is kept) | historikk | **Settings › History** (1.0.16): how many days old events, who did what, sends to many printers and stock movements are kept before the nightly clean-up. Not the job history on a printer or a file |
+| setup wizard | oppsettsveiviser | The five skippable steps on a new farm (`/setup`), run again with "Run the setup wizard again" on **Settings › About and setup** (a menu entry until 1.0.16). Called "Setup" until 1.0.13. Not the setup file for a printer (`setupfile.*`), not the setup code, and not "Move the setup to another farm" under Backup, where "the setup" means the farm's settings |
 | setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets a browser make the first administrator |
 | add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the full OrcaSlicer), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
 | restore | gjenoppretting, ta inn | |
@@ -89,14 +101,21 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | update | oppdatering | |
 | installer | installasjonsfil | `printfarm-installer.sh` on the USB stick |
 | USB stick | minnepinne | Not "USB drive" |
-| log in | logge inn | Not "sign in" |
+| log in; sign-in | logge inn; innlogging | The verb is "log in", never "sign in". One login, counted or listed, is a **sign-in** (**Remote sign-ins** on Settings › Remote access) |
 | no connection | ingen kontakt | The app cannot reach the printer; the tile says «Ingen kontakt» (operator, 2026-12-08). Not "no contact" in English |
 | out of date | utdatert | A status the printer has not renewed in time. Not "stale". The tile says "last seen 14:02" (1.0.14), since "out of date" alone read like outdated firmware |
 | last seen | sist sett | When a connected printer last sent news, on a tile whose status is out of date |
 | remote access | tilgang utenfra | |
-| stock, spare parts | lager, reservedeler | **Stock** in the menu |
+| stock | lager | **Stock** in the menu, with the tabs Filament and Parts and supplies (Spare parts until 1.0.16) |
+| parts and supplies | deler og forbruk | The Stock tab for everything that is not filament (1.0.16): printer parts, consumables, tools and equipment, and kinds an operator adds |
+| kind (stock) | type vare | Filament, Printer part, Consumable, Tool or equipment, or one an operator adds |
+| warn level | varslingsnivå | "Warn when fewer than": below it an item is **Low**, and shows in Attention |
+| area (stock) | område | A group of stock locations, for example the shelves in one room |
+| count (stock) | telling | Counting what is on the shelves and correcting the numbers; History marks it as a count |
 | feedback | tilbakemelding | |
 | power relays | strømreléer | |
+| power circuit | strømkurs | One fuse and the racks on it (Settings › Power circuits). Not a relay |
+| heating | varmer opp | A printer that has not yet reached its temperatures; only these count against a power circuit |
 | receiver | mottaker | Where a notification is sent (ntfy, Gotify, Home Assistant) |
 | gate | port | The small service in front of the full OrcaSlicer; it follows printfarm's login |
 | ticket | billett | A one-use link from the app that opens the gate |

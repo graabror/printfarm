@@ -65,7 +65,7 @@
   </details>
   <form method="post" action="/files/{{ f.id }}/delete" class="inline" data-confirm="{{ t('files.panel_delete_confirm', name=f.original_name) }}" data-confirm-ok="{{ t('files.to_trash') }}" data-confirm-cancel="{{ t('files.panel_keep') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="panel" value="1">
-    <button type="submit" class="btn danger" {% if in_use %}disabled title="{{ t('file.err.in_use') }}"{% endif %}>{{ t('files.to_trash') }}</button>
+    <button type="submit" class="btn danger" {% if in_use %}disabled title="{{ t('file.err.in_use') }}"{% endif %}>{{ t('files.to_trash') }}…</button>
   </form>
 </section>
 {% endif %}

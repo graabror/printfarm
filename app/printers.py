@@ -148,7 +148,12 @@ class PrinterRepo:
         self._store_secret(pid, inp.secret())
         return pid
 
-    def update(self, pid: str, inp: PrinterInput) -> None:
+    def update(self, pid: str, inp: PrinterInput) -> Optional[str]:
+        """Saves the fields. Returns the previous address when the address (host or port) changed, else None.
+
+        A new address never keeps the stored access code or password: otherwise anyone allowed to edit a printer
+        could point it at their own machine and have the app send it the code. Without a code in the same form
+        the stored one is dropped, and the printer shows as missing its code until it is entered again."""
         old = self.get(pid)
         if not old:
             raise ValidationError(Msg("printer.err.not_found"))
@@ -166,6 +171,9 @@ class PrinterRepo:
         secret = inp.secret()
         if secret:
             self._store_secret(pid, secret)
+        elif reset_cert:
+            self.db.execute("DELETE FROM printer_secrets WHERE printer_id = ?", (pid,))
+        return str(old["host"]) if reset_cert else None
 
     def delete(self, pid: str) -> None:
         self.db.execute("DELETE FROM printers WHERE id = ?", (pid,))

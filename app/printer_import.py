@@ -245,7 +245,7 @@ class Row:
     status: str = "error"  # new | update | same | error
     errors: List[Msg] = field(default_factory=list)
     changes: List[str] = field(default_factory=list)  # column keys; "secret" for the access code or password
-    secret: str = ""  # set | changes | "" (none given, or the same as stored)
+    secret: str = ""  # set | changes | removed (new address, no code) | "" (none given, or the same as stored)
     new_rack: Optional[str] = None
     pid: Optional[str] = None
     vendor: str = ""
@@ -421,6 +421,8 @@ def plan(repo: PrinterRepo, racks: RackRepo, table: Sequence[Tuple[int, Dict[str
         if secret and secret != repo.secret(pid):
             row.changes.append("secret")
             row.secret = "changes"
+        elif not secret and "host" in row.changes:
+            row.secret = "removed"  # a new address without a code drops the stored one (PrinterRepo.update)
         row.status = "update" if row.changes else "same"
         out.append(row)
     return out
@@ -436,10 +438,11 @@ def counts(rows: Sequence[Row]) -> Dict[str, int]:
 def apply(db: Any, repo: PrinterRepo, racks: RackRepo, rows: Sequence[Row]) -> Dict[str, Any]:
     """Save the rows that are New or Update, all or none (one transaction). Rows with an error are skipped.
 
-    Returns {"created": [id], "updated": [id], "racks": [name]}.
+    Returns {"created": [id], "updated": [id], "moved": {id: previous address}, "racks": [name]}.
     """
     created: List[str] = []
     updated: List[str] = []
+    moved: Dict[str, str] = {}  # printer id -> previous address, for the audit line
     new_racks: Dict[str, str] = {}
     shelves: set = set()
     with db._lock:
@@ -458,7 +461,9 @@ def apply(db: Any, repo: PrinterRepo, racks: RackRepo, rows: Sequence[Row]) -> D
                     created.append(pid)
                 else:
                     pid = str(r.pid)
-                    repo.update(pid, r.inp)
+                    before = repo.update(pid, r.inp)
+                    if before is not None:
+                        moved[pid] = before
                     updated.append(pid)
                 r.pid = pid
                 if r.place_changed:
@@ -477,7 +482,7 @@ def apply(db: Any, repo: PrinterRepo, racks: RackRepo, rows: Sequence[Row]) -> D
         except BaseException:
             db.execute("ROLLBACK")
             raise
-    return {"created": created, "updated": updated,
+    return {"created": created, "updated": updated, "moved": moved,
             "racks": [racks.get(i).name for i in new_racks.values() if racks.get(i)]}
 
 

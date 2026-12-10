@@ -46,7 +46,8 @@
   });
   saveFolds();
   document.addEventListener("submit", function (e) { e.target.setAttribute("data-busy", ""); });
-  var es = new EventSource("/events");
+  // Only the fields this page reads come on its stream (performance review 2026-12-09, M1).
+  var es = new EventSource("/events?only=attention");
   es.addEventListener("snapshot", function (ev) {
     tiles = {};
     (JSON.parse(ev.data).tiles || []).forEach(function (p) { tiles[p.id] = p; });
@@ -54,7 +55,11 @@
   });
   es.addEventListener("update", function (ev) {
     var u = JSON.parse(ev.data);
-    (u.tiles || []).forEach(function (p) { tiles[p.id] = p; });
+    (u.patches || u.tiles || []).forEach(function (q) {
+      var p = Object.assign({}, tiles[q.id] || {}, q);
+      (q._del || []).forEach(function (k) { delete p[k]; });
+      tiles[q.id] = p;
+    });
     (u.removed || []).forEach(function (id) { delete tiles[id]; });
     check();
   });

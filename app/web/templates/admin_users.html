@@ -41,7 +41,7 @@
           </form>
           <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline"{% if not me %} data-confirm="{{ t('users.delete_confirm', name=u.username) }}" data-confirm-ok="{{ t('act.delete') }}" data-confirm-danger{% endif %}>
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="btn link danger" aria-label="{{ t('users.delete_named', name=u.username) }}">{{ t('act.delete') }}</button>
+            <button type="submit" class="btn link danger" aria-label="{{ t('users.delete_named', name=u.username) }}">{{ t('act.delete') }}{% if not me %}…{% endif %}</button>
           </form>
         </td>
       </tr>
@@ -75,4 +75,4 @@
   </form>
 </section>
 {% endblock %}
-{% block after %}<script src="/static/js/users.js" defer></script>{% endblock %}
+{% block after %}<script src="{{ asset('js/users.js') }}" defer></script>{% endblock %}

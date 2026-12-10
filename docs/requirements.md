@@ -4,7 +4,7 @@ What printfarm sets out to be, and the requirements every change must keep. The 
 
 ## What the app is
 
-One web app connects directly to the printers over the local network and runs with Docker Compose on Ubuntu (also as a .deb). It shows status, progress, errors and last contact for the whole farm, keeps a file archive, sends files to printers through a queue and shows when a printer has actually started.
+One web app connects directly to the printers over the local network. It runs on Linux (a PC or a Raspberry Pi), as a `.deb` package or with Docker, and with Docker Desktop on a Mac or a Windows PC. It shows status, progress, errors and last contact for the whole farm, keeps a file archive, sends files to printers through a queue and shows when a printer has actually started.
 
 ## Printers and integration
 

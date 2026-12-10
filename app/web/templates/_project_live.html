@@ -37,7 +37,7 @@
       {% if can_edit %}
       <span class="proj-actions proj-wbtn">
         {% if w.auto_rejected %}
-        <button type="button" class="btn" data-plate-one="cleared" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.cleared') }}: {{ w.printer }}">{{ t('project.tile.cleared') }}</button>
+        <button type="button" class="btn" data-plate-one="cleared" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.cleared') }}: {{ w.printer }}">{{ t('project.tile.cleared') }}{% if w.stop_reason %}…{% endif %}</button>
         {% else %}
         <button type="button" class="btn ok" data-plate-one="accept" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.accepted') }}: {{ w.printer }}">{{ t('project.tile.accepted') }}</button>
         <button type="button" class="btn bad" data-plate-one="reject" data-for="{{ w.printer_id }}" aria-label="{{ t('project.tile.rejected') }}: {{ w.printer }}">{{ t('project.tile.rejected') }}</button>
@@ -75,7 +75,7 @@
         {% if r.state in ('to_clear', 'stopped', 'unseen') and can_edit %}
         <span class="proj-actions">
           {% if r.auto_rejected %}
-          <button type="button" class="btn" data-plate-one="cleared" data-for="{{ r.id }}" aria-label="{{ t('project.tile.cleared') }}: {{ r.name }}">{{ t('project.tile.cleared') }}</button>
+          <button type="button" class="btn" data-plate-one="cleared" data-for="{{ r.id }}" aria-label="{{ t('project.tile.cleared') }}: {{ r.name }}">{{ t('project.tile.cleared') }}{% if r.state == 'stopped' or r.stop %}…{% endif %}</button>
           {% else %}
           <button type="button" class="btn ok" data-plate-one="accept" data-for="{{ r.id }}" aria-label="{{ t('project.tile.accepted') }}: {{ r.name }}">{{ t('project.tile.accepted') }}</button>
           <button type="button" class="btn bad" data-plate-one="reject" data-for="{{ r.id }}" aria-label="{{ t('project.tile.rejected') }}: {{ r.name }}">{{ t('project.tile.rejected') }}</button>

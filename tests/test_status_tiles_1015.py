@@ -74,7 +74,8 @@ def test_paused_by_a_person_keeps_the_progress_and_says_paused_in_place_of_the_e
 
 
 def test_camera_is_beside_the_button_and_not_on_s_full_screen_or_while_selecting():
-    assert 'function hasCam(p) { return !selecting && p.camera && p.cls !== "off" && p.cls !== "access" && size !== "S" && wallMode === "off"; }' in WALL
+    # Full screen draws tiles of its own without it (fsTile, tests/test_full_screen.py)
+    assert 'function hasCam(p) { return camTiles && !selecting && p.camera && p.cls !== "off" && p.cls !== "access" && size !== "S"; }' in WALL
     assert ".tile-cam { display: inline-flex;" in CSS and "top: 6px; right: 6px" not in CSS.split(".tile-cam {", 1)[1].split("}", 1)[0]
 
 

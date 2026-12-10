@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.adapters.registry import AdapterFactory
 from app.domain.manager import StatusManager
+from app.features import Features
 from app.web import settings_menu
 from app.web.app import create_app
 from tests.conftest import VIEWER_PW, Services, login
@@ -42,11 +43,16 @@ def test_every_page_has_a_text_and_a_group_and_no_address_twice():
 
 def test_the_groups_are_the_six_by_task():
     names = [EN[g] if g else "General" for g, _ in settings_menu.GROUPS]
-    assert names == ["General", "Printers and racks", "Printing", "People and access", "Add-ons and features",
+    assert names == ["General", "Printers and racks", "Printing", "People and access", "Features",
                      "Running the farm"]
     where = {p.key: EN[g] if g else "" for g, pages in settings_menu.GROUPS for p in pages}
-    assert where["start_rules"] == "Printing" and where["features"] == "Add-ons and features"
-    assert where["log"] == "Running the farm" and where["power"] == "Printers and racks"
+    assert where["start_rules"] == "Printing" and where["features"] == "Features"
+    assert where["log"] == "Running the farm" and where["addons"] == "Running the farm"
+    # Layout B (operator 2026-12-09): each feature's own page stands under Features, the overview first
+    features = [p.key for g, pages in settings_menu.GROUPS if g == "settings.group.features" for p in pages]
+    assert features[0] == "features" and {"stats", "slicing", "slicer_link", "notify", "texts", "firmware",
+                                          "power"} <= set(features)
+    assert "setup" not in where  # the setup wizard is a button on About and setup
 
 
 def test_a_viewer_sees_only_what_a_viewer_may_open_and_switched_off_features_are_gone():
@@ -96,6 +102,8 @@ def test_the_search_answers_in_the_persons_language_and_the_menu_renders(tmp_pat
 
 def test_more_on_a_phone_holds_the_pages_a_feature_can_switch_off(tmp_path):
     svc = Services(str(tmp_path / "db.sqlite3"))
+    for name in ("stock", "stats"):
+        Features(svc.db).set(name, True, "admin")
     c = TestClient(create_app(StatusManager([], AdapterFactory(svc.repo)), svc.auth, svc.repo, start_manager=False))
     with c:
         login(c)

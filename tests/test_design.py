@@ -179,7 +179,7 @@ def test_two_radii():
 
 def test_shadow_only_on_layers():
     """Shadow only on layers that lie over something else (panel, menu, message), not on cards and tiles."""
-    layers = (".drawer", ".toast", ".menu", ".sheet", "dialog", ".selbar",  # .selbar: handlingslinjen for valgte (steg 5b)
+    layers = (".drawer", ".toast", ".menu", ".sheet", "dialog", ".selbar", ".combo-list",  # .selbar: handlingslinjen for valgte (steg 5b); .combo-list: the narrowing list over a form (1.0.16)
               ".bulk-bar.js")  # Settings › Printers on a phone: the fixed bar and its Actions menu over the list
     for media, sel, body in RULES:
         v = _decls(body).get("box-shadow")
@@ -243,13 +243,13 @@ PAIRS = [
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("bg", ["--print-bg", "--error-bg", "--done-bg", "--pause-bg", "--idle-bg", "--off-bg", "--panel", "--bg"])
 def test_wall_muted_text_is_aaa(theme, bg):
-    """The TV wall is read at a distance: muted text holds 7:1 (AAA) on all tile colours (UI assessment item 12).
+    """Full screen is read at a distance: muted text holds 7:1 (AAA) on all tile colours (UI assessment item 12).
     """
     tokens = dict(LIGHT)
     if theme == "dark":
         tokens.update(DARK_MEDIA)
     assert contrast(tokens["--muted-wall"], tokens[bg]) >= 7.0
-    assert any(sel == "body[data-wall]" and "var(--muted-wall)" in body for _, sel, body in RULES)
+    assert any(sel == "body[data-fs]" and "var(--muted-wall)" in body for _, sel, body in RULES)
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -382,34 +382,22 @@ def test_panel_is_a_labelled_dialog_and_moves_focus():
     assert 'id="pdTitle" tabindex="-1"' in wall and "drawerReturn" in wall and "aria-modal" in wall
 
 
-def test_fit_wall_shows_everything_at_once():
-    """Operator 2026-11-26 (replaces finding 1): "Everything on one screen" shows all the printers at the same
-    time, without groups
-        that rotate. The font adapts to both the width and the height, and the cards are equally wide.
-    """
+def test_full_screen_fits_every_tile_on_its_panel():
+    """Operator 2026-11-26, and Full screen 2026-12-10: "Fit" shows every printer at once on its panel, the cards
+    equally large. The racks flow side by side and wrap; the column count and size are worked out from the panel,
+    then measured once (fullscreen.js)."""
     wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    fs = (WEB / "static" / "js" / "fullscreen.js").read_text(encoding="utf-8")
     css = (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
-    assert "fitPages" not in wall and "wall.fit_page" not in wall
-    assert "scrollWidth <= window.innerWidth" in wall and "scrollHeight <= window.innerHeight" in wall
-    assert ".fit-tiles { display: grid; grid-template-columns: repeat(var(--cols, 4), 13em)" in css
-    assert ".fitgrid .tile-wrap { height: 8.3em; }" in css  # all cards equally tall
+    assert "fitPages" not in wall and "wall.fit_page" not in wall and "fitgrid" not in wall and "fitgrid" not in css
+    assert "function packedHeight(bs, c, wEm, th)" in fs and "function bestFit(bs, w, h, th)" in fs
+    assert "$blocks.scrollHeight <= h + 1 && $blocks.scrollWidth <= w + 1" in fs
+    assert ".fs-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), 13em)" in css
+    assert ".fs-blocks { flex: 1 1 auto; min-height: 0; display: flex; flex-wrap: wrap;" in css
+    assert ".fs-tile { width: 13em; height: 8.8em;" in css  # all cards equally large; fullscreen.js counts on it
+    assert "var TW = 13, TH = 8.8, G = 0.4" in fs
     assert "function warnMark" in wall and ".tile .warnmark" in css  # errors as "!" with the text in the tooltip
     assert "(warnMark(p) || '<i class=\"dot\" title=" in wall  # the "!" replaces the dot: no wider than the name line
-
-
-def test_fit_wall_racks_flow_side_by_side():
-    """1.0.14 (operator review): with 104 printers the racks stood in one narrow column and most of the width
-    was empty. The racks are now blocks that flow side by side and wrap, a row's name starts a new line, and
-    only racks without a shape of their own get the column count that gives the largest text."""
-    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
-    css = (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
-    assert ".fitgrid { display: flex; flex-wrap: wrap;" in css
-    assert ".fit-row { flex: 0 0 100%;" in css
-    assert "fit-break" not in wall and "fit-break" not in css
-    assert '<section class="fit-rack"' in wall
-    assert "'data-cols=\"' + g.cols" in wall and "'data-n=\"' + g.list.length" in wall
-    assert 'querySelectorAll(".fit-tiles[data-n]")' in wall
-    assert "Math.min(c, +el.getAttribute(\"data-n\"))" in wall
 
 
 def _png_alpha_bounds(path):
@@ -471,7 +459,6 @@ def test_model_mark_size_and_place_per_card_size():
     assert '(size === "S" ? modelLabel(p) : modelVisual(p, 34, "t-img"))' in wall
     assert "form-line" not in wall and "form-badge" not in wall
     # "Everything on one screen" (operator 2026-12-07): the equal height in px is not set there, or nothing fits
-    assert 'if (wallMode === "fit") max = 0;' in wall
     css = " ".join(sel + "{" + body for _, sel, body in RULES).replace(" ", "")
     assert ".tile.mlabel{" in css and '.mbadge[data-px="34"]{width:34px;height:34px;' in css
     assert ".t-thumb.dim{opacity:0.45;" in css

@@ -234,8 +234,8 @@ def test_the_pages_work_for_an_operator_and_are_hidden_when_switched_off(tmp_pat
         assert c.get(f"/projects/{pid}/plates.csv").status_code == 200
         assert c.get(f"/projects/{pid}/plates.csv?verdict=accepted&part={part}").status_code == 200
         assert c.get(f"/projects/{pid}?tab=plates&verdict=open&printer=core").status_code == 200
-        assert c.get("/api/projects/band").json()["projects"][0]["name"] == "Brackets"
-        assert 'id="projBand"' in c.get("/").text
+        assert c.get("/api/projects/wall").json()["projects"][0]["name"] == "Brackets"
+        assert "projwall.js" in c.get("/").text  # Active projects, a panel of Full screen
         h = {"x-csrf-token": tok}
         assert c.post("/api/projects/clear", json={"printer": "core", "verdict": None}, headers=h).json()["ok"] is True
         u = c.post("/api/projects/undo", json={"ids": ["core"]}, headers=h).json()
@@ -475,5 +475,5 @@ async def test_the_forecast_the_plate_filters_and_the_wall_band(clock, tmp_path)
         assert abs(pace - 8 / (2 / 86400)) < 60  # 8 left at 2 a day
         assert [p["verdict"] for p in ps.plates(pid, verdict="accepted")] == ["accepted"]
         assert ps.plates(pid, verdict="rejected") == [] and ps.plates(pid, printer="p2") == []
-        [b] = ps.band()
-        assert (b["name"], b["good"], b["target"], b["pct"]) == ("Brackets", 2, 10, 20) and b["earliest"]
+        c = ps.card(pid)
+        assert (c["name"], c["good"], c["target"], c["pct_good"]) == ("Brackets", 2, 10, 20.0) and c["done_about"]

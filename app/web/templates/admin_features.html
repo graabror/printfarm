@@ -2,16 +2,37 @@
 {% block title %}{{ t('features.title') }} · {{ t('app.title') }}{% endblock %}
 {% block settings %}
 <h2>{{ t('features.title') }}</h2>
-<p class="note">{{ t('features.help') }}</p>
+<p class="note">{{ t('features.intro') }} {{ t('features.help') }}</p>
 {% if saved %}<p class="ok-box" role="status">{{ t("flash.saved") }}</p>{% endif %}
-<section class="panel narrow">
-  <form method="post" action="/admin/features" class="form">
+{% if confirm_stats >= 0 %}
+{# Switching Statistics off deletes every statistic: asked here first, and nothing is saved until the answer
+   (operator 2026-12-09). The form carries every choice made, so the answer saves them all. #}
+<div class="warn-box" role="alert" id="statsOff">
+  <p><b>{{ t('features.stats_off_title') }}</b></p>
+  <p>{{ t('features.stats_off_ask', n=confirm_stats) }}</p>
+  <form method="post" action="/admin/features" class="actions">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    {% for name in names %}
-    <label class="check"><input type="checkbox" name="{{ name }}" value="1" {% if state[name] %}checked{% endif %}> {{ t('features.' ~ name) }}</label>
-    <p class="note">{{ t('features.' ~ name ~ '_help') }}</p>
-    {% endfor %}
-    <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+    {% for name in names %}{% if state[name] %}<input type="hidden" name="{{ name }}" value="1">{% endif %}{% endfor %}
+    <input type="hidden" name="delete_stats" value="1">
+    <button type="submit" class="btn danger">{{ t('features.stats_off_yes') }}</button>
+    <a class="btn" href="/admin/features">{{ t('features.stats_off_no') }}</a>
   </form>
-</section>
+</div>
+{% endif %}
+<form method="post" action="/admin/features" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <ul class="feat-list">
+    {% for name in names %}
+    <li class="feat{% if state[name] %} on{% endif %}">
+      <label class="check"><input type="checkbox" name="{{ name }}" value="1" {% if state[name] %}checked{% endif %} aria-describedby="fh-{{ name }}"> <b>{{ t('features.' ~ name) }}</b></label>
+      <p class="note" id="fh-{{ name }}">{{ t('features.' ~ name ~ '_help') }}</p>
+      {% if name == 'slicing' and state[name] and not has_slicer %}
+      <p class="warn-note small">{{ t('features.slicing_none') }} <a href="/admin/addons">{{ t('features.slicing_install') }}</a></p>
+      {% endif %}
+      {% if state[name] and name in pages and not (confirm_stats >= 0) %}<a class="feat-page" href="{{ pages[name] }}">{{ t('features.open_page', name=t('features.' ~ name)) }}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="actions"><button type="submit" class="btn primary">{{ t('features.save') }}</button></div>
+</form>
 {% endblock %}

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.adapters.registry import AdapterFactory
 from app.domain.manager import StatusManager
 from app.web.app import create_app
-from tests.conftest import Services, login
+from tests.conftest import Services, features_on, login
 
 
 def _csrf(page: str) -> str:
@@ -18,6 +18,7 @@ def _csrf(page: str) -> str:
 
 def test_the_switch_is_off_by_default_and_shows_the_ticked_languages_on_every_page(tmp_path):
     svc = Services(str(tmp_path / "db.sqlite3"))
+    features_on(svc.db, "stats", "stock")
     c = TestClient(create_app(StatusManager([], AdapterFactory(svc.repo)), svc.auth, svc.repo, start_manager=False))
     with c:
         login(c)

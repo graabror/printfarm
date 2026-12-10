@@ -132,7 +132,7 @@ class EventLog:
 
     def observe(self) -> None:
         """Compare each printer with the previous reading and log what has changed."""
-        for v in self.manager.views():
+        for v in self.manager.briefs():  # the short view (improvement 5, 2026-12-09)
             pid = v["id"]
             f = v["fields"]
             conn = v["connection"]
