@@ -16,7 +16,7 @@ import calendar
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time as dtime, timedelta, timezone, tzinfo
-from typing import Dict, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 DEFAULT = "7d"  # the operator, 2026-12-09: always a whole week of data, as in most analytics tools
 MAX_DAYS = 3660  # ten years; the statistics are kept for at most a year, so a longer range only shows less
@@ -125,6 +125,8 @@ class Period:
     prev_query: Optional[str]
     next_query: Optional[str]      # None when the next period has not begun
     today: Optional[date] = None
+    last: Optional[date] = None    # the period's own last day, also when it lies ahead (a week that has begun)
+    prev_last: Optional[date] = None
 
     @property
     def length_days(self) -> float:
@@ -204,7 +206,7 @@ def _parse(params: Mapping[str, str], now: float, tz: tzinfo) -> Period:
         preset = f"{(nominal_end - start).days + 1}d"
     return Period(kind, start, end, since, until, prev_since, prev_until, ps, shown_prev_end,
                   (end - start).days + 1, ongoing, preset, _q(start, nominal_end), _q(ps, pe),
-                  _q(ns, ne) if ns <= today else None, today)
+                  _q(ns, ne) if ns <= today else None, today, nominal_end, pe)
 
 
 def to_dict(per: Period) -> Dict[str, object]:
@@ -215,3 +217,72 @@ def to_dict(per: Period) -> Dict[str, object]:
             "prev_start": per.prev_start.isoformat() if per.prev_start else None,
             "prev_end": per.prev_end.isoformat() if per.prev_end else None,
             "today": per.today.isoformat() if per.today else None}
+
+
+# --- the graph under the four numbers (B5, operator 2026-12-10) ------------------------------------------------
+# One bar per hour for a day, per day up to a month, per week up to half a year, per month beyond; the period
+# before is cut the same way and set beside it by place: the first day beside the first day (Monday beside Monday).
+Span = Tuple[float, float]
+
+
+def _chunks(a: date, b: date, unit: str) -> List[Tuple[date, date]]:
+    """Whole days a..b (both included) cut into days, weeks from ``a``, or calendar months: (first, day after)."""
+    out = []
+    d = a
+    while d <= b:
+        if unit == "day":
+            nxt = d + timedelta(days=1)
+        elif unit == "week":
+            nxt = d + timedelta(days=7)
+        else:
+            nxt = _add_months(d, 1)
+        nxt = min(nxt, b + timedelta(days=1))
+        out.append((d, nxt))
+        d = nxt
+    return out
+
+
+def chart_unit(per: Period) -> str:
+    if per.kind == "hours" or per.start is None or per.last is None:
+        return "hour"
+    days = (per.last - per.start).days + 1
+    return "hour" if days == 1 else "day" if days <= 31 else "week" if days <= 183 else "month"
+
+
+def chart_buckets(per: Period, tz: tzinfo) -> Tuple[str, List[Tuple[str, Span, Optional[Span]]]]:
+    """The bars: (the first moment as local ISO text, this period's span, the span set beside it or None)."""
+    unit = chart_unit(per)
+    out: List[Tuple[str, Span, Optional[Span]]] = []
+    if unit == "hour":
+        if per.kind == "hours":
+            # The last 24 hours, in whole hours of the clock (Kvalitet N1): the first bar is the hour the period
+            # begins in, cut at its start, and the last the hour that is going on, so the bar labelled 10 holds
+            # 10:00–10:59 and not 10:46–11:45. That makes 25 bars, the first and the last cut.
+            out_h: List[Tuple[str, Span, Optional[Span]]] = []
+            a = datetime.fromtimestamp(per.since, tz).replace(minute=0, second=0, microsecond=0).timestamp()
+            while a < per.until:
+                lo, hi = max(a, per.since), min(a + 3600, per.until)
+                label = datetime.fromtimestamp(a, tz).replace(tzinfo=None).isoformat(timespec="minutes")
+                out_h.append((label, (lo, hi), (lo - 86400, hi - 86400)))
+                a += 3600
+            return unit, out_h
+        else:
+            assert per.start is not None and per.prev_start is not None
+            lo, hi = _midnight(per.start, tz), _midnight(per.start + timedelta(days=1), tz)
+            plo, phi = _midnight(per.prev_start, tz), _midnight(per.prev_start + timedelta(days=1), tz)
+        i = 0
+        while lo + i * 3600 < hi:  # 23 or 25 hours on the days the clock changes
+            a, pa = lo + i * 3600, plo + i * 3600
+            label = datetime.fromtimestamp(a, tz).replace(tzinfo=None).isoformat(timespec="minutes")
+            out.append((label, (a, min(a + 3600, hi)), (pa, min(pa + 3600, phi)) if pa < phi else None))
+            i += 1
+        return unit, out
+    assert per.start is not None and per.last is not None and per.prev_start is not None
+    prev_last = per.prev_last or (per.start - timedelta(days=1))
+    cur = _chunks(per.start, per.last, unit)
+    before = _chunks(per.prev_start, prev_last, unit)
+    for i, (a, b) in enumerate(cur):
+        p = before[i] if i < len(before) else None
+        out.append((a.isoformat(), (_midnight(a, tz), _midnight(b, tz)),
+                    (_midnight(p[0], tz), _midnight(p[1], tz)) if p else None))
+    return unit, out

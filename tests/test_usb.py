@@ -357,9 +357,11 @@ def test_stick_tool_fetches_the_newest_packages_and_checks_them(tmp_path):
     assert not (folder / "docker").exists()
     (folder / "printfarm-installer.sh").write_text("#!/bin/sh\n")
 
-    # Nobody at the keyboard and no answer given: it stops instead of guessing.
+    # No system or processor given: it takes everything, and says so (E2, operator 2026-12-10). This test's
+    # source has Ubuntu 24.04 for arm64 only, so it stops at the first list it cannot fetch.
     r = _run_stick(folder, source)
-    assert r.returncode == 1 and "PRINTFARM_STICK_SYSTEM is not set" in r.stderr
+    assert r.returncode == 1 and "Fetching for: Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM." in r.stdout
+    assert "Could not fetch Docker's package list for ubuntu noble (amd64)." in r.stderr
 
     r = _run_stick(folder, source, PRINTFARM_STICK_SYSTEM="ubuntu-24.04", PRINTFARM_STICK_ARCH="arm64")
     assert r.returncode == 0, r.stdout + r.stderr
@@ -645,23 +647,23 @@ def test_stick_tools_agree_and_the_build_ships_them():
             "https://download.docker.com/linux", "containerd.io", "docker-ce-cli", "docker-buildx-plugin",
             "docker-compose-plugin", "ubuntu-noble", "ubuntu-resolute", "debian-bookworm", "debian-trixie",
             "ubuntu-24.04", "ubuntu-26.04", "debian-12", "debian-13", "pios", "stable/binary-",
-            "I do not know: take everything", "I do not know: take both", "does not match its checksum",
+            "Fetching for: Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM.", "does not match its checksum",
             "docker.asc", "SOURCE.txt", "printfarm does not distribute them",
             "https://deb.debian.org/debian", "main/binary-", "Packages.gz", "iptables", "nftables", "libc6",
             "required", "Essential", "what they need",
             "lscr.io/linuxserver/orcaslicer:latest", "application/vnd.oci.image.index.v1+json",
             "application/vnd.docker.distribution.manifest.list.v2+json", "--format=ustar", "manifest.json",
-            "oci-layout", "io.containerd.image.name", "third-party", "The installer asks about it in the Docker way",
+            "oci-layout", "io.containerd.image.name", "third-party", "A smaller stick for one machine",
             "It needs twice that while it is put together", "already here, and still the newest",
             "It is their file, fetched by you from its source. printfarm does not distribute it.",
-            "slicer.txt", "https://ghcr.io", "Bring automatic slicing?", "This is the only step that uses the internet.",
+            "slicer.txt", "https://ghcr.io", "Automatic slicing?", "This is the only step that uses the internet.",
             "The USB stick needs", "does not match the checksum in slicer.txt", "printfarm-slicer-",
             "Download the Docker folder of 1.0.13 or newer.", "printfarm's slicer for automatic slicing, fetched by printfarm-stick",
             "This tool fetches from the internet, on this computer and only now", "Nothing there is deleted, and nothing is formatted.",
             "No USB stick found. The files go to this folder", "already here and checked", "Read back and checked.",
             "is not from a release, so it fetches no printfarm files", "More than one USB stick is in",
             "does not match the release's SHA256SUMS", "@RELEASE_TAG@", "@RELEASE_KEY@", "releases/download/",
-            "Simple, or with automatic slicing?", "Automatic slicing needs Docker, also without a network.",
+            "1) Yes (recommended). printfarm, Docker and the slicer", "Slicing can be added later.",
             "so the signature on SHA256SUMS is not checked here", "Eject the USB stick before you remove it",
             "the simple way needs about 60 MB",
         ):
@@ -836,7 +838,7 @@ def test_installer_adds_automatic_slicing_from_the_stick_with_no_internet():
     assert "The smaller slicer image cannot be chosen" not in s and 'STAR="printfarm-slicer-$TAG-$ARCH.tar"' not in s
     assert "check_sum slicer.txt" in step and 'STAR="$HERE/slicer/printfarm-slicer-${SIMAGE##*:}-$ARCH.tar"' in step
     assert '"$HERE/third-party/$APPNAME"' in step and "does not match the checksum in slicer.txt" in step
-    assert 'install -o 10001 -g 10001 -m 0640 "$HERE/third-party/$APPNAME" "$DDIR/slicer-data/$APPNAME"' in s
+    assert 'app_file 0640 "$HERE/third-party/$APPNAME" "$DDIR/slicer-data/$APPNAME"' in s
     assert 'docker load -i "$STAR"' in s and "Nothing is fetched." in step
 
 
@@ -1336,6 +1338,7 @@ def _add_run(tmp_path: Path, *, deb=False, installed=True, image_id_after_pull="
     s = (USB / "installer.sh").read_text()
     fn = s[s.index("add_slicing() {"):s.index("[ -z \"$ADD\" ] || add_slicing")]
     pinned_fn = s[s.index("slicer_is_pinned() {"):s.index("\n}\n", s.index("slicer_is_pinned() {")) + 3]
+    owner_fns = s[s.index("APP_UID=10001"):s.index("\n}\n", s.index("app_file() {")) + 3]  # app_dir, app_file (A1)
     ddir, here, bins, state = tmp_path / "opt", tmp_path / "stick", tmp_path / "bin", tmp_path / "image-id"
     for d in (here, bins):
         d.mkdir(parents=True)
@@ -1370,6 +1373,7 @@ def _add_run(tmp_path: Path, *, deb=False, installed=True, image_id_after_pull="
                                  f'esac\n'
                                  f'case "$1" in load) echo "{pin}" > "{state}" ;; pull) echo "{image_id_after_pull or pin}" > "{state}" ;; esac\n')
     (bins / "dpkg-query").write_text("#!/bin/sh\n" + ('echo "install ok installed"\n' if deb else "exit 1\n"))
+    (bins / "chown").write_text(f'#!/bin/sh\necho "chown $*" >> "{log}"\n')  # the folders for uid 10001 (A1)
     (bins / "install").write_text('#!/bin/sh\nd=no; a=; b=\nwhile [ $# -gt 0 ]; do case "$1" in -d) d=yes ;; -o|-g|-m) shift ;; '
                                   '*) if [ -z "$a" ]; then a=$1; else b=$1; fi ;; esac; shift; done\n'
                                   'if [ "$d" = yes ]; then mkdir -p "$a"; else cp "$a" "$b"; fi\n')
@@ -1380,7 +1384,7 @@ def _add_run(tmp_path: Path, *, deb=False, installed=True, image_id_after_pull="
     script = ("note() { printf '    %s\\n' \"$*\"; }\nstep() { printf '\\n==> %s\\n' \"$*\"; }\n"
               "fail() { printf 'STOP: %s\\n' \"$1\"; shift; for l in \"$@\"; do printf '    %s\\n' \"$l\"; done; "
               "[ \"$CHANGED\" = no ] && echo 'Nothing on the machine has been changed.'; exit 1; }\n"
-              "have_compose() { docker compose version >/dev/null 2>&1; }\n" + pinned_fn +
+              "have_compose() { docker compose version >/dev/null 2>&1; }\n" + pinned_fn + owner_fns +
               f"CHANGED=no\nMODE=install\nARCH=arm64\nSELF={here / 'printfarm-installer.sh'}\nSLICER_TXT='{embedded}'\n"
               + fn.replace("DDIR=/opt/printfarm-docker", f"DDIR={ddir}").replace("sed -i ", "sed -i.bak ") + "\nadd_slicing\n")
     r = subprocess.run(["sh", "-c", script], env={"PATH": f"{bins}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=60)
@@ -1495,12 +1499,210 @@ def test_the_stick_maker_refuses_a_stick_formatted_for_macs_only(tmp_path):
     assert "NTFS" not in ps
 
 
-def test_the_stick_makers_question_explains_slicing_and_says_simple_when_unsure():
+def test_the_stick_makers_one_question_is_slicing_and_yes_brings_everything():
+    """E2 (operator 2026-12-10): one question, automatic slicing, yes by default; no question about the system,
+    the processor or the full OrcaSlicer, which are settings for a smaller or larger stick."""
     for name in ("printfarm-stick.sh", "printfarm-stick.ps1"):
         s = (USB / name).read_text()
         assert "printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)" in s, name
-        assert "OrcaSlicer, Bambu Studio or PrusaSlicer" in s and "Unsure? Choose 1." in s, name
+        assert "OrcaSlicer, Bambu Studio or PrusaSlicer" in s and "1) Yes (recommended)." in s, name
+        assert "Ask 2 1" in s or "ask 2 1" in s, name
+        for gone in ("Which system does the printfarm machine have?", "Which processor does the printfarm machine have?",
+                     "Bring the full OrcaSlicer for the browser?", "Bring automatic slicing?", "Unsure? Choose 1."):
+            assert gone not in s, (name, gone)
+        assert "A smaller stick for one machine" in s, name
+    sh = (USB / "printfarm-stick.sh").read_text()
+    assert 'case "$ANSWER" in 1) WAY=docker ;; 2) WAY=simple ;;' in sh
+    assert "SYSTEM=${PRINTFARM_STICK_SYSTEM:-all}" in sh and "ARCHS=${PRINTFARM_STICK_ARCH:-both}" in sh
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    assert "$Way = @('docker', 'simple')[(Ask 2 1) - 1]" in ps
+    assert "if (-not $System) { $System = 'all' }" in ps and "if (-not $Arch) { $Arch = 'both' }" in ps
     doc = (ROOT / "docs" / "operations" / "install-usb.md").read_text()
-    assert "**Unsure? Choose Simple.**" in doc and "offers to move printfarm to Docker" in doc
+    assert "**Automatic slicing?**" in doc and "**Yes (recommended, the default):**" in doc
+    assert "offers to move printfarm to Docker" in doc and "Unsure? Choose Simple." not in doc
     # The installer does offer the move from the simple way to Docker, which the sentence promises
     assert "Move it to Docker." in (USB / "installer.sh").read_text()
+
+
+def test_folders_for_the_container_user_are_made_without_install_o_a_number():
+    """Ubuntu 26.04's install (uutils) refuses `install -o 10001` because uid 10001 has no name on the host, and the
+    Docker way then left data/ to root, so printfarm could not start (1.0.17, A1). chown takes the number."""
+    s = (USB / "installer.sh").read_text()
+    code = "\n".join(l for l in s.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\binstall\b[^\n]*\s-[a-zA-Z]*o\s+[0-9]", code), "install -o <number> is back"
+    assert not re.search(r"\binstall\b[^\n]*\s-[a-zA-Z]*g\s+[0-9]", code), "install -g <number> is back"
+    assert not re.search(r"\binstall\b[^\n]*--(owner|group)[= ]+[0-9]", code), "install --owner=<number> is back"
+    calls = [l for l in code.splitlines() if re.search(r"\bapp_(dir|file) [0-9]", l)]
+    assert sum("app_dir " in l for l in calls) == 7 and sum("app_file " in l for l in calls) == 2
+
+
+def test_app_dir_and_app_file_make_the_folder_and_give_it_to_uid_10001(tmp_path):
+    """The two helpers run as they would on the machine; chown is a stand-in that records what it was given."""
+    s = (USB / "installer.sh").read_text()
+    start = s.index("APP_UID=10001")
+    end = s.index("\n}\n", s.index("app_file()")) + 3
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "chown").write_text('#!/bin/sh\necho "chown $*" >> "$LOGF"\n')
+    (bin_ / "chown").chmod(0o755)
+    (tmp_path / "src.bin").write_text("x")
+    script = ("fail() { echo FAIL; exit 1; }\n" + s[start:end] +
+              f'app_dir 0750 "{tmp_path}/d/data" "{tmp_path}/d/slicer"\n'
+              f'app_file 0640 "{tmp_path}/src.bin" "{tmp_path}/d/slicer/app.bin"\n')
+    env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", LOGF=str(tmp_path / "log"))
+    r = subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "d/data").is_dir() and (tmp_path / "d/slicer/app.bin").read_text() == "x"
+    assert oct((tmp_path / "d/data").stat().st_mode & 0o777) == "0o750"
+    assert oct((tmp_path / "d/slicer/app.bin").stat().st_mode & 0o777) == "0o640"
+    log = (tmp_path / "log").read_text().split("\n")
+    assert f"chown 10001:10001 {tmp_path}/d/data" in log and f"chown -h 10001:10001 {tmp_path}/d/slicer/app.bin" in log
+
+
+@pytest.mark.parametrize("free_kb,mem_kb,want,says", [
+    (9_000_000, 8_000_000, "yes", "On the USB stick: installing it"),
+    (1_000_000, 8_000_000, "no", "printfarm needs about"),
+    (2_900_000, 8_000_000, "no", "printfarm needs about 2929 MB"),  # 2.5 GB is not enough when printfarm needs 500 MB too
+    (9_000_000, 1_000_000, "no", "at least 2 GB of memory"),
+])
+def test_a_stick_with_the_slicer_installs_it_without_asking(tmp_path, free_kb, mem_kb, want, says):
+    """Operator 2026-12-10 (A2): the stick was made with automatic slicing, so the installer does not ask again (it
+    asked, and Enter gave no). A machine with too little room or memory gets printfarm without it, with a note."""
+    s = (USB / "installer.sh").read_text()
+    a = s.index('  elif [ -z "$SLICER" ]; then')
+    block = s[a:s.index('  if [ "$SLICER" = yes ]; then', a)]
+    assert "read -r CHOICE" not in block and "Type the number" not in block
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemTotal:       {mem_kb} kB\n")
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    (bins / "df").write_text("#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
+                             f"echo '/dev/x 99999999 1 {free_kb} 1% /var/lib'\n")
+    (bins / "df").chmod(0o755)
+    script = ("note() { printf '    %s\\n' \"$*\"; }\nSLICER=\nNEED_KB=500000\nif false; then :\n"
+              + block.replace("/proc/meminfo", str(meminfo)) + 'echo "SLICER=$SLICER"\n')
+    r = subprocess.run(["sh", "-c", script], env={"PATH": f"{bins}:/usr/bin:/bin"}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"SLICER={want}" in r.stdout and says in r.stdout
+
+
+def test_app_file_replaces_a_symlink_at_the_destination_and_app_dir_refuses_one(tmp_path):
+    """Kvalitet F1: cp writes through a symlink and chown follows it. A slicer container that once ran could leave
+    one in slicer-data, and root would then overwrite its target. install unlinked first; app_file does too."""
+    s = (USB / "installer.sh").read_text()
+    helpers = s[s.index("APP_UID=10001"):s.index("\n}\n", s.index("app_file()")) + 3]
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    (bins / "chown").write_text('#!/bin/sh\necho "chown $*" >> "$LOGF"\n')
+    (bins / "chown").chmod(0o755)
+    outside = tmp_path / "outside.conf"
+    outside.write_text("keep me")
+    d = tmp_path / "slicer-data"
+    d.mkdir()
+    (d / "Orca.AppImage").symlink_to(outside)
+    (tmp_path / "src.bin").write_text("appimage")
+    (tmp_path / "linkdir").symlink_to(tmp_path / "elsewhere")
+    env = dict(os.environ, PATH=f"{bins}:{os.environ['PATH']}", LOGF=str(tmp_path / "log"))
+    base = "fail() { echo \"FAIL: $1\"; exit 1; }\n" + helpers
+    r = subprocess.run(["sh", "-c", base + f'app_file 0640 "{tmp_path}/src.bin" "{d}/Orca.AppImage"\n'],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert outside.read_text() == "keep me"
+    assert not (d / "Orca.AppImage").is_symlink() and (d / "Orca.AppImage").read_text() == "appimage"
+    r = subprocess.run(["sh", "-c", base + f'app_dir 0750 "{tmp_path}/linkdir"\n'], capture_output=True, text=True, env=env)
+    assert r.returncode == 1 and "is a link, not a folder" in r.stdout
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_the_stick_tools_name_the_signature_when_they_wrote_it():
+    """A4: the Windows tool's last line left out SHA256SUMS.sig, although it writes it, as the shell tool names it."""
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    sh = (USB / "printfarm-stick.sh").read_text()
+    assert "printfarm-installer.sh, SHA256SUMS and SHA256SUMS.sig" in ps
+    assert "' and SHA256SUMS.sig'" in sh
+
+
+def test_the_installer_has_no_unused_address_line():
+    """A4: shellcheck SC2034, an address read with hostname -I that nothing used."""
+    s = (USB / "installer.sh").read_text()
+    assert not re.search(r"^\s*IP=\$\(hostname -I", s, re.M)
+
+
+def _run_install_way(tmp_path, slicing, compose=True, free_kb=None, **env):
+    """Runs the installer's choice of way (from STICK_SLICING up to step 1c) with no keyboard, and prints WAY and the
+    reason told. compose: Docker with Compose is on the machine. free_kb: what df says is free under /var/lib."""
+    s = (USB / "installer.sh").read_text()
+    part = s[s.index("STICK_SLICING=no\n"):s.index("# --- 1c.")]
+    here = tmp_path / "stick"
+    bundle = here / "printfarm-docker-1.0.17"
+    bundle.mkdir(parents=True)
+    (bundle / "printfarm-1.0.17-amd64.tar").write_bytes(b"x" * 4096)
+    if slicing:
+        (bundle / "slicer.txt").write_text(
+            "SLICER_IMAGE=ghcr.io/x/printfarm-slicer:1.2\nAPPIMAGE_amd64=Orca.AppImage 10 " + "0" * 64 + "\n")
+        (here / "slicer").mkdir()
+        (here / "slicer" / "printfarm-slicer-1.2-amd64.tar").write_text("x")
+        (here / "third-party").mkdir()
+        (here / "third-party" / "Orca.AppImage").write_text("x")
+    path = os.environ["PATH"]
+    if free_kb is not None:
+        bin_ = tmp_path / "bin"
+        bin_.mkdir()
+        (bin_ / "df").write_text(f"#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
+                                 f"echo '/dev/x 99999999 1 {free_kb} 1% /var/lib'\n")
+        (bin_ / "df").chmod(0o755)
+        path = f"{bin_}:{path}"
+    script = ("note() { echo \"NOTE $*\"; }\nstep() { :; }\nfail() { echo \"FAIL $1\"; exit 1; }\n"
+              f"have_compose() {{ return {0 if compose else 1}; }}\n"
+              f'HERE="{here}"\nBUNDLE="{bundle}"\nTAG=1.0.17\nARCH=amd64\nOSNAME="Ubuntu 22.04"\n'
+              "DEB_HERE=no\nHAVE_TTY=no\nUNFINISHED=no\n" + part + '\necho "WAY=$WAY"\n')
+    r = subprocess.run(["sh", "-c", script], capture_output=True, text=True, env={**os.environ, "PATH": path, **env})
+    return r.stdout.strip().splitlines()[-1], r.stdout
+
+
+def test_a_stick_with_slicing_gives_slicing_by_default_and_simple_when_asked(tmp_path):
+    """E2 (operator 2026-12-10): a stick made with automatic slicing installs with it, also with no keyboard;
+    PRINTFARM_INSTALL_WAY=simple still gives the simple way, and a stick without it stays simple."""
+    assert _run_install_way(tmp_path / "a", slicing=True)[0] == "WAY=docker"
+    assert _run_install_way(tmp_path / "b", slicing=True, PRINTFARM_INSTALL_WAY="simple")[0] == "WAY=simple"
+    assert _run_install_way(tmp_path / "c", slicing=False)[0] == "WAY=simple"
+
+
+def test_slicing_is_the_default_only_where_docker_and_room_are_there(tmp_path):
+    """Kvalitet M1 and L1 on E2: no Docker on the machine and none on the stick for this system (an unsupported
+    system, or a stick made for another), or too little room, gives Without by default, with the reason; nothing is
+    fetched from the internet by default."""
+    way, out = _run_install_way(tmp_path / "a", slicing=True, compose=False)
+    assert way == "WAY=simple" and "Docker is not on the USB stick for this system (Ubuntu 22.04, amd64)." in out
+    # the reason is told only where it decides the default (Kvalitet, nit): not when the way is set
+    way, out = _run_install_way(tmp_path / "a2", slicing=True, compose=False, PRINTFARM_INSTALL_WAY="docker")
+    assert way == "WAY=docker" and "the default here is without it" not in out
+    way, out = _run_install_way(tmp_path / "b", slicing=True, free_kb=1000000)
+    assert way == "WAY=simple" and "With automatic slicing, printfarm needs about" in out
+    assert _run_install_way(tmp_path / "c", slicing=True, free_kb=9000000)[0] == "WAY=docker"
+    s = (USB / "installer.sh").read_text()
+    pre = s[s.index("STICK_SLICING=no\n"):s.index('step "How to install"')]
+    assert '[ ! -f "$HERE/docker/$SL_REPO-$SL_CODE/$ARCH/InRelease" ]' in pre
+    assert "Automatic slicing needs at least 2 GB of memory" in pre and "SL_MEM\" -lt 1800000" in pre
+    assert "PRINTFARM_INSTALL_WAY=simple." in s[s.index("Docker cannot be installed by this file"):][:600]
+
+
+def test_the_installer_asks_about_slicing_not_docker_and_orca_only_from_the_stick():
+    s = (USB / "installer.sh").read_text()
+    way = s[s.index('elif [ -z "$WAY" ] && [ "$STICK_SLICING" = yes ]; then'):s.index("# --- 1c.")]
+    assert "1) With automatic slicing (recommended)." in way and "2) Without." in way
+    assert way.index("''|1) WAY=docker ;;") < way.index("2) WAY=simple ;;")
+    start = s.index('step "The full OrcaSlicer in the browser"')
+    orca = s[start:s.index('if [ "$DOCKER_FROM" = stick ]; then', start)]
+    assert 'if [ -z "$ORCA" ] && [ "$HAVE_TTY" = yes ] && [ "$ORCA_FROM" = stick ]; then' in orca
+    assert "It is fetched from lscr.io now" not in orca
+
+
+def test_the_stick_makers_help_says_a_docker_folder_already_there_brings_slicing_without_a_question():
+    """Kvalitet L2 on E2: with printfarm-docker-<version> already in the folder the tool asks nothing."""
+    sh = (USB / "printfarm-stick.sh").read_text()
+    assert "it asks nothing and brings automatic slicing;\nPRINTFARM_STICK_SLICER=no leaves the slicer out." in sh
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    assert "it asks nothing and brings automatic slicing;'," in ps and "'-Slicer no leaves the slicer out.'," in ps
+    doc = (ROOT / "docs" / "operations" / "docker.md").read_text()
+    assert 'choose "With automatic slicing"' in doc  # Kvalitet N1

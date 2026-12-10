@@ -424,7 +424,7 @@ class StatusManager:
     def views(self) -> List[Dict[str, Any]]:
         return [self.view(pid) for pid in self.order()]
 
-    BRIEF_FIELDS = ("state", "errors", "job_name")
+    BRIEF_FIELDS = ("state", "errors", "job_name", "progress_pct")  # progress_pct: the result strip (B1)
 
     def briefs(self) -> List[Dict[str, Any]]:
         """A short view of every printer for what checks it every few seconds (the event log, the statistics): id,

@@ -231,4 +231,38 @@ def test_last_print_name_is_used_once(clock, services):
     ev.observe()
     p.update(StatusDelta(state="FAILED"))  # an error or a reset, no print around it
     ev.observe()
-    assert ev.last_print("p1s") == {"result": "FAILED", "ts": ev.last_print("p1s")["ts"], "job": None}
+    assert ev.last_print("p1s") == {"result": "FAILED", "ts": ev.last_print("p1s")["ts"], "job": None,
+                                    "took_s": None, "progress": None, "error": None,
+                                    "stopped": True}  # FAILED with no error: a stop (Kvalitet M1)
+
+
+def test_the_last_print_knows_how_long_it_took_how_far_it_came_and_why(clock, services, monkeypatch):
+    """B1 (operator 2026-12-10, the result strip): "Finished 14:02 · 3 h 12 min", "Stopped 10:40 · 41%" and the
+    printer's own reason for a failure. A pause in the middle is the same print."""
+    import app.domain.eventlog as el
+    now = [1_000_000.0]
+    monkeypatch.setattr(el.time, "time", lambda: now[0])
+    m, p, ev = _log(clock, services)
+    ev.observe()
+    p.update(StatusDelta(state="PRINTING", job_name="brakett.3mf", progress_pct=5.0))
+    ev.observe()
+    now[0] += 3600
+    p.update(StatusDelta(state="PAUSED", progress_pct=50.0))
+    ev.observe()
+    now[0] += 3 * 3600 + 12 * 60 - 3600
+    p.update(StatusDelta(state="PRINTING", progress_pct=99.6))
+    ev.observe()
+    p.update(StatusDelta(state="FINISHED", progress_pct=100.0))
+    ev.observe()
+    x = ev.last_print("p1s")
+    assert x["took_s"] == 3 * 3600 + 12 * 60 and x["progress"] == 100 and x["error"] is None
+    p.update(StatusDelta(state="PRINTING", job_name="hylle.3mf", progress_pct=0.0))
+    ev.observe()
+    now[0] += 600
+    p.update(StatusDelta(state="PRINTING", progress_pct=12.4))
+    ev.observe()
+    p.update(StatusDelta(state="FAILED", errors=[PrinterError("0700_8010", "Filament ran out", "error")]))
+    ev.observe()
+    x = ev.last_print("p1s")
+    assert x["result"] == "FAILED" and x["progress"] == 12 and x["took_s"] == 600
+    assert x["error"] == {"code": "0700_8010", "message": "Filament ran out"} and x["stopped"] is False

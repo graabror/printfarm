@@ -60,7 +60,7 @@ def test_one_order_on_every_size():
 def test_the_error_is_on_the_tile_and_the_button_says_details():
     assert EN["tile.err_line"] == "{state}: {text}" and EN["tile.err_code"] == "error {code}"
     err = WALL.split("  function errBlock(p) {", 1)[1].split("\n  }\n", 1)[0]
-    assert 't("tile.err_code", { code: errCode(e.code) })' in err and 'title="\' + esc(full)' in err
+    assert 'errShort(e)' in err and 'title="\' + esc(full)' in err
     assert 'function errCode(c) { return String(c || "").replace(/_/g, "-"); }' in WALL
     assert 'show_cause: t("detail.details")' in WALL and 'if (a === "show_cause") openDrawer(id);' in WALL
     assert "-webkit-line-clamp: 3; line-clamp: 3;" in CSS
@@ -138,7 +138,7 @@ def test_wifi_is_a_symbol_with_its_strength_and_struck_through_without_a_connect
 
 def test_wifi_sits_first_on_the_bottom_line_of_every_size():
     """Operator 2026-12-09: corner B, bottom left, on S, M, L, XL and in full screen."""
-    assert "var foot = wifiMark(p) + kitLine(p) + (size === \"XL\" ? metaLine(p) : \"\");" in WALL
+    assert "var foot = wifiMark(p) + kitLine(p, !!sp) + (size === \"XL\" ? metaLine(p) : \"\");" in WALL
     assert 'body[data-wall] .t-foot { display: none' not in CSS
 
 
@@ -199,3 +199,13 @@ def test_maintenance_is_said_once_while_a_print_runs():
     meta = WALL.split("  function metaLine(p) {", 1)[1].split("\n  }\n", 1)[0]
     assert 'by.maint && p.cls !== "maint" && !printing(p)' in meta
     assert '(p.maintenance && p.cls !== "maint" ? \'<div class="queue">\' + esc(t("tile.maint_after"))' in WALL
+
+
+def test_the_material_is_not_shown_twice_on_l_and_xl():
+    """B3 (operator 2026-12-10, 2B-06 at L): "PETG" stood in the spool list and on the bottom line. With the spool
+    list the bottom line keeps the nozzle and the match with the next job, not the material."""
+    js = WALL
+    assert "kitLine(p, !!sp)" in js
+    k = js[js.index("function kitLine(p, noMat)"):js.index("function tileHTML(p)")]
+    assert "if (noMat) mat = \"\";" in k and "kit-noz" in k and "hit" in k
+    assert "title=\"' + esc(kitText(p))" in k  # the whole kit is still in the title

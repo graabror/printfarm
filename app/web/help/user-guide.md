@@ -151,7 +151,7 @@ Every tile size reads in the same order: the name and the model at the top, then
 - A warning from a printer that goes on printing, or stands idle, is written in short yellow text under the job; the whole text and the code are in the printer's panel.
 - XL shows the same in two columns, with the temperature graph of the last 30 minutes beside the job.
 
-The dot after the name has the state's colour; rest the pointer on it for its name. A printer paused by a person keeps its bar, in yellow, with "Paused" where the end time would be. A printer that stopped for an error shows the error itself in red, for example "Paused: AMS slot 2 is empty", or only its code when the app has no text for it ("error 0300-8000"); rest the pointer on it for the whole text and the code. An idle printer says what it printed last, "Last: benchy", and on L and XL also how it ended, "finished 14:02", "stopped" or "failed", with the plate picture when the app still has it; the line is left out when the app does not know.
+The dot after the name has the state's colour; rest the pointer on it for its name. A printer paused by a person keeps its bar, in yellow, with "Paused" where the end time would be. A printer that stopped for an error shows the error itself in red, for example "Paused: AMS slot 2 is empty", or only its code when the app has no text for it ("error 0300-8000", "warning …" for a warning); rest the pointer on it for the whole text and the code. An idle printer says what it printed last, "Last: benchy", and on L and XL also how it ended, "finished 14:02", "stopped" or "failed", with the plate picture when the app still has it; the line is left out when the app does not know. Right after a print the tile's left edge shows how it ended, green, yellow or red, and the state line adds how long it took, "Finished 14:02 · 3 h 12 min", or how far it came, "Stopped 10:40 · 41%", with the printer's reason under the job when it gave one. A print you stopped on a Bambu Lab printer says "Stopped" in yellow, although the printer itself calls it a failure.
 
 Click a tile to open the printer: temperatures, material, the job, error texts and the buttons for that printer. The tile itself has one button for the most likely next step: **Pause**, **Resume**, **Details** (on a printer with an error; it opens the printer and never resumes it), **Start** or **Print**. A printer with a camera has a camera button beside it, on M, L and XL.
 
@@ -173,7 +173,7 @@ Useful on this page:
 
 ### Put the file in the archive
 
-Open **Files** and choose **Upload** at the top right, or drop a file anywhere on the page. The app takes sliced files (`.gcode.3mf` from Bambu Studio or OrcaSlicer, `.bgcode` and `.gcode` from PrusaSlicer). It reads which printer model, nozzle and material the file was made for, and shows that next to the file.
+Open **Files** and choose **Upload** at the top right, or drop a file anywhere on the page. The app takes sliced files (`.gcode.3mf` from Bambu Studio or OrcaSlicer, `.bgcode` and `.gcode` from PrusaSlicer). It reads which printer model, nozzle and material the file was made for, and shows that next to the file. The files are shown as a grid of cards or as a list; in the grid, the buttons S, M and L beside **Grid** set the size of the cards, as the tile size on Status. S fits more cards on the screen and keeps every line, M is the usual card and L has larger pictures (not on a phone, where M already fills the width). Each device remembers its choice.
 
 Where the full OrcaSlicer runs beside printfarm, **Open OrcaSlicer** is at the top of the page. In OrcaSlicer the archive is the folder `printfarm › archive`: open files from there. Save in `printfarm` or in one of the archive's folders, and the file shows up here a few seconds later, marked "From OrcaSlicer".
 
@@ -269,7 +269,7 @@ The app sent a start and lost the answer. It does not send again, because that c
 
 ### An error on the printer
 
-The tile shows the error's text, or its code when the app has no text for it. **Details** opens the printer with the whole text and the code. Texts for Bambu Lab printers are added under **Settings › Error codes**.
+The tile shows the error's text, or its code when the app has no text for it: "warning 0500-0600-0002-0070" in yellow for a warning, "error …" in red for an error. When Bambu gives no text for a code, the tile may say what the codes next to it on the same printer model are about, "warning: probably the camera"; that is a hint, not Bambu's text. **Details** opens the printer with the whole text and the code. Texts for Bambu Lab printers are added under **Settings › Error codes**. That page also lists the codes on your printers that have no text; choose one to write your own, and the printers show it from then on.
 
 ### Maintenance
 

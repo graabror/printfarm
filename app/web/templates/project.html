@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ p.name }} · {{ t('project.list.title') }} · {{ t('app.title') }}{% endblock %}
 {% from "_quality.html" import quality_seg, adjust_fields, resolution_list with context %}
-{% block head %}{% if tab == 'overview' %}<script src="{{ asset('js/projects.js') }}" defer></script>{% endif %}{% if tab == 'parts' %}<script src="{{ asset('js/quality.js') }}" defer></script>{% endif %}{% endblock %}
+{% block head %}{% if tab == 'overview' %}<script src="{{ asset('js/projects.js') }}" defer></script>{% endif %}{% if tab == 'parts' %}<script src="{{ asset('js/quality.js') }}" defer></script><script src="{{ asset('js/project_archive.js') }}" defer></script>{% endif %}{% endblock %}
 {% block main %}
 <p><a href="/projects">← {{ t('project.list.title') }}</a></p>
 <h2>{{ p.name }}{% if p.reference %} <span class="muted">· {{ p.reference }}</span>{% endif %}</h2>
@@ -156,6 +156,7 @@
       <div class="proj-drop-row">
         {% if slicing_on %}<label>{{ t('project.up.material') }} <select name="material">{% for mt in materials %}<option value="{{ mt }}" {% if mt == (pt.material or 'PLA') %}selected{% endif %}>{{ mt }}</option>{% endfor %}</select></label>{% endif %}
         <label class="btn primary">{{ t('project.up.choose') }}<input type="file" name="file" multiple required accept=".stl,.3mf,.obj,.step,.stp,.gcode,.bgcode" class="visually-hidden"></label>
+        <button type="button" class="btn" data-archive-pick="{{ pt.id }}" data-part-name="{{ pt.name }}" data-material="{{ pt.material or 'PLA' }}" hidden>{{ t('project.arch.open') }}</button>
         <noscript><button type="submit" class="btn">{{ t('project.files.upload_submit') }}</button></noscript>
       </div>
       {% if pt.source_name %}<p class="muted">{{ t('project.up.source_now', name=pt.source_name) }}{% if pt.material %} · {{ pt.material }}{% endif %}</p>{% endif %}
@@ -229,6 +230,26 @@
   </form>
   {% endif %}
 </section>
+{% if can_edit and p.state not in ('done', 'cancelled') %}
+{# "Choose from the archive" (feedback #36, operator 2026-12-10): a search in the archive for one part; filled by
+   project_archive.js from /api/projects/<id>/archive, sent as the files form's action "archive". #}
+<dialog id="archDlg" class="pf-dialog arch-dlg" aria-labelledby="archH" data-project="{{ p.id }}"
+        data-l-none="{{ t('project.arch.none') }}" data-l-loading="{{ t('wall.loading') }}" data-l-network="{{ t('control.err.network') }}"
+        data-l-source="{{ t('project.arch.source') }}" data-l-use="{{ t('project.arch.use') }}">
+  <h3 id="archH">{{ t('project.arch.title') }} <span class="muted" id="archPart"></span></h3>
+  <p class="note">{{ t('project.arch.where') }}</p>
+  <form method="post" action="/projects/{{ p.id }}/files" id="archForm">
+    <input type="hidden" name="csrf" value="{{ csrf }}">{% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+    <input type="hidden" name="action" value="archive"><input type="hidden" name="part"><input type="hidden" name="file_id">
+    <div class="arch-row">
+      <label>{{ t('project.arch.search') }} <input type="search" id="archQ" maxlength="100" autocomplete="off"></label>
+      {% if slicing_on %}<label>{{ t('project.up.material') }} <select name="material" id="archMat">{% for mt in materials %}<option value="{{ mt }}">{{ mt }}</option>{% endfor %}</select></label>{% endif %}
+    </div>
+    <ul class="arch-list" id="archList" aria-live="polite"></ul>
+    <div class="actions"><button type="button" class="btn" data-dialog-close>{{ t('dialog.cancel') }}</button></div>
+  </form>
+</dialog>
+{% endif %}
 {% endif %}
 
 {% if tab == 'printers' %}

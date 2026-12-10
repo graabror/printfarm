@@ -111,6 +111,10 @@ ACTIVITY_STATES = {
     "NOT_STARTED": ("activity.not_started", "need"),
 }
 CANCELLABLE = (VALIDATED, REJECTED, UPLOADED, UPLOAD_FAILED, START_REJECTED, NOT_STARTED)
+# Jobs that did not get to the printer or did not start, and are not in the start queue: discarded by the app after
+# DISCARD_FAILED_AFTER_H hours, so they leave Active (feedback #35, operator 2026-12-10).
+STALE_FAILED = (UPLOAD_FAILED, START_REJECTED, NOT_STARTED)
+DISCARD_FAILED_AFTER_H = 24
 
 IDLE_STATES = {
     "bambu": {PrintState.IDLE, PrintState.FINISHED, PrintState.FAILED},
@@ -1662,7 +1666,11 @@ class JobService:
         job = self.last_start_attempt(pid)
         if job is None:
             return
+        # Every older attempt that was never released is released with it, so discarding this one later does not
+        # bring back the hold of an older attempt that nobody has looked at since (Kvalitet L1, 2026-12-10).
         self.db.execute("UPDATE jobs SET released_by = ? WHERE id = ?", (user, job["id"]))
+        self.db.execute("UPDATE jobs SET released_by = ? WHERE printer_id = ? AND id < ? AND released_by IS NULL "
+                        "AND state IN (?, ?, ?)", (user, pid, job["id"], START_OBSERVED, NOT_STARTED, START_REJECTED))
         self._event(job["id"], Msg("job.ev.released", user=user))
         self._audit(user, "printer_released", pid, str(job["id"]))
 
@@ -1793,6 +1801,60 @@ class JobService:
             self.db.execute("UPDATE jobs SET queued_at = NULL, queued_by = NULL WHERE id = ?", (job_id,))
             self._queue_wait.pop(job_id, None)
             self._audit(user, "job_cancelled", str(job_id), None)
+
+    def holds_printer(self, job: Dict[str, Any]) -> bool:
+        """The job is the start attempt that keeps the queue from starting on its printer until someone has looked
+        (hold_reason). Discarding it would lift that hold without anyone looking, so neither the automatic discard
+        nor a discard of several jobs at once touches it."""
+        if job["state"] not in (NOT_STARTED, START_REJECTED) or job.get("released_by"):
+            return False
+        last = self.last_start_attempt(job["printer_id"])
+        return last is not None and last["id"] == job["id"]
+
+    @staticmethod
+    def failed_to_get_going(job: Dict[str, Any]) -> bool:
+        """A job that failed to transfer or start and is not in the start queue: the only kind Discard on Active
+        takes several of at once (operator 2026-12-10, "Bare mislykkede"). Queued jobs, jobs waiting for "Start
+        now" or a plate check, and requests that wait to be sent keep their own way out on the job's page."""
+        return job["state"] in STALE_FAILED and not job.get("queued_at") and job.get("outcome") is None
+
+    def discard_many(self, ids: List[int], user: str) -> Tuple[int, int]:
+        """Discard several jobs from Active. Gives (discarded, kept): only jobs that failed to get going
+        (failed_to_get_going) are taken, and of those a job that holds its printer is kept."""
+        done = kept = 0
+        for jid in dict.fromkeys(ids):
+            job = self.get(jid)
+            if job is None or not self.failed_to_get_going(job):
+                continue
+            if self.holds_printer(job):
+                kept += 1
+                continue
+            try:
+                self.cancel(jid, user)
+                done += 1
+            except JobError:
+                continue
+        return done, kept
+
+    def discard_stale(self, hours: float = DISCARD_FAILED_AFTER_H) -> int:
+        """Jobs that failed to transfer or start, are not in the start queue and have not changed for ``hours``
+        are discarded, as the operator would do on the job's page. A job that holds its printer stays."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        marks = ",".join("?" * len(STALE_FAILED))
+        rows = self.db.all(f"SELECT * FROM jobs WHERE state IN ({marks}) AND queued_at IS NULL AND outcome IS NULL "  # noqa: S608
+                           "AND updated_at <= ? ORDER BY id", (*STALE_FAILED, cutoff))
+        n = 0
+        for row in rows:
+            job = self._decode(row)
+            if self.holds_printer(job):
+                continue
+            if self._set_state(job["id"], CANCELLED, "system", Msg("job.ev.discarded_auto", n=round(hours)),
+                               expect=STALE_FAILED):
+                self._queue_wait.pop(job["id"], None)
+                n += 1
+        if n:
+            self._audit("system", "jobs_discarded_auto", str(n), None)
+        return n
 
     def _require(self, job_id: int) -> Dict[str, Any]:
         job = self.get(job_id)

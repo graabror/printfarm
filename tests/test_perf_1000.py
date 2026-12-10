@@ -572,7 +572,7 @@ def test_the_log_and_the_statistics_read_a_short_view(clock, services):
     app.state.eventlog.observe()
     b = m.briefs()
     assert b and set(b[0]) == {"id", "name", "model", "connection", "fields"}
-    assert set(b[0]["fields"]) == {"state", "errors", "job_name"}
+    assert set(b[0]["fields"]) == {"state", "errors", "job_name", "progress_pct"}
     src = open("app/domain/stats.py", encoding="utf-8").read()
     assert "self.manager.briefs()" in src and "self.manager.views()" not in src
 

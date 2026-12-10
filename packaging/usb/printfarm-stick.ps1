@@ -4,20 +4,19 @@
 #
 #   powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1
 #
-# It asks what the printfarm machine is, fetches Docker's own packages for it from download.docker.com,
-# checks each against the checksum in Docker's package list, and puts them in the folder docker next to
-# the installer. Copy everything in the folder to the USB stick afterwards. The installer checks Docker's
-# signature on the list before it installs anything.
+# It asks whether to bring automatic slicing, and fetches, for every system and processor printfarm runs on
+# unless told otherwise (E2, operator 2026-12-10), Docker's own packages from download.docker.com, checks each
+# against the checksum in Docker's package list, and puts them in the folder docker next to the installer.
+# The installer checks Docker's signature on the list before it installs anything.
 #
-# It can also fetch the full OrcaSlicer for the browser (the image lscr.io/linuxserver/orcaslicer) straight
-# from its registry, without Docker, into the folder third-party (step I3c). And, for automatic slicing with
-# no internet, printfarm's slicer image for the farm's processor from ghcr.io into slicer, and the OrcaSlicer
-# AppImage it uses, locked in slicer.txt, into third-party. The images need tar, which comes with Windows 10
-# and later. "-Help" says what it does.
+# With automatic slicing (the default) it also fetches printfarm's slicer image from ghcr.io into slicer, and
+# the OrcaSlicer AppImage it uses, locked in slicer.txt, into third-party. The full OrcaSlicer for the browser
+# (lscr.io/linuxserver/orcaslicer) only with -Orca yes. The images need tar, which comes with Windows 10 and
+# later. "-Help" says what it does.
 #
 # Written for the PowerShell that comes with Windows (5.1) and for PowerShell 7.
-# Without a keyboard: -System (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all),
-# -Arch (amd64, arm64 or both), -Orca (no or yes, default no), -Slicer (yes or no, default yes) and -Yes.
+# Settings: -System (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all, default all),
+# -Arch (amd64, arm64 or both, default both), -Orca (no or yes, default no), -Slicer (yes or no, default yes) and -Yes.
 # Keep it in step with printfarm-stick.sh.
 param(
   [string]$System = $env:PRINTFARM_STICK_SYSTEM,
@@ -37,15 +36,25 @@ if ($Help) {
     '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1',
     '',
     'Run it on a Windows PC that is online, in a folder that holds printfarm-installer.sh and the folder',
-    'printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks which system and',
-    'processor the printfarm machine has, and fetches, checked against their checksums:',
-    '  docker\        Docker''s own packages for that system (and iptables and nftables for Debian)',
-    '  slicer\        printfarm''s slicer for automatic slicing, from ghcr.io (asked, default yes)',
-    '  third-party\   the OrcaSlicer it uses, from GitHub, and the full OrcaSlicer for the browser (asked, default no)',
-    'Making the stick is the only step that uses the internet. It says how large the stick must be; copy',
-    'everything in the folder to it. The simple installation needs none of this: printfarm-installer.sh alone.',
+    'printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks one question, whether',
+    'to bring automatic slicing (default yes), and then fetches for every system and processor printfarm runs on',
+    '(Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM), checked against their checksums:',
+    '  docker\        Docker''s own packages (and iptables and nftables for Debian)',
+    '  slicer\        printfarm''s slicer for automatic slicing, from ghcr.io',
+    '  third-party\   the OrcaSlicer it uses, from GitHub',
+    'That is about 1.7 GB. Making the stick is the only step that uses the internet. It says how large the stick',
+    'must be; copy everything in the folder to it. Without automatic slicing: printfarm-installer.sh alone.',
+    'When the folder printfarm-docker-<version> is already there, it asks nothing and brings automatic slicing;',
+    '-Slicer no leaves the slicer out.',
     '',
-    'Without a keyboard: -System, -Arch, -Slicer (yes or no), -Orca (no or yes) and -Yes.'
+    'A smaller stick for one machine (about 700 MB): say which system and processor it has, for example',
+    '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1 -System ubuntu-24.04 -Arch amd64',
+    '-System: ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all (default all).',
+    '-Arch: amd64 (an ordinary PC), arm64 (a Raspberry Pi) or both (default both).',
+    '',
+    'The full OrcaSlicer for the browser (about 1.3 GB for each processor): -Orca yes.',
+    'Docker without the slicer: -Slicer no.',
+    'Without a keyboard: also -Way (docker or simple) and -Yes.'
   ) | ForEach-Object { Write-Host $_ }
   exit 0
 }
@@ -230,15 +239,14 @@ if ($Chosen -and $Chosen.Fs -and @('FAT32', 'exFAT', 'FAT') -notcontains "$($Cho
 if (-not $Way -and (Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' -ErrorAction SilentlyContinue)) { $Way = 'docker' }
 if (-not $Way) {
   if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Way (simple or docker) is not given.' }
-  Step 'Simple, or with automatic slicing?'
-  Note 'Automatic slicing: printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings).'
-  Note 'Without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer.'
-  Note '1) Simple: printfarm itself, one file of about 50 MB. No automatic slicing.'
-  Note '2) With automatic slicing: printfarm in Docker, Docker itself and the slicer for the printfarm machine.'
-  Note '   Automatic slicing needs Docker, also without a network. Plan on 1.5 to 3 GB; the size is shown before'
-  Note '   anything big is fetched.'
-  Note 'Unsure? Choose 1. Automatic slicing can be added later with a new stick made with it.'
-  $Way = @('simple', 'docker')[(Ask 2 1) - 1]
+  # E2 (operator 2026-12-10): one question, slicing as the choice; yes is the default and brings everything.
+  Step 'Automatic slicing?'
+  Note 'printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings).'
+  Note '1) Yes (recommended). printfarm, Docker and the slicer, for every system and processor printfarm runs on:'
+  Note '   about 1.7 GB. The machine needs no network.'
+  Note '2) No. printfarm alone, about 50 MB. You send files you sliced yourself'
+  Note '   in OrcaSlicer, Bambu Studio or PrusaSlicer. Slicing can be added later.'
+  $Way = @('docker', 'simple')[(Ask 2 1) - 1]
 }
 if (@('simple', 'docker') -notcontains $Way) { Fail "-Way must be simple or docker (got: $Way)." }
 # The simple way needs about 50 MB; the Docker way's need is counted and checked before anything big is fetched.
@@ -344,7 +352,9 @@ if ($Way -eq 'simple') {
     Note 'printfarm-installer.sh: read back and checked.'
   }
   Step 'Done'
-  Note "$Here has printfarm-installer.sh and SHA256SUMS."
+  $parts = 'printfarm-installer.sh and SHA256SUMS'
+  if (Test-Path -LiteralPath (Join-Path $Here 'SHA256SUMS.sig')) { $parts = 'printfarm-installer.sh, SHA256SUMS and SHA256SUMS.sig' }
+  Note "$Here has $parts."
   if ($Here -eq $ToolDir) { Note 'Copy them to the top of a USB stick, not inside a folder.' }
   Note 'Eject the USB stick before you remove it (Safely Remove Hardware). On the printfarm machine, open Terminal and paste:'
   Note '    sudo sh /media/*/*/printfarm-installer.sh'
@@ -375,17 +385,9 @@ if (-not $Bundle) {
 Note "Found printfarm-installer.sh and $($Bundle.Name)."
 
 # --- what the printfarm machine is ------------------------------------------------------------------------
-if (-not $System) {
-  if (-not $Tty) { Fail 'Nobody is at the keyboard, and -System is not given.' }
-  Step 'Which system does the printfarm machine have?'
-  Note '1) Ubuntu 24.04'
-  Note '2) Ubuntu 26.04'
-  Note '3) Debian 12'
-  Note '4) Debian 13'
-  Note '5) Raspberry Pi OS (64-bit)'
-  Note '6) I do not know: take everything'
-  $System = @('ubuntu-24.04', 'ubuntu-26.04', 'debian-12', 'debian-13', 'pios', 'all')[(Ask 6 6) - 1]
-}
+# E2 (operator 2026-12-10): nobody is asked which system or processor the printfarm machine has; few know.
+# The stick takes everything. -System and -Arch make a smaller stick for one machine.
+if (-not $System) { $System = 'all' }
 # Raspberry Pi OS uses Docker's packages for Debian, and can be built on Debian 12 or 13.
 switch ($System) {
   'ubuntu-24.04' { $Sets = @('ubuntu-noble') }
@@ -397,14 +399,7 @@ switch ($System) {
   default { Fail "-System must be ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all (got: $System)." }
 }
 if ($System -eq 'pios') { $Arch = 'arm64' }
-if (-not $Arch) {
-  if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Arch is not given.' }
-  Step 'Which processor does the printfarm machine have?'
-  Note '1) An ordinary PC (Intel or AMD)'
-  Note '2) A Raspberry Pi or another ARM machine'
-  Note '3) I do not know: take both'
-  $Arch = @('amd64', 'arm64', 'both')[(Ask 3 3) - 1]
-}
+if (-not $Arch) { $Arch = 'both' }
 switch ($Arch) {
   'amd64' { $Archs = @('amd64') }
   'arm64' { $Archs = @('arm64') }
@@ -418,14 +413,12 @@ foreach ($a in $Archs) {
   }
 }
 
-if (-not $Orca -and $Tty) {
-  Step 'Bring the full OrcaSlicer for the browser?'
-  Note 'It is a separate program from LinuxServer.io, about 1.3 GB for each processor, fetched from lscr.io.'
-  Note 'The installer asks about it in the Docker way, and runs it behind printfarm''s login.'
-  Note '1) No'
-  Note '2) Yes'
-  $Orca = @('no', 'yes')[(Ask 2 1) - 1]
+if ($System -eq 'all' -and $Arch -eq 'both') {
+  Step 'Fetching for: Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM.'
+  Note 'A smaller stick for one machine: see -Help.'
 }
+
+# The full OrcaSlicer for the browser is an expert's choice (E2): only with -Orca yes.
 if (-not $Orca) { $Orca = 'no' }
 if (@('no', 'yes') -notcontains $Orca) { Fail "-Orca must be no or yes (got: $Orca)." }
 
@@ -452,14 +445,6 @@ if (Test-Path -LiteralPath $SlicerTxt) {
   # A Docker folder from before 1.0.13 does not say which slicer belongs to it.
   if ($Slicer -eq 'yes') { Fail "$($Bundle.Name) has no slicer.txt, so automatic slicing cannot be brought.", 'Download the Docker folder of 1.0.13 or newer.' }
   $Slicer = 'no'
-}
-if (-not $Slicer -and $Tty) {
-  Step 'Bring automatic slicing?'
-  Note "printfarm's slicer ($SlicerImage, from ghcr.io) and OrcaSlicer $OrcaVersion (from GitHub), about"
-  Note '400 MB for each processor. With them the installer can add automatic slicing with no internet.'
-  Note '1) Yes'
-  Note '2) No'
-  $Slicer = @('yes', 'no')[(Ask 2 1) - 1]
 }
 if (-not $Slicer) { $Slicer = 'yes' }
 if (@('no', 'yes') -notcontains $Slicer) { Fail "-Slicer must be no or yes (got: $Slicer)." }
@@ -643,7 +628,7 @@ try {
   if ($OrcaTodo.Count -gt 0) { Note "The full OrcaSlicer, $orcaMb MB, to the folder third-party. It needs twice that while it is put together." }
   if ($slicerMb -gt 0) { Note "Automatic slicing, $slicerMb MB, to the folders slicer and third-party." }
   Note "Free space there: $freeMb MB."
-  if ($freeMb -le $totalMb + $orcaMb * 2 + $slicerMb * 2 + 10) { Fail 'There is too little free space in this folder.' }
+  if ($freeMb -le $totalMb + $orcaMb * 2 + $slicerMb * 2 + 10) { Fail 'There is too little free space in this folder.', 'A smaller stick for one machine needs about 700 MB: see -Help.' }
   Note 'This is the only step that uses the internet. The printfarm machine needs none.' 
   if (-not $Yes -and -not $env:PRINTFARM_STICK_YES) {
     if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Yes is not given.' }
@@ -831,7 +816,8 @@ try {
   } else {
     Note "Everything is on $Here. Eject the USB stick before you remove it (Safely Remove Hardware)."
   }
-  Note 'On the printfarm machine, run printfarm-installer.sh as the guide says and choose "With Docker".'
+  if ($Slicer -eq 'yes') { Note 'On the printfarm machine, run printfarm-installer.sh as the guide says. Enter alone gives automatic slicing.' }
+  else { Note 'On the printfarm machine, run printfarm-installer.sh as the guide says and choose "With Docker".' }
   Note "The installer checks Docker's signature, and that the machine has what Docker needs, before it installs."
 } finally {
   $client.Dispose()

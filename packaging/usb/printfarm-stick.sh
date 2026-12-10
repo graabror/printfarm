@@ -5,19 +5,18 @@
 #
 #   sh printfarm-stick.sh
 #
-# It asks what the printfarm machine is, fetches Docker's own packages for it from download.docker.com,
-# checks each against the checksum in Docker's package list, and puts them in the folder docker/ next to
-# the installer. Copy everything in the folder to the USB stick afterwards. The installer checks Docker's
-# signature on the list before it installs anything.
+# It asks whether to bring automatic slicing, and fetches, for every system and processor printfarm runs on
+# unless told otherwise (E2, operator 2026-12-10), Docker's own packages from download.docker.com, checks each
+# against the checksum in Docker's package list, and puts them in the folder docker/ next to the installer.
+# The installer checks Docker's signature on the list before it installs anything.
 #
-# It can also fetch the full OrcaSlicer for the browser (the image lscr.io/linuxserver/orcaslicer) straight
-# from its registry, without Docker, into the folder third-party/ (step I3c). And, for automatic slicing with
-# no internet, printfarm's slicer image for the farm's processor from ghcr.io into slicer/, and the OrcaSlicer
-# AppImage it uses, locked in slicer.txt, into third-party/.
+# With automatic slicing (the default) it also fetches printfarm's slicer image from ghcr.io into slicer/, and
+# the OrcaSlicer AppImage it uses, locked in slicer.txt, into third-party/. The full OrcaSlicer for the browser
+# (lscr.io/linuxserver/orcaslicer) only with PRINTFARM_STICK_ORCA=yes.
 #
 # Needs only what macOS and Linux come with: sh, curl, awk, sed, sort, tar, gzip and sha256sum or shasum.
-# Without a keyboard: PRINTFARM_STICK_SYSTEM (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all),
-# PRINTFARM_STICK_ARCH (amd64, arm64 or both), PRINTFARM_STICK_SLICER (yes or no, default yes),
+# Settings: PRINTFARM_STICK_SYSTEM (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all, default all),
+# PRINTFARM_STICK_ARCH (amd64, arm64 or both, default both), PRINTFARM_STICK_SLICER (yes or no, default yes),
 # PRINTFARM_STICK_ORCA (no or yes, default no) and PRINTFARM_STICK_YES=1. "sh printfarm-stick.sh --help" says
 # what it does.
 # Keep it in step with printfarm-stick.ps1.
@@ -51,17 +50,25 @@ printfarm-stick: makes a USB stick for a printfarm machine that has no internet,
   sh printfarm-stick.sh
 
 Run it on a Mac or a Linux PC that is online, in a folder that holds printfarm-installer.sh and the folder
-printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks which system and
-processor the printfarm machine has, and fetches, checked against their checksums:
-  docker/        Docker's own packages for that system (and iptables and nftables for Debian)
-  slicer/        printfarm's slicer for automatic slicing, from ghcr.io (asked, default yes)
-  third-party/   the OrcaSlicer it uses, from GitHub, and the full OrcaSlicer for the browser (asked, default no)
-Making the stick is the only step that uses the internet. It says how large the stick must be; copy
-everything in the folder to it. The simple installation needs none of this: printfarm-installer.sh alone.
+printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks one question, whether
+to bring automatic slicing (default yes), and then fetches for every system and processor printfarm runs on
+(Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM), checked against their checksums:
+  docker/        Docker's own packages (and iptables and nftables for Debian)
+  slicer/        printfarm's slicer for automatic slicing, from ghcr.io
+  third-party/   the OrcaSlicer it uses, from GitHub
+That is about 1.7 GB. Making the stick is the only step that uses the internet. It says how large the stick
+must be; copy everything in the folder to it. Without automatic slicing: printfarm-installer.sh alone.
+When the folder printfarm-docker-<version> is already there, it asks nothing and brings automatic slicing;
+PRINTFARM_STICK_SLICER=no leaves the slicer out.
 
-Without a keyboard: PRINTFARM_STICK_SYSTEM (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all),
-PRINTFARM_STICK_ARCH (amd64, arm64 or both), PRINTFARM_STICK_SLICER (yes or no), PRINTFARM_STICK_ORCA
-(no or yes) and PRINTFARM_STICK_YES=1.
+A smaller stick for one machine (about 700 MB): say which system and processor it has, for example
+  PRINTFARM_STICK_SYSTEM=ubuntu-24.04 PRINTFARM_STICK_ARCH=amd64 sh printfarm-stick.sh
+PRINTFARM_STICK_SYSTEM: ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all (default all).
+PRINTFARM_STICK_ARCH: amd64 (an ordinary PC), arm64 (a Raspberry Pi) or both (default both).
+
+The full OrcaSlicer for the browser (about 1.3 GB for each processor): PRINTFARM_STICK_ORCA=yes.
+Docker without the slicer: PRINTFARM_STICK_SLICER=no.
+Without a keyboard: also PRINTFARM_STICK_WAY (docker or simple) and PRINTFARM_STICK_YES=1.
 HELP
     exit 0 ;;
 esac
@@ -184,16 +191,15 @@ WAY=${PRINTFARM_STICK_WAY:-}
 if [ -z "$WAY" ] && ls -d "$HERE"/printfarm-docker-*/ >/dev/null 2>&1; then WAY=docker; fi
 if [ -z "$WAY" ]; then
   [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_WAY (simple or docker) is not set."
-  step "Simple, or with automatic slicing?"
-  note "Automatic slicing: printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)."
-  note "Without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer."
-  note "1) Simple: printfarm itself, one file of about 50 MB. No automatic slicing."
-  note "2) With automatic slicing: printfarm in Docker, Docker itself and the slicer for the printfarm machine."
-  note "   Automatic slicing needs Docker, also without a network. Plan on 1.5 to 3 GB; the size is shown before"
-  note "   anything big is fetched."
-  note "Unsure? Choose 1. Automatic slicing can be added later with a new stick made with it."
+  # E2 (operator 2026-12-10): one question, slicing as the choice; yes is the default and brings everything.
+  step "Automatic slicing?"
+  note "printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)."
+  note "1) Yes (recommended). printfarm, Docker and the slicer, for every system and processor printfarm runs on:"
+  note "   about 1.7 GB. The machine needs no network."
+  note "2) No. printfarm alone, about 50 MB. You send files you sliced yourself"
+  note "   in OrcaSlicer, Bambu Studio or PrusaSlicer. Slicing can be added later."
   ask 2 1
-  case "$ANSWER" in 1) WAY=simple ;; 2) WAY=docker ;; *) WAY=simple ;; esac
+  case "$ANSWER" in 1) WAY=docker ;; 2) WAY=simple ;; *) WAY=docker ;; esac
 fi
 case "$WAY" in simple|docker) ;; *) fail "PRINTFARM_STICK_WAY must be simple or docker (got: $WAY)." ;; esac
 # The simple way needs about 50 MB; the Docker way's need is counted and checked before anything big is fetched.
@@ -303,20 +309,9 @@ done
 note "Found printfarm-installer.sh and $(basename "$BUNDLE")."
 
 # --- what the printfarm machine is ------------------------------------------------------------------------
-SYSTEM=${PRINTFARM_STICK_SYSTEM:-}
-if [ -z "$SYSTEM" ]; then
-  [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_SYSTEM is not set."
-  step "Which system does the printfarm machine have?"
-  note "1) Ubuntu 24.04"
-  note "2) Ubuntu 26.04"
-  note "3) Debian 12"
-  note "4) Debian 13"
-  note "5) Raspberry Pi OS (64-bit)"
-  note "6) I do not know: take everything"
-  ask 6 6
-  case "$ANSWER" in 1) SYSTEM=ubuntu-24.04 ;; 2) SYSTEM=ubuntu-26.04 ;; 3) SYSTEM=debian-12 ;;
-                    4) SYSTEM=debian-13 ;; 5) SYSTEM=pios ;; 6) SYSTEM=all ;; esac
-fi
+# E2 (operator 2026-12-10): nobody is asked which system or processor the printfarm machine has; few know.
+# The stick takes everything. PRINTFARM_STICK_SYSTEM and PRINTFARM_STICK_ARCH make a smaller stick for one machine.
+SYSTEM=${PRINTFARM_STICK_SYSTEM:-all}
 # Raspberry Pi OS uses Docker's packages for Debian, and can be built on Debian 12 or 13.
 case "$SYSTEM" in
   ubuntu-24.04) SETS="ubuntu-noble" ;;
@@ -328,17 +323,8 @@ case "$SYSTEM" in
   *) fail "PRINTFARM_STICK_SYSTEM must be ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all (got: $SYSTEM)." ;;
 esac
 
-ARCHS=${PRINTFARM_STICK_ARCH:-}
+ARCHS=${PRINTFARM_STICK_ARCH:-both}
 [ "$SYSTEM" = pios ] && ARCHS=arm64
-if [ -z "$ARCHS" ]; then
-  [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_ARCH is not set."
-  step "Which processor does the printfarm machine have?"
-  note "1) An ordinary PC (Intel or AMD)"
-  note "2) A Raspberry Pi or another ARM machine"
-  note "3) I do not know: take both"
-  ask 3 3
-  case "$ANSWER" in 1) ARCHS=amd64 ;; 2) ARCHS=arm64 ;; 3) ARCHS=both ;; esac
-fi
 case "$ARCHS" in
   amd64|arm64) ;;
   both) ARCHS="amd64 arm64" ;;
@@ -351,16 +337,13 @@ for A in $ARCHS; do
   }
 done
 
-ORCA=${PRINTFARM_STICK_ORCA:-}
-if [ -z "$ORCA" ] && [ "$TTY" = yes ]; then
-  step "Bring the full OrcaSlicer for the browser?"
-  note "It is a separate program from LinuxServer.io, about 1.3 GB for each processor, fetched from lscr.io."
-  note "The installer asks about it in the Docker way, and runs it behind printfarm's login."
-  note "1) No"
-  note "2) Yes"
-  ask 2 1
-  case "$ANSWER" in 1) ORCA=no ;; 2) ORCA=yes ;; esac
+if [ "$SYSTEM" = all ] && [ "$ARCHS" = "amd64 arm64" ]; then
+  step "Fetching for: Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM."
+  note "A smaller stick for one machine: see --help."
 fi
+
+# The full OrcaSlicer for the browser is an expert's choice (E2): only with PRINTFARM_STICK_ORCA=yes.
+ORCA=${PRINTFARM_STICK_ORCA:-}
 [ -n "$ORCA" ] || ORCA=no
 case "$ORCA" in no|yes) ;; *) fail "PRINTFARM_STICK_ORCA must be no or yes (got: $ORCA)." ;; esac
 
@@ -381,15 +364,6 @@ else
   [ "$SLICER" = yes ] && fail "$(basename "$BUNDLE") has no slicer.txt, so automatic slicing cannot be brought." \
     "Download the Docker folder of 1.0.13 or newer."
   SLICER=no
-fi
-if [ -z "$SLICER" ] && [ "$TTY" = yes ]; then
-  step "Bring automatic slicing?"
-  note "printfarm's slicer ($SLICER_IMAGE, from ghcr.io) and OrcaSlicer $ORCA_VERSION (from GitHub), about"
-  note "400 MB for each processor. With them the installer can add automatic slicing with no internet."
-  note "1) Yes"
-  note "2) No"
-  ask 2 1
-  case "$ANSWER" in 1) SLICER=yes ;; 2) SLICER=no ;; esac
 fi
 [ -n "$SLICER" ] || SLICER=yes
 case "$SLICER" in no|yes) ;; *) fail "PRINTFARM_STICK_SLICER must be no or yes (got: $SLICER)." ;; esac
@@ -593,7 +567,8 @@ note "$COUNT files, $((TOTAL_KB / 1024)) MB in all, to the folder docker in $HER
 [ -z "$ORCA_TODO" ] || note "The full OrcaSlicer, $((ORCA_KB / 1024)) MB, to the folder third-party. It needs twice that while it is put together."
 [ "$SLICER_KB" = 0 ] || note "Automatic slicing, $((SLICER_KB / 1024)) MB, to the folders slicer and third-party."
 note "Free space there: $((FREE_KB / 1024)) MB."
-[ "$FREE_KB" -gt $((TOTAL_KB + ORCA_KB * 2 + SLICER_KB * 2 + 10240)) ] || fail "There is too little free space in this folder."
+[ "$FREE_KB" -gt $((TOTAL_KB + ORCA_KB * 2 + SLICER_KB * 2 + 10240)) ] || fail "There is too little free space in this folder." \
+  "A smaller stick for one machine needs about 700 MB: see sh printfarm-stick.sh --help."
 note "This is the only step that uses the internet. The printfarm machine needs none."
 if [ -z "${PRINTFARM_STICK_YES:-}" ]; then
   [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_YES is not set."
@@ -769,5 +744,9 @@ if [ "$HERE" = "$TOOLDIR" ]; then
 else
   note "Everything is on $HERE. Eject the USB stick before you remove it."
 fi
-note "On the printfarm machine, run printfarm-installer.sh as the guide says and choose \"With Docker\"."
+if [ "$SLICER" = yes ]; then
+  note "On the printfarm machine, run printfarm-installer.sh as the guide says. Enter alone gives automatic slicing."
+else
+  note "On the printfarm machine, run printfarm-installer.sh as the guide says and choose \"With Docker\"."
+fi
 note "The installer checks Docker's signature, and that the machine has what Docker needs, before it installs."

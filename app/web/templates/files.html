@@ -118,6 +118,11 @@
         </div>
       </details>
       {% if searching %}<a class="btn link" href="{{ keep({'q': '', 'model': '', 'material': '', 'nozzle': '', 'time': ''}) }}">{{ t('files.clear') }}</a>{% endif %}
+      {# B6 (operator 2026-12-10): card size S / M / L in the grid, as the tile size on Status; remembered on the
+         device by files.js, so it is shown only when the script runs #}
+      {% if view == 'grid' %}<span class="seg file-sizes" role="group" aria-label="{{ t('files.card_size') }}" hidden>
+        <button type="button" data-fsize="S">S</button><button type="button" data-fsize="M" aria-pressed="true">M</button><button type="button" data-fsize="L">L</button>
+      </span>{% endif %}
       <span class="files-views"{% if not flt.view %} data-view-auto{% endif %}>
         <a class="btn {% if view == 'grid' %}primary{% endif %}" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
         <a class="btn {% if view == 'list' %}primary{% endif %}" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
@@ -185,7 +190,7 @@
       {% endif %}
 
       {% if view == 'grid' %}
-      <div class="file-grid">
+      <div class="file-grid" data-size="M">
         {% for f in files %}
         <article class="file-card" data-versions="{{ f.version_ids | join(',') }}">
           {% if user.has_role('operator') %}<label class="pick-hit"><input type="checkbox" name="ids" value="{{ f.id }}" class="file-pick" aria-label="{{ t('files.select', name=f.original_name) }}"></label>{% endif %}

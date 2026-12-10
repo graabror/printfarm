@@ -20,6 +20,10 @@ Approved by the operator 2026-11-30: a page "Statistics" in the menu. The period
   today cannot be chosen. Keys: the arrows move a day or a week, Page Up and Page Down a month, Home and End to the
   start and end of the week, Enter or Space chooses, Escape closes the panel and returns to **Custom…**. Without
   scripts the links and the two date fields still work; only the calendar is missing.
+- **The days kept** (1.0.17, B4; operator 2026-12-10): the line "Statistics are kept for 90 days" (the number from
+  Settings › Statistics, with a link there for administrators) is in the **Custom…** panel, under the dates, no longer
+  under the last table. The date fields and the calendar start at the first day kept, the first whole one: the nightly clean-up counts the days back from its own hour, so the day before has lost its first hours, and a period that begins on it gets the note. A Custom panel opened on a longer period is filled from the first day kept, so it can be sent as it is. When the period, or what it is
+  compared with, begins before that day, a yellow note above the figures says so; otherwise nothing is shown.
 - **‹ ›** beside the period step to the period before or after of the same kind: a day, a week (Monday to Sunday),
   a month or a year steps by one; any other run of N days steps N days. **›** is dimmed when the next period has not
   begun.
@@ -30,12 +34,23 @@ Approved by the operator 2026-11-30: a page "Statistics" in the menu. The period
   `month`, `lastmonth`, `year`, `30d` (any `Nd`), `?last=N`, or `?from=2026-12-07&to=2026-12-09`. The links from before
   1.0.16 still work: `?p=7d` and `?p=30d` are the last 7 and 30 days (today included), and `?p=24h` is the last 24
   hours counted in hours, compared with the 24 hours before, without arrows.
-- **Compared with the period before:** under the four numbers at the top, "+5 from 40" says the change from the
-  period before (percentage points for the success rate and utilisation). A sentence names both periods and the
-  length: "Mon 7 Dec – Wed 9 Dec (3 days) · compared with the week before (Mon 30 Nov – Wed 2 Dec)". A period that
-  has not ended is compared with the same stretch of the one before, up to the same time of day, so a week that
-  has just begun is not compared with a whole week. A whole month is compared with the whole month before, whatever
-  their lengths.
+- **Compared with the period before (B5, 2026-12-10):** the sentence above the figures says what is compared: "Mon 7
+  Dec – Wed 9 Dec (3 days) · the figures and the graph below are compared with the week before (Mon 30 Nov – Wed 2
+  Dec)". Under each of the four numbers, "Week before: 40 (+5)" says what it was and the change (percentage points
+  for the success rate and utilisation), green when it is better and red when it is worse (fewer cancelled is
+  better). When the period before has no prints, the prints figure says "Week before: no prints" and the success
+  rate and cancelled say nothing. The tables below the graph are not compared. A period that has not ended is
+  compared with the same stretch of the one before, up to the same time of day, so a week that has just begun is
+  not compared with a whole week. A whole month is compared with the whole month before, whatever their lengths.
+  Until 1.0.16 each number said "+5 from 40" and the sentence said only "compared with the week before".
+- **The graph (B5, 2026-12-10):** under the four numbers, the prints of the period as blue bars, the failed ones as a
+  red top, and the period before as a grey bar beside each: the first day beside the first day (Monday beside
+  Monday). One bar per hour for one day or the last 24 hours (in whole hours of the clock: 25 bars, the first and the last cut at the period's start and at now), per day up to 31 days, per week (from the first day)
+  up to 183 days, and per calendar month beyond. The days of a period that have not come yet show only the grey
+  bar, and the grey bars are whole days, hours or weeks (the four numbers stop at the same time of day). A month
+  longer than the one before has no grey bar on its last day. Each bar's tooltip gives the numbers, and a table
+  hidden on screen gives them to a screen reader. The bars are counted in one query: the spans joined to the time
+  index `prints_ended`.
 
 - **Content:** key figures (prints, success rate, utilisation, cancelled), per model, problem printers, error types, utilisation per printer, and per file.
 - **All prints count**, also those started from the screen, Bambu Studio or Bambuddy; the app sees them in the status changes. Each print is stored with its job name in `prints` (migration 29). Prints before 2026-11-30 were rebuilt once from the event log, without job names.

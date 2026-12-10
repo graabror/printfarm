@@ -33,6 +33,27 @@ MAX_FILE = 20 * 1024 * 1024
 # Bambu language code → language code in the app (only languages the app can show are stored)
 LANG_MAP = {"en": "en"}
 
+# B2 (operator 2026-12-10): a code Bambu gives no text for gets a hint from the codes next to it on the same model,
+# "probably the camera or USB storage". The words are looked for in the English texts; the hint is our own text
+# (hms.fam.*), marked "probably", and never a text Bambu wrote for another code or model.
+FAMILIES = (
+    ("camera", re.compile(r"\bcamera|live ?view", re.I)),
+    ("lidar", re.compile(r"lidar", re.I)),
+    ("storage", re.compile(r"\bUSB\b|storage|SD card|micro ?SD", re.I)),
+    ("ams", re.compile(r"\bAMS\b")),
+    ("nozzle", re.compile(r"nozzle|hot ?end|extruder", re.I)),
+    ("bed", re.compile(r"heat ?bed|hot ?bed|build plate", re.I)),
+    ("fan", re.compile(r"\bfans?\b", re.I)),
+    ("filament", re.compile(r"filament", re.I)),
+    ("motion", re.compile(r"motor|\baxis|homing", re.I)),
+    ("door", re.compile(r"\bdoor\b", re.I)),
+    ("chamber", re.compile(r"chamber", re.I)),
+    ("cutter", re.compile(r"cutter", re.I)),
+    ("network", re.compile(r"wi-?fi|network|\bcloud\b", re.I)),
+    ("power", re.compile(r"power supply|voltage", re.I)),
+    ("firmware", re.compile(r"firmware|upgrade", re.I)),
+)
+
 
 class HmsImportError(Exception):
     pass
@@ -93,6 +114,7 @@ class HmsCatalog:
         self._dev = {(r["code"], r["lang"], r["device"]): r["text"]
                      for r in self.db.all("SELECT code, lang, device, text FROM hms_device_texts")}
         self._devices = sorted({d for _, _, d in self._dev})
+        self._families: Dict[Tuple[str, Optional[str]], Tuple[str, ...]] = {}
 
     def count(self) -> int:
         return len({c for c, _ in self._cache} | {c for c, _, _ in self._dev})
@@ -132,6 +154,40 @@ class HmsCatalog:
             if t:
                 return t
         return None
+
+    def families(self, code: str, device: Optional[str] = None) -> Tuple[str, ...]:
+        """For a code without text: what the codes next to it on the same model are about, at most two families
+        (keys of FAMILIES), most common first. Empty when fewer than two neighbours have a text or they do not
+        agree. Neighbours: the same first three groups (HMS_0500_0600_0002_*), else the first two; a print error
+        (PRINT_ERROR_0300_*) has only the first."""
+        key = (code, device)
+        if key not in self._families:
+            self._families[key] = self._find_families(code, device)
+        return self._families[key]
+
+    def _find_families(self, code: str, device: Optional[str]) -> Tuple[str, ...]:
+        if device:
+            pool = {c: t for (c, l, d), t in self._dev.items() if d == device and l == DEFAULT_LANG and c != code and t}
+        else:
+            pool = {c: t for (c, l), t in self._cache.items() if l == DEFAULT_LANG and c != code and t}
+        parts = code.split("_")
+        # The wider cut only for HMS_ codes: for PRINT_ERROR_0300_400C it would be PRINT_ERROR_, every print
+        # error on the model (Kvalitet L4).
+        for cut in ((1, 2) if code.startswith("HMS_") else (1,)):
+            if len(parts) - cut < 2:
+                break
+            prefix = "_".join(parts[:-cut]) + "_"
+            texts = [t for c, t in pool.items() if c.startswith(prefix)]
+            if len(texts) >= 2:
+                break
+        else:
+            return ()
+        if len(texts) < 2:
+            return ()
+        need = max(2, -(-len(texts) * 2 // 5))  # at least two, and at least 40 % of the neighbours
+        counts = [(sum(1 for t in texts if rx.search(t)), name) for name, rx in FAMILIES]
+        hits = sorted((c for c in counts if c[0] >= need), key=lambda c: -c[0])
+        return tuple(name for _, name in hits[:2])
 
     def import_files(self, files: Iterable[Tuple[str, bytes]], actor: Optional[str], source: str) -> Dict[str, int]:
         per_dev: Dict[Tuple[str, str, str], str] = {}

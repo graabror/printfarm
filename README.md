@@ -4,7 +4,7 @@
 
 A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
 
-Version 1.0.16. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
+Version 1.0.17. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
 
 > **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
 
@@ -52,7 +52,7 @@ The same line works on Linux with Docker. Step by step, and other ports and fold
 For a Linux PC or a Raspberry Pi, with the same systems as above.
 
 1. On any other computer that is online, download the stick maker and double-click it: [for a Mac](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip) (open the zip, then `printfarm-stick.command`) or [for Windows](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip) (open the zip, then `printfarm-stick.cmd`). On Linux: `sh printfarm-stick.sh` from [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh). It fetches what the stick needs from printfarm's release page, checks every file, and writes it to the USB stick.
-2. It asks one thing first. Automatic slicing means printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings); without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer. **Simple:** printfarm itself, one file of about 50 MB. **With automatic slicing:** automatic slicing needs Docker, also without a network, so the stick then carries Docker and the slicer too, 1.5 to 3 GB; the tool shows the size before it fetches anything big. **Unsure? Choose Simple:** slicing can be added later with a new stick. Use a stick formatted FAT32 or exFAT, as most new sticks are.
+2. It asks one thing first. Automatic slicing means printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings); without it you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer. **Yes** (recommended, the default): automatic slicing needs Docker, also without a network, so the stick carries printfarm in Docker, Docker and the slicer for every system and processor printfarm runs on, about 1.7 GB; the tool shows the size before it fetches anything big. **No:** printfarm itself, one file of about 50 MB; slicing can be added later with a new stick. Use a stick formatted FAT32 or exFAT, as most new sticks are.
 3. Put the stick in the printfarm machine, open Terminal there and paste the line. With windows and a mouse on that machine:
 
 ```bash
@@ -61,7 +61,7 @@ sudo sh /media/*/*/printfarm-installer.sh
 
 With only text, no windows: the line for that is in step 3 of [install-usb.md](docs/operations/install-usb.md#install-from-the-stick).
 
-The installer asks how to install when the stick carries Docker. Without the stick maker, for the simple way only: copy [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) to the top of a USB stick yourself.
+When the stick carries automatic slicing, the installer asks whether to install with it; Enter alone gives yes. Without the stick maker, for the simple way only: copy [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) to the top of a USB stick yourself.
 
 Step by step, with a guide to print: [docs/operations/install-usb.md](docs/operations/install-usb.md).
 

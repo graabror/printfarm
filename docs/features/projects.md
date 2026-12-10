@@ -25,7 +25,14 @@ The design, decided with the operator, is in [design/projects.md](../design/proj
 Built 2026-12-08, simulated. Decided with the operator before the build:
 
 - Each part has one **drop zone** (operator 2026-12-08: one place, not two boxes). Drag one or more files onto it,
-  or press **Choose files**; they are sent at once and sorted by kind:
+  or press **Choose files**; they are sent at once and sorted by kind. **Choose from the archive…** beside it
+  (feedback #36, operator 2026-12-10) opens a search among the files already in the archive, in every folder;
+  **Use** sorts the chosen file the same way. A file at the top of the archive moves in under the part's folder,
+  as an upload of the same file does (the archive keeps one copy); a file in a folder, such as another project's
+  part or a folder sorted by hand, stays where it is and the part uses it there (Kvalitet L3, 2026-12-10; until
+  then it moved, out of the other project's folder). The search is done by the database: the files with a
+  matching extension and name, newest first, at most 50. A file already on the part, or a source file while automatic slicing
+  is off, is listed with the reason and cannot be chosen (`GET /api/projects/<id>/archive?part=&q=`, operator):
   - a **source file** (STL, 3MF, OBJ, STEP) is sliced for every printer type among the project's own printers
     (its own printers and the shared printers), not the whole farm, with the **material** chosen beside the zone. A 3MF project from
     OrcaSlicer or Bambu Studio keeps **its own settings** (layer height, walls, infill, supports) when it was made
@@ -89,7 +96,7 @@ In the file archive, under a top folder the app shows as **Projects** (Prosjekte
 is `projects`, and it cannot be renamed; decided 2026-12-09, 1.0.16): one folder per project, named by its reference (by its name
 when it has no reference), and one folder per part inside it: `projects/<reference>/<part>`. Files keep the name they
 were uploaded with. A file that is already in the archive moves into the part's folder when it is added, since the
-archive keeps one copy of a file. A new reference or name renames the folder. A copied project gets its own folder; its
+archive keeps one copy of a file; one chosen with **Choose from the archive…** from a folder stays in that folder. A new reference or name renames the folder. A copied project gets its own folder; its
 parts point to the same files until new ones are uploaded. **Copy project** has three ticks, all on by default:
 **Source files**, **Materials** and **Slicer settings** (the part's print quality, Adjust and its profiles per type). Nothing is
 sliced in the copy until it is asked for. The copy is a new order: its name gets " (2)" when taken, it has no

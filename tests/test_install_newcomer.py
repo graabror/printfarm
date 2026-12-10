@@ -73,5 +73,5 @@ def test_the_readme_says_who_must_log_in_is_chosen_at_install():
     assert "`off` (default)" not in t
     assert "Who must log in is chosen during the installation" in t and "Settings › Remote access" in t
     assert "refused while access from outside is on" in t and "docs/operations/configuration.md" in t
-    assert "Unsure? Choose Simple" in t
+    assert "**Yes** (recommended, the default)" in t  # E2: slicing is the default on the stick
     assert "`off` (типово)" not in (ROOT / "docs" / "uk" / "README.md").read_text(encoding="utf-8")

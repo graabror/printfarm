@@ -37,6 +37,10 @@
     doc.querySelectorAll("details:not([open])").forEach(function (d) {
       Array.prototype.slice.call(d.children).forEach(function (c) { if (c.tagName !== "SUMMARY") c.remove(); });
     });
+    // html2canvas draws a <summary>'s marker as a list number ("1.", "2." outside the box) and the hidden "Skip to
+    // content" link over the farm's name (feedback #36). Neither is on the page as it looks.
+    doc.querySelectorAll("summary").forEach(function (sm) { sm.style.listStyle = "none"; });
+    doc.querySelectorAll(".skip-link").forEach(function (a) { a.remove(); });
     doc.querySelectorAll("*").forEach(function (node) {
       var cs = win.getComputedStyle(node);
       COLOR_PROPS.forEach(function (prop) {

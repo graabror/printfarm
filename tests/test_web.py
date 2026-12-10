@@ -53,7 +53,7 @@ def test_api_wall_tiles_unknowns_and_errors(clock, services):
     t = {x["id"]: x for x in data["tiles"]}
     assert t["p1s"]["cls"] == "print" and t["p1s"]["d"]["progress"] == "42 %"
     assert t["p1s"]["d"]["job"] == "petg_<test>"  # raw text; the browser escapes it (esc in wall.js)
-    assert t["p1s"]["errors"] == [{"code": "E1", "text": "Door open", "severity": "warning"}]
+    assert t["p1s"]["errors"] == [{"code": "E1", "text": "Door open", "severity": "warning", "hint": None}]
     assert t["p1s"]["d"]["remaining"] == "ukjent" and t["p1s"]["temps"][0]["value"] == "ukjent"
     assert t["core"]["cls"] == "access" and t["core"]["attention"] is True  # B3: a rejected login needs a person
     assert t["core"]["d"]["connection"] == "Pålogging avvist"

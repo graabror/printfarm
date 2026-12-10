@@ -14,7 +14,7 @@
 <body data-l-pw-show="{{ t('pw.show') }}" data-l-pw-hide="{{ t('pw.hide') }}" {% block body_attrs %}{% endblock %}>
   <a class="skip-link" href="#main">{{ t('nav.skip') }}</a>
   <header class="top">
-    <h1 class="brand"><a href="/">{{ farm_name or t('app.title') }}</a></h1>
+    <h1 class="brand"><a href="/" data-game="{{ asset('js/snake.js') }}">{{ farm_name or t('app.title') }}</a></h1>
     <button type="button" class="btn menu-btn" id="menuBtn" aria-expanded="false" aria-controls="topmenu">{{ t('nav.menu') }}</button>
     <div class="topmenu" id="topmenu">
     {% if user %}

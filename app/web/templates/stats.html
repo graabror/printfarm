@@ -2,11 +2,13 @@
 {% block title %}{{ t('stats.title') }} · {{ t('app.title') }}{% endblock %}
 {% macro dec(v) %}{% if lang == 'en' %}{{ v }}{% else %}{{ (v ~ '') | replace('.', ',') }}{% endif %}{% endmacro %}
 {% macro pct(v) %}{% if v is none %}<span class="muted">{{ t('ui.unknown') }}</span>{% else %}{{ v }} %{% endif %}{% endmacro %}
-{% macro delta(cur, old, unit='') %}{% if cur is not none and old is not none %}{% set d = cur - old %}<small class="stats-delta">{{ t('stats.delta', d=('+' ~ dec(d) if d > 0 else ('−' ~ dec(-d) if d < 0 else '±0')), v=(dec(old) ~ unit)) }}</small>{% endif %}{% endmacro %}
+{# B5 (operator 2026-12-10): what each number was in the period before, and the change, green when it is better #}
+{% macro delta(cur, old, when, unit='', dir=1) %}{% if cur is not none and old is not none %}{% set d = cur - old %}{% set n = ((d if d > 0 else -d) ~ '') if lang == 'en' else ((d if d > 0 else -d) ~ '') | replace('.', ',') %}{% set mark = ('<span class="' ~ ('better' if d * dir > 0 else ('worse' if d * dir < 0 else '')) ~ '">' ~ ('+' ~ n if d > 0 else ('−' ~ n if d < 0 else '±0')) ~ '</span>') | safe %}<small class="stats-delta">{{ t('stats.vs', when=when, v=(dec(old) ~ unit), d='@@D@@') | e | replace('@@D@@', mark) }}</small>{% endif %}{% endmacro %}
 {% macro day(iso) %}<time datetime="{{ iso }}" data-day>{{ iso }}</time>{% endmacro %}
 {% macro span(a, b) %}{% if a == b %}{{ day(a) }}{% else %}{{ day(a) }} – {{ day(b) }}{% endif %}{% endmacro %}
 {% block head %}<script src="{{ asset('js/stats.js') }}" defer></script>{% endblock %}
 {% block main %}
+{% set when_before = t('stats.before.days', n=per.days) if per.kind == 'days' else t('stats.before.' ~ per.kind) %}
 {# Statistikk (docs/features/statistics.md): godkjent skisse 2026-11-30. #}
 <div class="panel-head stats-head" id="statsHead" data-tz="{{ tz_used }}">
   <h2>{{ t('stats.title') }}</h2>
@@ -30,31 +32,50 @@
         </div>
         <form method="get" action="/stats" class="stats-range">
           <div class="stats-dates">
-            <label>{{ t('stats.from') }} <input type="date" name="from" id="statsFrom" value="{{ per.start or '' }}" max="{{ per.today }}" required></label>
-            <label>{{ t('stats.to') }} <input type="date" name="to" id="statsTo" value="{{ per.end or '' }}" max="{{ per.today }}" required></label>
+            <label>{{ t('stats.from') }} <input type="date" name="from" id="statsFrom" value="{{ [per.start, keep_from]|max if per.start and keep_from else (per.start or '') }}"{% if keep_from %} min="{{ keep_from }}"{% endif %} max="{{ per.today }}" required></label>
+            <label>{{ t('stats.to') }} <input type="date" name="to" id="statsTo" value="{{ [per.end, keep_from]|max if per.end and keep_from else (per.end or '') }}"{% if keep_from %} min="{{ keep_from }}"{% endif %} max="{{ per.today }}" required></label>
           </div>
-          <div class="stats-cal" id="statsCal" data-today="{{ per.today }}" data-prev="{{ t('stats.cal.prev') }}" data-next="{{ t('stats.cal.next') }}" data-help="{{ t('stats.cal.help') }}" hidden></div>
+          <div class="stats-cal" id="statsCal" data-today="{{ per.today }}" data-min="{{ keep_from or '' }}" data-prev="{{ t('stats.cal.prev') }}" data-next="{{ t('stats.cal.next') }}" data-help="{{ t('stats.cal.help') }}" hidden></div>
           <button type="submit" class="btn primary">{{ t('stats.show') }}</button>
         </form>
+        <p class="note stats-keep">{{ t('stats.keep_note', n=keep_days) }}{% if user.has_role('admin') %} <a href="/settings/statistics">{{ t('stats.settings_link') }}</a>{% endif %}</p>
       </div>
     </details>
   </div>
 </div>
 <div class="stats-period">
   {% if per.prev_query %}<a class="btn stats-step" href="/stats?{{ per.prev_query }}" aria-label="{{ t('stats.prev') }}" title="{{ t('stats.prev') }}">‹</a>{% endif %}
-  <p aria-live="polite">{% if per.kind == 'hours' %}<b>{{ t('stats.last24') }}</b> · {{ t('stats.compare.hours') }}{% else %}<b>{{ span(per.start, per.end) }}</b>
+  <p aria-live="polite">{% if per.kind == 'hours' %}<b>{{ t('stats.last24') }}</b> · {{ t('stats.compared.hours') }}{% else %}<b>{{ span(per.start, per.end) }}</b>
     {{ t('stats.length_one') if per.days == 1 else t('stats.length', n=per.days) }} ·
-    {{ t('stats.compare.days', n=per.days) if per.kind == 'days' else t('stats.compare.' ~ per.kind) }}
+    {{ t('stats.compared.days', n=per.days) if per.kind == 'days' else t('stats.compared.' ~ per.kind) }}
     <span class="muted">({{ span(per.prev_start, per.prev_end) }})</span>{% endif %}</p>
   {% if per.kind != 'hours' %}{% if per.next_query %}<a class="btn stats-step" href="/stats?{{ per.next_query }}" aria-label="{{ t('stats.next') }}" title="{{ t('stats.next') }}">›</a>
   {% else %}<span class="btn stats-step" aria-disabled="true" title="{{ t('stats.next_none') }}">›</span>{% endif %}{% endif %}
 </div>
+{% if cut %}<p class="warn-box stats-cut" role="note">{{ t('stats.cut.' ~ cut, date='@@DATE@@', n=keep_days) | replace('@@DATE@@', day(keep_from)) }}</p>{% endif %}
 <div class="stats-kpis">
-  <div class="stats-kpi"><span>{{ t('stats.prints') }}</span><b>{{ st.prints }}</b><small>{{ t('stats.per_day', n=dec(st.per_day)) }}</small>{{ delta(st.prints, before.prints) }}</div>
-  <div class="stats-kpi"><span>{{ t('stats.success') }}</span><b>{{ pct(st.success) }}</b><small>{{ t('stats.success_detail', f=st.finished, b=st.failed) }}</small>{{ delta(st.success, before.success, ' %') }}</div>
-  <div class="stats-kpi"><span>{{ t('stats.util') }}</span><b>{{ pct(st.util) }}</b><small>{{ t('stats.util_detail') }}</small>{{ delta(st.util, before.util, ' %') }}</div>
-  <div class="stats-kpi"><span>{{ t('stats.cancelled') }}</span><b>{{ st.cancelled }}</b><small>{{ t('stats.cancelled_detail') }}</small>{{ delta(st.cancelled, before.cancelled) }}</div>
+  <div class="stats-kpi"><span>{{ t('stats.prints') }}</span><b>{{ st.prints }}</b><small>{{ t('stats.per_day', n=dec(st.per_day)) }}</small>{% if before and before.prints == 0 %}<small class="stats-delta">{{ t('stats.vs_none', when=when_before) }}</small>{% else %}{{ delta(st.prints, before.prints, when_before) }}{% endif %}</div>
+  <div class="stats-kpi"><span>{{ t('stats.success') }}</span><b>{{ pct(st.success) }}</b><small>{{ t('stats.success_detail', f=st.finished, b=st.failed) }}</small>{{ delta(st.success, before.success, when_before, ' %') }}</div>
+  <div class="stats-kpi"><span>{{ t('stats.util') }}</span><b>{{ pct(st.util) }}</b><small>{{ t('stats.util_detail') }}</small>{{ delta(st.util, before.util, when_before, ' %') }}</div>
+  <div class="stats-kpi"><span>{{ t('stats.cancelled') }}</span><b>{{ st.cancelled }}</b><small>{{ t('stats.cancelled_detail') }}</small>{% if before and before.prints %}{{ delta(st.cancelled, before.cancelled, when_before, '', -1) }}{% endif %}</div>
 </div>
+
+{% if chart %}{% set top = [1] + chart | map(attribute='n') | list + chart | rejectattr('before', 'none') | map(attribute='before') | list %}{% set top = top | max %}{% set step = ((chart | length) / 12) | round(0, 'ceil') | int %}
+<section class="panel stats-chart-panel">
+  <h3 id="statsChartH">{{ t('stats.chart.unit.' ~ chart_unit) }}</h3>
+  <div class="stats-chart" data-unit="{{ chart_unit }}" aria-hidden="true">
+    {% for b in chart %}<div class="sc-col" title="{% if not b.future %}{{ t('stats.chart.tip', n=b.n, bad=b.failed) }}{% endif %}{% if b.before is not none %}{% if not b.future %} · {% endif %}{{ when_before }}: {{ b.before }}{% endif %}">
+      <div class="sc-bars">{% if b.before is not none %}<i class="sc-prev" data-h="{{ (100 * b.before / top) | round(1) }}"></i>{% endif %}{% if not b.future %}<i class="sc-now" data-h="{{ (100 * b.n / top) | round(1) }}">{% if b.failed %}<i class="sc-bad" data-h="{{ (100 * b.failed / b.n) | round(1) }}"></i>{% endif %}</i>{% endif %}</div>
+      <time class="sc-at" datetime="{{ b.at }}" data-tick="{{ chart_unit }}"{% if loop.index0 % step %} data-skip{% endif %}>{{ b.at[11:13] if chart_unit == 'hour' else b.at[5:] }}</time>
+    </div>{% endfor %}
+  </div>
+  <p class="stats-legend muted"><span><i class="sc-now"></i>{{ t('stats.chart.now') }}</span><span><i class="sc-bad"></i>{{ t('stats.chart.failed') }}</span><span><i class="sc-prev"></i>{{ when_before }}</span></p>
+  <table class="visually-hidden" aria-labelledby="statsChartH">
+    <thead><tr><th>{{ t('stats.chart.col.when') }}</th><th>{{ t('stats.chart.col.prints') }}</th><th>{{ t('stats.chart.col.failed') }}</th><th>{{ when_before }}</th></tr></thead>
+    <tbody>{% for b in chart %}<tr><td><time datetime="{{ b.at }}" data-tick="{{ chart_unit }}">{{ b.at }}</time></td><td>{{ '' if b.future else b.n }}</td><td>{{ '' if b.future else b.failed }}</td><td>{{ '' if b.before is none else b.before }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
 
 <section class="panel">
   <h3>{{ t('stats.by_model') }}</h3>
@@ -116,5 +137,4 @@
   {% else %}<p class="empty">{{ t('stats.no_files') }}</p>{% endif %}
 </section>
 
-<p class="note">{{ t('stats.keep_note', n=keep_days) }}{% if user.has_role('admin') %} <a href="/settings/statistics">{{ t('stats.settings_link') }}</a>{% endif %}</p>
 {% endblock %}

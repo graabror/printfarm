@@ -160,12 +160,12 @@ sudo PRINTFARM_INSTALL_WAY=docker PRINTFARM_INSTALL_LOGIN=remote PRINTFARM_INSTA
 
 | Variable | Values | Question it answers |
 |---|---|---|
-| `PRINTFARM_INSTALL_WAY` | `simple`, `docker` | How to install |
+| `PRINTFARM_INSTALL_WAY` | `simple`, `docker` | How to install. Default `docker` when the stick carries automatic slicing, else `simple` |
 | `PRINTFARM_INSTALL_LOGIN` | `off`, `remote`, `all` | Who must log in. With no keyboard and no value: `remote` |
 | `PRINTFARM_INSTALL_ADMIN` | a user name | The name of the first administrator |
 | `PRINTFARM_ADMIN_PASSWORD` | a password of at least 10 characters | The administrator's password. It is passed on to `printfarm create-admin`; the installer does not store it. Without it, create the administrator afterwards with `sudo printfarm create-admin`. Read it with `read -rs PRINTFARM_ADMIN_PASSWORD && export PRINTFARM_ADMIN_PASSWORD` rather than typing it in front of the line, where it lands in the shell's history |
-| `PRINTFARM_INSTALL_SLICER` | `yes`, `no` | Automatic slicing (Docker) |
-| `PRINTFARM_INSTALL_ORCA` | `yes`, `no` | The full OrcaSlicer in the browser (Docker) |
+| `PRINTFARM_INSTALL_SLICER` | `yes`, `no` | Automatic slicing (Docker). Unset: installed when the USB stick carries it and the machine has room for it; `no` leaves it out |
+| `PRINTFARM_INSTALL_ORCA` | `yes`, `no` | The full OrcaSlicer in the browser (Docker). Asked only when it is on the stick; `yes` fetches it otherwise. Default `no` |
 | `PRINTFARM_INSTALL_ADDUSER_SHA256` | the SHA-256 of `adduser_<version>_all.deb` | Installs adduser from the stick on a system with no package lists to check it against, without a keyboard. With a keyboard the installer shows the checksum and asks |
 | `PRINTFARM_INSTALL_MOVE` | `yes`, `no` | On a machine with printfarm installed the simple way: move it to Docker instead of updating it. Default `no` |
 
@@ -177,12 +177,12 @@ The tool that fills the USB stick with what Docker needs (`printfarm-stick.sh`, 
 
 | Variable | Values | Question it answers |
 |---|---|---|
-| `PRINTFARM_STICK_SYSTEM` | `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all` | Which system the printfarm machine has |
-| `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | Which processor |
-| `PRINTFARM_STICK_WAY` | `simple`, `docker` | One file, or Docker with automatic slicing |
+| `PRINTFARM_STICK_SYSTEM` | `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all` | A smaller stick for one system (default `all`; not asked) |
+| `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | A smaller stick for one processor (default `both`; not asked) |
+| `PRINTFARM_STICK_WAY` | `simple`, `docker` | One file, or Docker with automatic slicing (the answer to "Automatic slicing?"; default `docker`) |
 | `PRINTFARM_STICK_DEST` | a folder | Where to write, instead of asking which USB stick |
 | `PRINTFARM_STICK_SLICER` | `yes`, `no` | Whether to bring automatic slicing (the slicer image and OrcaSlicer). Default `yes` |
-| `PRINTFARM_STICK_ORCA` | `yes`, `no` | Whether to bring the OrcaSlicer image |
+| `PRINTFARM_STICK_ORCA` | `yes`, `no` | Whether to bring the full OrcaSlicer image for the browser. Not asked; default `no` |
 | `PRINTFARM_STICK_YES` | `1` | Go ahead without asking for confirmation |
 
 The whole USB procedure: [usb.md](usb.md).

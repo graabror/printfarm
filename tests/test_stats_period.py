@@ -3,6 +3,7 @@ with the period before, the viewer's time zone and the old links."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -123,7 +124,7 @@ def test_page_shows_the_period_the_comparison_and_the_picker(services):
         assert re.search(r'name="last"[^>]*value="45"', c.get("/stats?last=45").text)
         assert '<a href="/stats?p=' in page and "Custom…" in page and 'name="last"' in page
         assert 'type="date" name="from"' in page and 'id="statsCal"' in page and "js/stats.js" in page
-        assert 'class="stats-delta"' in page and "±0 from 0" in page
+        assert 'class="stats-delta"' in page and "Week before: no prints" in page and "from 0" not in page
         assert "Last 24 hours" in c.get("/stats?p=24h").text  # an old link
         assert c.get("/stats?p=7d").status_code == 200 and c.get("/stats?from=2026-01-01&to=2026-12-31").status_code == 200
         today = c.get("/stats?p=today").text
@@ -202,3 +203,24 @@ def test_an_ongoing_period_is_compared_by_the_local_calendar_across_summer_time(
     now = datetime(2026, 10, 27, 9, 0, tzinfo=OSLO).timestamp()
     m = sp.parse({"p": "7d"}, now, OSLO)
     assert m.prev_until == datetime(2026, 10, 20, 9, 0, tzinfo=OSLO).timestamp()
+
+
+def test_the_days_kept_are_in_the_custom_menu_and_a_cut_period_is_warned(services):
+    """B4 (operator 2026-12-10): "kept for 90 days" stood alone under the last table. It is now beside the Custom
+    dates, which (and the calendar) start at the first day kept, and a warning shows only when the period or what
+    it is compared with begins before that day."""
+    features_on(services.db, "stats")
+    with TestClient(create_app(*_app(services))) as c:
+        login(c)
+        page = c.get("/stats?p=7d").text
+        menu = page[page.index('id="statsCustom"'):page.index("</details>")]
+        assert "Statistics are kept for 90 days" in menu and 'href="/settings/statistics"' in menu
+        assert page.count("Statistics are kept for") == 1
+        assert re.search(r'name="from"[^>]*min="\d{4}-\d{2}-\d{2}"', page) and 'data-min="' in page
+        assert "stats-cut" not in page  # 7 days and the 7 before: inside what is kept
+        assert "stats-cut" in c.get("/stats?last=80").text  # compared with the 80 days before: cut
+        long = c.get("/stats?last=120").text
+        assert "stats-cut" in long and "The period begins before" in long
+        assert "&lt;time" not in long and re.search(r"begins before <time datetime=\"\d{4}-\d{2}-\d{2}\" data-day>", long)
+    js = (Path(__file__).resolve().parents[1] / "app/web/static/js/stats.js").read_text()
+    assert 'getAttribute("data-min")' in js and "prevMonth.disabled" in js and "d < earliest" in js

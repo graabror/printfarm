@@ -2,7 +2,7 @@
 
 **For:** a printfarm machine that is not online, or someone who would rather carry a file than type an address.
 **Systems:** Ubuntu 24.04 or 26.04, Debian 12 or 13, Raspberry Pi OS 64-bit, on a PC or a Raspberry Pi 4 or 5.
-**You need:** a USB stick (100 MB for the simple way; 4 GB or more with automatic slicing), and any computer that is online to make it. Use a stick formatted as FAT32 or exFAT, as most new sticks are; other formats may not open on the printfarm machine.
+**You need:** a USB stick (4 GB with automatic slicing, the default; 100 MB without it), and any computer that is online to make it. Use a stick formatted as FAT32 or exFAT, as most new sticks are; other formats may not open on the printfarm machine.
 
 This is way 2 of two: the printfarm machine has no internet. Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick. If it has: [way 1](install-linux.md) (and [Docker on a Mac or Windows](install-docker.md)).
 
@@ -12,10 +12,12 @@ A guide to print, with pictures of each step: [Printfarm-guide.pdf](https://gith
 
 Automatic slicing means printfarm makes the print file itself from a 3D model (an STL, or a 3MF without print settings). Without it, you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer, which is how most farms start.
 
-- **Simple:** printfarm itself, one file of about 50 MB. No automatic slicing.
-- **With automatic slicing:** automatic slicing needs Docker, also without a network. The stick then carries printfarm in Docker, Docker itself and the slicer for the printfarm machine: 1.5 to 3 GB. The stick maker shows the size before it fetches anything big. The installer asks which way when the stick carries Docker.
+The stick maker asks one question: **Automatic slicing?**
 
-**Unsure? Choose Simple.** Automatic slicing can be added later with a new stick made with slicing: the installer then offers to move printfarm to Docker, with its printers, jobs, files and users.
+- **Yes (recommended, the default):** the stick carries printfarm in Docker, Docker itself and the slicer, for every system and processor printfarm runs on, so you need not know what the printfarm machine has: about 1.7 GB. On the printfarm machine, Enter alone installs printfarm with automatic slicing.
+- **No:** printfarm itself, one file of about 50 MB. Automatic slicing can be added later with a new stick made with it: the installer then offers to move printfarm to Docker, with its printers, jobs, files and users.
+
+A smaller stick for one machine (about 700 MB), or one with the full OrcaSlicer for the browser: `sh printfarm-stick.sh --help` says how ([usb.md](usb.md)).
 
 ## Make the stick
 
@@ -24,7 +26,7 @@ Automatic slicing means printfarm makes the print file itself from a 3D model (a
    - Windows: [printfarm-stick-windows.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip). Right-click it, choose **Extract All**, then double-click `printfarm-stick.cmd` in the folder that opens (double-clicking it inside the zip does not work, and it says so). The first time Windows may say it protected your PC: choose **More info**, then **Run anyway**. On a PC whose PowerShell is locked by the organisation (Group Policy), the tool cannot run there: use another computer.
    - Linux, or in a terminal: [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh) and `sh printfarm-stick.sh` (on Windows: [printfarm-stick.ps1](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.ps1) and `powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1`).
 
-2. **Put a USB stick in that computer, and answer the questions.** The tool lists the USB sticks and other external disks it finds, with their names and sizes, and you choose; with more than one there is no default. It never lists the computer's own disk, never formats, and never deletes anything. On a Mac it stops before writing to a stick formatted for Macs only (APFS or Mac OS Extended), which Linux cannot read, and says how to erase it as ExFAT in Disk Utility; on Windows it says so when a stick has another format than FAT32 or exFAT; a stick that cannot be written to is named and not used. Without a stick it writes to its own folder, and you copy that to a stick afterwards. It asks simple or with automatic slicing (unsure: simple), and for slicing which system and processor the printfarm machine has.
+2. **Put a USB stick in that computer, and answer the questions.** The tool lists the USB sticks and other external disks it finds, with their names and sizes, and you choose; with more than one there is no default. It never lists the computer's own disk, never formats, and never deletes anything. On a Mac it stops before writing to a stick formatted for Macs only (APFS or Mac OS Extended), which Linux cannot read, and says how to erase it as ExFAT in Disk Utility; on Windows it says so when a stick has another format than FAT32 or exFAT; a stick that cannot be written to is named and not used. Without a stick it writes to its own folder, and you copy that to a stick afterwards. Then it asks whether to bring automatic slicing; Enter alone gives yes.
 
 3. **It fetches and checks.** Everything comes from printfarm's release page for the tool's own version (and for slicing, Docker's packages from Docker and the slicer from printfarm's image registry). Every file is checked against the release's `SHA256SUMS`, and that list against the release key's signature where the computer can check it (with OpenSSL 3; it says so when it cannot). This is the only step that uses the internet. At the end it reads the stick back, checks it, and says to eject it.
 

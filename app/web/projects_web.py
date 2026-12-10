@@ -50,6 +50,10 @@ def _short(iso: Optional[str], tz: Optional[tzinfo] = None) -> str:
     return t.strftime("%H:%M") if t.date() == datetime.now(t.tzinfo).date() else t.strftime("%Y-%m-%d %H:%M")
 
 
+# Files a part takes from the archive (feedback #36): the same kinds as the drop zone accepts.
+ARCHIVE_PICK_EXTS = (".stl", ".3mf", ".obj", ".step", ".stp", ".gcode", ".bgcode")
+
+
 def _int(value: Any) -> Optional[int]:
     try:
         return int(str(value))
@@ -474,7 +478,8 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
                 part_id = _int(form.get("part")) or 0
                 if ps.part(part_id)["project_id"] != project_id:
                     raise ProjectError(Msg("project.err.part_not_found"))
-                ps.add_file(part_id, _int(form.get("file_id")) or 0, user)
+                ps.add_from_archive(part_id, _int(form.get("file_id")) or 0, str(form.get("material", "")), user)
+                back = f"?tab=parts#part-{part_id}"
             else:
                 return JSONResponse({"detail": "bad request"}, status_code=400)
         except ProjectError as exc:
@@ -781,6 +786,56 @@ def register(app: FastAPI, *, jobs: Any, manager: Any, racks: Any, require: Call
                 rows.append({"id": r["row"], "name": tr.t("project.scope.row", lang) + " " + row_names.get(r["row"], "")})
         printers = sorted(ps.picker_printers(project_id), key=lambda x: x["name"].lower())
         return {"rows": rows, "racks": rack_list, "printers": printers}
+
+    @app.get("/api/projects/{project_id}/archive")
+    async def api_archive_files(request: Request, project_id: int) -> JSONResponse:
+        """Files in the archive that a part can take (feedback #36): ?part=<id>&q=<name>. The 50 newest that
+        match; each says whether it can be used and, if not, why."""
+        require(request, "operator")
+        qp = request.query_params
+        try:
+            pt = ps.part(_int(qp.get("part")) or 0)
+            if pt["project_id"] != project_id:
+                raise ProjectError(Msg("project.err.part_not_found"))
+        except ProjectError:
+            return JSONResponse({"ok": False}, status_code=404)
+        lang = lang_of(request)
+        sl = ps._slicing()
+        slicing_on = bool(sl is not None and sl.enabled)
+        on_part = {f["file_id"] for f in ps.files(pt["id"]) if f["state"] != "retired"} | {pt.get("source_file_id")}
+        out = []
+        q = str(qp.get("q", ""))[:100].strip().lower()
+        # The database picks the files by extension and name, newest first, and stops at 50 (Kvalitet P1): it is
+        # asked on every keystroke. SQLite lowers only A–Z, so a search with other letters (æ, ø, å, ї …) is
+        # matched here instead, still among the files with the right extensions only.
+        where = " OR ".join(["original_name LIKE ?"] * len(ARCHIVE_PICK_EXTS))
+        args: List[Any] = ["%" + e for e in ARCHIVE_PICK_EXTS]
+        sql = f"SELECT * FROM files WHERE deleted_at IS NULL AND ({where})"  # noqa: S608 (only placeholders)
+        if q and q.isascii():
+            sql += " AND instr(lower(original_name), ?) > 0"
+            args.append(q)
+        sql += " ORDER BY id DESC" + (" LIMIT 50" if not q or q.isascii() else "")
+        for row in jobs.archive.db.all(sql, args):
+            f = jobs.archive._decode(row)
+            if q and q not in f["original_name"].lower():
+                continue
+            prof = f.get("profile") or {}
+            source = prof.get("format") == "source"
+            why = None
+            if f["id"] in on_part:
+                why = "project.arch.on_part"
+            elif source and not slicing_on:
+                why = "project.arch.needs_slicing"
+            elif not source and not (prof.get("printer_key") and prof.get("nozzle")):
+                why = "project.err.file_no_type"
+            folder = jobs.archive.folder(f["folder_id"]) if f.get("folder_id") else None
+            out.append({"id": f["id"], "name": f["original_name"], "source": source,
+                        "type": "" if source else type_label(prof.get("printer_key"), prof.get("nozzle")),
+                        "folder": tr.text(Msg("files.root"), lang) if folder is None else folder["name"],
+                        "date": str(f.get("created_at") or "")[:10], "why": tr.t(why, lang) if why else ""})
+            if len(out) >= 50:
+                break
+        return JSONResponse({"ok": True, "files": out})
 
     @app.get("/api/projects/picker")
     async def api_picker(request: Request) -> JSONResponse:

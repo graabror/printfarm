@@ -66,28 +66,30 @@
 {% endif %}
 <section class="panel">
   {% if not jobs %}<p class="empty">{{ t('jobs.none_active') if tab == 'active' else t('jobs.none_finished') if tab == 'finished' else t('jobs.none_hidden') }}{% if tab == 'active' and user.has_role('operator') %} <a href="/files">{{ t('requests.none_link') }}</a>{% endif %}</p>{% else %}
-  <form method="post" action="/jobs/{{ 'unhide' if tab == 'hidden' else 'hide' }}" id="bulkForm">
+  <form method="post" action="/jobs/{{ 'discard' if tab == 'active' else 'unhide' if tab == 'hidden' else 'hide' }}" id="bulkForm"
+        {% if tab == 'active' %}data-confirm="{{ t('jobs.discard_confirm') }}"{% endif %}>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="back" value="{{ q() | replace('&amp;', '&') }}">
-  {% set selectable = tab != 'active' and user.has_role('operator') %}
+  {% set selectable = user.has_role('operator') and (tab != 'active' or discardable) %}
   {% if selectable %}
   <div class="bulk-bar">
     <label class="check"><input type="checkbox" id="selectAll"> {{ t('files.select_all') }}</label>
     <span class="muted" id="selCount" data-template="{{ t('files.selected', n='§') }}"></span>
-    <button type="submit" class="btn" data-needs-selection data-needs-selection-show disabled>{{ t('jobs.unhide') if tab == 'hidden' else t('jobs.hide') }}</button>
+    <button type="submit" class="btn" data-needs-selection data-needs-selection-show disabled>{% if tab == 'active' %}{{ t('jobs.discard') }}…{% else %}{{ t('jobs.unhide') if tab == 'hidden' else t('jobs.hide') }}{% endif %}</button>
   </div>
   {% endif %}
+  {% if tab == 'active' %}<p class="muted small">{{ t('jobs.discard_auto', n=discard_h) }}</p>{% endif %}
   <div class="table-wrap">
   <table class="table">
     <thead><tr>{% if selectable %}<th scope="col"><span class="visually-hidden">{{ t('files.select_all') }}</span></th>{% endif %}<th scope="col">#</th><th scope="col">{{ t('jobs.col_file') }}</th><th scope="col">{{ t('jobs.col_printer') }}</th><th scope="col">{{ t('jobs.col_state') }}</th><th scope="col">{{ t('jobs.col_ended') if tab != 'active' else t('jobs.col_changed') }}</th></tr></thead>
     <tbody>
       {% for j in jobs %}
       <tr>
-        {% if selectable %}<td><label class="pick-hit"><input type="checkbox" name="ids" value="{{ j.id }}" class="file-pick" aria-label="{{ t('jobs.select', id=j.id) }}"></label></td>{% endif %}
+        {% if selectable %}<td>{% if tab != 'active' or j.id in discardable %}<label class="pick-hit"><input type="checkbox" name="ids" value="{{ j.id }}" class="file-pick" aria-label="{{ t('jobs.select', id=j.id) }}"></label>{% endif %}</td>{% endif %}
         <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
         <td><a href="/jobs/{{ j.id }}">{{ j.original_name }}</a></td>
         <td>{{ j.printer_name }}</td>
-        <td><span class="chip {{ j.state_class }}">{{ j.state_label }}</span>{% if j.note and j.note.key == 'job.note.stopped' %} <span class="chip bad">{{ t('jobs.stopped') }}</span>{% endif %}{% if j.why_text %}<div class="muted why-line" title="{{ j.why_text }}">{{ j.why_text }}</div>{% endif %}</td>
+        <td><span class="chip {{ j.state_class }}">{{ j.state_label }}</span>{% if j.note and j.note.key == 'job.note.stopped' %} <span class="chip bad">{{ t('jobs.stopped') }}</span>{% endif %}{% if j.why_text %}<div class="muted why-line" title="{{ j.why_text }}">{{ j.why_text }}</div>{% endif %}{% if j.id in holding %}<div class="muted why-line">{{ t('jobs.holds_printer') }}</div>{% endif %}</td>
         {% set when = j.ended_at or j.updated_at %}
         <td class="muted tnum"><time datetime="{{ when }}" data-local="datetime">{{ when[:16].replace('T', ' ') }} UTC</time></td>
       </tr>

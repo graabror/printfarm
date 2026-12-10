@@ -19,7 +19,7 @@ from starlette.datastructures import UploadFile
 from app.web.flash import set_flash
 from app.auth import csrf_ok
 from app.domain import jobs as J
-from app.domain.jobs import JobError, JobService, feeder_msg
+from app.domain.jobs import DISCARD_FAILED_AFTER_H, JobError, JobService, feeder_msg
 from app.i18n import Msg, Translator
 from app.web.tiles import feeder_text
 
@@ -224,7 +224,8 @@ def register(
         plate = jobs.projects.plate_of_job(job_id) if jobs.projects.enabled() else None
         return render(request, "job.html", s, status_code=status_code, job=job_view(job, lang),
                       events=events, blockers=[tr.text(b, lang) for b in jobs.start_blockers(job)],
-                      transient=job["state"] in TRANSIENT, sig=readiness_sig(job, lang), error=error, plate=plate)
+                      transient=job["state"] in TRANSIENT, sig=readiness_sig(job, lang), error=error, plate=plate,
+                      holds_printer=jobs.holds_printer(job))
 
     PAGE = 50
 
@@ -251,7 +252,10 @@ def register(
         return render(request, "jobs.html", s, status_code=status_code, waiting=waiting,
                       jobs=[job_view(j, lang) for j in rows[:PAGE]], more=len(rows) > PAGE, page=page,
                       tab=tab, printer=printer, outcome=outcome, query=query, counts=counts,
-                      printer_choices=choices, auto_days=jobs.HIDE_AFTER_DAYS,
+                      printer_choices=choices, auto_days=jobs.HIDE_AFTER_DAYS, discard_h=DISCARD_FAILED_AFTER_H,
+                      discardable={j["id"] for j in rows[:PAGE] if jobs.failed_to_get_going(j) and not jobs.holds_printer(j)}
+                      if tab == "active" else set(),
+                      holding={j["id"] for j in rows[:PAGE] if tab == "active" and jobs.holds_printer(j)},
                       printers=printers_for_jobs(), error=error, selected=selected)
 
     def request_target(r: Dict[str, Any], lang: str) -> str:
@@ -303,6 +307,18 @@ def register(
         ids = [int(v) for v in form.getlist("ids") if str(v).isdigit()]
         n = jobs.hide(ids, s.user.username)
         return set_flash(RedirectResponse(_back(form), status_code=303), Msg("flash.jobs_hidden", n=n))
+
+    @app.post("/jobs/discard")
+    async def jobs_discard(request: Request) -> Response:
+        """Discard several jobs from Active (feedback #35). A job that holds its printer is kept."""
+        s = require(request, "operator")
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise forbidden()
+        ids = [int(v) for v in form.getlist("ids") if str(v).isdigit()]
+        n, kept = jobs.discard_many(ids, s.user.username)
+        msg = Msg("flash.jobs_discarded_kept", n=n, kept=kept) if kept else Msg("flash.jobs_discarded", n=n)
+        return set_flash(RedirectResponse(_back(form, "/jobs?tab=active"), status_code=303), msg)
 
     @app.post("/jobs/unhide")
     async def jobs_unhide(request: Request) -> Response:
@@ -445,4 +461,16 @@ def register(
 
     @app.post("/jobs/{job_id}/cancel")
     async def job_cancel(request: Request, job_id: int) -> Response:
-        return await action(request, job_id, lambda d, u: jobs.cancel(job_id, u), lambda: Msg("flash.job_discarded"))
+        released = []
+
+        def discard(d: Any, u: str) -> None:
+            # A job that holds its printer releases it in the same step, logged as a release (operator 2026-12-10,
+            # Kvalitet M2): discarding it must not lift the hold without it being said.
+            job = jobs.get(job_id)
+            if job is not None and jobs.holds_printer(job):
+                rq = getattr(jobs, "requests", None)
+                (rq.release if rq is not None else jobs.release)(job["printer_id"], u)
+                released.append(job_id)
+            jobs.cancel(job_id, u)
+        return await action(request, job_id, discard,
+                            lambda: Msg("flash.job_discarded_released" if released else "flash.job_discarded"))

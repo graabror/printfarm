@@ -458,6 +458,34 @@ def _figures(by: Counter, util: Dict[str, Dict[str, float]], since: float, until
             "cancelled": canc, "success": _rate(f, bad), "util": round(100.0 * printing / known) if known else None}
 
 
+def chart_counts(db: Any, buckets: List[Tuple[str, Tuple[float, float], Optional[Tuple[float, float]]]]) -> List[Dict[str, Any]]:
+    """The bars of the graph on Statistics (B5): prints per span, finished, failed and cancelled, and the prints in
+    the span of the period before that is set beside it. One query: a list of spans joined to the time index, so
+    each span reads only its own rows."""
+    spans: List[Any] = []
+    for i, (_label, cur, prev) in enumerate(buckets):
+        spans += [i, *_bounds(*cur)]
+        if prev:
+            spans += [-1 - i, *_bounds(*prev)]
+    rows = []
+    if spans:
+        values = ",".join(["(?,?,?)"] * (len(spans) // 3))
+        rows = getattr(db, "read_all", db.all)(
+            f"WITH b(i, lo, hi) AS (VALUES {values}) SELECT b.i AS i, p.outcome AS outcome, COUNT(*) AS n FROM b "
+            "JOIN prints AS p INDEXED BY prints_ended ON p.ended_at >= b.lo AND p.ended_at < b.hi "
+            "GROUP BY b.i, p.outcome", spans)
+    got: Dict[int, Counter] = defaultdict(Counter)
+    for r in rows:
+        got[r["i"]][r["outcome"]] += r["n"]
+    out = []
+    for i, (label, _cur, prev) in enumerate(buckets):
+        c, p = got.get(i, Counter()), got.get(-1 - i, Counter())
+        out.append({"at": label, "finished": c["FINISHED"], "failed": c["FAILED"], "cancelled": c["CANCELLED"],
+                    "n": c["FINISHED"] + c["FAILED"] + c["CANCELLED"],
+                    "before": (p["FINISHED"] + p["FAILED"] + p["CANCELLED"]) if prev else None})
+    return out
+
+
 def key_figures(db: Any, since: float, until: float, purged: Optional[float] = None) -> Dict[str, Any]:
     """Only the four numbers at the top, for the period the page is compared with."""
     got = _in_parallel(db, {"by": lambda r: _outcomes(r, since, until),
@@ -467,9 +495,10 @@ def key_figures(db: Any, since: float, until: float, purged: Optional[float] = N
 
 def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[str, Optional[str]], Optional[str]],
                   purged: Optional[float] = None, printer_names: Optional[Dict[str, Tuple[str, str]]] = None,
-                  compare: Optional[Tuple[float, float]] = None) -> Dict[str, Any]:
+                  compare: Optional[Tuple[float, float]] = None,
+                  chart: Optional[List[Tuple[str, Tuple[float, float], Optional[Tuple[float, float]]]]] = None) -> Dict[str, Any]:
     """Everything on the page for since <= t < until; with ``compare``, also the four numbers for that period
-    (``before``). Each query is bounded on both sides by an indexed time (prints.ended_at, event_log.at), so a
+    (``before``); with ``chart``, the bars of the graph (``chart``, see chart_counts). Each query is bounded on both sides by an indexed time (prints.ended_at, event_log.at), so a
     long range reads only its own rows."""
     now = until
     frm = _bounds(since, until)
@@ -484,6 +513,8 @@ def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[st
     if compare:
         parts["before_by"] = lambda r: _outcomes(r, compare[0], compare[1])
         parts["before_util"] = lambda r: utilization(r, compare[0], compare[1], purged)
+    if chart:
+        parts["chart"] = lambda r: chart_counts(r, chart)
     got = _in_parallel(db, parts)
     # The database counts; the app does not go through the prints one by one (132 000 of them took seconds,
     # measured 2026-12-07). The order of the groups is the order of the first print in each, as before.
@@ -578,6 +609,6 @@ def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[st
     first_live = got["first_live"]
     before = _figures(got["before_by"], got["before_util"], compare[0], compare[1]) if compare else None
 
-    return {"period": None, **figures, "before": before,
+    return {"period": None, **figures, "before": before, "chart": got.get("chart"),
             "models": model_rows, "problems": problems, "errors": error_rows, "utilization": util_rows,
             "files": file_rows, "files_since": first_live["t"] if first_live and first_live["t"] else None}

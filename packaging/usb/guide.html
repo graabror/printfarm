@@ -65,8 +65,11 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
     <b>Windows:</b> right-click the zip file, choose "Extract All", then double-click <code>printfarm-stick.cmd</code> in the folder that opens. The first
     time, Windows says it protected your PC. That is expected: choose "More info", then "Run anyway".</li>
   <li><b class="t">Answer its questions</b>
-    It shows the USB sticks it finds, with their names and sizes: type the number of yours. Then press Enter for <b>Simple</b>. It fetches the file from
-    printfarm's release page, checks it, writes it to the USB stick and checks it again. The window says when it is done.
+    It shows the USB sticks it finds, with their names and sizes: type the number of yours. Then it asks <b>Automatic slicing?</b>
+    Press Enter for yes: printfarm then makes the print file itself from a 3D model. That needs a stick of at least 4 GB
+    (about 1.7 GB is fetched). Type <code>2</code> for no: printfarm alone, one file of about 50 MB, and you slice the files yourself.
+    The page "With automatic slicing, or without?" further down says more. It fetches the files from
+    printfarm's release page, checks them, writes them to the USB stick and checks them again. The window says when it is done.
     It never formats the stick and never deletes anything on it.<br>
     <b>Without the stick maker:</b> download <code>printfarm-installer.sh</code> instead, and drag it from "Downloads" to the
     USB stick. Put it directly on the stick, not inside a folder.
@@ -110,10 +113,9 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
   </li>
   <li><b class="t">Type your password if you are asked</b>
     It is the password you log in to the machine with. <b>Nothing is shown while you type.</b> That is normal. Press Enter.</li>
-  <li><b class="t">Choose how to install, if you are asked</b>
-    This question appears only when the folder <code>printfarm-docker-…</code> is on the USB stick next to the file.
-    Press Enter for <code>1</code>, the simple way. Choose <code>2</code>, with Docker, if you want automatic slicing or
-    OrcaSlicer in the browser. The page "Simple, or with Docker?" further down says what to put on the USB stick for that.</li>
+  <li><b class="t">Press Enter for automatic slicing, if you are asked</b>
+    This question appears only when the USB stick was made with automatic slicing. Enter alone gives <code>1</code>, with
+    automatic slicing. Type <code>2</code> for printfarm without it.</li>
   <li><b class="t">Choose who must log in</b>
     This question appears the first time printfarm is installed. Type <code>1</code>, <code>2</code> or <code>3</code>, and press Enter.
     Pressing Enter alone gives <code>2</code>: people on your own network need no password, and everyone else must log in.
@@ -134,6 +136,7 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
   <li><b class="t">Open the web browser on a PC, Mac or phone on the same network</b>
     Type the address at the top of the browser:
     <div class="cmd">http://printfarm.local</div>
+    With automatic slicing, add <code>:8000</code>: <code>http://printfarm.local:8000</code>.
     If that does not work (for example on Android), type the address with numbers that was shown under "Done!", for example <code>http://192.168.1.50</code>.<br>
     The first visit opens the setup wizard: the language, a name for the farm, who must log in, and the first printers. Every step can be skipped.</li>
 </ol>
@@ -143,15 +146,17 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
   are kept. Prints in progress continue, and the installation waits if a printer is starting a job.
 </div>
 
-<h2 class="pb">Simple, or with Docker?</h2>
-<p>Parts 1 to 3 are the simple way, and it is enough for most. The Docker way adds two things printfarm can do itself:
-slice a model for the printers, and show the full OrcaSlicer in the web browser when a model needs fixing.</p>
+<h2 class="pb">With automatic slicing, or without?</h2>
+<p>With automatic slicing, printfarm slices a model for the printers itself. It then runs in Docker, which the USB stick
+brings, and it can also show the full OrcaSlicer in the web browser when a model needs fixing. Without it, printfarm is
+one file, and you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer.</p>
 <table>
-  <tr><td></td><td><b>Simple</b></td><td><b>With Docker</b></td></tr>
+  <tr><td></td><td><b>Without</b></td><td><b>With automatic slicing</b></td></tr>
   <tr><td>On the USB stick</td><td>One file</td><td>The file, and folders next to it (the picture below)</td></tr>
   <tr><td>Network on the printfarm machine during the installation</td><td>Not needed</td>
       <td>Not needed when the stick is made for it (B below). Otherwise once (A)</td></tr>
-  <tr><td>Automatic slicing, OrcaSlicer in the browser</td><td>No</td><td>Yes, you are asked for each</td></tr>
+  <tr><td>Automatic slicing</td><td>No</td><td>Yes</td></tr>
+  <tr><td>OrcaSlicer in the browser</td><td>No</td><td>When the stick is made with it</td></tr>
   <tr><td>The address</td><td><code>http://printfarm.local</code></td><td><code>http://printfarm.local:8000</code></td></tr>
 </table>
 <figure>
@@ -173,14 +178,16 @@ slice a model for the printers, and show the full OrcaSlicer in the web browser 
   </svg>
 </figure>
 <ol class="steps">
-  <li><b class="t">Make the stick as in Part 1, and choose <code>2</code>, with automatic slicing</b>
+  <li><b class="t">Make the stick as in Part 1, and press Enter for automatic slicing</b>
     Automatic slicing needs Docker, also without a network, so the stick carries Docker and the slicer too: use a stick of
-    at least 4 GB. The stick maker asks which system the printfarm machine runs, which processor it has, whether you want
-    automatic slicing (Enter for yes) and OrcaSlicer for the browser (about 1.3 GB), shows the size, and fetches exactly that
-    from the publishers of those programs to the stick. This is the only step that uses the internet.</li>
-  <li><b class="t">Install as in Part 2, and choose <code>2</code></b>
-    You are then asked two more things. <b>Automatic slicing:</b> printfarm slices models itself. <b>The full OrcaSlicer in the
-    browser:</b> opened from printfarm, for the same people who may use printfarm. Press Enter for no, or type <code>2</code> for yes.</li>
+    at least 4 GB. The stick maker takes them for every system and processor printfarm runs on, so you need not know what
+    the printfarm machine has. It shows the size, and fetches from the publishers of those programs to the stick. This is
+    the only step that uses the internet. The full OrcaSlicer for the browser (about 1.3 GB more) comes only when you ask
+    for it, as docs/operations/usb.md on printfarm's page says.</li>
+  <li><b class="t">Install as in Part 2, and press Enter for automatic slicing</b>
+    On a machine with too little space or memory for it, the installer says so and leaves it out. When the stick carries
+    <b>the full OrcaSlicer in the browser</b>, you are asked about it too: it is opened from printfarm, for the same people
+    who may use printfarm. Press Enter for no, or type <code>2</code> for yes.</li>
   <li><b class="t">Open printfarm with <code>:8000</code> at the end</b>
     <div class="cmd">http://printfarm.local:8000</div>
     OrcaSlicer in the browser is opened with the button "Open OrcaSlicer" on the Files page. The browser warns the first

@@ -1,0 +1,69 @@
+{# A hidden game, opened by seven quick clicks on the farm's name (common.js counts them, then fetches this from
+   /snake and loads snake.js). Nothing here touches printers, prints or the queue; the scores stay in this browser. #}
+<template id="snakeTpl">
+  <dialog class="pf-dialog snake-dlg mono" tabindex="-1" aria-labelledby="snakeTitle" data-l-letter="{{ t('snake.letter') }}"
+          data-l-over="{{ t('snake.over') }}" data-l-score="{{ t('snake.score') }}">
+    <div class="snake-top">
+      <h2 class="snake-title" id="snakeTitle">{{ t('snake.title') }}</h2>
+      <button type="button" class="btn snake-btn" data-act="pause" aria-pressed="false" hidden>{{ t('snake.pause') }}</button>
+      <button type="button" class="btn snake-btn" data-act="sound" aria-pressed="false">{{ t('snake.sound') }}</button>
+      <button type="button" class="btn snake-btn snake-close" data-act="close" aria-label="{{ t('act.close') }}">×</button>
+    </div>
+    <div class="snake-stage">
+      <canvas class="snake-board" role="img" aria-label="{{ t('snake.board') }}"></canvas>
+      <div class="snake-screen" data-screen="start">
+        <p class="snake-big">{{ t('snake.title') }}</p>
+        <div class="snake-mode" role="group" aria-label="{{ t('snake.mode') }}">
+          <button type="button" class="btn snake-btn" data-mode="walls" aria-pressed="true">{{ t('snake.walls') }}</button>
+          <button type="button" class="btn snake-btn" data-mode="wrap" aria-pressed="false">{{ t('snake.wrap') }}</button>
+        </div>
+        <h3 class="snake-sub">{{ t('snake.best') }}</h3>
+        <ol class="snake-scores" data-l-none="{{ t('snake.none') }}"></ol>
+        <button type="button" class="btn snake-btn snake-go" data-act="start">{{ t('snake.start') }}</button>
+        <p class="snake-hint snake-hint-keys">{{ t('snake.hint_keys') }}</p>
+        <p class="snake-hint snake-hint-touch">{{ t('snake.hint_touch') }}</p>
+        <p class="snake-hint snake-hint-calm">{{ t('snake.hint_calm') }}</p>
+      </div>
+      <div class="snake-screen" data-screen="pause" hidden>
+        <p class="snake-big">{{ t('snake.paused') }}</p>
+        <button type="button" class="btn snake-btn snake-go" data-act="resume">{{ t('snake.resume') }}</button>
+      </div>
+      <div class="snake-screen" data-screen="initials" hidden>
+        <p class="snake-big">{{ t('snake.new_best') }}</p>
+        <p class="snake-line">{{ t('snake.score') }} <b data-score></b></p>
+        <div class="snake-slots">
+          {% for n in range(3) %}<div class="snake-slot-col">
+            <button type="button" class="btn snake-btn snake-arrow" data-letter="{{ n }}" data-step="1" aria-label="{{ t('snake.next_letter') }}">
+              <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+            <canvas class="snake-slot" tabindex="0" role="spinbutton" data-slot="{{ n }}"></canvas>
+            <button type="button" class="btn snake-btn snake-arrow" data-letter="{{ n }}" data-step="-1" aria-label="{{ t('snake.prev_letter') }}">
+              <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+          </div>{% endfor %}
+        </div>
+        <p class="snake-hint">{{ t('snake.initials_hint') }}</p>
+        <button type="button" class="btn snake-btn snake-go" data-act="save">{{ t('snake.save') }}</button>
+      </div>
+      <div class="snake-screen" data-screen="over" hidden>
+        <p class="snake-big">{{ t('snake.over') }}</p>
+        <p class="snake-line">{{ t('snake.score') }} <b data-score></b></p>
+        <h3 class="snake-sub">{{ t('snake.best') }}</h3>
+        <ol class="snake-scores" data-l-none="{{ t('snake.none') }}"></ol>
+        <div class="snake-row">
+          <button type="button" class="btn snake-btn snake-go" data-act="start">{{ t('snake.again') }}</button>
+          <button type="button" class="btn snake-btn" data-act="menu">{{ t('snake.menu') }}</button>
+        </div>
+      </div>
+      <p class="visually-hidden" aria-live="polite" data-live></p>
+    </div>
+    <div class="snake-pad">
+      <button type="button" class="btn snake-btn" data-dir="up" aria-label="{{ t('snake.up') }}">
+        <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button type="button" class="btn snake-btn" data-dir="left" aria-label="{{ t('snake.left') }}">
+        <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button type="button" class="btn snake-btn" data-dir="down" aria-label="{{ t('snake.down') }}">
+        <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button type="button" class="btn snake-btn" data-dir="right" aria-label="{{ t('snake.right') }}">
+        <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+    </div>
+  </dialog>
+</template>

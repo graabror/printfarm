@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Deque, Dict, FrozenSet, List, Optional, Tuple
 
 from app.auth import now_iso
+from app.domain.stats import LEFTOVER_CANCEL
 from app.i18n import Msg
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,13 @@ class EventLog:
         # (Prusa clears the name when the print ends).
         self._last_print: Dict[str, Dict[str, Any]] = {}
         self._job: Dict[str, str] = {}
+        # B1 (operator 2026-12-10, the result strip): when the print began and how far it came, for "3 h 12 min"
+        # on a finished tile and "41 %" on a stopped or failed one.
+        self._started: Dict[str, float] = {}
+        self._progress: Dict[str, float] = {}
+        # The last state read while connected: a print that runs on after a lost connection is the same print, and
+        # an end read again after one is the same end (Kvalitet L3, 2026-12-10).
+        self._conn_state: Dict[str, str] = {}
 
     def last_print(self, pid: str) -> Optional[Dict[str, Any]]:
         """How the printer's last print ended ("FINISHED", "FAILED" or "STOPPED"), when, and the job name when
@@ -93,7 +101,8 @@ class EventLog:
                 return
             if r["code"] in ENDED:
                 try:
-                    self._last_print[pid] = {"result": r["code"], "ts": datetime.fromisoformat(r["at"]).timestamp(), "job": None}
+                    self._last_print[pid] = {"result": r["code"], "ts": datetime.fromisoformat(r["at"]).timestamp(), "job": None,
+                                             "took_s": None, "progress": None, "error": None, "stopped": None}
                 except ValueError:
                     pass
                 return
@@ -146,8 +155,15 @@ class EventLog:
             job = f["job_name"]["value"] if "job_name" in f and f["job_name"]["known"] else None
             if state in RUNNING and job:
                 self._job[pid] = str(job)
+            if state in RUNNING and conn == "CONNECTED":
+                pf = f.get("progress_pct") or {}
+                if pf.get("known") and isinstance(pf.get("value"), (int, float)):
+                    self._progress[pid] = float(pf["value"])
             prev = self._last.get(pid)
             self._last[pid] = (conn, state, codes)
+            before = self._conn_state.get(pid)
+            if conn == "CONNECTED" and state is not None:
+                self._conn_state[pid] = state
             if prev is None:
                 if conn == "CONNECTED" and state is not None:
                     self._seed_since(pid, state)
@@ -160,13 +176,33 @@ class EventLog:
                          Msg("log.ev.connection", state=Msg(f"conn.{conn}").to_json()), printer_id=pid, code=conn)
             if conn == "CONNECTED" and state is not None and state != pstate:
                 self._since[pid] = (state, time.time())
-                if state in ENDED and pstate not in ENDED:
+                if state in ENDED and pstate not in ENDED and before not in ENDED:
                     # The name is used once: a later stop or failure without a print in between must not carry
                     # the name of a print that ended earlier.
-                    self._last_print[pid] = {"result": state, "ts": time.time(), "job": job or self._job.pop(pid, None)}
+                    now = time.time()
+                    started = self._started.pop(pid, None)
+                    progress = self._progress.pop(pid, None)
+                    # Why it ended: the code and the printer's own words, if any. The text is looked up when the
+                    # tile is built, in the reader's language and for the model (Kvalitet M1). Bambu's leftover
+                    # "The task was canceled." is not a reason: a FAILED with only that, or with no error, is a stop.
+                    real = [e for e in errs if not str(e.get("code", "")).endswith(LEFTOVER_CANCEL)]
+                    error = None
+                    if state != "FINISHED" and real:
+                        error = {"code": str(real[0]["code"]), "message": real[0].get("message") or None}
+                    stopped = state == "STOPPED" or (state == "FAILED" and not any(
+                        e.get("severity", "error") == "error" for e in real))
+                    self._last_print[pid] = {"result": state, "ts": now, "job": job or self._job.pop(pid, None),
+                                             "took_s": round(now - started) if started else None,
+                                             "progress": round(progress) if progress is not None else None,
+                                             "error": error, "stopped": stopped}
                     self._job.pop(pid, None)
                 elif state in RUNNING:
                     self._last_print.pop(pid, None)
+                    # A new print begins only from an ended or idle state: PAUSED → PRINTING is the same print,
+                    # and so is a print that runs on after a lost connection (L3).
+                    if before not in RUNNING:
+                        self._started[pid] = time.time()
+                        self._progress.pop(pid, None)
                     if not job:
                         self._job.pop(pid, None)
                 self.add(_STATE_LEVEL.get(state, "info"), "printer",

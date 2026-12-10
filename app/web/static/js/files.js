@@ -22,6 +22,30 @@
       }
     }
   }
+  // Card size in the grid (B6, operator 2026-12-10): S, M or L, remembered on this device as the tile size on Status.
+  // M is the card as before; S keeps everything, smaller; L has larger pictures.
+  var sizes = document.querySelector(".file-sizes");
+  var grid = document.querySelector(".file-grid[data-size]");
+  if (sizes && grid) {
+    var SIZE = "pf.files.size";
+    var setSize = function (z) {
+      if (!/^(S|M|L)$/.test(z || "")) z = "M";
+      grid.setAttribute("data-size", z);
+      sizes.querySelectorAll("[data-fsize]").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-fsize") === z ? "true" : "false");
+      });
+    };
+    var saved = null;
+    try { saved = localStorage.getItem(SIZE); } catch (err) { saved = null; }
+    setSize(saved);
+    sizes.hidden = false;
+    sizes.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-fsize]");
+      if (!b) return;
+      setSize(b.getAttribute("data-fsize"));
+      try { localStorage.setItem(SIZE, b.getAttribute("data-fsize")); } catch (err) { /* no storage */ }
+    });
+  }
   // "Select all" for a group of checkboxes (printer choice for multi-start, plates in an operation, models to
   // slice for). Listens on the document, so it also works in the file panel, which is put in after the page loads.
   document.addEventListener("change", function (e) {

@@ -429,8 +429,25 @@ document.addEventListener("click", function (e) {
   var nav = document.querySelector("nav.settings-nav");
   if (!nav) return;
   var KEY = "pf-settings-nav-top";
+  // The menu ends where the window ends (feedback #37): at the top of the page it starts below the top bar, so a
+  // height of the whole window put its last pages below the window's edge, out of reach when scrolled over the
+  // menu. Its height is what is visible below its top, kept as the page scrolls and the window changes.
+  var GAP = 12, queued = false;
+  function fit() {
+    queued = false;
+    if (getComputedStyle(nav).position !== "sticky") { nav.style.maxHeight = ""; return; }
+    var top = Math.max(nav.getBoundingClientRect().top, GAP);
+    nav.style.maxHeight = Math.max(window.innerHeight - top - GAP, 120) + "px";
+  }
+  function refit() { if (!queued) { queued = true; window.requestAnimationFrame(fit); } }
+  window.addEventListener("scroll", refit, { passive: true });
+  window.addEventListener("resize", refit);
+  // Something above the menu can change height after load (the "No connection" alert, a closed message), which
+  // moves the menu without a scroll or resize (Kvalitet N1): any change in the page's size fits it again.
+  if (window.ResizeObserver) new ResizeObserver(refit).observe(document.body);
   function scrolls() { return nav.scrollHeight > nav.clientHeight + 1; }
   function place() {
+    fit();
     if (!scrolls()) return;
     try { var top = sessionStorage.getItem(KEY); if (top != null) nav.scrollTop = parseInt(top, 10) || 0; } catch (e) { /* no storage */ }
     var cur = nav.querySelector('a[aria-current="page"]');
@@ -682,5 +699,44 @@ document.addEventListener("click", function (e) {
       try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
       done(ok ? null : "data-selected");  // otherwise it is selected, and the button says how to copy it
     });
+  });
+})();
+
+// The hidden game. Every click on the farm name works as it always has (it goes to Status). The clicks are
+// remembered in this tab over the page loads, and the seventh within seven seconds opens the game instead: only
+// then are its window (/snake, in the page's language) and js/snake.js fetched, so no other page carries them
+// (Kvalitet N1). Seven seconds leave time for a page with a thousand tiles to load between the clicks (N2).
+(function () {
+  "use strict";
+  var CLICKS = 7, WINDOW_MS = 7000, KEY = "pf-snake-clicks";
+  var brand = document.querySelector(".brand a[data-game]");
+  if (!brand) return;
+  var loading = false;
+  function open() {
+    if (window.pfSnake) { window.pfSnake.open(); return; }
+    if (loading) return;
+    loading = true;
+    fetch("/snake", { credentials: "same-origin" }).then(function (r) {
+      if (!r.ok) throw new Error(String(r.status));
+      return r.text();
+    }).then(function (html) {
+      if (!document.getElementById("snakeTpl")) document.body.insertAdjacentHTML("beforeend", html);
+      var s = document.createElement("script");
+      s.src = brand.getAttribute("data-game");
+      s.onload = function () { loading = false; if (window.pfSnake) window.pfSnake.open(); };
+      s.onerror = function () { loading = false; };
+      document.head.appendChild(s);
+    }).catch(function () { loading = false; });
+  }
+  brand.addEventListener("click", function (e) {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var now = Date.now(), list = [];
+    try { list = JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch (err) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    list = list.filter(function (t) { return typeof t === "number" && now - t >= 0 && now - t < WINDOW_MS; });
+    list.push(now);
+    var save = list.length >= CLICKS ? [] : list;
+    try { sessionStorage.setItem(KEY, JSON.stringify(save)); } catch (err) { /* no storage: no game */ }
+    if (list.length >= CLICKS) { e.preventDefault(); open(); }
   });
 })();

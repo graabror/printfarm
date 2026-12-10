@@ -22,7 +22,7 @@ One folder, `printfarm-docker-<version>/`, which can be copied with a USB stick 
 
 ## Install from files
 
-On a new machine that is online, the USB installer can do all of this, and install Docker too: put this folder next to `printfarm-installer.sh` on the stick and choose "With Docker" ([usb.md](usb.md), "The Docker way"). It then uses `/opt/printfarm-docker`. By hand:
+On a new machine that is online, the USB installer can do all of this, and install Docker too: put this folder next to `printfarm-installer.sh` on the stick and choose "With automatic slicing" ("With Docker" when the stick carries no slicer; [usb.md](usb.md), "The Docker way"). It then uses `/opt/printfarm-docker`. By hand:
 
 1. Check the files in the folder:
 

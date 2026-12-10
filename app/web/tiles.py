@@ -149,6 +149,28 @@ def feeder_text(source: Optional[str], t) -> str:
 LEFTOVER_CANCEL = "0300_400C"
 
 
+def last_print_for_tile(lp: Optional[Dict[str, Any]], state_code: Optional[str], cls: str, tr: Translator,
+                        lang: str, *, hms: Optional[HmsCatalog] = None,
+                        device: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The last print as the tile shows it (B1, Kvalitet M1 2026-12-10): ``reason`` is the printer's own words, or
+    the text for the code in the reader's language and for the model, or "error 0300-8000"; ``stopped`` is true for
+    a print the operator stopped, also when a Bambu says FAILED with only the leftover cancel code. After a restart
+    the log does not know, and a FAILED that ``classify`` calls idle has no real error: that is a stop too."""
+    if not lp:
+        return None
+    x = {k: v for k, v in lp.items() if k != "error"}
+    e = lp.get("error")
+    reason = None
+    if e and e.get("code"):
+        reason = e.get("message") or (hms.text(e["code"], lang, tr, device=device) if hms is not None else None) \
+            or tr.t("tile.err_code", lang, code=str(e["code"]).replace("_", "-"))
+    x["reason"] = reason
+    if x.get("stopped") is None and x.get("result") == "FAILED" and state_code == "FAILED":
+        x["stopped"] = cls == "idle"
+    x["stopped"] = bool(x.get("stopped")) or x.get("result") == "STOPPED"
+    return x
+
+
 def classify(view: Dict[str, Any], *, start_uncertain: bool = False, maintenance: bool = False) -> Dict[str, Any]:
     f = view["fields"]
     conn = view["connection"]
@@ -406,7 +428,11 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         text = e.get("message")
         if not text and hms is not None:
             text = hms.text(e["code"], lang, tr, device=device)  # teksten for skriverens modell (#17)
-        items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error")})
+        hint = None
+        if not text and hms is not None:
+            fam = [t(f"hms.fam.{f}") for f in hms.families(e["code"], device)]
+            hint = t("hms.fam_two", a=fam[0], b=fam[1]) if len(fam) == 2 else fam[0] if fam else None
+        items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error"), "hint": hint})
     # K2: what the tile's bottom line reads (wall.js wifiMark and metaLine): the connection and Wi-Fi always, then
     # maintenance and the operating hours when they apply. Since 1.0.16 no error or firmware badge: nothing has read
     # them since 1.0.15, and the errors are in ``errors``, the firmware in ``d.firmware`` (improvement 8, 2026-12-09).

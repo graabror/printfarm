@@ -441,3 +441,46 @@ def test_connected_but_silent_printer_is_attention_and_says_what_to_check(clock)
     other.session_started()
     clock.advance(31)
     assert m.view("core")["connection_detail"] == "conn.detail.no_status"
+
+
+def test_a_code_without_text_gets_a_hint_from_its_neighbours_on_the_same_model():
+    """B2 (operator 2026-12-10): 0500-0600-0002-0070 on the P2S (22E) has no text from Bambu; the codes next to it
+    are about USB storage and the camera. The tile says "warning: probably …" from them, never another model's
+    text, and nothing when the neighbours do not agree."""
+    db = Database(":memory:")
+    hms = HmsCatalog(db)
+
+    def f(dev, rows):
+        return (f"hms_en_{dev}.json", json.dumps({"ver": 1, "data": {"device_hms": {"en": [
+            {"ecode": c, "intro": t} for c, t in rows]}, "device_error": {"en": []}}}).encode())
+    hms.import_files([
+        f("22E", [("0500060000020070", ""), ("0500060000020071", "The camera recording on the USB storage stopped."),
+                  ("0500060000020072", "Writing to the USB storage failed."),
+                  ("0500060000020073", "The camera and USB storage are busy."),
+                  ("0300010000010001", "Heatbed abnormal."), ("0300010000010002", "The nozzle fan is stuck."),
+                  ("0300010000010003", "The chamber door is open.")]),
+        f("093", [("0500060000020001", "The camera is not working."), ("0500060000020002", "The camera is offline.")]),
+    ], "test", "upload")
+    assert hms.text("HMS_0500_0600_0002_0070", "en", device="22E") is None
+    assert hms.families("HMS_0500_0600_0002_0070", "22E") == ("storage", "camera")
+    assert hms.families("HMS_0300_0100_0001_0009", "22E") == ()  # heatbed, fan, door: they do not agree
+    tr = Translator(db)
+    v = view("PRINTING", errors=[{"code": "HMS_0500_0600_0002_0070", "severity": "warning", "message": None}])
+    item = tile(v, tr, "en", hms=hms, device="22E")["errors"][0]
+    assert item["text"] is None and item["hint"] == "USB storage or the camera" and item["severity"] == "warning"
+    tr.set_override("en", "hms.HMS_0500_0600_0002_0070", "The USB stick cannot be read.", "t", "now")
+    item = tile(v, tr, "en", hms=hms, device="22E")["errors"][0]
+    assert item["text"] == "The USB stick cannot be read." and item["hint"] is None
+
+
+def test_the_tile_says_warning_or_error_as_the_printer_does():
+    """B2: "feil HMS-…" was shown for a warning. The wording follows the severity; the tooltip says Bambu has no
+    text and where an own text is written."""
+    js = (ROOT / "app/web/static/js/wall.js").read_text()
+    a = js.index("function errShort(e)")
+    body = js[a:js.index("function errBlock(p)", a)]
+    assert '"tile.warn_code"' in body and '"tile.err_code"' in body and 'e.severity === "error"' in body
+    assert '"tile.no_text_own"' in body
+    assert 't("tile.err_code", { code: errCode(e.code) })' not in js.replace(body, "")
+    en = json.loads((ROOT / "app/web/i18n/en.json").read_text())
+    assert en["tile.warn_code"] == "warning {code}" and "Settings › Error codes" in en["tile.no_text_own"]

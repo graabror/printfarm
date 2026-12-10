@@ -44,6 +44,23 @@
     el.textContent = d.toLocaleDateString(lang, o);
   });
 
+  // --- the graph (B5): bar heights from data-h (no inline style), and the times under it in the page's language
+  document.querySelectorAll(".stats-chart i[data-h]").forEach(function (i) {
+    i.style.height = Math.max(0, Math.min(100, parseFloat(i.getAttribute("data-h")) || 0)) + "%";
+  });
+  var ticks = document.querySelectorAll("time[data-tick]");
+  var many = document.querySelectorAll(".sc-at").length > 8;  // past a week and a day, the day of the month only
+  ticks.forEach(function (el) {
+    var unit = el.getAttribute("data-tick"), v = el.getAttribute("datetime") || "";
+    if (unit === "hour") { el.textContent = v.slice(11, 13); return; }
+    var d = parse(v.slice(0, 10));
+    if (!d) return;
+    var o = unit === "month" ? { month: "short" } : unit === "week" ? { day: "numeric", month: "short" }
+      : many ? { day: "numeric" } : { weekday: "short" };
+    if (unit === "month" && d.getFullYear() !== thisYear) o.year = "2-digit";
+    el.textContent = d.toLocaleDateString(lang, o);
+  });
+
   // --- Custom… ---------------------------------------------------------------------------------------------
   var box = document.getElementById("statsCustom");
   var cal = document.getElementById("statsCal");
@@ -60,6 +77,7 @@
   });
 
   var today = parse(cal.getAttribute("data-today")) || new Date();
+  var earliest = parse(cal.getAttribute("data-min"));  // B4: the first day the statistics keep
   var a = parse(from.value), b = parse(to.value);
   var picking = false;  // the first day is chosen, the last is not yet
   var focus = b || today;
@@ -86,7 +104,8 @@
   var title = document.createElement("h4");
   title.id = "statsCalTitle";
   title.setAttribute("aria-live", "polite");
-  bar.appendChild(arrow(cal.getAttribute("data-prev"), "‹", -1));
+  var prevMonth = arrow(cal.getAttribute("data-prev"), "‹", -1);
+  bar.appendChild(prevMonth);
   bar.appendChild(title);
   var nextMonth = arrow(cal.getAttribute("data-next"), "›", 1);
   bar.appendChild(nextMonth);
@@ -121,6 +140,7 @@
   function draw(moveFocus) {
     title.textContent = shown.toLocaleDateString(lang, { month: "long", year: "numeric" });
     nextMonth.disabled = new Date(shown.getFullYear(), shown.getMonth() + 1, 1, 12) > today;
+    prevMonth.disabled = !!earliest && new Date(shown.getFullYear(), shown.getMonth(), 0, 12) < earliest;
     grid.textContent = "";
     grid.appendChild(weekdays());
     var body = document.createElement("tbody");
@@ -138,7 +158,7 @@
         x.setAttribute("aria-label", full.format(d));
         x.tabIndex = -1;
         if (d.getMonth() !== shown.getMonth()) x.className = "other";
-        if (d > today) x.setAttribute("aria-disabled", "true");
+        if (d > today || (earliest && d < earliest)) x.setAttribute("aria-disabled", "true");
         var inRange = s && e && d >= s && d <= e;
         if (inRange) { td.className = "in"; td.setAttribute("aria-selected", "true"); }
         if (s && iso(d) === iso(s)) td.className += " start";
@@ -161,6 +181,7 @@
 
   function move(d, moveFocus) {
     if (d > today) d = today;
+    if (earliest && d < earliest) d = earliest;
     focus = d;
     if (d.getMonth() !== shown.getMonth() || d.getFullYear() !== shown.getFullYear()) {
       shown = new Date(d.getFullYear(), d.getMonth(), 1, 12);
@@ -169,7 +190,7 @@
   }
 
   function choose(d) {
-    if (d > today) return;
+    if (d > today || (earliest && d < earliest)) return;
     if (!picking) { a = d; b = d; picking = true; }
     else { b = d; picking = false; }
     from.value = iso(lo());

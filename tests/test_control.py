@@ -49,7 +49,7 @@ async def test_pause_resume_and_available_actions(clock, tmp_path):
         assert c.needs_confirm("p1s", "stop") and not c.needs_confirm("p1s", "pause")
         msg = await c.request("p1s", "pause", "ola")
         assert msg.key == "flash.control_pause" and e.ctl("p1s").control_requests == ["pause"]
-        assert c.available("p1s") == []  # one request at a time
+        assert c.available("p1s") == ["stop"]  # one request at a time, but Cancel waits for nothing (D1)
         with pytest.raises(ControlError) as err:
             await c.request("p1s", "pause", "ola")
         assert err.value.message.key == "control.err.pending"
@@ -373,3 +373,95 @@ def test_enclosed_bambu_models_use_the_operator_photos(tmp_path, monkeypatch):
         assert (built_in / name).is_file() and models.photo_file(name) is not None, name
     assert models.photo_file("bambu-h2.png") == built_in / "bambu-h2.png"  # the own one is too large
     assert models.photo_file("bambu-enclosed.png") == tmp_path / "bambu-enclosed.png"
+
+
+async def test_a_waiting_light_or_speed_change_or_pause_never_hides_cancel(clock, tmp_path):
+    """D1 (operator 2026-12-10): a light or speed change waits on its own and hides nothing; while a pause waits,
+    Cancel is still offered; a cancel that is not sent leaves the pause waiting; a cancel sent is not sent twice."""
+    async with Env(clock, tmp_path) as e:
+        c, _ = _control(e)
+        jid = await _printing(e)
+        e.ctl("p1s").control_mode = "ignore"  # the printer acknowledges and nothing happens
+        e.ctl("p1s").push(lights={"chamber": True}, speed_level=2, speed_pct=100)
+        await wait_until(lambda: c.tuning_available("p1s") == ["light", "speed"], msg="light and speed")
+        await c.request_tuning("p1s", "light", not c.tuning_state("p1s")["light"], "ola")
+        assert "p1s" in c.tuning_pending and c.tuning_pending_text("p1s").key == "control.sent.light"
+        assert c.available("p1s") == ["pause", "stop"] and c.pending_text("p1s") is None
+        assert c.tuning_available("p1s") == []  # the next light or speed change waits for this one
+        with pytest.raises(ControlError) as err:
+            await c.request_tuning("p1s", "speed", 4, "ola")
+        assert err.value.message.key == "control.err.pending"
+        await c.request("p1s", "pause", "ola")
+        assert c.available("p1s") == ["stop"]
+        with pytest.raises(ControlError):
+            await c.request("p1s", "resume", "ola")
+        e.ctl("p1s").control_mode = "reject"
+        with pytest.raises(ControlError):
+            await c.request("p1s", "stop", "ola", confirmed=True)
+        assert c.pending["p1s"].action == "pause"  # left waiting as it was
+        e.ctl("p1s").control_mode = "ok"
+        await c.request("p1s", "stop", "ola", confirmed=True)
+        assert c.pending["p1s"].action == "stop" and c.available("p1s") == []
+        with pytest.raises(ControlError) as err:
+            await c.request("p1s", "stop", "ola", confirmed=True)
+        assert err.value.message.key == "control.err.pending"
+        await wait_until(lambda: e.svc.get(jid)["outcome"] is not None, msg="utfall")
+        assert e.svc.get(jid)["outcome"] == "CANCELLED"
+        assert e.ctl("p1s").control_requests == ["pause", "stop", "stop"]
+        clock.advance(GIVE_UP_AFTER_S + 1)
+        c.tick()
+        assert c.waiting() == set()
+
+
+def test_the_panel_tells_a_waiting_light_or_speed_change_and_the_card_keeps_its_action():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    app_py = (root / "app" / "web" / "app.py").read_text(encoding="utf-8")
+    assert 't["tuning_pending"] = tr.text(tpend, lang) if tpend else None' in app_py
+    assert "before = control.waiting()" in app_py and "before | control.waiting():" in app_py
+    js = (root / "app" / "web" / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    assert "if (p.tuning_pending) acts.push(" in js and "!p.control_pending && !p.tuning_pending" in js
+    # the card's action is not replaced by a waiting light or speed change
+    assert "tuning_pending" not in js[js.index("function cardAction(p)"):js.index("var a = p.card_action;")]
+
+
+@pytest.mark.parametrize("late", ["rejected", "uncertain"])
+async def test_a_pause_answered_late_never_touches_the_cancel_sent_after_it(clock, tmp_path, late):
+    """Kvalitet on D1 (M1): a pause whose send waits for a slow printer, a cancel sent meanwhile, and then the
+    pause refused or unanswered. The cancel stays followed and is not offered twice."""
+    import anyio
+    from app.adapters.base import ControlUncertain
+    from app.i18n import Msg
+    async with Env(clock, tmp_path) as e:
+        c, _ = _control(e)
+        await _printing(e)
+        gate = anyio.Event()
+        sent = []
+
+        async def slow(action, job_name=None):
+            sent.append(action)
+            if action == "pause":
+                await gate.wait()
+                if late == "rejected":
+                    raise ControlRejected(Msg("control.err.rejected", reason="late"))
+                raise ControlUncertain(Msg("control.err.no_ack"))
+            # the cancel is acknowledged; its effect is left to the status
+
+        e.m.adapters["p1s"].send_control = slow
+        async with anyio.create_task_group() as tg:
+            async def pause():
+                try:
+                    await c.request("p1s", "pause", "ola")
+                except ControlError:
+                    pass
+            tg.start_soon(pause)
+            await wait_until(lambda: "p1s" in c.pending, msg="pause waits")
+            assert c.pending["p1s"].action == "pause" and c.available("p1s") == ["stop"]
+            await c.request("p1s", "stop", "ola", confirmed=True)
+            gate.set()
+        stop = c.pending.get("p1s")
+        assert stop is not None and stop.action == "stop" and not stop.uncertain
+        assert c.available("p1s") == []
+        with pytest.raises(ControlError) as err:
+            await c.request("p1s", "stop", "ola", confirmed=True)
+        assert err.value.message.key == "control.err.pending" and sent == ["pause", "stop"]

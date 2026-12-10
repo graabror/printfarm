@@ -463,8 +463,9 @@ class ProjectService:
         return self._memo(("approved", part_id),
                           lambda: [f for f in self.files(part_id) if f["state"] == "approved"])
 
-    def add_file(self, part_id: int, file_id: int, user: str) -> int:
-        """A sliced file for one printer type. A source file goes in as the part's source instead (set_source)."""
+    def add_file(self, part_id: int, file_id: int, user: str, move: bool = True) -> int:
+        """A sliced file for one printer type. A source file goes in as the part's source instead (set_source).
+        With ``move`` (the default) the file moves in under the part's folder; without, it stays where it is."""
         pt = self.part(part_id)
         p = self.require(pt["project_id"])
         if p["state"] in ("done", "cancelled"):
@@ -493,7 +494,7 @@ class ProjectService:
                               "added_by, added_at) VALUES (?,?,?,?,'awaiting',?,?,?)",
                               (part_id, file_id, key, float(nozzle), version, user, now_iso()))
         folder = self.part_folder(part_id, user)
-        if f.get("folder_id") != folder:  # the archive keeps one copy of a file: it moves in under the project
+        if move and f.get("folder_id") != folder:  # the archive keeps one copy of a file: it moves in under the project
             self.jobs.archive.move(file_id, folder, user)
         objects = self.file_settings(file_id).get("objects")
         if objects:  # the file's own object count: the suggested parts per plate, confirmed by approving
@@ -701,7 +702,29 @@ class ProjectService:
         fid = self.jobs.archive.add(path, original_name, user, folder_id=self.part_folder(part_id, user))
         return self.set_source(part_id, fid, user)
 
-    def set_source(self, part_id: int, file_id: int, user: str) -> int:
+    def add_from_archive(self, part_id: int, file_id: int, material: str, user: str) -> int:
+        """A file chosen from the archive for a part (feedback #36), sorted as a dropped file is: a source file is
+        sliced for the project's printer types with the material, finished G-code is added for its printer type.
+        A file at the archive's top level moves in under the part's folder, as an upload does (the archive keeps one
+        copy). A file in a folder stays there: another project's part, or a folder someone sorted by hand, keeps
+        it, and the part uses it where it is (Kvalitet L3, 2026-12-10)."""
+        f = self.jobs.archive.get(file_id)
+        if f is None or f.get("deleted_at"):
+            raise ProjectError(Msg("file.err.not_found"))
+        move = f.get("folder_id") is None
+        if (f.get("profile") or {}).get("format") == "source":
+            pt = self.part(part_id)
+            p = self.require(pt["project_id"])
+            if p["state"] in ("done", "cancelled"):
+                raise ProjectError(Msg("project.err.closed"))
+            sl = self._slicing()
+            if sl is None or not sl.enabled:
+                raise ProjectError(Msg("project.err.slicing_off"))
+            self.set_material(part_id, material, user)
+            return self.set_source(part_id, file_id, user, move=move)
+        return self.add_file(part_id, file_id, user, move=move)
+
+    def set_source(self, part_id: int, file_id: int, user: str, move: bool = True) -> int:
         f = self.jobs.archive.get(file_id)
         if f is None or f.get("deleted_at"):
             raise ProjectError(Msg("file.err.not_found"))
@@ -709,7 +732,7 @@ class ProjectService:
             raise ProjectError(Msg("project.err.not_source"))
         pt = self.part(part_id)
         folder = self.part_folder(part_id, user)
-        if f.get("folder_id") != folder:
+        if move and f.get("folder_id") != folder:
             self.jobs.archive.move(file_id, folder, user)
         self.db.execute("UPDATE project_parts SET source_file_id = ? WHERE id = ?", (file_id, part_id))
         self.jobs._audit(user, "project_source_added", str(pt["project_id"]), f"{pt['name']}: {f['original_name']}")

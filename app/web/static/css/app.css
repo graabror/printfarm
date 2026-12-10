@@ -16,6 +16,7 @@
   --muted-wall: #3f4753;
   --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;  /* K6: graf (dyse, seng, kammer) */
   --scrim: #0009;
+  --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;  /* the hidden game's LCD: the same in every theme */
   /* Type scale (design review finding 6): six steps in rem, so the text follows the browser's text size.
      28, 22, 17, 15, 13 and 11 px at the 16 px default. Body text 15 px on desktop and 16 px on phones. */
   --fs-xl: 1.75rem; --fs-l: 1.375rem; --fs-m: 1.0625rem; --fs-base: 0.9375rem; --fs-s: 0.8125rem; --fs-xs: 0.6875rem;
@@ -33,6 +34,7 @@
     --idle: #b3bcc8; --idle-bg: #20252c; --off: #6f7884; --off-bg: #1a1e24;
     --attn: #ff8a80; --attn-bg: #3d1714; --focus: #7aa7ff; --accent-on-ink: #1d4fa8; --muted-wall: #c2cad5;
     --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+    --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;
     color-scheme: dark;
   }
 }
@@ -44,6 +46,7 @@
   --idle: #b3bcc8; --idle-bg: #20252c; --off: #6f7884; --off-bg: #1a1e24;
   --attn: #ff8a80; --attn-bg: #3d1714; --focus: #7aa7ff; --accent-on-ink: #1d4fa8; --muted-wall: #c2cad5;
   --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;
   color-scheme: dark;
 }
 
@@ -215,6 +218,16 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 .c-done { --s: var(--done); --sbg: var(--done-bg); border-color: var(--done); }
 .c-pause { --s: var(--pause); --sbg: var(--pause-bg); }
 .c-idle { --s: var(--idle); --sbg: var(--idle-bg); }
+/* B1, the result strip: how the last print ended, as a left edge (the words say it too, never the colour alone). */
+/* The edge is drawn over the tile, so the content stays in line with the tiles beside it, and it fades with the
+   content on a tile whose data is old (Kvalitet N2). */
+.tile.res-ok { --res: var(--print); }
+.tile.res-stop { --res: var(--pause); }
+.tile.res-fail { --res: var(--error); }
+.tile[class*=" res-"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--res); border-top-left-radius: inherit; border-bottom-left-radius: inherit; pointer-events: none; }
+.tile[data-stale][class*=" res-"]::before { opacity: 0.5; }
+.res-why { color: var(--error); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.res-stop .res-why { color: var(--pause); }
 /* B3: without contact = grey, dashed border and icon (can come back by itself). Login rejected = attention colour with a ring. */
 .c-off { --s: var(--off); --sbg: var(--off-bg); border: 1.5px dashed var(--off); }
 .c-access { --s: var(--pause); --sbg: var(--pause-bg); }
@@ -804,6 +817,9 @@ body[data-size="L"] .tile-wrap .kit .kit-mt.kit-l, body[data-size="XL"] .tile-wr
 .tile .state { white-space: normal; overflow: hidden; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 /* One line for state and error on all card sizes (operator 2026-11-26). The text is shortened in wall.js. */
 .tile .state { -webkit-line-clamp: 1; line-clamp: 1; }
+/* B1: "Stopped 10:46 · 67%" may take a second line where it does not fit; the figure then moves down whole
+   (wall.js keeps "· 67%" together), instead of being the part that is cut (Kvalitet N1). */
+.tile .state.state-more { -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: normal; }
 /* --- 1.0.15 (operator 2026-12-09): one order on every size --------------------------------------------------
    Name and model; state; detail; nozzle and filament on the bottom line. The bottom line lies over the foot of the
    tile (.t-bar), beside the camera and the main button, so it is in the same place on every tile of a row. wall.js
@@ -1971,3 +1987,89 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .fs-box[data-bh="low"] .fs-bigrow { flex: 0 1 auto; justify-content: flex-start; align-items: baseline; }
 .fs-box[data-bh="low"] .fs-fig { display: flex; gap: 0.3em; align-items: baseline; }
 .fs-box[data-bh="low"] .fs-fig b { font-size: 1.6em; }
+
+/* Statistics: what each number was before, and the graph of the period beside the period before (B5, 2026-12-10) */
+.stats-delta .better { color: var(--print); font-weight: 600; }
+.stats-delta .worse { color: var(--error); font-weight: 600; }
+.stats-chart { display: flex; align-items: stretch; gap: 2px; height: 180px; padding-top: 6px; border-bottom: 1px solid var(--line); }
+.sc-col { flex: 1 1 0; display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+.sc-bars { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 1px; }
+.sc-bars > i { display: flex; flex-direction: column; width: 42%; max-width: 22px; min-height: 0; border-radius: 2px; }
+.sc-prev { background: var(--field-line); opacity: .55; }
+.sc-now { background: var(--accent); overflow: hidden; }
+.sc-bad { display: block; width: 100%; background: var(--error); }
+.sc-at { font-size: var(--fs-s); color: var(--muted); text-align: center; white-space: nowrap; overflow: visible; padding-top: 3px; }
+.sc-at[data-skip] { visibility: hidden; }
+.stats-legend i.sc-now, .stats-legend i.sc-prev, .stats-legend i.sc-bad { display: block; width: 10px; height: 10px; opacity: 1; }
+.stats-legend i.sc-prev { opacity: .55; }
+@media (max-width: 600px) { .stats-chart { height: 140px; } }
+
+/* "Choose from the archive" on a project's parts (feedback #36) */
+.pf-dialog.arch-dlg { max-width: min(640px, calc(100% - 24px)); width: 100%; }
+.arch-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 0 0 10px; }
+.arch-row label:first-child { flex: 1 1 220px; }
+.arch-row input[type="search"] { width: 100%; }
+.arch-list { list-style: none; margin: 0 0 14px; padding: 0; max-height: min(52vh, 460px); overflow: auto; border-top: 1px solid var(--line); }
+.arch-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.arch-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.arch-main .muted { font-size: var(--fs-s); }
+
+/* Files: card size S / M / L in the grid (B6, 2026-12-10). M is the card as it was; S keeps every line, smaller */
+.file-sizes[hidden] { display: none; }
+.file-grid[data-size="S"] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.file-grid[data-size="S"] .file-thumb { aspect-ratio: 1 / 1; }
+.file-grid[data-size="S"] .file-info { gap: 2px; padding: 6px 8px 8px; font-size: var(--fs-s); }
+.file-grid[data-size="S"] .file-meta { gap: 2px 8px; }
+.file-grid[data-size="S"] .file-badge { top: 6px; right: 6px; padding: 1px 6px; }
+.file-grid[data-size="S"] .file-badge.versions { top: auto; bottom: 6px; }
+.file-grid[data-size="S"] .file-print { top: 32px; right: 6px; }
+.file-grid[data-size="L"] { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+/* On a phone M is already one card a row, so L would look the same: L is not offered there (Kvalitet N1) */
+@media (max-width: 639px) { .file-sizes [data-fsize="L"] { display: none; } }
+@media (min-width: 1600px) { .file-grid[data-size="L"] { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); } }
+
+/* The hidden game (snake.js, _snake.html): a green LCD that ignores the theme. A window on a computer and the whole
+   screen on a phone. The arrows under the board are shown only on a touch screen. */
+.snake-dlg { width: min(560px, calc(100vw - 32px)); max-width: none; padding: 12px 16px 16px; background: var(--lcd-bg); color: var(--lcd-ink); border-color: var(--lcd-ink); }
+.snake-dlg.mono { font-size: var(--fs-base); }
+.snake-top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.snake-title { flex: 1; margin: 0; font-size: var(--fs-m); }
+.snake-dlg .snake-btn { background: var(--lcd-bg); color: var(--lcd-ink); border: 2px solid var(--lcd-ink); font-weight: 600; }
+.snake-dlg .snake-btn:hover { background: var(--lcd-dim); }
+.snake-dlg .snake-btn[aria-pressed="true"] { background: var(--lcd-ink); color: var(--lcd-bg); }
+.snake-dlg :focus-visible { outline: 2px solid var(--lcd-ink); outline-offset: 2px; }
+.snake-close { min-width: var(--ctrl-h); justify-content: center; font-size: var(--fs-l); line-height: 1; }
+.snake-stage { position: relative; display: grid; justify-items: center; }
+.snake-stage > canvas, .snake-screen { grid-area: 1 / 1; }
+.snake-board { display: block; touch-action: none; }
+.snake-screen { align-self: stretch; justify-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; background: var(--lcd-bg); border: 2px solid var(--lcd-ink); text-align: center; }
+.snake-big { margin: 0; font-size: var(--fs-l); font-weight: 700; }
+.snake-sub { margin: 4px 0 0; font-size: var(--fs-base); }
+.snake-line { margin: 0; }
+.snake-hint { margin: 0; font-size: var(--fs-s); }
+.snake-hint-touch, .snake-hint-calm { display: none; }
+@media (prefers-reduced-motion: reduce) { .snake-hint-calm { display: block; } }
+.snake-mode, .snake-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.snake-scores { margin: 0; padding: 0 0 0 2.2em; min-width: 11em; text-align: left; font-variant-numeric: tabular-nums; }
+.snake-scores li { padding: 1px 0; }
+.snake-scores li.snake-new { background: var(--lcd-ink); color: var(--lcd-bg); }
+.snake-scores li.snake-empty { list-style: none; margin-left: -2.2em; text-align: center; }
+.snake-slots { display: flex; gap: 12px; }
+.snake-slot-col { display: grid; justify-items: center; gap: 4px; }
+.snake-slot { display: block; border-bottom: 3px solid transparent; }
+.snake-slot:focus { border-bottom-color: var(--lcd-ink); outline: none; }
+.snake-arrow { justify-content: center; min-width: var(--ctrl-h); padding: 0; }
+.snake-pad { display: none; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 52px); gap: 6px; justify-content: center; margin-top: 12px; }
+.snake-pad .snake-btn { justify-content: center; padding: 0; touch-action: manipulation; }
+.snake-pad [data-dir="up"] { grid-area: 1 / 2; }
+.snake-pad [data-dir="left"] { grid-area: 2 / 1; }
+.snake-pad [data-dir="down"] { grid-area: 2 / 2; }
+.snake-pad [data-dir="right"] { grid-area: 2 / 3; }
+@media (pointer: coarse) {
+  .snake-pad { display: grid; }
+  .snake-hint-keys { display: none; }
+  .snake-hint-touch { display: block; }
+}
+@media (max-width: 700px) {
+  .snake-dlg { width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); border: 0; border-radius: 0; }
+}

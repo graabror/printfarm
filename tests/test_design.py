@@ -237,6 +237,7 @@ PAIRS = [
     ("--off", "--off-bg", 3.0),  # the dot and the dashed edge of a disconnected tile: not text
     ("--muted", "--off-bg", 4.5),  # the state text on a disconnected tile
     ("--field-line", "--panel", 3.0),  # the edge of a form field
+    ("--lcd-ink", "--lcd-bg", 4.5),  # the hidden game's green screen, the same in both themes
 ]
 
 
@@ -554,6 +555,13 @@ def test_the_same_placeholders_in_every_language():
 # Promises that only a browser can show: a script's behaviour or a rule in the style sheet that no request to the
 # app can run. Each is a fixed fault from a review; the line here keeps it from coming back unnoticed.
 BROWSER_ONLY = [
+    ("static/js/snake.js", "e.stopPropagation();", "the hidden game keeps the keys to itself only while it is open"),
+    ("static/js/common.js", "list.length >= CLICKS", "seven quick clicks on the farm name open the game; fewer work as before"),
+    ("static/js/common.js", "WINDOW_MS = 7000", "the seven clicks may take seven seconds, for a slow device with many tiles (Kvalitet N2)"),
+    ("static/js/snake.js", "board.setPointerCapture(e.pointerId)", "a swipe that ends outside the board still turns the snake (Kvalitet L2)"),
+    ("static/js/snake.js", "calm && calm.matches ? START_SPEED", "less motion asked for: the snake keeps its start speed (Kvalitet L1)"),
+    ("static/css/app.css", "@media (prefers-reduced-motion: reduce) { .snake-hint-calm { display: block; } }",
+     "the start screen says why the speed stays the same (Kvalitet L1)"),
     ("static/css/app.css", "label.btn:has(input:focus-visible)", "a focus ring on a label that works as a button"),
     ("static/js/wall.js", "aria-label=\"' + esc(text + \": \" + p.name)", "card buttons name their printer"),
     ("static/css/app.css", "(hover: none) and (pointer: coarse) { .drop-hint { display: none; } }",
@@ -581,6 +589,10 @@ BROWSER_ONLY = [
     ("static/css/app.css", ".settings-nav { max-height: calc(100vh - 24px); overflow-y: auto;",
      "the Settings menu scrolls by itself on the wide layout"),
     ("static/js/common.js", 'sessionStorage.setItem(KEY, String(nav.scrollTop))', "the Settings menu keeps its place"),
+    ("static/js/common.js", 'nav.style.maxHeight = Math.max(window.innerHeight - top - GAP, 120) + "px";',
+     "the Settings menu ends where the window ends, so its last page can be reached (feedback #37)"),
+    ("static/js/common.js", "new ResizeObserver(refit).observe(document.body);",
+     "the Settings menu fits again when something above it changes height"),
     ("static/js/common.js", "nav.scrollTop += (box.top - navBox.top)", "the current Settings page is in view"),
     ("static/js/racks.js", 'var f = d.querySelector(".pop-body input:not([type=hidden])', "a rack dialog puts the focus in it"),
     ("static/js/racks.js", "if (!d.open || pressed !== d) return;", "only a dialog a person opened takes the focus"),
@@ -601,6 +613,7 @@ def test_promises_that_only_a_browser_can_show():
 DECIMAL = re.compile(r"""'%[-+ 0-9]*(?:\.[1-9])?g[^']*'|'%[-+ 0-9]*\.[1-9]f[^']*'|\bround\([1-9]""")
 DECIMAL_ALLOWED = [
     ("_project_overview.html", 'data-w="{{', "a bar width read by the script"),
+    ("stats.html", 'data-h="{{', "a bar height read by the script (B5)"),
 ]
 
 

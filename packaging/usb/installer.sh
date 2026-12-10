@@ -130,6 +130,26 @@ fail() {
   exit 1
 }
 
+# Folders and files for the app's user in the container (uid 10001, which has no name on the host). Not with
+# `install -o 10001`: Ubuntu 26.04's install (uutils) refuses a number it cannot find in /etc/passwd, while chown
+# takes it (1.0.17, A1).
+APP_UID=10001
+app_dir() {  # app_dir <mode> <folder>...
+  M=$1; shift
+  for D in "$@"; do
+    # Never through a symlink: a container that once ran could have put one there (Kvalitet, A1).
+    [ ! -L "$D" ] || fail "$D is a link, not a folder. printfarm does not change what it points to." \
+      "Remove the link, and run this line again."
+    mkdir -p "$D" && chown "$APP_UID:$APP_UID" "$D" && chmod "$M" "$D" \
+      || fail "Could not make the folder $D for printfarm." "Check that the disk is not full or read-only."
+  done
+}
+app_file() {  # app_file <mode> <source> <destination>
+  # rm first, as install did: cp would write through a symlink left at the destination, and chown follow it (F1).
+  rm -f "$3" && cp "$2" "$3" && chown -h "$APP_UID:$APP_UID" "$3" && chmod "$1" "$3" \
+    || fail "Could not copy $(basename "$2") to $(dirname "$3")." "Check that the disk is not full or read-only."
+}
+
 echo "printfarm $VERSION: install from a USB stick ($(date '+%Y-%m-%d %H:%M'))"
 [ "$MODE" = check ] && echo "Check only (--check): nothing is changed."
 
@@ -568,8 +588,8 @@ add_slicing() {
     fail "The slicer image is not the one this installer names ($SPIN), so it was removed again."
   fi
   CHANGED=yes
-  install -d -o 10001 -g 10001 -m 0750 "$DDIR/slicer-data"
-  [ -z "$APPFILE" ] || install -o 10001 -g 10001 -m 0640 "$APPFILE" "$DDIR/slicer-data/$APPNAME"
+  app_dir 0750 "$DDIR/slicer-data"
+  [ -z "$APPFILE" ] || app_file 0640 "$APPFILE" "$DDIR/slicer-data/$APPNAME"
   # The address and the key each on their own: a key set by hand is kept, an address commented out is added (L2).
   # The files are written whole, so a last line without a line break is never glued to a new one (L3).
   ENVNEW=$(mktemp) || fail "Could not make a temporary file."
@@ -670,6 +690,54 @@ fi
 rm -f "$BUNDLES"
 [ -z "$OTHERS" ] || note "Also on the USB stick, not used (older): $OTHERS"
 
+# Whether this stick carries automatic slicing for this machine's processor (printfarm-stick puts it there).
+# The checksums are checked later, before anything is loaded.
+STICK_SLICING=no
+if [ -n "$BUNDLE" ] && [ -f "$BUNDLE/slicer.txt" ]; then
+  SL_IMG=$(sed -n 's/^SLICER_IMAGE=//p' "$BUNDLE/slicer.txt")
+  SL_APP=$(sed -n "s/^APPIMAGE_$ARCH=//p" "$BUNDLE/slicer.txt" | cut -d' ' -f1)
+  if [ -n "$SL_IMG" ] && [ -f "$HERE/slicer/printfarm-slicer-${SL_IMG##*:}-$ARCH.tar" ] \
+     && [ -n "$SL_APP" ] && [ -f "$HERE/third-party/$SL_APP" ]; then
+    STICK_SLICING=yes
+  fi
+fi
+# Slicing is the default only where it can be had without the internet and fits the machine (Kvalitet M1, L1):
+# Docker is here, or its packages for this system are on the stick; and the space and memory A2 asks for.
+# Otherwise the default is without it, and the reason is told.
+SL_WHY=
+# Told only where the default is decided by it: the question, or no answer (Kvalitet, nit on E2).
+sl_why_note() {
+  [ -n "$SL_WHY" ] || return 0
+  note "The USB stick carries automatic slicing, but the default here is without it: $SL_WHY"
+  note "printfarm works without it: slice in OrcaSlicer, Bambu Studio or PrusaSlicer and send the files."
+}
+if [ "$STICK_SLICING" = yes ] && ! have_compose; then
+  SL_REPO= SL_CODE=
+  case "$(. /etc/os-release 2>/dev/null && echo "${ID:-}")" in
+    ubuntu) SL_REPO=ubuntu; SL_CODE=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}") ;;
+    debian|raspbian) SL_REPO=debian; SL_CODE=$(. /etc/os-release && echo "${VERSION_CODENAME:-}") ;;
+  esac
+  if [ -z "$SL_REPO" ] || [ ! -f "$HERE/docker/$SL_REPO-$SL_CODE/$ARCH/InRelease" ]; then
+    STICK_SLICING=no
+    SL_WHY="Docker is not on the USB stick for this system (${OSNAME:-unknown}, $ARCH)."
+  fi
+fi
+if [ "$STICK_SLICING" = yes ]; then
+  SL_FREE=$(df -Pk /var/lib 2>/dev/null | awk 'NR == 2 {print $4}')
+  SL_MEM=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+  SL_IMG_KB=$(du -k "$BUNDLE/printfarm-$TAG-$ARCH.tar" 2>/dev/null | awk '{print $1}')
+  # printfarm's own need, as the Docker way counts it below, and the 2.5 GB of A2 on top
+  SL_NEED=$(( ${SL_IMG_KB:-0} * 3 + 500000 + 2500000 ))
+  have_compose || SL_NEED=$(( SL_NEED + 1500000 ))
+  if [ -n "$SL_FREE" ] && [ "$SL_FREE" -lt "$SL_NEED" ]; then
+    STICK_SLICING=no
+    SL_WHY="With automatic slicing, printfarm needs about $((SL_NEED / 1024)) MB free, and this machine has $((SL_FREE / 1024)) MB."
+  elif [ -n "$SL_MEM" ] && [ "$SL_MEM" -lt 1800000 ]; then
+    STICK_SLICING=no
+    SL_WHY="Automatic slicing needs at least 2 GB of memory, and this machine has $((SL_MEM / 1024)) MB."
+  fi
+fi
+
 WAY=simple
 if [ "$DEB_HERE" = no ]; then
   step "How to install"
@@ -688,7 +756,35 @@ if [ "$DEB_HERE" = no ]; then
   elif [ -z "$WAY" ] && [ "$UNFINISHED" = yes ]; then
     WAY=docker
     note "With Docker, as in the earlier attempt on this machine."
+  elif [ -z "$WAY" ] && [ "$STICK_SLICING" = yes ]; then
+    # E2 (operator 2026-12-10): the stick was made with automatic slicing, so the question is about that, and
+    # it is the default, with no keyboard too. PRINTFARM_INSTALL_WAY=simple still installs the simple way.
+    WAY=docker
+    if [ "$HAVE_TTY" = yes ]; then
+      note "Automatic slicing?"
+      note "1) With automatic slicing (recommended). printfarm runs in Docker, with the slicer from this USB stick."
+      if have_compose; then
+        note "   Docker is already on this machine and is used as it is."
+      else
+        note "   Docker is taken from the USB stick if it has the packages for this system. Otherwise it is"
+        note "   fetched from download.docker.com, and the machine must then be online now."
+      fi
+      note "2) Without. printfarm is installed directly on the machine; you send files you sliced yourself."
+      while :; do
+        printf '    Type the number and press Enter (Enter alone gives 1): '
+        read -r CHOICE < /dev/tty || CHOICE=
+        case "$CHOICE" in
+          ''|1) WAY=docker ;;
+          2) WAY=simple ;;
+          *) note "Type 1 or 2."; continue ;;
+        esac
+        break
+      done
+    else
+      note "With automatic slicing, as this USB stick was made."
+    fi
   elif [ -z "$WAY" ] && [ "$HAVE_TTY" = yes ]; then
+    sl_why_note
     note "1) Simple. printfarm is installed directly on the machine. Nothing is fetched from the network."
     note "2) With Docker. printfarm runs in a container. Needed for automatic slicing."
     if have_compose; then
@@ -710,6 +806,7 @@ if [ "$DEB_HERE" = no ]; then
       break
     done
   elif [ -z "$WAY" ]; then
+    sl_why_note
     WAY=simple
     note "Simple: printfarm is installed directly on the machine, without Docker."
   fi
@@ -781,7 +878,8 @@ if [ "$WAY" = docker ]; then
       ubuntu/noble|ubuntu/resolute|debian/bookworm|debian/trixie) ;;
       *) fail "Docker cannot be installed by this file on this system (${OSNAME:-unknown})." \
               "It can on Ubuntu 24.04 and 26.04, Debian 12 and 13, and Raspberry Pi OS 64-bit (bookworm or newer)." \
-              "Install Docker yourself and run this file again: it then uses the Docker that is there." ;;
+              "Install Docker yourself and run this file again: it then uses the Docker that is there." \
+              "Or install printfarm without Docker: run this file again and choose Without (or Simple), or set PRINTFARM_INSTALL_WAY=simple." ;;
     esac
     DSET="$HERE/docker/$DREPO-$CODE/$ARCH"
     if [ -f "$DSET/InRelease" ]; then
@@ -992,12 +1090,12 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     if [ "$MOVE" = yes ]; then
       note "Would set up printfarm $TAG with Docker in $DDIR, stop the printfarm that is installed now"
       note "(it is kept), take a full backup of it and restore that into the new one."
-      note "Would ask whether to add automatic slicing and the full OrcaSlicer in the browser."
+      note "Would add automatic slicing if it is on the USB stick, and ask about the full OrcaSlicer if it is there."
       exit 0
     fi
     note "Would install printfarm $TAG with Docker in $DDIR, and set the machine name to printfarm."
-    note "Would ask who must log in (default: only from outside), whether to add automatic slicing,"
-    note "and whether to add the full OrcaSlicer in the browser."
+    note "Would ask who must log in (default: only from outside), add automatic slicing if it is on the"
+    note "USB stick, and ask about the full OrcaSlicer in the browser if it is there."
     exit 0
   fi
 
@@ -1028,22 +1126,27 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     SLICER=no
     note "Not on the USB stick. printfarm-stick puts it there (the folders slicer and third-party),"
     note "or it can be added later (docs/operations/docker.md)."
-  elif [ -z "$SLICER" ] && [ "$HAVE_TTY" = yes ]; then
-    note "printfarm can slice models itself with OrcaSlicer, in a container of its own (about 1.3 GB on the disk)."
-    note "1) No."
-    note "2) Yes."
-    while :; do
-      printf '    Type the number and press Enter (Enter alone gives 1): '
-      read -r CHOICE < /dev/tty || CHOICE=
-      case "$CHOICE" in
-        ''|1) SLICER=no ;;
-        2) SLICER=yes ;;
-        *) note "Type 1 or 2."; continue ;;
-      esac
-      break
-    done
-  else
-    SLICER=${SLICER:-no}
+  elif [ -z "$SLICER" ]; then
+    # The stick was made with automatic slicing, so that was the choice: no question here (operator 2026-12-10,
+    # A2). PRINTFARM_INSTALL_SLICER=no still leaves it out. A machine too small for it gets printfarm without it.
+    SL_FREE=$(df -Pk /var/lib 2>/dev/null | awk 'NR == 2 {print $4}')
+    SL_MEM=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+    # Nothing is loaded yet, so printfarm's own need (NEED_KB, checked above) comes on top (Kvalitet, A2).
+    SL_NEED=$(( 2500000 + ${NEED_KB:-0} ))
+    if [ -n "$SL_FREE" ] && [ "$SL_FREE" -lt "$SL_NEED" ]; then
+      SLICER=no
+      note "On the USB stick, but left out: with it, printfarm needs about $((SL_NEED / 1024)) MB free, and this machine has $((SL_FREE / 1024)) MB."
+      note "printfarm works without it. To add it later, free some space and run: sudo sh /media/*/*/printfarm-installer.sh --add slicing"
+    elif [ -n "$SL_MEM" ] && [ "$SL_MEM" -lt 1800000 ]; then
+      SLICER=no
+      note "On the USB stick, but left out: slicing needs at least 2 GB of memory, and this machine has $((SL_MEM / 1024)) MB."
+      note "printfarm works without it: slice in OrcaSlicer, Bambu Studio or PrusaSlicer and send the files. With more"
+      note "memory later, add it with: sudo sh /media/*/*/printfarm-installer.sh --add slicing"
+    else
+      SLICER=yes
+      note "On the USB stick: installing it (about 1.3 GB on the disk)."
+      note "It can be switched off later under Settings › Features."
+    fi
   fi
   if [ "$SLICER" = yes ]; then
     # printfarm-stick wrote the image's checksum next to it, and slicer.txt in the Docker folder (itself in that
@@ -1087,12 +1190,13 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     ORCA_FROM=stick
     note "It is on the USB stick (third-party/orcaslicer-$ARCH.tar). Nothing is fetched."
   fi
-  if [ -z "$ORCA" ] && [ "$HAVE_TTY" = yes ]; then
+  # E2 (operator 2026-12-10): asked only when the stick carries it. Without it on the stick it is an expert's
+  # choice: PRINTFARM_INSTALL_ORCA=yes fetches it now, or it is added later (docs/operations/docker.md).
+  if [ -z "$ORCA" ] && [ "$HAVE_TTY" = yes ] && [ "$ORCA_FROM" = stick ]; then
     note "OrcaSlicer itself, in the web browser, to fix a model when automatic slicing fails."
     note "It is opened from printfarm and follows printfarm's login. Whoever gets in can do anything"
     note "inside OrcaSlicer's own container, which sees only a folder it shares with printfarm."
     note "It is not part of printfarm: the image is LinuxServer.io's (about 5 GB on the disk)."
-    [ "$ORCA_FROM" = net ] && note "It is fetched from lscr.io now (about 1.3 GB), so the machine must be online."
     case "$KIND" in *Raspberry*) note "On a Raspberry Pi it can be slow." ;; esac
     note "1) No."
     note "2) Yes."
@@ -1218,13 +1322,13 @@ EOF
   case "$ZONE" in
     */*) sed -i "s|^TZ=.*|TZ=$ZONE|" "$ENVFILE" ;;
   esac
-  install -d -o 10001 -g 10001 -m 0750 "$DDIR/data"
+  app_dir 0750 "$DDIR/data"
   : > "$DDIR/.env"
   PROFILES=
   if [ "$SLICER" = yes ]; then
-    install -d -o 10001 -g 10001 -m 0750 "$DDIR/slicer-data"
+    app_dir 0750 "$DDIR/slicer-data"
     # The slicer unpacks OrcaSlicer from this file at its first start, after it has checked it (slicer/install.py).
-    install -o 10001 -g 10001 -m 0640 "$HERE/third-party/$APPNAME" "$DDIR/slicer-data/$APPNAME"
+    app_file 0640 "$HERE/third-party/$APPNAME" "$DDIR/slicer-data/$APPNAME"
     # The shared key between the app and the slicer is made here and never shown.
     KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
     sed -i '/^PRINTFARM_SLICER_\(URL\|KEY\)=/d' "$ENVFILE"
@@ -1233,15 +1337,15 @@ EOF
     PROFILES=slicer
   fi
   if [ "$ORCA" = yes ]; then
-    install -d -o 10001 -g 10001 -m 0750 "$DDIR/orca-gui-data" "$DDIR/orca-gate-data"
-    install -d -o 10001 -g 10001 -m 0770 "$DDIR/orca-exchange"
+    app_dir 0750 "$DDIR/orca-gui-data" "$DDIR/orca-gate-data"
+    app_dir 0770 "$DDIR/orca-exchange"
     # The key between the app and the gate is made here and never shown.
     KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
     printf '\nPRINTFARM_ORCA_GATE_KEY=%s\nPRINTFARM_ORCA_GATE_PORT=8443\nPRINTFARM_ORCA_EXCHANGE=/exchange\n' "$KEY" >> "$ENVFILE"
     KEY=
     PROFILES=${PROFILES:+$PROFILES,}orca-gui
   else
-    install -d -o 10001 -g 10001 -m 0770 "$DDIR/orca-exchange"  # so that Docker does not make it as root
+    app_dir 0770 "$DDIR/orca-exchange"  # so that Docker does not make it as root
   fi
   [ -n "${PROFILES:-}" ] && printf 'COMPOSE_PROFILES=%s\n' "$PROFILES" > "$DDIR/.env"
   # The other ports the moved installation answered on (port 80 gives the address without a port number).
@@ -1383,7 +1487,7 @@ EOF
     fi
 
     step "Restoring the backup into the new printfarm"
-    install -d -o 10001 -g 10001 -m 0750 "$DDIR/data/backups"
+    app_dir 0750 "$DDIR/data/backups"
     cp "$BFILE" "$DDIR/data/backups/$BNAME" && chown 10001:10001 "$DDIR/data/backups/$BNAME" && chmod 0640 "$DDIR/data/backups/$BNAME" \
       || give_up "Could not copy the backup to $DDIR/data/backups."
     # The same key, so that the printers' access codes can be read. It is copied as a file and never shown.
@@ -1451,7 +1555,6 @@ print(n('printers'), n('jobs'))" ) 2>/dev/null | tr -d '\r' | tail -n 1)
 
   [ "$MOVE" = yes ] || set_name
 
-  IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   if [ "$MOVE" = yes ]; then
     echo
     echo "  ================================================================"
@@ -1836,7 +1939,6 @@ if [ "$ACTION" = install ] && [ -n "$ADMIN" ] && [ -z "$RESTORED" ]; then
 fi
 
 # --- 7. the address --------------------------------------------------------------------------------------
-IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 # Port 80 gives the address without a port number, but only if printfarm is the one answering there (app/serve.py).
 NAME_OK=no
 if [ "$(hostname)" = printfarm ] && [ "$SYSTEMD" = yes ] && systemctl is-active --quiet avahi-daemon; then NAME_OK=yes; fi

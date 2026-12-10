@@ -10,7 +10,7 @@ import hashlib
 import io
 import hmac
 import html
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import asyncio
 import logging
@@ -84,7 +84,7 @@ from app.domain.eventlog import SOURCES as LOG_SOURCES, EventLog
 from app.domain import remote_signins as rsi
 from app.domain.stats import KEEP_RANGE as STAT_KEEP_RANGE, PrintStats, compute_range as compute_stats, finished_between, board_figures, ended_prints
 from app.domain import stats_period
-from app.web.tiles import tile as build_tile
+from app.web.tiles import last_print_for_tile, tile as build_tile
 
 HERE = Path(__file__).parent
 KEEPALIVE_S = 15.0
@@ -268,6 +268,17 @@ def create_app(
             except Exception:  # noqa: BLE001
                 logging.getLogger("app.jobs").warning("Automatic hiding of jobs failed", exc_info=True)
 
+    async def stale_jobs_loop() -> None:
+        """Every hour: jobs that failed to transfer or start a day ago leave Active (feedback #35)."""
+        while True:
+            await asyncio.sleep(3600)
+            try:
+                n = jobs.discard_stale() if jobs is not None else 0
+                if n:
+                    eventlog.add("info", "app", Msg("log.ev.jobs_auto_discarded", n=n))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("app.jobs").warning("Automatic discard of failed jobs failed", exc_info=True)
+
     async def nightly_backup() -> None:
         """Automatic copy at 03:00 local time, without the key. The last 14 are kept (app/backup.py)."""
         while True:
@@ -290,10 +301,10 @@ def create_app(
     async def control_loop() -> None:
         while True:
             try:
-                before = set(control.pending)
+                before = control.waiting()
                 control.tick()
                 hours.tick()
-                for pid in before | set(control.pending):
+                for pid in before | control.waiting():
                     if pid in manager.configs:
                         manager.refresh(pid)  # the card shows "sent", a warning or a new state
             except Exception:  # noqa: BLE001
@@ -319,6 +330,7 @@ def create_app(
         if backups is not None:
             tasks.append(asyncio.ensure_future(nightly_backup()))
         tasks.append(asyncio.ensure_future(nightly_hide()))  # also deletion of old feedback
+        tasks.append(asyncio.ensure_future(stale_jobs_loop()))
         tasks.append(asyncio.ensure_future(update_feed_loop()))  # does nothing until a channel is chosen
         tasks.append(asyncio.ensure_future(update_tidy()))
         if start_manager:
@@ -934,7 +946,12 @@ def create_app(
         t["thumb"] = thumb
         t["model_short"] = farm_labels().get(view["model"] or "", t["model_short"])
         t["since_ts"] = eventlog.since(pid, t["state_code"])  # "Finished 14:02"
-        t["last_print"] = eventlog.last_print(pid)  # "Last: <job> · finished 14:02" on an idle L tile (1.0.14)
+        # "Last: <job> · finished 14:02" on an idle L tile (1.0.14); the reason in the reader's language (M1)
+        t["last_print"] = last_print_for_tile(eventlog.last_print(pid), t["state_code"], t["cls"], tr, lang, hms=hms,
+                                              device=hms_device(pid))
+        if t["state_code"] == "FAILED" and t["cls"] == "idle":
+            # Stopped by the operator (a Bambu says FAILED with the leftover cancel code): the words say so too.
+            t["d"]["state"] = tr.t("state.STOPPED", lang)
         # 1.0.15: the idle L and XL tile shows the last job's picture. Only an image the app already has: the
         # archive's, or the one fetched while that job was on the printer (kept in memory, so gone after a restart).
         now_job = job_name_of(view)
@@ -1042,6 +1059,9 @@ def create_app(
         t["control_confirm"] = {a: control.needs_confirm(pid, a) for a in avail}
         t["control_pending"] = tr.text(pend, lang) if pend else None
         t["tuning"] = control.tuning_available(pid)  # K9: light and speed in the panel
+        # D1: a light or speed change waits on its own and is told in the panel only; the card keeps its action
+        tpend = control.tuning_pending_text(pid)
+        t["tuning_pending"] = tr.text(tpend, lang) if tpend else None
         t["files"] = bool(t.get("conn") == "CONNECTED" and files_supported(pid))  # K11
         t["app_job"] = bool(avail and control.is_app_job(pid))
         t["start_job"] = waiting_job(pid) if t["cls"] == "idle" and not t["read_only"] else None
@@ -3376,6 +3396,15 @@ def create_app(
         return render(request, "help.html", s, guide=body, toc=toc, start=start,
                       translated=helpdoc.translation(lang) is not None)
 
+    @app.get("/snake", response_class=HTMLResponse)
+    async def snake_game(request: Request) -> HTMLResponse:
+        """The hidden game's window, in the page's language. common.js fetches it, with js/snake.js, only on the
+        seventh quick click on the farm name, so other pages carry neither (Kvalitet N1). No login is needed: it
+        holds texts only, and the farm name it opens from is on the sign-in page too. Rendered without render(),
+        so a waiting message (flash) is not used up by it."""
+        lang = lang_of(request)
+        return templates.TemplateResponse(request, "_snake.html", {"t": lambda key, **p: tr.t(key, lang, **p)})
+
     @app.get("/about", response_class=HTMLResponse)
     async def about_page(request: Request) -> HTMLResponse:
         """Settings › About: the version, the licence and the "created by" screen (operator 2026-12-07)."""
@@ -3487,11 +3516,30 @@ def create_app(
             return hms.text(code, lang, tr, device=hms_device(pid)) if hms is not None and code else None
 
         purged_at = stats.purged_at()
+        # B5 (operator 2026-12-10): a graph of the prints in the period beside the period before
+        unit, buckets = stats_period.chart_buckets(per, tz)
         data = await asyncio.to_thread(compute_stats, db, per.since, per.until, text_for=text_for, purged=purged_at,
-                                       printer_names=names, compare=(per.prev_since, per.prev_until))
-        return render(request, "stats.html", s, st=data, before=data["before"], per=stats_period.to_dict(per),
+                                       printer_names=names, compare=(per.prev_since, per.prev_until), chart=buckets)
+        clock = time.time()
+        for bar, (_at, span, _before) in zip(data["chart"] or [], buckets):
+            bar["future"] = span[0] >= clock
+        # B4 (operator 2026-12-10): the days kept, by the Custom dates and calendar, and a warning only when the
+        # period or what it is compared with begins before the first day kept.
+        pd = stats_period.to_dict(per)
+        keep = stats.keep_days()
+        # The first whole day kept: the nightly prune counts the days back from its own hour in UTC, so the day
+        # before this one has already lost its first hours (Kvalitet L2).
+        keep_from = (date.fromisoformat(pd["today"]) - timedelta(days=keep - 1)).isoformat() if pd.get("today") else None
+        cut = None
+        if keep_from and pd.get("kind") != "hours":
+            if pd.get("start") and pd["start"] < keep_from:
+                cut = "period"
+            elif pd.get("prev_start") and pd["prev_start"] < keep_from:
+                cut = "compare"
+        return render(request, "stats.html", s, st=data, before=data["before"], per=pd,
                       buttons=stats_period.BUTTONS, presets=stats_period.PRESETS, max_days=stats_period.MAX_DAYS,
-                      tz_used=tz_name, keep_days=stats.keep_days())
+                      tz_used=tz_name, keep_days=keep, keep_from=keep_from, cut=cut, chart=data["chart"] or [],
+                      chart_unit=unit)
 
     # Settings › Statistics (operator 2026-12-09, items 13 and 24): how long the statistics are kept, and deleting
     # those older than a number of days. No "delete all": switching the feature off does that, after a question.
@@ -4064,9 +4112,28 @@ def create_app(
         if found is not None:
             found["per_model"] = [{"device": m["device"], "models": m["models"],
                                    "text": hms.text(found["code"], lang, tr, device=m["device"])} for m in models]
+            devs = [pm["device"] for pm in found["per_model"] if not pm["text"]]
+            fam = hms.families(found["code"], devs[0] if devs else None)
+            found["hint"] = (tr.t("hms.fam_two", lang, a=tr.t(f"hms.fam.{fam[0]}", lang), b=tr.t(f"hms.fam.{fam[1]}", lang))
+                             if len(fam) == 2 else tr.t(f"hms.fam.{fam[0]}", lang) if fam else None)
+        # B2 (operator 2026-12-10): the codes on the farm's printers now that have no text, so an own text is one
+        # click away. From the short view; at most 50.
+        missing: Dict[str, Dict[str, Any]] = {}
+        for b in manager.briefs():
+            cfg = manager.configs.get(b["id"])
+            ef = b["fields"].get("errors") or {}
+            if not cfg or cfg.vendor != "bambu" or not ef.get("known"):
+                continue
+            d = device_of(cfg.serial)
+            for e in ef.get("value") or []:
+                c = e.get("code")
+                if c and not e.get("message") and not hms.text(c, lang, tr, device=d):
+                    row = missing.setdefault(c, {"code": c, "printers": [], "severity": e.get("severity", "error")})
+                    row["printers"].append(b["name"])
+        no_text = sorted(missing.values(), key=lambda r: (-len(r["printers"]), r["code"]))[:50]
         return render(request, "admin_hms.html", s, status_code=status_code, count=hms.count(),
                       last=hms.last_import(), error=error, result=result, code=code, found=found,
-                      models=models, legacy=hms.legacy())
+                      models=models, legacy=hms.legacy(), no_text=no_text)
 
     @app.get("/admin/hms", response_class=HTMLResponse)
     async def admin_hms(request: Request, code: str = "") -> HTMLResponse:
