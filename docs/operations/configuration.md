@@ -125,6 +125,7 @@ Set-up and the reasons behind it: [docker.md](docker.md) and [features/slicing.m
 | Variable | Default | Meaning |
 |---|---|---|
 | `PRINTFARM_SIM_FLEET` | unset (`config/sim-fleet.json` in the development script) | A file with simulated printers. Never set it on a farm machine |
+| `PRINTFARM_SIM_TREE_PORT` | `8040` | The port of `scripts/start-sim-tree.sh`, the simulator that shows another working tree (development only). The script stops with a message, before it touches `data/sim-tree`, when the port is already in use |
 
 Two more are set by the packages and are not for you to change: `PRINTFARM_BUILD` (the version, set in the image) and `PRINTFARM_SUPERVISED` (set by the `.deb` service so that the app knows it is restarted automatically).
 

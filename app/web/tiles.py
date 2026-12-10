@@ -17,8 +17,9 @@ unresolved start.
 """
 from __future__ import annotations
 
+import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from app.domain.activity import clean_name
 from app.hms import HmsCatalog
@@ -149,6 +150,18 @@ def feeder_text(source: Optional[str], t) -> str:
 LEFTOVER_CANCEL = "0300_400C"
 
 
+# #39 (operator 2026-12-10, less noise): the jobs a Bambu runs by itself carry an internal file name, such as
+# "new_machine_auto_cali_for_user" for the calibration after setup. The tile says "Calibration"; the title (the
+# whole name when the pointer rests on it) keeps the printer's own name.
+BAMBU_CALIBRATION = re.compile(r"^(?:.*/)?(?:new_machine_)?auto_cali(?:_for_user)?(?:_param)?$", re.I)
+
+
+def job_title(name: str, t: Callable[..., str]) -> str:
+    """The job's name as the tile shows it: the file name without extension, or "Calibration" for Bambu's own."""
+    s = clean_name(name)
+    return t("ui.job_calibration") if BAMBU_CALIBRATION.match(s) else s
+
+
 def last_print_for_tile(lp: Optional[Dict[str, Any]], state_code: Optional[str], cls: str, tr: Translator,
                         lang: str, *, hms: Optional[HmsCatalog] = None,
                         device: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -165,6 +178,8 @@ def last_print_for_tile(lp: Optional[Dict[str, Any]], state_code: Optional[str],
         reason = e.get("message") or (hms.text(e["code"], lang, tr, device=device) if hms is not None else None) \
             or tr.t("tile.err_code", lang, code=str(e["code"]).replace("_", "-"))
     x["reason"] = reason
+    if x.get("job"):
+        x["job"] = job_title(x["job"], lambda k: tr.t(k, lang))  # #39: "Calibration" here too
     if x.get("stopped") is None and x.get("result") == "FAILED" and state_code == "FAILED":
         x["stopped"] = cls == "idle"
     x["stopped"] = bool(x.get("stopped")) or x.get("result") == "STOPPED"
@@ -269,7 +284,7 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
     eta_ts = int(round(((now if now is not None else time.time()) + rem) / 60) * 60) if k and rem else None
 
     k, job = val("job_name")
-    job_text = unknown if not k else (clean_name(job) if job else t("ui.no_job"))
+    job_text = unknown if not k else (job_title(job, t) if job else t("ui.no_job"))
     if k and not job and cl["cls"] in ("print", "pause"):
         job_text = t("ui.job_unnamed")  # printing, but does not report the job name (for example H2C): not "no job"
     job_full = clean_name(job) if k and job else job_text  # the whole name when the pointer hovers

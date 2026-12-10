@@ -1,9 +1,13 @@
 /* Printfarm. A calm look: soft state colours, strong colour only for errors and finished.
    Theme: System (prefers-color-scheme), Light or Dark (data-theme on <html>). Local resources only. */
 :root {
-  --bg: #eef1f4; --panel: #ffffff; --ink: #14181d; --muted: #5b6573; --line: #d8dde4; --field-line: #8a94a3; --hover: #f4f6f8;
-  --accent: #2563c9; --accent-ink: #ffffff;
-  --print: #1a7a43; --print-bg: #dcf2e4;
+  --bg: #dfe4ea; --panel: #ffffff; --ink: #14181d; --muted: #5b6573; --line: #c3cad3; --field-line: #76808f; --hover: #f4f6f8;
+  --accent: #225bb8; --accent-ink: #ffffff;
+  --rack-bg: #cdd4dd; --rack-ink: #3f4753; --tile-bg: #ffffff; --tile-line: #b9c1cb;  /* #39 B on M: the rack a plane, the tiles on it */
+  /* Surfaces with depth (design analysis 2026-12-10, option C): page, rack and tile are told apart (tile/rack 1.49:1,
+     1.40:1 in dark); in the light theme a tile on a rack also has a soft shadow. */
+  --tile-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  --print: #176e3c; --print-bg: #dcf2e4;
   --error: #b42a22; --error-bg: #fbe2df;
   --done: #6b3fc4; --done-bg: #ece6fb;  /* finished in violet: blue is action (design review finding 4) */
   --pause: #8c5800; --pause-bg: #fbeed2;
@@ -27,11 +31,12 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f1216; --panel: #171b21; --ink: #e7eaee; --muted: #9aa4b2; --line: #2a3038; --field-line: #6b7585; --hover: #1e232a;
+    --bg: #0a0c0f; --panel: #20262e; --ink: #e7eaee; --muted: #a3adba; --line: #39414c; --field-line: #7a8494; --hover: #2a313a;
+    --rack-bg: #161b22; --rack-ink: #a3adba; --tile-bg: #2d3540; --tile-line: #46505d; --tile-shadow: none;
     --accent: #7aa7ff; --accent-ink: #0f1216;
-    --print: #4cc27c; --print-bg: #133222; --error: #ff7a70; --error-bg: #3d1714;
+    --print: #4cc27c; --print-bg: #133222; --error: #ff8f86; --error-bg: #3d1714;
     --done: #b49cff; --done-bg: #2a1f4a; --pause: #f2bd55; --pause-bg: #3a2a0c;
-    --idle: #b3bcc8; --idle-bg: #20252c; --off: #6f7884; --off-bg: #1a1e24;
+    --idle: #b3bcc8; --idle-bg: #20252c; --off: #808a97; --off-bg: #1a1e24;
     --attn: #ff8a80; --attn-bg: #3d1714; --focus: #7aa7ff; --accent-on-ink: #1d4fa8; --muted-wall: #c2cad5;
     --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
     --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;
@@ -39,11 +44,12 @@
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0f1216; --panel: #171b21; --ink: #e7eaee; --muted: #9aa4b2; --line: #2a3038; --field-line: #6b7585; --hover: #1e232a;
+  --bg: #0a0c0f; --panel: #20262e; --ink: #e7eaee; --muted: #a3adba; --line: #39414c; --field-line: #7a8494; --hover: #2a313a;
+  --rack-bg: #161b22; --rack-ink: #a3adba; --tile-bg: #2d3540; --tile-line: #46505d; --tile-shadow: none;
   --accent: #7aa7ff; --accent-ink: #0f1216;
-  --print: #4cc27c; --print-bg: #133222; --error: #ff7a70; --error-bg: #3d1714;
+  --print: #4cc27c; --print-bg: #133222; --error: #ff8f86; --error-bg: #3d1714;
   --done: #b49cff; --done-bg: #2a1f4a; --pause: #f2bd55; --pause-bg: #3a2a0c;
-  --idle: #b3bcc8; --idle-bg: #20252c; --off: #6f7884; --off-bg: #1a1e24;
+  --idle: #b3bcc8; --idle-bg: #20252c; --off: #808a97; --off-bg: #1a1e24;
   --attn: #ff8a80; --attn-bg: #3d1714; --focus: #7aa7ff; --accent-on-ink: #1d4fa8; --muted-wall: #c2cad5;
   --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
   --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;
@@ -75,9 +81,14 @@ code, .mono { font-family: var(--mono); font-size: 0.85em; }
 .menu-btn, .tools-btn, .btn.menu-btn, .btn.tools-btn { display: none; }
 .prefs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .who { color: var(--muted); font-size: var(--fs-s); }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctrl); overflow: hidden; background: var(--panel); }
+.seg { display: inline-flex; border: 1px solid var(--field-line); border-radius: var(--r-ctrl); overflow: hidden; background: var(--panel); }
 .seg button, .seg a { border: 0; background: none; padding: 5px 10px; cursor: pointer; font-weight: 600; font-size: var(--fs-s); color: var(--ink); text-decoration: none; }
-.seg button[aria-pressed="true"], .seg a[aria-current="true"] { background: var(--ink); color: var(--bg); }
+/* One look for "selected" (design analysis 2026-12-10, option A). Choosing a view or a mode: the dark fill of the
+   menu. Things chosen (files, printers, rows, colours): a blue ring, and a tick where there is one. Never green, which
+   means printing. */
+.seg button[aria-pressed="true"], .seg a[aria-current="true"],
+.files-views .btn[aria-current="true"], #selectBtn[aria-pressed="true"], .pick-mode .btn[aria-pressed="true"],
+.map-bar .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
 main.wrap { padding-block: 14px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 h2 { margin: 0 0 12px; font-size: var(--fs-m); }
@@ -88,7 +99,7 @@ h3 { margin: 0 0 8px; font-size: var(--fs-m); }
 .panel.narrow { max-width: 560px; }
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
 .panel-head h2, .panel-head h3 { margin: 0; }
-.btn, button.btn, a.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; font-size: var(--fs-base); }
+.btn, button.btn, a.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--field-line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; font-size: var(--fs-base); }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 /* A button that undoes things stands apart from the others in its row (operator 2026-12-08) */
@@ -327,7 +338,7 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 .files-tree ul { list-style: none; margin: 0; padding: 0; }
 .files-tree li { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .files-tree a { color: var(--ink); text-decoration: none; }
-.files-tree a[aria-current="page"] { color: var(--accent); font-weight: 600; }
+.files-tree a[aria-current="page"] { background: var(--ink); color: var(--bg); font-weight: 600; padding-inline: 4px; border-radius: 3px; text-decoration: none; }
 .files-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .files-toolbar input[type="search"] { flex: 1 1 200px; min-width: 0; }
 .files-views { display: inline-flex; gap: 4px; margin-left: auto; }
@@ -338,6 +349,7 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 .file-card { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 8px; min-width: 0;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctrl); }
 .file-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 .file-card .pick-hit { position: absolute; top: 0; left: 0; z-index: 1; }
 .file-card .file-pick { width: 18px; height: 18px; }
 .file-thumb { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1; border-radius: var(--r-ctrl);
@@ -379,7 +391,7 @@ body[data-offline] #racks .tile, body[data-offline] #counts { filter: grayscale(
 .settings-nav h2 { margin: 0 0 8px; font-size: var(--fs-m); }
 .settings-nav a { padding: 7px 10px; border-radius: var(--r-ctrl); color: var(--ink); text-decoration: none; }
 .settings-nav a:hover { background: var(--hover); }
-.settings-nav a[aria-current="page"] { background: var(--hover); color: var(--accent); font-weight: 600; }
+.settings-nav a[aria-current="page"] { background: var(--ink); color: var(--bg); font-weight: 600; }
 .settings-nav .settings-toggle { display: none; }
 /* Search above the Settings menu (common.js); the hits stand in for the menu while there is a query. */
 .settings-search { margin: 0 0 6px; }
@@ -641,8 +653,8 @@ main:focus { outline: none; }
   .settings-nav a, .ab-filter { min-height: 44px; display: inline-flex; align-items: center; }
   .pd-close { width: 44px; height: 44px; }
   .tree-tog, .tree-tog-gap { width: 44px; min-height: 44px; }
-  .toast .toast-close, .map-lbl button { min-width: 44px; min-height: 44px; }
-  .map-rot { width: 44px; height: 44px; top: -22px; right: -22px; }
+  .toast .toast-close { min-width: 44px; min-height: 44px; }
+  .map-x { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
   .tile-cam { width: 44px; height: 44px; }
   .files-tree a { display: inline-block; padding: 10px 0; }
 }
@@ -741,7 +753,6 @@ body[data-fs] { --muted: var(--muted-wall); }
   .selacts .btn { flex: none; }
 }
 body[data-selecting] .tools { display: none; }
-#selectBtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 @media (forced-colors: active) { .tile[data-sel] { outline: 3px solid Highlight; } .tile[data-sel] .selmark { background: Highlight; } }
 
 /* K7–K12 (2026-11-26): fans, feeders, light and speed, files on the printer and Stop on the XL card */
@@ -777,6 +788,62 @@ body[data-selecting] .tools { display: none; }
 .tile .nm1 { display: flex; align-items: center; gap: 0.45em; min-width: 0; font: 600 1.05em var(--sans); }
 .tile .name .dot { flex: none; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--s); margin: 0; }
 .tile .name .model { margin: 0; font: 400 0.8em var(--sans); color: var(--muted); }
+/* #39, option B on M (operator 2026-12-10): the rack is a plane of its own without a frame, the tiles lie lighter
+   on it, and each tile has a left stripe and a chip before the model in its state's colour (the dot goes). A print
+   that ended shows its result in the stripe: finished in violet, so it is not read as printing; stopped yellow,
+   failed red. An error keeps its red stripe, chip and "!", not a red frame. L and XL are as before. */
+.tile { --stripe: var(--s); }
+.tile[class*=" res-"] { --stripe: var(--res); }
+/* S takes the same stripe and rack plane (option A, operator 2026-12-10), without the chip: on S the state line says
+   the word, in the stripe's colour, so a finished print reads violet there too. */
+body:is([data-size="M"], [data-size="S"]) #racks .rack { background: var(--rack-bg); border-color: transparent; }
+body:is([data-size="M"], [data-size="S"]) #racks .tile { background: var(--tile-bg); border-color: var(--tile-line);
+  border-left: 4px solid var(--stripe); border-radius: var(--r-ctrl); }
+body:is([data-size="M"], [data-size="S"]) #racks .tile.c-error[data-attn] { border-color: var(--tile-line); border-left-color: var(--stripe); }
+body:is([data-size="M"], [data-size="S"]) #racks .tile.res-ok { --res: var(--done); }
+body:is([data-size="M"], [data-size="S"]) #racks .tile[class*=" res-"]::before { display: none; }
+body[data-size="S"] #racks .tile[class*=" res-"] .state { color: var(--stripe); }
+.tile .model .st-chip { display: inline-block; margin-right: 0.6em; padding: 0 0.5em; border-radius: 3px; font-weight: 600;
+  color: var(--stripe); background: color-mix(in srgb, var(--stripe) 10%, transparent); }
+.c-off .st-chip, .c-unknown .st-chip, .c-maint .st-chip { color: var(--muted); }  /* the muted state colour is too weak for text */
+/* L, option B "calm content", and XL, option A "L in two columns" (operator 2026-12-10): the rack plane, stripe and chip of M, and fewer boxes in the
+   box: the temperatures on one line of text ("Nozzle 250 °C  Bed 70 °C  Chamber –") and the spools as colour dots
+   with their material, the one in use underlined and bold, without frames. A narrow tile keeps its list. */
+body:is([data-size="L"], [data-size="XL"]) #racks .rack { background: var(--rack-bg); border-color: transparent; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile { background: var(--tile-bg); border-color: var(--tile-line); border-left: 4px solid var(--stripe);
+  border-radius: var(--r-ctrl); }
+/* A tile lies on its rack (option C, design analysis 2026-12-10). :where() keeps it weak, so the selection ring and the
+   attention ring still win. */
+:where(#racks) .tile { box-shadow: var(--tile-shadow); }
+/* Text on the rack plane (its name): darker than muted, which holds only 4:1 on the plane in the light theme. */
+#racks .rack h3 { color: var(--rack-ink); }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile.c-error[data-attn] { border-color: var(--tile-line); border-left-color: var(--stripe); }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile.res-ok { --res: var(--done); }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile[class*=" res-"]::before { display: none; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemps { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemp { display: flex; align-items: baseline; gap: 4px; padding: 0; border: 0; background: none; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemp span { font-size: var(--fs-xs); }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemp b { font-weight: 400; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools, body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools.one { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .spool { padding: 0; border: 0; font-size: var(--fs-xs); color: var(--muted); }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .spool.on { border: 0; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools:not(.unknown) .spool-note { margin-left: auto; }  /* "+1 AMS", "External spool" to the right */
+/* XL: the temperature line is the graph's legend (a stroke in each series' colour), the graph has no box or
+   sentence before it has data, every AMS has a row, and the lines for speed, light and fans sit under the graph.
+   "Cancel print…" keeps its red words and its confirmation, in a neutral frame, so it is not the loudest thing. */
+body[data-size="XL"] #racks .tile .ttemp i { display: inline-block; width: 10px; height: 2px; border-radius: 1px; margin-right: 4px; vertical-align: 3px; }
+body[data-size="XL"] #racks .tile .ttemp i.s1 { background: var(--series-1); }
+body[data-size="XL"] #racks .tile .ttemp i.s2 { background: var(--series-2); }
+body[data-size="XL"] #racks .tile .ttemp i.s3 { background: var(--series-3); }
+body[data-size="XL"] #racks .t-chart .pd-legend { display: none; }
+#racks .t-chart:empty { display: none; }
+.spool-units { display: grid; gap: 3px; }
+body[data-size="XL"] #racks .tile .spools:not(.unknown) .spool-note.unit { margin-left: 0; min-width: 3.2em; }
+.t-tune, .t-when { font-size: 0.75em; color: var(--muted); overflow-wrap: anywhere; }
+.t-tune b { color: var(--ink); font-weight: 400; }
+.t-tune > span { white-space: nowrap; }
+body[data-size="XL"] #racks .tile-wrap .card-stop { border-color: var(--line); }
+body[data-size="XL"] #racks .t-foot .kit { flex-shrink: 0; }  /* the nozzle stays whole; the muted line is cut first */
 /* #29/#30: nozzle and loaded material, one line under the model on every size ("0.4 · PETG" with the colour
    dot). A long material name is cut with an ellipsis; L and XL add the unit and the feeder. */
 .t-foot .kit { display: flex; align-items: center; min-width: 0; font: 400 0.8em var(--sans); color: var(--muted);
@@ -902,6 +969,9 @@ body[data-size="S"] .tile .err { -webkit-line-clamp: 2; line-clamp: 2; }
 /* Review L2: a warning on a tile that goes on: short yellow text, cut like the error */
 .tile .warn-line { font-size: 0.75em; color: var(--pause); overflow: hidden; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* #39: a warning many printers share is said once above the racks; the tile keeps the mark */
+.warn-mark { color: var(--pause); margin-right: 0.3em; vertical-align: -1px; }
+.shared-warn { margin: 4px 0 0; font-size: 0.875em; color: var(--pause); }
 .t-meta .kit-sep { margin: 0 0.35em; }
 /* XL: L's content in two columns; the footer line carries the connection too */
 .t-cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px 14px; align-items: start; }
@@ -943,6 +1013,10 @@ body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="
   .tile .ttemp { display: flex; justify-content: space-between; gap: 6px; padding: 2px 6px; }
   .tile .spools, .tile .spools.one { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .t-meta { white-space: normal; }
+  /* L's calm content keeps the list here: one temperature per line, the spools two by two */
+  body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemps { display: grid; grid-template-columns: minmax(0, 1fr); }
+  body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemp { justify-content: space-between; }
+  body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools, body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools.one { display: grid; }
 }
 @media (pointer: coarse) {
   @container (max-width: 220px) {
@@ -952,6 +1026,9 @@ body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="
   }
 }
 @container (max-width: 420px) { .t-cols { grid-template-columns: minmax(0, 1fr); } }
+/* XL on a phone: with two buttons or more the footer has room for the nozzle only, so the muted line goes (it read
+   "0.4 · F" beside Pause and Cancel print); the Wi-Fi symbol stays, and the full tile has it all (Kvalitet N2) */
+@container (max-width: 420px) { body[data-size="XL"] #racks .tile-wrap:has(.t-acts > * + *) .t-foot .t-meta { display: none; } }
 /* Feedback 10: the search field on Files gets a sensible width, and "Upload" is in the toolbar. */
 .files-toolbar input[type="search"] { flex: 0 1 320px; }
 .files-upload-btn { display: inline-flex; align-items: center; gap: 6px; }
@@ -1017,10 +1094,9 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .print-files li > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .print-mode { display: grid; grid-template-columns: 1fr 1fr; }
 .print-mode button { min-height: 44px; }
-.print-mode button[aria-pressed="true"] { background: var(--print-bg); color: var(--print); border-color: var(--print); }
 .print-row { display: flex; justify-content: space-between; align-items: center; }
 .print-cards { display: grid; gap: 8px; }
-.print-card { display: grid !important; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-surface); background: var(--bg); cursor: pointer; }
+.print-card { display: grid !important; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-surface); background: var(--panel); cursor: pointer; }
 /* A heading per rack in the print dialog, with one box for the whole rack; and the dialog's own small choices. */
 .print-rack { display: flex !important; align-items: center; gap: 10px; margin-top: 6px; padding: 4px 12px; min-height: 44px; cursor: pointer; }
 .print-rack:first-child { margin-top: 0; }
@@ -1030,7 +1106,7 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .print-rack .muted { margin-left: auto; font-size: var(--fs-s); }
 .print-opt { display: flex !important; align-items: center; gap: 10px; margin-top: 10px; min-height: 44px; cursor: pointer; }
 .print-opt input { width: 22px; height: 22px; flex: none; }
-.print-card.on { border-color: var(--print); background: var(--print-bg); }
+.print-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .print-card.off { cursor: default; opacity: 0.6; }
 .print-card input { width: 22px; height: 22px; }
 .pc-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-ctrl); background: var(--hover); color: var(--muted); }
@@ -1060,7 +1136,7 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .tree-head select { width: auto; min-height: 32px; font-size: var(--fs-s); }
 .folder-tree li { display: flex; align-items: center; gap: 2px; }
 .folder-tree li > a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 4px 6px; border-radius: var(--r-ctrl); }
-.folder-tree li > a[aria-current="page"] { background: var(--print-bg); color: var(--print); }
+.folder-tree li > a[aria-current="page"] { background: var(--ink); color: var(--bg); }
 .tree-tog, .tree-tog-gap { flex: none; width: 24px; min-height: 24px; }
 .tree-tog { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
 .file-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
@@ -1073,7 +1149,6 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .file-card .file-meta span { display: inline-flex; align-items: center; gap: 4px; }
 .file-printed { color: var(--print); font-size: var(--fs-s); font-weight: 600; }
 .file-card .pick-hit { top: 4px; left: 4px; }
-.file-card.selected { border-color: var(--print); box-shadow: 0 0 0 1px var(--print); }
 .file-card .file-print { position: absolute; right: 8px; top: 40px; display: none; min-height: 36px; padding: 0 10px; }
 .file-card:hover .file-print, .file-card:focus-within .file-print { display: inline-flex; }
 @media (hover: none) { .file-card .file-print { display: inline-flex; } }
@@ -1197,6 +1272,47 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .map-lbl button { margin-left: 6px; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .floor.editing .map-rack, .floor.editing .map-lbl { cursor: move; touch-action: none; user-select: none; border-style: dashed; border-color: var(--focus); }
 .map-rot { position: absolute; top: -10px; right: -10px; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); cursor: pointer; }
+/* The rack's turn button keeps its size on the screen however small the map is drawn (--inv, as the wall handles),
+   and is 44 px to a finger. This rule comes after the one above: the phone size in the earlier touch block lost to
+   it (quality review 2026-12-10). */
+.floor .map-rot { width: calc(24px * var(--inv, 1)); height: calc(24px * var(--inv, 1)); top: calc(-10px * var(--inv, 1));
+  right: calc(-10px * var(--inv, 1)); font-size: calc(1em * var(--inv, 1)); }
+/* The same for the × on a text label (quality review 2026-12-10). */
+.floor .map-lbl button { min-width: calc(24px * var(--inv, 1)); min-height: calc(24px * var(--inv, 1)); font-size: calc(1em * var(--inv, 1)); }
+@media (pointer: coarse) {
+  .floor .map-rot { width: calc(44px * var(--inv, 1)); height: calc(44px * var(--inv, 1)); top: calc(-22px * var(--inv, 1));
+    right: calc(-22px * var(--inv, 1)); }
+  .floor .map-lbl button { min-width: calc(44px * var(--inv, 1)); min-height: calc(44px * var(--inv, 1)); }
+}
+/* Walls, pathways and doors on the map (feedback #38): drawn under the racks, in the floor's own pixels. */
+.map-draw { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.map-ln { stroke: color-mix(in srgb, var(--ink) 75%, transparent); stroke-width: 6; stroke-linecap: square; }
+.map-area rect { fill: color-mix(in srgb, var(--muted) 16%, var(--panel)); stroke: color-mix(in srgb, var(--muted) 35%, transparent); stroke-dasharray: 6 4; }
+.map-area text { fill: var(--muted); font: 600 var(--fs-s) var(--sans); }
+.map-gap { stroke: var(--panel); stroke-width: 9; }
+.map-leaf { stroke: color-mix(in srgb, var(--ink) 75%, transparent); stroke-width: 2; }
+.map-swing { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+/* --inv is 1 / the map's scale (placeFloor): the handles and the band that catches a tap on a wall keep their size
+   on the screen however small the map is drawn (quality review M1). */
+.map-hit { stroke: transparent; stroke-width: calc(16px * var(--inv, 1)); stroke-linecap: round; }
+.map-hnd { fill: var(--panel); stroke: var(--focus); stroke-width: calc(2px * var(--inv, 1)); r: calc(7px * var(--inv, 1)); }
+.map-sel .map-ln, .map-sel .map-leaf { stroke: var(--focus); }
+.map-sel rect { stroke: var(--focus); stroke-dasharray: none; stroke-width: calc(2px * var(--inv, 1)); }
+@media (pointer: coarse) {
+  .map-hit { stroke-width: calc(32px * var(--inv, 1)); }
+  .map-hnd { r: calc(16px * var(--inv, 1)); }
+  .floor .map-x { display: none; }  /* too small to hit on a phone: the bar's Remove and Turn do it */
+}
+.map-ghost { stroke: var(--focus); stroke-width: 6; stroke-linecap: square; opacity: 0.6; }
+.map-ghost-area { fill: color-mix(in srgb, var(--focus) 15%, transparent); stroke: var(--focus); stroke-dasharray: 6 4; }
+.floor.editing .map-draw [data-shape] { pointer-events: auto; cursor: move; touch-action: none; }
+.floor.editing .map-draw .map-hnd { cursor: nwse-resize; }
+.floor.drawing, .floor.drawing .map-rack, .floor.drawing .map-lbl { cursor: crosshair; touch-action: none; }
+.floor.drawing .map-draw [data-shape] { pointer-events: none; }
+.map-x { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctrl);
+  background: var(--panel); color: var(--ink); font: 600 var(--fs-s)/1 var(--sans); cursor: pointer; z-index: 1; }
+/* The hint has a line of its own, so the map does not move when it changes with the tool. */
+.map-hint { flex-basis: 100%; }
 
 /* --- stock (docs/features/stock.md, L1): the same layout as Files, filter on the left and table on the right --- */
 .stock-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -1228,7 +1344,7 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch-pick { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
 .swatch-pick .sw.big { width: 28px; height: 28px; vertical-align: 0; }
-.swatch-pick[aria-pressed="true"] { outline: 2px solid var(--focus); outline-offset: 1px; }
+.swatch-pick[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
 .color-row { display: flex; gap: 8px; align-items: center; }
 .stock-dlg .color-row input[type=color] { flex: none; width: 48px; height: var(--ctrl-h); padding: 2px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); cursor: pointer; }
 .stock-dlg .color-row input[name=color_name] { flex: 1 1 auto; width: auto; }
@@ -1495,7 +1611,6 @@ dialog.pick::backdrop { background: var(--scrim); }
 .pick-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .pick-h h2 { flex: 1; margin: 0; font-size: var(--fs-l); }
 .pick-mode { display: flex; flex-wrap: wrap; gap: 4px; }
-.pick-mode .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .pick-x { font-size: var(--fs-l); }
 .pick-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); min-height: 0; flex: 1; overflow: auto; }
 .pick-left { padding: 12px 16px; border-right: 1px solid var(--line); min-width: 0; }
@@ -1571,7 +1686,7 @@ dialog.pick::backdrop { background: var(--scrim); }
 .prow[hidden], .archived-printers[hidden] { display: none; }
 .prow { display: grid; grid-template-columns: 32px minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(0, 1.2fr) auto;
   gap: 4px 12px; align-items: center; padding: 8px 6px; border-bottom: 1px solid var(--line); }
-.prow.selected { box-shadow: inset 3px 0 0 var(--accent); }
+.prow.selected { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .prow .pick-hit { display: flex; align-items: center; justify-content: center; min-height: 32px; }
 .prow .printer-pick { width: 18px; height: 18px; }
 .prow-acts { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }

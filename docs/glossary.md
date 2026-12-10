@@ -19,6 +19,9 @@ of the page open has no "…" (**+ New project**, **Choose on Status**). The sam
 | row (of racks) | rad | Racks that stand next to each other, in order. Optional. Not the same as a level, which is a shelf inside one rack |
 | feature | funksjon | A part of the app an administrator can switch on or off under Settings › Features. Off means hidden, never deleted, except Statistics, which is deleted after a question. A feature that is on and has settings has its own page under Features in the Settings menu |
 | status wall, wall | statusvegg, vegg | **Status** in the menu |
+| wall (on the map) | vegg (på kartet) | A line drawn on the floor map with **+ Wall** in Edit map, for a wall of the room. Only in the map editor; elsewhere "wall" is the status wall |
+| pathway | gangvei | An area drawn on the floor map with **+ Pathway**, for a walkway or aisle between the racks |
+| door (on the map) | dør | A door drawn on the floor map with **+ Door**, usually in a wall |
 | full screen | fullskjerm | **Full screen** on Status: boards on a screen on the wall, one at a time, started from its button on Status. It also puts the browser in full screen. Not "wall display", "TV view" or "wall view" (older names) |
 | board | tavle | What full screen shows at one time: a name and a grid of boxes. Boards are shared by every screen; each screen chooses which it shows and for how long |
 | box | boks | One part of a board, showing one thing: Printers, Clock, Queue, Camera, Message … Not "panel" or "widget" |

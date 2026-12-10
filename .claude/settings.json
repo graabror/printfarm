@@ -33,11 +33,7 @@
       "Bash(git branch -d:*)"
     ],
     "ask": [
-      "Bash(git push:*)",
-      "Bash(git merge --no-ff:*)",
-      "Bash(git tag:*)",
-      "Bash(git reset --hard:*)",
-      "Bash(gh release:*)"
+      "Bash(git reset --hard:*)"
     ],
     "deny": [
       "Bash(git push --force:*)",

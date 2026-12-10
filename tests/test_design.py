@@ -156,6 +156,10 @@ def test_line_icons_share_stroke():
     svgs = []
     for p in TEMPLATES + SCRIPTS:
         svgs += re.findall(r"<svg\b[^>]*>", p.read_text(encoding="utf-8"))
+    # The floor map's layer of walls, pathways and doors (feedback #38) is a drawing, not an icon: its lines
+    # have their own widths and colours. It is still hidden from screen readers.
+    assert all('aria-hidden="true"' in s for s in svgs if 'class="map-draw"' in s)
+    svgs = [s for s in svgs if 'class="map-draw"' not in s]
     assert svgs
     for s in svgs:
         assert 'stroke="currentColor"' in s and 'stroke-width="1.8"' in s, s
@@ -180,7 +184,8 @@ def test_two_radii():
 def test_shadow_only_on_layers():
     """Shadow only on layers that lie over something else (panel, menu, message), not on cards and tiles."""
     layers = (".drawer", ".toast", ".menu", ".sheet", "dialog", ".selbar", ".combo-list",  # .selbar: handlingslinjen for valgte (steg 5b); .combo-list: the narrowing list over a form (1.0.16)
-              ".bulk-bar.js")  # Settings › Printers on a phone: the fixed bar and its Actions menu over the list
+              ".bulk-bar.js",  # Settings › Printers on a phone: the fixed bar and its Actions menu over the list
+              ":where(#racks) .tile")  # a tile on its rack plane, soft and light theme only (option C, operator 2026-12-10)
     for media, sel, body in RULES:
         v = _decls(body).get("box-shadow")
         if not v or v == "none" or "inset" in v or v.startswith("0 0 0 "):
@@ -237,6 +242,10 @@ PAIRS = [
     ("--off", "--off-bg", 3.0),  # the dot and the dashed edge of a disconnected tile: not text
     ("--muted", "--off-bg", 4.5),  # the state text on a disconnected tile
     ("--field-line", "--panel", 3.0),  # the edge of a form field
+    # Straight on the page background (quality review of the surfaces, 2026-12-10): "Live", links and breadcrumbs,
+    # a state word outside a tile, and the edges of the search field, the filters and the switches above the racks.
+    ("--accent", "--bg", 4.5), ("--print", "--bg", 4.5), ("--pause", "--bg", 4.5), ("--error", "--bg", 4.5),
+    ("--field-line", "--bg", 3.0),
     ("--lcd-ink", "--lcd-bg", 4.5),  # the hidden game's green screen, the same in both themes
 ]
 
@@ -338,7 +347,8 @@ def test_more_contrast_makes_muted_text_aaa(theme):
 
 def test_type_scale_has_six_rem_steps():
     """Finding 6: all font sizes come from the scale (rem), are relative (em) or inherit.
-        Exceptions: the placeholder glyph for images and axis text in SVG (user units that scale with the graph).
+        Exceptions: the placeholder glyph for images, axis text in SVG (user units that scale with the graph), and
+        the rack's turn button and a label's × on the floor map, which undo the map's scale (--inv).
     """
     steps = {k: v for k, v in LIGHT.items() if k.startswith("--fs-") and k != "--fs-body"}
     assert sorted(float(v[:-3]) * 16 for v in steps.values()) == [11, 13, 15, 17, 22, 28]
@@ -351,7 +361,8 @@ def test_type_scale_has_six_rem_steps():
         if not size:
             continue
         ok = size.startswith("var(--fs-") or size.endswith("em") and not size.endswith("rem") or size == "inherit" \
-            or size in allowed_raw
+            or size in allowed_raw \
+            or (sel in (".floor .map-rot", ".floor .map-lbl button") and size == "calc(1em * var(--inv, 1))")  # on the scaled map: keeps its size on the screen
         assert ok, (sel, size)
 
 
@@ -398,7 +409,7 @@ def test_full_screen_fits_every_tile_on_its_panel():
     assert ".fs-tile { width: 13em; height: 8.8em;" in css  # all cards equally large; fullscreen.js counts on it
     assert "var TW = 13, TH = 8.8, G = 0.4" in fs
     assert "function warnMark" in wall and ".tile .warnmark" in css  # errors as "!" with the text in the tooltip
-    assert "(warnMark(p) || '<i class=\"dot\" title=" in wall  # the "!" replaces the dot: no wider than the name line
+    assert "(warnMark(p) || (chip || size === \"S\" ? \"\" : '<i class=\"dot\" title=" in wall  # the "!" replaces the dot (on M the chip does; S has none): no wider than the name line
 
 
 def _png_alpha_bounds(path):
@@ -599,6 +610,12 @@ BROWSER_ONLY = [
     ("static/js/quality.js", "CSS.escape(t.getAttribute(\"data-fil-pick\"))", "any material name finds its line"),
     ("static/js/racks.js", "if (d) { e.preventDefault(); closePop(d, true); }", "Escape closes a rack dialog, focus back"),
     ("static/css/app.css", ".unplaced-tray { position: sticky;", "the printers not in a rack stay in view beside the racks"),
+    ("static/js/wall.js", "return rack && rack.cols ? Math.min(rack.cols, n, fit) : fit;",
+     "a rack's own column count follows a narrow screen (the Farm-VM's phone check: four cut cards in a row)"),
+    ("static/js/wall.js", "if (sh) sh = wrapShape(sh, fitCols(g.rack, sh.cols, share));",
+     "a level wider than the screen wraps, the cards keeping one width and height"),
+    ("static/js/wall.js", "return rowOf(rack) && !narrow() ? Math.max(Math.min(2, n), Math.min(n, fit)) : Math.max(1, fit);",
+     "on a phone a rack in a row follows the width too, not two narrow columns (Kvalitet N1 on F2)"),
 ]
 
 

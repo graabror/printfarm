@@ -82,6 +82,12 @@
       "port": 8021
     },
     {
+      "name": "printfarm-sim-tree",
+      "runtimeExecutable": "./scripts/start-sim-tree.sh",
+      "runtimeArgs": [],
+      "port": 8040
+    },
+    {
       "name": "printfarm-sim-perf",
       "runtimeExecutable": "env",
       "runtimeArgs": [

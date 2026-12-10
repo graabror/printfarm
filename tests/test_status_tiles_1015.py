@@ -146,7 +146,9 @@ def test_review_l1_meta_line_has_maintenance_and_an_old_contact_only_when_they_a
     meta = WALL.split("  function metaLine(p) {", 1)[1].split("\n  }\n", 1)[0]
     assert 'p.cls !== "off" && p.cls !== "access" && !p.stale && p.age_s > 120' in meta
     assert 'data-age="' in meta and 't("tile.contact")' in meta
-    assert "fw" not in meta and "errors" not in meta  # firmware and codes stay in the panel
+    assert "errors" not in meta  # the codes stay in the panel
+    # The firmware is on XL's footer only (operator 2026-12-10), so L's muted line does not have it
+    assert 'if (size === "XL" && p.d.firmware' in meta
 
 
 def test_review_l2_a_warning_on_a_tile_that_goes_on_is_short_yellow_text():

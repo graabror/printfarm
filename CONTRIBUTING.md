@@ -8,6 +8,8 @@ Thank you for wanting to help. printfarm runs real machines that get hot and mov
 - **A new function or a change in behaviour:** open an issue before you write code. Changes to how a print is started, queued or stopped are discussed first, always.
 - **A security problem:** do not open an issue. See [SECURITY.md](SECURITY.md).
 
+Issues are read and answered in the same way as the other feedback we get.
+
 ## Set up
 
 You need Python 3.9 or newer. No printer is needed: the app runs against simulated printers by default.
@@ -25,6 +27,10 @@ You need Python 3.9 or newer. No printer is needed: the app runs against simulat
 ```
 
 The README has the rest: the first administrator, the demo with 96 simulated printers and the settings.
+
+To look at another branch on screen without leaving this folder, write the path of its Git worktree to
+`data/sim-tree.txt` and run `./scripts/start-sim-tree.sh`: the demo simulator from that tree, on port 8040
+(`printfarm-sim-tree` in `.claude/launch.json`). A new tree starts on fresh data.
 
 Working with Claude or another coding agent? [CLAUDE.md](CLAUDE.md) gives it these rules in short form.
 
@@ -47,9 +53,13 @@ They are in [docs/requirements.md](docs/requirements.md) and [docs/features/queu
 - The printers are reached through their documented local interfaces. We write our own code; do not copy source from other projects without clearing the licence first.
 - Times are shown with the 24-hour clock.
 
-## Branches and commits
+## Pull requests
 
-- Work on a branch from `dev` and open the pull request against `dev`. `main` is what is released and only gets merges.
+This repository holds each release; the work between releases is done on a development branch that is not published here.
+
+- Open the pull request against `main`.
+- It is not merged on GitHub. A maintainer takes your change into the development branch with you as co-author (`Co-authored-by:` in the commit), and it gets the same review as our own changes: the code, security, and a look on screen.
+- It comes out in the next release, and the pull request is closed with a link to that release.
 - One change per pull request. A commit message says what changed and why, in plain English.
 
 ## Licence

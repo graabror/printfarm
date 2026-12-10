@@ -398,7 +398,7 @@ def test_floor_plan_api(tmp_path):
         page = c.get("/").text
         assert 'data-view="map"' in page  # Map is a view beside Tiles (1.0.16)
         d = c.get("/api/floor").json()
-        assert d == {"racks": {}, "labels": [], "can_edit": True}
+        assert d == {"racks": {}, "labels": [], "walls": [], "areas": [], "doors": [], "can_edit": True}
         body = {"racks": {"finnes-ikke": {"x": 1, "y": 1, "rot": 0}, rid: {"x": 3, "y": 4, "rot": 90}},
                 "labels": [{"text": "Inngang", "x": 9999, "y": -5}, {"text": "  "}]}
         assert c.post("/api/floor", json=body).status_code == 403  # without CSRF

@@ -94,6 +94,8 @@
     return t("tile.age_h", { n: Math.floor(a / 3600) });
   }
   var CLOCK_SVG = '<svg class="ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+  // #39: the mark of a warning said once above the racks (a triangle with "!")
+  var WARN_SVG = '<svg class="ico warn-mark" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>';
   var LAYERS_SVG = '<svg class="ico" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/></svg>';
   function label(tile) { return tile.short || tile.name; }
   // The state line: connection errors and "remove" are shown as the state, otherwise the printer's own state.
@@ -110,7 +112,7 @@
     if (p.stale) parts.push(t("tile.seen_at", { time: seenAt(p) }));
     parts.push(kitText(p));
     if ((p.cls === "off" || p.cls === "access") && !neverSeen(p)) parts.push(t("tile.contact") + ": " + age(p));
-    if (showJob && d.job) parts.push(d.job_full || d.job);
+    if (showJob && d.job) parts.push(d.job);  // as the tile says it ("Calibration"); the title keeps the whole name
     if (printing(p) && p.progress_value != null) parts.push(d.progress);
     if ((p.cls === "print" || p.cls === "pause") && p.eta_ts) parts.push(t("tile.ends", { time: when(p.eta_ts) }));
     if (p.errors && p.errors.length) parts.push(p.errors.map(function (e) { return e.text || e.code; }).join("; "));
@@ -300,17 +302,31 @@
     var err = errBlock(p);
     var run = !err && printing(p);
     var act = cardAction(p), cam = camIcon(p);
+    // #39 option B on M (operator 2026-12-10): the state in a coloured chip before the model, in place of the dot;
+    // the tile's left stripe has the same colour. S (option A, operator 2026-12-10) has the stripe without a chip:
+    // its state line says the word, and the dot goes there too. L and XL have the chip (below).
+    // The chip uses the words of the counts above the racks for printing, paused and idle (Kvalitet L2: "Ledig",
+    // not the printer's "Klar"); a print that just ended, an error and the other states keep their own words.
+    // L and XL have the chip too (L option B, XL option A, operator 2026-12-10), with calm content: see app.css.
+    var chip = ["M", "L", "XL"].indexOf(size) < 0 ? "" : ["print", "pause", "idle"].indexOf(p.cls) >= 0 && !result(p) && !p.start_uncertain
+      ? t("cls." + p.cls) : stateText(p);
     var head = '<div class="name"><span class="nm"><span class="nm1"><span class="n" title="' + esc(p.name) + '">' + esc(size === "S" ? label(p) : p.name) + "</span>" +
-      (warnMark(p) || '<i class="dot" title="' + esc(dotName(p)) + '"></i>') + "</span>" +
-      (size === "S" ? "" : '<span class="model">' + esc(p.model) + "</span>") + "</span>" +
+      (warnMark(p) || (chip || size === "S" ? "" : '<i class="dot" title="' + esc(dotName(p)) + '"></i>')) + "</span>" +
+      (size === "S" ? "" : '<span class="model"' + (chip ? ' title="' + esc(p.model) + '"' : "") + ">" + (chip ? '<span class="st-chip">' + esc(chip) + "</span>" : "") + esc(p.model) + "</span>") + "</span>" +
       (size === "S" ? modelLabel(p) : modelVisual(p, 34, "t-img")) + "</div>";
     // The state line: not while printing or paused by a person (the dot, the bar and "Paused" say it), and not
     // for an error (the error line names the state). L and XL add the print phase.
     var st = err || ((p.cls === "print" || p.cls === "pause") && !p.stale && !(big && d.stage)) ? "" : stateLine(p);
     if (!err && p.cls === "error" && !st) st = t("cls.error");  // an error state without an error the app can name
+    // On M the chip says the state: the line keeps only what follows it ("14:02 · 3 h 12 min"), or goes.
+    if (chip && st.indexOf(chip) === 0) st = st.slice(chip.length).replace(/^[\s\u00a0·]+/, "");
+    else if (chip && st === stateText(p)) st = "";  // the printer's own word for the same state
+    // On S the state line is the state's word now the dot is gone: the counts' words, as M's chip (Kvalitet L1)
+    var sWord = size === "S" && ["print", "pause", "idle"].indexOf(p.cls) >= 0 && !result(p) && !p.start_uncertain ? t("cls." + p.cls) : "";
+    if (sWord && st.indexOf(stateText(p)) === 0) st = sWord + st.slice(stateText(p).length);
     var state = st || p.stale || (big && run && d.stage)
-      ? '<div class="state' + (st && resultMore(p) ? " state-more" : "") + '">' + (p.cls === "off" ? OFF_SVG : "") + esc(st || (run ? "" : stateText(p))) + (big ? stageSpan(p) : "") +
-        (p.stale ? ' · <span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</div>"
+      ? '<div class="state' + (st && resultMore(p) ? " state-more" : "") + '">' + (p.cls === "off" && !chip ? OFF_SVG : "") + esc(st || (run || chip ? "" : sWord || stateText(p))) + (big ? stageSpan(p) : "") +
+        (p.stale ? (st || !chip ? " · " : "") + '<span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</div>"
       : "";
     var job = showJob && size !== "S" ? '<div class="job" title="' + esc(d.job_full || d.job) + '">' + esc(d.job) + "</div>" : "";
     var detail = "";
@@ -321,6 +337,7 @@
       detail = '<div class="time"><span' + (p.seen_ts ? ' title="' + esc(fullDate(p.seen_ts)) + '"' : "") + ">" + esc(t("tile.contact")) + ": " +
         '<span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span></div>";
     } else detail = job + resultWhy(p) + lastPrint(p, big);
+    if (size === "XL") detail += timeLine(p);
     detail += warn;
     var extra = (p.maintenance && p.cls !== "maint" ? '<div class="queue">' + esc(t("tile.maint_after")) + "</div>" : "") +
       (p.door_text ? '<div class="queue door">' + esc(p.door_text) + "</div>" : "") +
@@ -337,7 +354,7 @@
       var temps = tempRow(p);
       sp = spools(p);
       body = size === "XL"
-        ? '<div class="t-cols"><div class="t-col">' + jobRow + extra + sp + '</div><div class="t-col">' + temps + tempChart(p) + "</div></div>"
+        ? '<div class="t-cols"><div class="t-col">' + jobRow + extra + sp + '</div><div class="t-col">' + temps + tempChart(p) + tuneLines(p) + "</div></div>"
         : jobRow + extra + temps + sp + metaLine(p);
     } else body = detail + extra;
     var foot = wifiMark(p) + kitLine(p, !!sp) + (size === "XL" ? metaLine(p) : "");
@@ -374,11 +391,40 @@
   }
   // A warning or error on a tile that is not stopped by it (printing, idle): short yellow text on the detail line,
   // on every size, cut like the error text; the progress stays (operator 2026-12-09, review L2).
+  // #39 (operator 2026-12-10, less noise): a warning that many printers have at once is said once above the racks;
+  // the tile keeps a mark, and its title and its label for a screen reader keep the whole text.
   function warnLine(p) {
     if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
-    var text = p.errors.map(function (e) { return errShort(e); }).join("; ");
+    var own = p.errors.filter(function (e) { return !isShared(e); });
+    var mark = own.length < p.errors.length ? WARN_SVG : "";
+    var text = own.map(function (e) { return errShort(e); }).join("; ");
     var full = p.errors.map(function (e) { return errFull(e); }).join("\n");
-    return '<div class="warn-line" title="' + esc(full) + '">' + esc(text) + "</div>";
+    return '<div class="warn-line" title="' + esc(full) + '">' + mark + esc(text) + "</div>";
+  }
+  // A warning (never an error) with the same code on SHARED_MIN printers or more that can be reached.
+  var SHARED_MIN = 5, shared = {}, sharedKey = "";
+  function isShared(e) { return e.severity === "warning" && !!e.code && Object.prototype.hasOwnProperty.call(shared, e.code); }
+  function sharedWarnings() {
+    var by = {};
+    Object.keys(tiles).forEach(function (id) {
+      var p = tiles[id], seen = {};
+      if (p.cls === "off" || p.cls === "access" || errBlock(p)) return;  // Kvalitet M1: those tiles show the text in full
+      (p.errors || []).forEach(function (e) {
+        if (e.severity !== "warning" || !e.code || seen[e.code]) return;
+        seen[e.code] = true;
+        (by[e.code] = by[e.code] || { n: 0, e: e }).n++;
+      });
+    });
+    var out = {};
+    Object.keys(by).forEach(function (c) { if (by[c].n >= SHARED_MIN) out[c] = by[c]; });
+    return out;
+  }
+  // True when the set of shared codes changed, so the tiles must be drawn again (a count alone does not).
+  function refreshShared() {
+    shared = sharedWarnings();
+    var k = Object.keys(shared).sort().join(","), changed = k !== sharedKey;
+    sharedKey = k;
+    return changed;
   }
   // The bar and one line of numbers: "38 %  27 min  19:12  93/240" ("layer 93/240" on L and XL). Paused by a
   // person: "Paused" where the end time would be.
@@ -419,10 +465,15 @@
   // Temperatures on one row: nozzle (or nozzles), bed and chamber, "–" when the printer has none.
   function tempRow(p) {
     if (p.cls === "off" || p.cls === "access") return "";
-    var cells = (p.temps || []).map(function (x) {
-      return '<div class="ttemp" title="' + esc(x.label + ": " + x.value) + '"><span>' + esc(x.label) + "</span><b>" + esc(x.now || x.value) + "</b></div>";
+    // XL (operator 2026-12-10): the line is the graph's legend too, a short stroke in each series' colour: the
+    // nozzle the graph draws (the active one, or the first), the bed (always last in the list) and the chamber.
+    var temps = p.temps || [], bed = temps.length - 1, lead = 0, leg = size === "XL" && chartHas(p.id);
+    for (var i = 0; i < bed; i++) if (temps[i].active) { lead = i; break; }
+    var mark = function (k) { return leg ? '<i class="s' + k + '" aria-hidden="true"></i>' : ""; };
+    var cells = temps.map(function (x, i) {
+      return '<div class="ttemp" title="' + esc(x.label + ": " + x.value) + '"><span>' + (i === bed ? mark(2) : i === lead ? mark(1) : "") + esc(x.label) + "</span><b>" + esc(x.now || x.value) + "</b></div>";
     });
-    cells.push('<div class="ttemp"><span>' + esc(t("tile.chamber")) + "</span><b>" + esc(p.d.chamber || "–") + "</b></div>");
+    cells.push('<div class="ttemp"><span>' + (p.d.chamber ? mark(3) : "") + esc(t("tile.chamber")) + "</span><b>" + esc(p.d.chamber || "–") + "</b></div>");
     return '<div class="ttemps">' + cells.join("") + "</div>";
   }
   // The spools: the four slots of the AMS in use (or the first), each with colour and material, the slot in use
@@ -447,6 +498,14 @@
     trays.forEach(function (x) { units[x.unit] = 1; });
     var mine = trays.filter(function (x) { return x.unit === unit; }).sort(function (a, b) { return a.slot - b.slot; }).slice(0, 4);
     var more = Object.keys(units).length - 1;
+    // XL (operator 2026-12-10): every AMS on a row of its own, "AMS 1", "AMS 2", in place of "+1 AMS"
+    if (size === "XL" && more > 0) {
+      return '<div class="spool-units">' + Object.keys(units).map(Number).sort(function (a, b) { return a - b; }).map(function (u) {
+        var row = trays.filter(function (x) { return x.unit === u; }).sort(function (a, b) { return a.slot - b.slot; }).slice(0, 4);
+        return '<ul class="spools"><li class="spool-note unit">' + esc(t("tile.spool.unit", { n: u + 1 })) + "</li>" +
+          row.map(function (x) { return slot(x.color, x.empty ? "–" : x.type, x.label, x.active, x.empty); }).join("") + "</ul>";
+      }).join("") + "</div>";
+    }
     return '<ul class="spools">' + mine.map(function (x) { return slot(x.color, x.empty ? "–" : x.type, x.label, x.active, x.empty); }).join("") +
       (more > 0 ? '<li class="spool-note">' + esc(t("tile.spool.more_ams", { n: more })) + "</li>" : "") + "</ul>";
   }
@@ -480,6 +539,9 @@
     if (p.cls !== "off" && p.cls !== "access" && !p.stale && p.age_s > 120)
       parts.push("<span>" + esc(t("tile.contact")) + ': <span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span>");
     if (by.hours) parts.push("<span>" + esc(by.hours.text) + "</span>");
+    // XL's footer names the firmware too (operator 2026-12-10)
+    if (size === "XL" && p.d.firmware && p.d.firmware !== t("ui.unknown") && p.cls !== "off" && p.cls !== "access")
+      parts.push('<span title="' + esc(t("tile.firmware")) + '">' + esc(t("tile.fw", { v: p.d.firmware })) + "</span>");
     return parts.length ? '<div class="t-meta">' + parts.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</div>" : "";
   }
   // XL's graph is asked for after the tiles are drawn, not while their HTML is made (review N4)
@@ -494,9 +556,45 @@
   }
   // XL: the graph the panel has (nozzle, bed and chamber over the last 30 min). The history is in the app's
   // memory; nothing is asked of the printer.
+  // No box until there is something to draw (operator 2026-12-10): the empty container stays for chartFetch.
+  // The tile's temperature line is the legend, so the graph's own legend is hidden on the tile (app.css).
   function tempChart(p) {
     if (p.cls === "off" || p.cls === "access") return "";
-    return '<div class="t-chart">' + chartHtml(p.id) + "</div>";
+    return '<div class="t-chart">' + (chartHas(p.id) ? chartHtml(p.id) : "") + "</div>";
+  }
+  function chartHas(id) {
+    var pts = hist[id] || [];
+    return pts.length >= 2 && SERIES.some(function (s) { return pts.some(function (q) { return q[s.k] != null; }); });
+  }
+  // XL, under the graph (operator 2026-12-10): speed and chamber light, then the fans, as the printer reports them.
+  function tuneLines(p) {
+    if (p.cls === "off" || p.cls === "access") return "";
+    var a = [];
+    if (p.speed) a.push("<span>" + esc(t("detail.speed")) + " <b>" + esc(p.speed) + "</b></span>");
+    if (p.light_on === true || p.light_on === false) a.push("<span>" + esc(t("detail.light")) + " <b>" + esc(t("tuning.light." + (p.light_on ? "on" : "off"))) + "</b></span>");
+    var out = a.length ? '<div class="t-tune">' + a.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</div>" : "";
+    if (p.fans && p.fans.length)
+      out += '<div class="t-tune">' + p.fans.map(function (f, i) { return "<span>" + (i ? "" : esc(t("detail.fans")) + ": ") + esc(f.label) + " <b>" + esc(f.value) + "</b></span>"; })
+        .join('<span class="kit-sep" aria-hidden="true">·</span>') + "</div>";
+    return out;
+  }
+  // XL's time line (operator 2026-12-10): "Started 15:52 · 52 min gone" while a print runs or waits, and "Free for
+  // 2 h 10 min" on an idle printer. Left out when the app has not seen the print begin (after a restart). The
+  // durations are counted locally between the updates ([data-dur-from]).
+  function durText(s) {
+    var m = Math.max(0, Math.floor(s / 60));
+    return m < 60 ? t("dur.m", { m: m }) : t("dur.h_m", { h: Math.floor(m / 60), m: m % 60 });
+  }
+  function durSpan(ts) {
+    return '<span data-dur-from="' + ts + '">' + esc(durText(Date.now() / 1000 + serverSkew - ts)) + "</span>";
+  }
+  function withDur(key, ts) { return t(key, { dur: "\u0000" }).split("\u0000").map(esc).join(durSpan(ts)); }
+  function timeLine(p) {
+    if (p.stale) return "";
+    if ((p.cls === "print" || p.cls === "pause") && p.started_ts)
+      return '<div class="t-when">' + esc(t("tile.started", { time: hhmm(p.started_ts) })) + " · " + withDur("tile.gone", p.started_ts) + "</div>";
+    if (p.cls === "idle" && p.since_ts) return '<div class="t-when">' + withDur("tile.free_for", p.since_ts) + "</div>";
+    return "";
   }
 
   // K6: graph of the last 30 min in the panel. The history is in memory on the server
@@ -752,15 +850,35 @@
     var w = rows.filter(function (x) { return x.id === id; })[0], n = String((w && w.name) || "");
     return /^[0-9A-Za-z][0-9A-Za-z-]{0,5}$/.test(n) ? t("wall.row") + " " + n : n;
   }
+  // As many columns as the width has room for. In a row: two at the least (the racks then wrap onto a new line
+  // instead of becoming one long column). Feedback 8: equally wide cards in all racks, and never so narrow that the
+  // name is cut, so all racks get the same count from the width, also those with few printers (they get free space
+  // at the end of the row).
+  function fitCols(rack, n, width) {
+    var fit = Math.floor((width + 6) / (tileMin() + 6));
+    return rowOf(rack) && !narrow() ? Math.max(Math.min(2, n), Math.min(n, fit)) : Math.max(1, fit);
+  }
+  // A page with room for less than two cards side by side (a phone at M and larger): the racks of a row wrap
+  // under each other anyway, so each gets the whole width and no row keeps two narrow columns (Kvalitet N1 on F2).
+  function narrow() {
+    return Math.floor((($racks.clientWidth || window.innerWidth) - 50 + 6) / (tileMin() + 6)) < 2;
+  }
+  // A rack's own column count, or its levels, is the most it gets: on a narrow screen it follows the width as the
+  // other racks do (the Farm-VM's phone check 2026-12-10: four 77 px cards in a row, their text cut).
   function columnsFor(rack, n, width) {
-    if (rack && rack.cols) return Math.min(rack.cols, n);
-    // In a row: as many columns as the rack's share of the width has room for, and two at the least (the
-    // racks then wrap onto a new line instead of becoming one long column).
-    if (rowOf(rack)) return Math.max(Math.min(2, n), Math.min(n, Math.floor((width + 6) / (tileMin() + 6))));
-    // Feedback 8: equally wide cards in all racks, and never so narrow that the name is cut. All racks
-    // therefore get the same column count from the width, also those with few printers (they get free space
-    // at the end of the row).
-    return Math.max(1, Math.floor((width + 6) / (tileMin() + 6)));
+    var fit = fitCols(rack, n, width);
+    return rack && rack.cols ? Math.min(rack.cols, n, fit) : fit;
+  }
+  // A level wider than the room there is wraps onto more lines; each level still begins on a line of its own and
+  // its last line is filled out with empty places, so the cards keep one width and one height (feedback 5 and 8).
+  function wrapShape(sh, fit) {
+    if (!sh || sh.cols <= fit) return sh;
+    var cells = [];
+    sh.rows.forEach(function (r) {
+      var lines = Math.max(1, Math.ceil(r.length / fit));
+      for (var i = 0; i < lines * fit; i++) cells.push(i < r.length ? r[i] : null);
+    });
+    return { rows: sh.rows, cols: fit, cells: cells };
   }
 
   // A rack with levels (operator 2026-12-07): one row per level, the top level first, as the rack stands in
@@ -828,6 +946,12 @@
     var quiet = '<div class="quiet">' + items.map(function (x) {
       return '<button type="button" class="qcount c-' + x[0] + '" data-filter="' + x[0] + '" aria-pressed="' + (filter === x[0]) + '"><i class="dot"></i><b>' + x[2] + "</b> " + esc(x[1]) + "</button>";
     }).join("") + '<span class="qtotal">' + esc(t("count.total", { n: all.length })) + "</span>" + nextFree(all) + "</div>";
+    var sw = shared;
+    quiet += Object.keys(sw).sort(function (a, b) { return sw[b].n - sw[a].n; }).map(function (c) {
+      var x = sw[c];
+      return '<p class="shared-warn" title="' + esc(errFull(x.e)) + '">' + WARN_SVG +
+        esc(t("count.shared_warn", { n: x.n, text: errShort(x.e), code: errCode(c) })) + "</p>";
+    }).join("");
     if ($counts.innerHTML !== quiet) keepFocus($counts, function () { $counts.innerHTML = quiet; });
   }
 
@@ -852,7 +976,8 @@
     gs.forEach(function (g) { var w = rowOf(g.rack); if (w && g.list.some(visible)) inRow[w] = (inRow[w] || 0) + 1; });
     gs = gs.map(function (g) {
       var list = g.list.filter(visible), sh = shape(list), w = rowOf(g.rack);
-      var share = w ? (($racks.clientWidth || window.innerWidth) - 10 * (inRow[w] - 1)) / inRow[w] - 48 : width;
+      var share = w && !narrow() ? (($racks.clientWidth || window.innerWidth) - 10 * (inRow[w] - 1)) / inRow[w] - 48 : width;
+      if (sh) sh = wrapShape(sh, fitCols(g.rack, sh.cols, share));
       var cols = sh ? sh.cols : list.length ? columnsFor(g.rack, list.length, share) : 0;
       var cells = sh ? sh.cells : list;
       parts.push(g.rack.id + ":" + rowOf(g.rack) + ":" + cols + ":" + cells.map(function (p) { return p ? p.id : "-"; }).join(","));
@@ -873,16 +998,23 @@
   // "Map" next to S/M/L/XL: the racks as blocks on a grid, as they stand on the floor. The printers are in
   // the racks in the same order and with the same columns as on the wall; if the rack is turned 90°, rows and
   // columns are swapped. The administrator can drag the racks and text labels into place and turn the racks.
-  // The map is stored in /api/floor.
-  var UNIT = 10, CELL_W = 52, CELL_H = 38, GAP = 3, PAD = 6, HEAD = 18;
+  // The map is stored in /api/floor. Walls, pathways and doors (feedback #38) are drawn under the racks.
+  var UNIT = 10, CELL_W = 52, CELL_H = 38, GAP = 3, PAD = 6, HEAD = 18, MAXU = 400, DOOR_W = 10;
   var floor = null, floorEdit = false, draft = null, floorLoading = false, drag = null;
+  // tool: "wall", "area" or "door" while one is chosen; pend: a wall or pathway being drawn; shapeDrag: a wall,
+  // pathway or door being moved, or one of its handles.
+  // sel: the wall, pathway or door last tapped ({kind, i}); its handles are shown, and the bar offers to remove
+  // it (and to turn a door), which works on a phone, where the map is drawn small.
+  var tool = null, pend = null, shapeDrag = null, sel = null, selClear = false;
+  var SHAPE_MAX = { walls: 300, areas: 50, doors: 100 };  // as the server keeps (app.py, clean_floor)
+  var EMPTY_FLOOR = function () { return { racks: {}, labels: [], walls: [], areas: [], doors: [], can_edit: false }; };
   function loadFloor() {
     if (floorLoading) return;
     floorLoading = true;
     fetch("/api/floor", { headers: { Accept: "application/json" }, cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { floorLoading = false; floor = d || { racks: {}, labels: [], can_edit: false }; render(); })
-      .catch(function () { floorLoading = false; floor = { racks: {}, labels: [], can_edit: false }; render(); });
+      .then(function (d) { floorLoading = false; floor = d || EMPTY_FLOOR(); render(); })
+      .catch(function () { floorLoading = false; floor = EMPTY_FLOOR(); render(); });
   }
   function rackDims(g, rot) {
     var n = g.list.length, sh = shape(g.list);
@@ -924,6 +1056,71 @@
       '" data-id="' + esc(p.id) + '" title="' + esc(lbl) + '" aria-label="' + esc(lbl) + '"><b>' + esc(label(p)) + "</b>" +
       (running ? '<i><u data-w="' + Math.max(0, Math.min(100, p.progress_value)) + '"></u></i>' : "") + "</button>";
   }
+  // Walls, pathways and doors as SVG, in grid units times UNIT. edit adds the handles and what is being drawn.
+  function wallKind(w) { return w.y1 === w.y2 ? "h" : w.x1 === w.x2 ? "v" : ""; }
+  function doorEnds(d) { return d.rot === 90 ? [d.x, d.y, d.x, d.y + d.w] : [d.x, d.y, d.x + d.w, d.y]; }
+  function shapesInner(src, edit) {
+    var U = UNIT, out = [];
+    var hnd = function (x, y, h) { return '<circle class="map-hnd" data-h="' + h + '" cx="' + x * U + '" cy="' + y * U + '" r="6"/>'; };
+    var on = function (kind, i) { return edit && sel && sel.kind === kind && sel.i === i; };
+    var cls = function (kind, i) { return on(kind, i) ? " map-sel" : ""; };
+    (src.areas || []).forEach(function (a, i) {
+      out.push('<g class="map-area' + cls("areas", i) + '" data-shape="areas" data-i="' + i + '"><rect x="' + a.x * U + '" y="' + a.y * U + '" width="' + a.w * U + '" height="' + a.h * U + '" rx="3"/>' +
+        (a.text ? '<text x="' + (a.x * U + 8) + '" y="' + (a.y * U + Math.min(a.h * U / 2 + 4, 18)) + '">' + esc(a.text) + "</text>" : "") +
+        (on("areas", i) ? hnd(a.x + a.w, a.y + a.h, "2") : "") + "</g>");
+    });
+    (src.walls || []).forEach(function (w, i) {
+      var xy = ' x1="' + w.x1 * U + '" y1="' + w.y1 * U + '" x2="' + w.x2 * U + '" y2="' + w.y2 * U + '"';
+      out.push('<g class="map-wall' + cls("walls", i) + '" data-shape="walls" data-i="' + i + '">' + (edit ? '<line class="map-hit"' + xy + "/>" : "") + '<line class="map-ln"' + xy + "/>" +
+        (on("walls", i) ? hnd(w.x1, w.y1, "1") + hnd(w.x2, w.y2, "2") : "") + "</g>");
+    });
+    (src.doors || []).forEach(function (d, i) {
+      var e = doorEnds(d), x = d.x * U, y = d.y * U, w = d.w * U;
+      // The opening over the wall, the door leaf and its swing: into the room above (or to the right when turned).
+      var leaf = d.rot === 90 ? [x + w, y] : [x, y - w], arc = d.rot === 90 ? "M" + x + " " + (y + w) + " A" + w + " " + w + " 0 0 0 " + (x + w) + " " + y
+                                                                         : "M" + (x + w) + " " + y + " A" + w + " " + w + " 0 0 0 " + x + " " + (y - w);
+      out.push('<g class="map-door' + cls("doors", i) + '" data-shape="doors" data-i="' + i + '">' + (edit ? '<line class="map-hit" x1="' + e[0] * U + '" y1="' + e[1] * U + '" x2="' + e[2] * U + '" y2="' + e[3] * U + '"/>' : "") +
+        '<line class="map-gap" x1="' + e[0] * U + '" y1="' + e[1] * U + '" x2="' + e[2] * U + '" y2="' + e[3] * U + '"/>' +
+        '<line class="map-leaf" x1="' + x + '" y1="' + y + '" x2="' + leaf[0] + '" y2="' + leaf[1] + '"/><path class="map-swing" d="' + arc + '"/>' +
+        (on("doors", i) ? hnd(e[2], e[3], "2") : "") + "</g>");
+    });
+    if (edit && pend) {
+      var s = pend.s, t2 = pend.e;
+      if (pend.kind === "wall") out.push('<line class="map-ghost" x1="' + s.x * U + '" y1="' + s.y * U + '" x2="' + t2.x * U + '" y2="' + t2.y * U + '"/>' +
+                                          '<circle class="map-hnd" cx="' + s.x * U + '" cy="' + s.y * U + '" r="6"/>');
+      else out.push('<rect class="map-ghost-area" x="' + Math.min(s.x, t2.x) * U + '" y="' + Math.min(s.y, t2.y) * U + '" width="' + Math.abs(t2.x - s.x) * U +
+                    '" height="' + Math.abs(t2.y - s.y) * U + '"/>');
+    }
+    return out.join("");
+  }
+  // The buttons that remove a wall, pathway or door, and turn a door, placed by data-x and data-y as the racks.
+  function shapeButtons(src) {
+    var out = [];
+    var btn = function (kind, i, x, y, act, sym, label) {
+      return '<button type="button" class="map-x" data-map="' + act + '" data-kind="' + kind + '" data-i="' + i + '" data-x="' + x + '" data-y="' + y +
+        '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + sym + "</button>";
+    };
+    (src.walls || []).forEach(function (w, i) { out.push(btn("walls", i, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2, "delshape", "×", t("wall.map_del_wall"))); });
+    (src.areas || []).forEach(function (a, i) { out.push(btn("areas", i, a.x + a.w, a.y, "delshape", "×", t("wall.map_del_area"))); });
+    (src.doors || []).forEach(function (d, i) {
+      var e = doorEnds(d), mx = (e[0] + e[2]) / 2, my = (e[1] + e[3]) / 2;
+      out.push(btn("doors", i, d.rot === 90 ? mx - 3 : mx, d.rot === 90 ? my : my + 3, "delshape", "×", t("wall.map_del_door")));
+      out.push(btn("doors", i, d.rot === 90 ? mx - 3 : mx + 4, d.rot === 90 ? my + 4 : my + 3, "rotdoor", "↻", t("wall.map_rotate_door")));
+    });
+    return out.join("");
+  }
+  // How far the drawing reaches, in pixels, so the floor is made large enough for it.
+  function shapesExtent(src) {
+    var x = 0, y = 0;
+    (src.walls || []).forEach(function (w) { x = Math.max(x, w.x1, w.x2); y = Math.max(y, w.y1, w.y2); });
+    (src.areas || []).forEach(function (a) { x = Math.max(x, a.x + a.w); y = Math.max(y, a.y + a.h); });
+    (src.doors || []).forEach(function (d) { var e = doorEnds(d); x = Math.max(x, e[2] + (d.rot === 90 ? d.w : 0)); y = Math.max(y, e[3]); });
+    return [x * UNIT, y * UNIT];
+  }
+  function drawShapes() {
+    var svg = document.querySelector("#floor .map-draw");
+    if (svg) svg.innerHTML = shapesInner(draft || {}, true);
+  }
   // fs: the copy in a Full screen panel (fullscreen.js): no editing, no filter, and no id (Status keeps #floor).
   function mapHTML(fs) {
     var gs = groups(), pos = placements(gs), src = (floorEdit ? draft : floor) || {}, lbls = src.labels || [];
@@ -931,12 +1128,19 @@
     if (floor && floor.can_edit && !fs) {
       bar = floorEdit
         ? '<button type="button" class="btn primary" data-map="done">' + esc(t("wall.map_done")) + '</button><button type="button" class="btn" data-map="cancel">' +
-          esc(t("wall.map_cancel")) + '</button><button type="button" class="btn" data-map="label">' + esc(t("wall.map_add_label")) +
-          "</button>" + (rows.length ? '<button type="button" class="btn" data-map="byrows">' + esc(t("wall.map_by_rows")) + "</button>" : "") +
-          '<span class="muted">' + esc(t("wall.map_help")) + "</span>"
+          esc(t("wall.map_cancel")) + '</button><button type="button" class="btn" data-map="label">' + esc(t("wall.map_add_label")) + "</button>" +
+          [["wall", t("wall.map_add_wall")], ["area", t("wall.map_add_area")], ["door", t("wall.map_add_door")]].map(function (k) {
+            return '<button type="button" class="btn" data-map="tool" data-tool="' + k[0] + '" aria-pressed="' + String(tool === k[0]) + '">' + esc(k[1]) + "</button>";
+          }).join("") +
+          (rows.length ? '<button type="button" class="btn" data-map="byrows">' + esc(t("wall.map_by_rows")) + "</button>" : "") +
+          (sel ? '<button type="button" class="btn" data-map="delsel">' + esc(sel.kind === "walls" ? t("wall.map_del_wall") : sel.kind === "areas" ? t("wall.map_del_area") : t("wall.map_del_door")) + "</button>" +
+                 (sel.kind === "doors" ? '<button type="button" class="btn" data-map="rotsel">' + esc(t("wall.map_rotate_door")) + "</button>" : "") : "") +
+          '<span class="muted map-hint" aria-live="polite">' + esc(tool === "wall" ? t("wall.map_help_wall") : tool === "area" ? t("wall.map_help_area") : tool === "door" ? t("wall.map_help_door") : t("wall.map_help")) + "</span>"
         : '<button type="button" class="btn" data-map="edit">' + esc(t("wall.map_edit")) + "</button>";
     }
-    var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (floorEdit && !fs ? " editing" : "") + '"' + (fs ? "" : ' id="floor"') + ">";
+    var editing = floorEdit && !fs, ext = shapesExtent(src);
+    var html = (bar ? '<div class="map-bar">' + bar + "</div>" : "") + '<div class="map-wrap"><div class="floor' + (editing ? " editing" : "") + (editing && tool ? " drawing" : "") + '"' +
+      (fs ? "" : ' id="floor"') + ' data-ew="' + ext[0] + '" data-eh="' + ext[1] + '"><svg class="map-draw" aria-hidden="true">' + shapesInner(src, editing) + "</svg>";
     gs.forEach(function (g) {
       var key = g.rack.id || "_", p = pos[key], d = rackDims(g, p.rot);
       html += '<section class="map-rack" data-rack="' + esc(key) + '"' + grpAttr(g.rack) + ' data-x="' + p.x + '" data-y="' + p.y + '" data-wpx="' + d.w + '" data-hpx="' + d.h + '"' +
@@ -949,6 +1153,7 @@
       html += '<div class="map-lbl" data-label="' + i + '" data-x="' + l.x + '" data-y="' + l.y + '">' + esc(l.text) +
         (floorEdit && !fs ? '<button type="button" data-map="dellabel" data-label-i="' + i + '" aria-label="' + esc(t("wall.map_del_label")) + '">×</button>' : "") + "</div>";
     });
+    if (editing) html += shapeButtons(src);
     return html + "</div></div>";
   }
   // fitH: the height a Full screen panel has for the map; the map is then scaled to fill it (up to 4×).
@@ -968,14 +1173,18 @@
       c.style.gridTemplateRows = "repeat(" + c.dataset.rows + ", " + CELL_H + "px)";
       c.style.gridAutoFlow = c.parentNode.dataset.rot === "90" ? "column" : "row";
     });
+    maxX = Math.max(maxX, +fl.dataset.ew || 0); maxY = Math.max(maxY, +fl.dataset.eh || 0);
     var w = maxX + 2 * UNIT, h = maxY + 2 * UNIT;
     if (floorEdit && !fitH) { w += 30 * UNIT; h += 20 * UNIT; }  // space to drag the racks out onto
     fl.style.width = w + "px"; fl.style.height = h + "px";
+    var svg = fl.querySelector(".map-draw");
+    if (svg) { svg.setAttribute("width", w); svg.setAttribute("height", h); svg.setAttribute("viewBox", "0 0 " + w + " " + h); }
     var wrap = fl.parentNode, scale = Math.min(fitH ? 4 : 1, wrap.clientWidth / w);
     if (fitH) scale = Math.min(scale, Math.max(0.1, fitH / h));
     fl.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
     wrap.style.height = Math.ceil(h * scale) + "px";
     fl.dataset.scale = String(scale);
+    fl.style.setProperty("--inv", String(1 / scale));  // handles keep their size on the screen however small the map
   }
   // Which view and size are pressed. The sizes are hidden on the map, where they do not apply.
   function markViews() {
@@ -1000,18 +1209,21 @@
   function mapAction(b) {
     var a = b.dataset.map;
     if (a === "edit") {
-      draft = JSON.parse(JSON.stringify({ racks: floor.racks || {}, labels: floor.labels || [] }));
+      draft = JSON.parse(JSON.stringify({ racks: floor.racks || {}, labels: floor.labels || [], walls: floor.walls || [],
+                                          areas: floor.areas || [], doors: floor.doors || [] }));
+      tool = null; pend = null; sel = null;
       var pos = placements(groups());
       Object.keys(pos).forEach(function (k) { if (k !== "_" && !draft.racks[k]) draft.racks[k] = pos[k]; });
       floorEdit = true;
     } else if (a === "cancel") {
-      floorEdit = false; draft = null;
+      floorEdit = false; draft = null; tool = null; pend = null; sel = null;
     } else if (a === "done") {
       fetch("/api/floor", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": body.dataset.csrf || "" },
                             body: JSON.stringify(draft) })
         .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
         .then(function (d) {
-          floor = { racks: d.racks, labels: d.labels, can_edit: true }; floorEdit = false; draft = null; render();
+          floor = { racks: d.racks, labels: d.labels, walls: d.walls, areas: d.areas, doors: d.doors, can_edit: true };
+          floorEdit = false; draft = null; tool = null; pend = null; sel = null; render();
           if (window.pfToast) window.pfToast(t("wall.map_saved"));
         })
         .catch(function () { if (window.pfToast) window.pfToast(t("wall.map_failed"), { need: true }); });
@@ -1024,6 +1236,16 @@
       if (text && text.trim()) draft.labels.push({ text: text.trim().slice(0, 40), x: 2, y: 2 });
     } else if (a === "dellabel") {
       draft.labels.splice(+b.dataset.labelI, 1);
+    } else if (a === "tool") {
+      tool = tool === b.dataset.tool ? null : b.dataset.tool; pend = null; sel = null;
+      if (tool && atMax(tool + "s")) tool = null;
+    } else if (a === "delshape" || a === "delsel") {
+      var k = a === "delsel" ? sel && sel.kind : b.dataset.kind, n = a === "delsel" ? sel && sel.i : +b.dataset.i;
+      if (k) (draft[k] || []).splice(n, 1);
+      sel = null;
+    } else if (a === "rotdoor" || a === "rotsel") {
+      var dr = draft.doors[a === "rotsel" ? sel && sel.i : +b.dataset.i];
+      if (dr) dr.rot = dr.rot === 90 ? 0 : 90;
     } else if (a === "byrows") {
       // A starting point: each row on a line of its own with its racks side by side, and the racks in no row
       // on the last line. Nothing is saved before "Done", and every rack can be dragged afterwards.
@@ -1040,9 +1262,126 @@
     }
     render();
   }
+  // The grid point under the pointer, in grid units, inside the frame the server keeps.
+  function gridAt(e) {
+    var fl = document.getElementById("floor"), r = fl.getBoundingClientRect(), sc = +fl.dataset.scale || 1;
+    var c = function (v) { return Math.max(0, Math.min(MAXU, Math.round(v / sc / UNIT))); };
+    return { x: c(e.clientX - r.left), y: c(e.clientY - r.top) };
+  }
+  // A wall drawn almost straight is made straight.
+  function straight(s, p) {
+    var dx = Math.abs(p.x - s.x), dy = Math.abs(p.y - s.y);
+    if (dy <= dx * 0.2) return { x: p.x, y: s.y };
+    if (dx <= dy * 0.2) return { x: s.x, y: p.y };
+    return p;
+  }
+  // A door put near a straight wall goes onto it, along the wall's line; elsewhere it lies flat. "Near" is
+  // about a fingertip on the screen, however small the map is drawn.
+  function newDoor(p) {
+    var best = null, fl = document.getElementById("floor"), sc = +(fl && fl.dataset.scale) || 1;
+    var tol = Math.max(3, Math.round(24 / sc / UNIT)), near = function (v, a, b) { return v >= Math.min(a, b) - tol && v <= Math.max(a, b) + tol; };
+    draft.walls.forEach(function (w) {
+      var k = wallKind(w);
+      if (k === "h" && Math.abs(p.y - w.y1) <= tol && near(p.x, w.x1, w.x2)) best = best || { x: p.x, y: w.y1, rot: 0 };
+      if (k === "v" && Math.abs(p.x - w.x1) <= tol && near(p.y, w.y1, w.y2)) best = best || { x: w.x1, y: p.y, rot: 90 };
+    });
+    var d = best || { x: p.x, y: p.y, rot: 0 }, half = Math.floor(DOOR_W / 2);
+    if (d.rot === 90) d.y = Math.max(0, d.y - half); else d.x = Math.max(0, d.x - half);
+    d.w = DOOR_W;
+    return d;
+  }
+  // The map keeps at most SHAPE_MAX of each; at the limit the tool is put away and the toast says why.
+  function atMax(kind) {
+    if ((draft[kind] || []).length < SHAPE_MAX[kind]) return false;
+    if (window.pfToast) window.pfToast(t("wall.map_limit", { n: SHAPE_MAX[kind] }), { need: true });
+    return true;
+  }
+  function finishPend() {
+    var s = pend.s, p = pend.e, kind = pend.kind;
+    pend = null;
+    if (kind === "wall") {
+      if (s.x !== p.x || s.y !== p.y) draft.walls.push({ x1: s.x, y1: s.y, x2: p.x, y2: p.y });
+      if (atMax("walls")) tool = null;
+    } else if (s.x !== p.x && s.y !== p.y) {
+      var name = window.prompt(t("wall.map_area_prompt"), "");
+      draft.areas.push({ x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y), text: (name || "").trim().slice(0, 40) });
+      if (atMax("areas")) tool = null;
+    }
+    render();
+  }
+  // Drawing with a tool chosen: a wall is dragged from end to end, or tapped at both ends (on a phone); a
+  // pathway is dragged from corner to corner; a door is put where it is tapped.
+  $racks.addEventListener("pointerdown", function (e) {
+    if (!floorEdit || !tool || e.button !== 0 || e.target.closest("button") || !e.target.closest("#floor")) return;
+    var p = gridAt(e);
+    e.preventDefault();
+    if (tool === "door") { draft.doors.push(newDoor(p)); if (atMax("doors")) tool = null; render(); return; }
+    if (pend && pend.tap) { pend.e = tool === "wall" ? straight(pend.s, p) : p; finishPend(); return; }
+    pend = { kind: tool, s: p, e: p, moved: false };
+    document.getElementById("floor").setPointerCapture(e.pointerId);
+    drawShapes();
+  });
+  // Without a tool: a wall, pathway or door is moved by dragging it, or reshaped by dragging a round handle.
+  $racks.addEventListener("pointerdown", function (e) {
+    if (!floorEdit || tool || e.button !== 0) return;
+    var g = e.target.closest("[data-shape]");
+    if (!g) {  // a tap on the open floor lets go of the chosen one (drawn again when the pointer is let go)
+      if (sel && e.target.closest("#floor") && !e.target.closest("button, .map-rack, .map-lbl")) { sel = null; selClear = true; }
+      return;
+    }
+    var item = (draft[g.dataset.shape] || [])[+g.dataset.i];
+    if (!item) return;
+    sel = { kind: g.dataset.shape, i: +g.dataset.i };
+    shapeDrag = { kind: g.dataset.shape, item: item, h: e.target.dataset.h || "", at: gridAt(e), orig: JSON.parse(JSON.stringify(item)) };
+    document.getElementById("floor").setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  $racks.addEventListener("pointermove", function (e) {
+    if (pend) {  // also between the two taps of a wall, so a mouse sees where it will go
+      var p = gridAt(e);
+      pend.e = pend.kind === "wall" ? straight(pend.s, p) : p;
+      if (!pend.tap && (pend.e.x !== pend.s.x || pend.e.y !== pend.s.y)) pend.moved = true;
+      drawShapes();
+    } else if (shapeDrag) {
+      var q = gridAt(e), dx = q.x - shapeDrag.at.x, dy = q.y - shapeDrag.at.y, o = shapeDrag.orig, it = shapeDrag.item, h = shapeDrag.h;
+      var c = function (v) { return Math.max(0, Math.min(MAXU, v)); };
+      if (shapeDrag.kind === "walls") {
+        if (h !== "2") { it.x1 = c(o.x1 + dx); it.y1 = c(o.y1 + dy); }
+        if (h !== "1") { it.x2 = c(o.x2 + dx); it.y2 = c(o.y2 + dy); }
+        if (h) { var fixed = h === "1" ? { x: it.x2, y: it.y2 } : { x: it.x1, y: it.y1 }, m = straight(fixed, h === "1" ? { x: it.x1, y: it.y1 } : { x: it.x2, y: it.y2 });
+                 if (h === "1") { it.x1 = m.x; it.y1 = m.y; } else { it.x2 = m.x; it.y2 = m.y; } }
+      } else if (shapeDrag.kind === "areas") {
+        if (h) { it.w = Math.max(1, o.w + dx); it.h = Math.max(1, o.h + dy); } else { it.x = c(o.x + dx); it.y = c(o.y + dy); }
+      } else if (h) {
+        it.w = Math.max(2, Math.min(40, o.w + (it.rot === 90 ? dy : dx)));
+      } else { it.x = c(o.x + dx); it.y = c(o.y + dy); }
+      drawShapes();
+    }
+  });
+  function shapeEnd() {
+    if (pend && !pend.tap) {
+      if (pend.moved) finishPend();
+      else if (pend.kind === "wall") pend.tap = true;  // a tap: the next tap ends the wall
+      else pend = null;
+      return;
+    }
+    if (selClear) { selClear = false; render(); return; }
+    if (!shapeDrag) return;
+    var it = shapeDrag.item;
+    shapeDrag = null;
+    if (it.x1 != null && it.x1 === it.x2 && it.y1 === it.y2) { draft.walls.splice(draft.walls.indexOf(it), 1); sel = null; }  // no length left
+    render();
+  }
+  $racks.addEventListener("pointerup", shapeEnd);
+  $racks.addEventListener("pointercancel", function () { pend = null; shapeDrag = null; selClear = false; if (floorEdit) render(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !floorEdit || !(tool || pend || sel)) return;
+    if (pend) pend = null; else if (tool) tool = null; else sel = null;
+    render();
+  });
   // Drag racks and text labels (only when editing). The place snaps to the grid (10 px).
   $racks.addEventListener("pointerdown", function (e) {
-    if (!floorEdit || e.button !== 0) return;
+    if (!floorEdit || tool || e.button !== 0) return;
     var el = e.target.closest(".map-rack, .map-lbl");
     if (!el || e.target.closest("button")) return;
     var fl = document.getElementById("floor");
@@ -1082,6 +1421,7 @@
   }
   function render() { keepScroll(renderNow); }
   function renderNow() {
+    refreshShared();
     renderCounts();
     if (fsOn) { fsTell(null, null); return; }
     if (isPressed($racks)) { deferred = true; return; }
@@ -1220,6 +1560,7 @@
   // Live update: replace only the tiles that have changed, and leave the rest (and focus) as they are. ``keys``
   // is the set of fields that changed (from the stream's patches), or null when not known.
   function update(ids, keys) {
+    var sharedMoved = touches(keys, ["errors", "cls"]) && refreshShared();  // before any count is drawn (N1)
     if (fsOn) { if (touches(keys, COUNT_KEYS)) renderCounts(); fsTell(ids, keys); return; }
     if (size === "MAP") {  // the map is redrawn (small), but not while someone is editing or dragging
       renderCounts();
@@ -1230,7 +1571,8 @@
       var L = layout();
       if (L.key !== lastLayout) { render(); return; }
     }
-    if (touches(keys, COUNT_KEYS)) renderCounts();
+    if (sharedMoved) { render(); return; }
+    if (touches(keys, COUNT_KEYS) || touches(keys, ["errors"])) renderCounts();
     redraw(ids);
     if (openId && ids.indexOf(openId) >= 0) refreshDrawer();  // finding 62: only when the printer in the panel has changed
     if (selecting) syncSelection();
@@ -1879,6 +2221,9 @@
     document.querySelectorAll("[data-age]").forEach(function (el) {
       var p = tiles[el.getAttribute("data-age")];
       if (p) el.textContent = age(p);
+    });
+    document.querySelectorAll("[data-dur-from]").forEach(function (el) {
+      el.textContent = durText(Date.now() / 1000 + serverSkew - Number(el.getAttribute("data-dur-from")));
     });
   }, 1000);
 

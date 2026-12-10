@@ -107,6 +107,11 @@ class EventLog:
                     pass
                 return
 
+    def started(self, pid: str) -> Optional[float]:
+        """When the print now running began, as seen by the app (PAUSED and back is the same print). None when the
+        app has not seen it begin, for example after a restart: the XL tile then leaves its time line out."""
+        return self._started.get(pid)
+
     def since(self, pid: str, state: Optional[str]) -> Optional[float]:
         """The time the printer went into ``state``, or None when it is not known."""
         x = self._since.get(pid)
@@ -201,7 +206,12 @@ class EventLog:
                     # A new print begins only from an ended or idle state: PAUSED → PRINTING is the same print,
                     # and so is a print that runs on after a lost connection (L3).
                     if before not in RUNNING:
-                        self._started[pid] = time.time()
+                        # Only when the app saw the printer connected and not running: a printer that was out of
+                        # reach since start-up and comes back mid-print did not begin now (Kvalitet L1 on XL)
+                        if before is not None:
+                            self._started[pid] = time.time()
+                        else:
+                            self._started.pop(pid, None)
                         self._progress.pop(pid, None)
                     if not job:
                         self._job.pop(pid, None)

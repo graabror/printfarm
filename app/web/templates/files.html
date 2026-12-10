@@ -124,8 +124,8 @@
         <button type="button" data-fsize="S">S</button><button type="button" data-fsize="M" aria-pressed="true">M</button><button type="button" data-fsize="L">L</button>
       </span>{% endif %}
       <span class="files-views"{% if not flt.view %} data-view-auto{% endif %}>
-        <a class="btn {% if view == 'grid' %}primary{% endif %}" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
-        <a class="btn {% if view == 'list' %}primary{% endif %}" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
+        <a class="btn" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
+        <a class="btn" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
       </span>
     </form>
 

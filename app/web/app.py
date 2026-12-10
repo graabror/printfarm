@@ -102,7 +102,7 @@ UPDATE_CHANNEL_KEY = "update.channel"
 UPDATE_FEED_KEY = "update.feed"
 # Texts the browser needs (the status wall is drawn in JavaScript).
 JS_I18N_PREFIXES = ("wall.", "tile.", "detail.", "act.", "cls.", "attn.", "count.", "ui.", "nav.attention", "control.",
-                    "attention.open_queue", "flash.maintenance_", "camera.", "time.",
+                    "attention.open_queue", "flash.maintenance_", "camera.", "time.", "dur.",
                     "requests.submit", "tuning.", "printer_files.", "project.tile.", "fs.")
 _DEC_POINT = re.compile(r"(?<=\d)\.(?=\d)")  # the decimal point in "0.4 mm" and "P1S 0.4 mm", not a full stop in a sentence
 
@@ -946,6 +946,8 @@ def create_app(
         t["thumb"] = thumb
         t["model_short"] = farm_labels().get(view["model"] or "", t["model_short"])
         t["since_ts"] = eventlog.since(pid, t["state_code"])  # "Finished 14:02"
+        # XL's time line (operator 2026-12-10): "Started 15:52 · 52 min gone" while a print runs or is paused
+        t["started_ts"] = eventlog.started(pid) if t["cls"] in ("print", "pause") else None
         # "Last: <job> · finished 14:02" on an idle L tile (1.0.14); the reason in the reader's language (M1)
         t["last_print"] = last_print_for_tile(eventlog.last_print(pid), t["state_code"], t["cls"], tr, lang, hms=hms,
                                               device=hms_device(pid))
@@ -3452,8 +3454,10 @@ def create_app(
                       page=page, more=more, printers=printers)
 
     # --- floor plan (operator 2026-12-01) ------------------------------------------------------
-    # The map of the farm is stored as one setting: the racks' places (grid units) and angle, and text labels.
+    # The map of the farm is stored as one setting: the racks' places (grid units) and angle, text labels, and the
+    # walls, pathways and doors drawn on it (feedback #38, 1.0.18).
     FLOOR_KEY = "floor.layout"
+    FLOOR_BODY_MAX = 256 * 1024  # a full map (300 walls, 100 doors, 50 pathways, labels, racks) is far below this
 
     def floor_layout() -> Dict[str, Any]:
         r = db.one("SELECT value FROM settings WHERE key = ?", (FLOOR_KEY,))
@@ -3461,7 +3465,8 @@ def create_app(
             d = json.loads(r["value"]) if r else {}
         except (TypeError, ValueError):
             d = {}
-        return {"racks": d.get("racks") or {}, "labels": d.get("labels") or []}
+        return {"racks": d.get("racks") or {}, "labels": d.get("labels") or [], "walls": d.get("walls") or [],
+                "areas": d.get("areas") or [], "doors": d.get("doors") or []}
 
     def clean_floor(body: Any) -> Dict[str, Any]:
         def n(v: Any) -> int:
@@ -3476,7 +3481,27 @@ def create_app(
             text = str((v or {}).get("text", "")).strip()[:40]
             if text:
                 out_l.append({"text": text, "x": n(v.get("x", 0)), "y": n(v.get("y", 0))})
-        return {"racks": out_r, "labels": out_l}
+        # Walls, pathways and doors (feedback #38, 1.0.18), in the same grid units. A wall of no length, a
+        # pathway with no area and anything beyond the limits are left out.
+        def items(key: str, most: int) -> List[Dict[str, Any]]:
+            got = (body or {}).get(key) or []
+            return [v for v in got if isinstance(v, dict)][:most] if isinstance(got, list) else []
+        out_w = []
+        for v in items("walls", 300):
+            w = {"x1": n(v.get("x1", 0)), "y1": n(v.get("y1", 0)), "x2": n(v.get("x2", 0)), "y2": n(v.get("y2", 0))}
+            if (w["x1"], w["y1"]) != (w["x2"], w["y2"]):
+                out_w.append(w)
+        out_a = []
+        for v in items("areas", 50):
+            a = {"x": n(v.get("x", 0)), "y": n(v.get("y", 0)), "w": n(v.get("w", 0)), "h": n(v.get("h", 0)),
+                 "text": str(v.get("text") or "").strip()[:40]}
+            if a["w"] and a["h"]:
+                out_a.append(a)
+        out_d = []
+        for v in items("doors", 100):
+            out_d.append({"x": n(v.get("x", 0)), "y": n(v.get("y", 0)), "w": max(2, min(40, int(v.get("w", 3)))),
+                          "rot": 90 if int(v.get("rot", 0)) == 90 else 0})
+        return {"racks": out_r, "labels": out_l, "walls": out_w, "areas": out_a, "doors": out_d}
 
     @app.get("/api/floor")
     async def api_floor(request: Request) -> JSONResponse:
@@ -3489,13 +3514,16 @@ def create_app(
         if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
             raise Forbidden()
         try:
-            layout = clean_floor(await request.json())
-        except (ValueError, TypeError, AttributeError):
+            layout = clean_floor(await json_body(request, FLOOR_BODY_MAX))
+        except BodyTooLarge:
+            return JSONResponse({"ok": False}, status_code=413)
+        except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):  # also Infinity and deep nesting
             return JSONResponse({"ok": False}, status_code=400)
         db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE "
                    "SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
                    (FLOOR_KEY, json.dumps(layout, ensure_ascii=False), now_iso(), s.user.username))
-        audit(request, s, "floor_saved", None, f"{len(layout['racks'])} reoler, {len(layout['labels'])} merker")
+        audit(request, s, "floor_saved", None, f"{len(layout['racks'])} racks, {len(layout['labels'])} labels, "
+              f"{len(layout['walls'])} walls, {len(layout['areas'])} pathways, {len(layout['doors'])} doors")
         return JSONResponse({"ok": True, **layout})
 
     # --- statistics (operator 2026-11-30) ------------------------------------------------------
