@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t('record.title', id=rec.id) }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/css/records.css"><script src="/static/js/records.js" defer></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('css/records.css') }}"><script src="{{ asset('js/records.js') }}" defer></script>{% endblock %}
 {% set summ = data.summary or {} %}
 {% set p0 = data.printer_at_start or {} %}
 {% block main %}
@@ -123,7 +123,7 @@
   {% elif rec.revoked_at %}<p>{{ t('record.revoked_by', by=rec.revoked_by, at=local(rec.revoked_at), reason=rec.revoke_reason) }}</p>{% endif %}
   {% if rec.state not in ('armed', 'recording') %}
   <form method="post" action="/records/{{ rec.id }}/delete" class="inline" data-confirm="{{ t('record.delete_confirm') }}" data-confirm-danger>
-    <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn danger">{{ t('record.delete') }} …</button>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn danger">{{ t('record.delete') }}…</button>
   </form>
   {% endif %}
 </section>

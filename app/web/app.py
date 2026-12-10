@@ -1145,10 +1145,11 @@ def create_app(
     def tile_probe(pid: str) -> Any:
         """What can change a tile without a status message, as a small key the hub compares every 2 s (code review
         2026-12-09, L1): a hold in the background queue and what it takes next, maintenance, a start that is not
-        confirmed, the queue's next start, the door's undo, the newest job waiting for Start. All of it is in memory
+        confirmed, the queue's next start, the door's undo, the newest job waiting for Start, a Quality record. All of it is in memory
         or read once for every printer, so a look at 1000 printers costs a few milliseconds."""
         if jobs is None:
             return maintenance.is_on(pid)
+        rec = records is not None and pid in recording_now()  # the Quality record mark (read at most every 2 s)
         ps = jobs.requests.printer_status.get(pid)
         a = jobs.active_start(pid)
         q = jobs.queue_info(pid)
@@ -1156,7 +1157,7 @@ def create_app(
                 (ps.message.to_json(), ps.force, ps.next_request) if ps is not None else None,
                 (a["id"], a["state"]) if a else None,
                 tuple(sorted((k, str(v)) for k, v in q.items())) if q else None,
-                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid))
+                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid), rec)
 
     hub = TileHub(manager, tile_for, coalesce_s=coalesce_s, health=manager.health,
                   base_langs=lambda: [DEFAULT_LANG, *notifier.langs()], probe=tile_probe)
