@@ -182,6 +182,13 @@
       '<option value="">' + esc(L("material_original")) + "</option>" +
       data.materials.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + "</option>"; }).join("") +
       "</select></label></details>";
+    // Quality record (qualify this file): only when the feature is on
+    if (data.record) {
+      html += '<div class="print-record"><label class="print-opt"><input type="checkbox" data-record' + (record ? " checked" : "") + "> " +
+        esc(data.record.label) + "</label>" + (data.record.lines || []).map(function (l) {
+          return '<p class="note">' + esc(l.text) + (l.href ? ' <a href="' + esc(l.href) + '" target="_blank" rel="noopener">' + esc(data.record.report) + "</a>" : "") + "</p>";
+        }).join("") + "</div>";
+    }
     body.innerHTML = html;
     paint(body);
     // Some of the rack ticked: the box shows a dash (a property, not an attribute)
@@ -207,12 +214,6 @@
     return Math.max(1, Math.min(n, data.max_count || 99));  // and never above what the server takes
   }
   function count() {
-    if (data.record) {
-      html += '<div class="print-record"><label class="print-opt"><input type="checkbox" data-record' + (record ? " checked" : "") + "> " +
-        esc(data.record.label) + "</label>" + (data.record.lines || []).map(function (l) {
-          return '<p class="note">' + esc(l.text) + (l.href ? ' <a href="' + esc(l.href) + '" target="_blank" rel="noopener">' + esc(data.record.report) + "</a>" : "") + "</p>";
-        }).join("") + "</div>";
-    }
     var n = mode === "any" ? anyCount : Object.keys(picked).filter(function (k) { return picked[k]; }).length;
     send.textContent = mode === "any" ? (n > 1 ? L("send_count", { n: n }) : L("send")) : L("send_n", { n: n });
     send.disabled = mode !== "any" && !n;

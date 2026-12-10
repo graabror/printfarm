@@ -445,3 +445,13 @@ def test_summary_maths(tmp_path):
     assert n["min"] == 240 and n["max"] == 250 and n["largest_drop"] == 10 and n["largest_drop_s"] == 10
     assert 95 < n["within_pct"] < 100
     assert "chamber" not in s["channels"]
+
+
+def test_print_dialog_draws_the_record_box_inside_render():
+    """Regression (found on a real Pi, 2026-12-10): the box was added in count(), where ``html`` does not exist; the
+    dialog then threw and showed "Nothing was sent. Try again." as soon as the feature was on."""
+    js = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "print.js").read_text(encoding="utf-8")
+    render = js[js.index("function render()"):js.index("function anyRacks()")]
+    count = js[js.index("function count()"):js.index("function open(")]
+    assert "data-record" in render and render.index("data-record") < render.index("body.innerHTML = html")
+    assert "html" not in count
