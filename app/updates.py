@@ -307,7 +307,7 @@ class UpdateStore:
     def drop_stale(self, here: Optional[Dict[str, str]] = None) -> Optional[str]:
         """Remove a waiting request whose version, or a newer one, already runs, and return its version.
 
-        It can only fail at the helper (feedback from the home demo 2026-12-08: a request left from before the
+        It can only fail at the helper (feedback from a test installation 2026-12-08: a request left from before the
         helper was installed, then the same version installed by hand, showed "Failed"). Kept while the helper
         is installing it, and never in development."""
         req = self.request()

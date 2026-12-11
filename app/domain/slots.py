@@ -152,6 +152,11 @@ def join(msgs: Sequence[Msg]) -> Msg:
 
 
 # --- koblingen -----------------------------------------------------------------------------------
+def loaded(tray: Mapping[str, Any]) -> bool:
+    """Is there a spool in the slot? An empty slot is reported with no type."""
+    return isinstance(tray.get("type"), str) and bool(tray["type"].strip())
+
+
 def plan(filaments: Sequence[Mapping[str, Any]], trays: Iterable[Mapping[str, Any]], *,
          prefer: Sequence[Optional[str]] = (), manual: Optional[Mapping[int, str]] = None,
          user: str = AUTO) -> List[SlotRow]:
@@ -162,7 +167,10 @@ def plan(filaments: Sequence[Mapping[str, Any]], trays: Iterable[Mapping[str, An
     feeder), then AMS slots in order and the external spool. ``manual`` (filament → slot) is the operator's
     choice and goes before the automatic one for those filaments.
     """
-    by_src = {str(t["source"]): t for t in trays if t.get("source")}
+    # Only a slot with a spool in it can be chosen, automatically or by hand: the printer reports empty slots too
+    # (type None or ""), and a filament without a type in the file would otherwise match one (quality review
+    # 2026-12-11)
+    by_src = {str(t["source"]): t for t in trays if t.get("source") and loaded(t)}
     manual = {int(k): str(v) for k, v in (manual or {}).items() if v}
     rows: Dict[int, SlotRow] = {}
     used: set = set()

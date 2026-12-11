@@ -493,7 +493,7 @@ def test_old_update_files_are_removed_together_and_at_startup(tmp_path, monkeypa
         assert [x["version"] for x in store.candidates()] == ["0.4.0~beta.3.1+gccc"]
 
 
-# --- an old request (home demo 2026-12-08): installed by hand meanwhile, so it must not end as "Failed" ----------
+# --- an old request (feedback 2026-12-08): installed by hand meanwhile, so it must not end as "Failed" ----------
 def _waiting(tmp_path, version):
     store = updates.UpdateStore(tmp_path / "data")
     store._mk()

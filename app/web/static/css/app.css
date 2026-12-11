@@ -3,7 +3,7 @@
 :root {
   --bg: #dfe4ea; --panel: #ffffff; --ink: #14181d; --muted: #5b6573; --line: #c3cad3; --field-line: #76808f; --hover: #f4f6f8;
   --accent: #225bb8; --accent-ink: #ffffff;
-  --rack-bg: #cdd4dd; --rack-ink: #3f4753; --tile-bg: #ffffff; --tile-line: #b9c1cb;  /* #39 B on M: the rack a plane, the tiles on it */
+  --rack-bg: #c8d3e0; --rack-ink: #3f4753; --tile-bg: #ffffff; --tile-line: #b3c0d0;  /* #39 B on M: the rack a plane, the tiles on it; slate (2026-12-10) */
   /* Surfaces with depth (design analysis 2026-12-10, option C): page, rack and tile are told apart (tile/rack 1.49:1,
      1.40:1 in dark); in the light theme a tile on a rack also has a soft shadow. */
   --tile-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
@@ -32,7 +32,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0a0c0f; --panel: #20262e; --ink: #e7eaee; --muted: #a3adba; --line: #39414c; --field-line: #7a8494; --hover: #2a313a;
-    --rack-bg: #161b22; --rack-ink: #a3adba; --tile-bg: #2d3540; --tile-line: #46505d; --tile-shadow: none;
+    --rack-bg: #131a24; --rack-ink: #a3adba; --tile-bg: #2a3444; --tile-line: #435166; --tile-shadow: none;
     --accent: #7aa7ff; --accent-ink: #0f1216;
     --print: #4cc27c; --print-bg: #133222; --error: #ff8f86; --error-bg: #3d1714;
     --done: #b49cff; --done-bg: #2a1f4a; --pause: #f2bd55; --pause-bg: #3a2a0c;
@@ -45,7 +45,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #0a0c0f; --panel: #20262e; --ink: #e7eaee; --muted: #a3adba; --line: #39414c; --field-line: #7a8494; --hover: #2a313a;
-  --rack-bg: #161b22; --rack-ink: #a3adba; --tile-bg: #2d3540; --tile-line: #46505d; --tile-shadow: none;
+  --rack-bg: #131a24; --rack-ink: #a3adba; --tile-bg: #2a3444; --tile-line: #435166; --tile-shadow: none;
   --accent: #7aa7ff; --accent-ink: #0f1216;
   --print: #4cc27c; --print-bg: #133222; --error: #ff8f86; --error-bg: #3d1714;
   --done: #b49cff; --done-bg: #2a1f4a; --pause: #f2bd55; --pause-bg: #3a2a0c;
@@ -804,7 +804,7 @@ body:is([data-size="M"], [data-size="S"]) #racks .tile.res-ok { --res: var(--don
 body:is([data-size="M"], [data-size="S"]) #racks .tile[class*=" res-"]::before { display: none; }
 body[data-size="S"] #racks .tile[class*=" res-"] .state { color: var(--stripe); }
 .tile .model .st-chip { display: inline-block; margin-right: 0.6em; padding: 0 0.5em; border-radius: 3px; font-weight: 600;
-  color: var(--stripe); background: color-mix(in srgb, var(--stripe) 10%, transparent); }
+  color: var(--stripe); background: color-mix(in srgb, var(--stripe) 10%, var(--tile-bg)); }  /* not on the tile's tint: holds 4.5:1 */
 .c-off .st-chip, .c-unknown .st-chip, .c-maint .st-chip { color: var(--muted); }  /* the muted state colour is too weak for text */
 /* L, option B "calm content", and XL, option A "L in two columns" (operator 2026-12-10): the rack plane, stripe and chip of M, and fewer boxes in the
    box: the temperatures on one line of text ("Nozzle 250 °C  Bed 70 °C  Chamber –") and the spools as colour dots
@@ -817,6 +817,11 @@ body:is([data-size="L"], [data-size="XL"]) #racks .tile { background: var(--tile
 :where(#racks) .tile { box-shadow: var(--tile-shadow); }
 /* Text on the rack plane (its name): darker than muted, which holds only 4:1 on the plane in the light theme. */
 #racks .rack h3 { color: var(--rack-ink); }
+/* Slate with a state tint (feedback 2026-12-10, operator, "C + A" at 7 %): a tile that has something to say,
+   printing, paused, finished, a result, an error or no access, takes 7 % of its stripe's colour; idle, disconnected,
+   unknown and maintenance keep the plain tile, so they step back. All sizes. */
+body[data-size] #racks .tile:is(.c-print, .c-pause, .c-done, .c-error, .c-access, [class*=" res-"]) {
+  background: color-mix(in srgb, var(--stripe) 7%, var(--tile-bg)); }
 body:is([data-size="L"], [data-size="XL"]) #racks .tile.c-error[data-attn] { border-color: var(--tile-line); border-left-color: var(--stripe); }
 body:is([data-size="L"], [data-size="XL"]) #racks .tile.res-ok { --res: var(--done); }
 body:is([data-size="L"], [data-size="XL"]) #racks .tile[class*=" res-"]::before { display: none; }

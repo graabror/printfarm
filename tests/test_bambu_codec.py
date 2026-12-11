@@ -107,7 +107,7 @@ def test_temperatures_and_active_ams_tray():
     d = p.parse(AMS_MSG).values
     assert (d["nozzle_temp"], d["nozzle_target"], d["bed_temp"], d["bed_target"]) == (250.5, 255.0, 70.0, 70.0)
     assert d["filament"] == {"source": "ams:1", "type": "PETG", "color": "#1f6feb"}
-    assert {t["source"] for t in d["trays"]} == {"ams:0", "ams:1", "external"}  # tomt spor 2 utelatt
+    assert {t["source"] for t in d["trays"]} == {"ams:0", "ams:1", "ams:2", "external"}  # the empty slot 2 too (2026-12-11)
 
 
 def test_p1s_chamber_value_is_ignored_but_x1c_keeps_it():
@@ -131,6 +131,38 @@ def test_partial_tray_update_merges():
     t = {x["source"]: x for x in d["trays"]}
     assert t["ams:1"] == {"source": "ams:1", "type": "PETG", "color": "#ff0000"}  # type beholdt
     assert t["ams:0"]["color"] == "#000000"
+
+
+class _Fields(dict):
+    """The fields a parser gave, the rest not known (as the manager hands them to the tile)."""
+    def __missing__(self, key):
+        return {"known": False, "value": None}
+
+
+def test_an_empty_ams_slot_is_kept_and_the_tile_draws_it_empty():
+    # Quality review 2026-12-11: an empty slot was dropped, so a four-slot AMS showed three spools.
+    from app.i18n import Translator
+    from app.web.tiles import tile
+    p = BambuStatusParser("H2S")
+    d = p.parse({"print": {"ams": {"tray_now": "0", "ams": [{"id": "0", "tray": [
+        {"id": "0", "tray_type": "PLA", "tray_color": "FFFFFFFF"},
+        {"id": "1", "tray_type": "", "tray_color": "00000000"},  # H2S without a spool
+        {"id": "2", "tray_type": "PETG", "tray_color": "1F6FEBFF"},
+        {"id": "3"}]}]}}}).values  # P1S without a spool: the id alone
+    t = {x["source"]: x for x in d["trays"]}
+    assert sorted(t) == ["ams:0", "ams:1", "ams:2", "ams:3"]
+    assert t["ams:1"] == {"source": "ams:1", "type": None, "color": None} and t["ams:3"]["type"] is None
+    # A spool taken out later leaves an empty slot, not a gap
+    d = p.parse({"print": {"ams": {"ams": [{"id": "0", "tray": [{"id": "2", "tray_type": "", "tray_color": "00000000"}]}]}}}).values
+    assert [x["source"] for x in d["trays"]] == ["ams:0", "ams:1", "ams:2", "ams:3"]
+    view = {"id": "p", "name": "P", "vendor": "bambu", "model": "H2S", "simulated": False, "connection": "CONNECTED",
+            "freshness": "FRESH", "last_contact_age_s": 1,
+            "fields": _Fields({k: {"known": True, "value": v} for k, v in {**d, "state": PrintState.IDLE}.items()})}
+    spools = [x for x in tile(view, Translator(), "en")["trays"] if x["unit"] is not None]
+    assert [(x["slot"], x["empty"]) for x in spools] == [(1, False), (2, True), (3, True), (4, True)]
+    # The external spool still only when something is on it
+    d = p.parse({"print": {"vt_tray": {"id": "254", "tray_type": "", "tray_color": "00000000"}}}).values
+    assert "external" not in {x["source"] for x in d["trays"]}
 
 
 def test_bad_temperature_values_are_ignored():

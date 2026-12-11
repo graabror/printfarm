@@ -37,7 +37,7 @@ Working with Claude or another coding agent? [CLAUDE.md](CLAUDE.md) gives it the
 ## What a change must have
 
 1. **Tests that fail without it.** Everything is tested against the simulator and the fake protocol servers in `tests/fakes/`. A change that can only be tried on a real printer says so, and is listed under "Hands-on tests at the end" in [docs/roadmap.md](docs/roadmap.md).
-2. **Its documents in the same commit.** The table "When this changes, update that" in [docs/release-checklist.md](docs/release-checklist.md) says which. The tests check much of it.
+2. **Its documents in the same commit.** The table "When this changes, update that" in [docs/release-checklist.md](docs/release-checklist.md) says which. The tests check much of it. What a user will notice goes in a changelog fragment, `changelog.d/<branch>.md`, not in `CHANGELOG.md` itself: [changelog.d/README.md](changelog.d/README.md) shows the form.
 3. **English**, in the app, the code, the comments, the commit messages and the documents, with the words in [docs/glossary.md](docs/glossary.md). A new text in the app goes in `en.json`; Norwegian (`nb.json`) and Ukrainian (`uk.json`) are filled in by a translation round before a release (until then the app shows the English), and the release check stops a release with a text missing there. You are welcome to add them yourself. Translated guides (`docs/uk/`) are kept up to date in rounds, not with each change: see "Translated documents" in [docs/release-checklist.md](docs/release-checklist.md#translated-documents).
 4. **Simulated and physically verified on separate lines** in what you report. "Works in the simulator" and "printed on a P1S with firmware x" are different claims.
 5. **The whole test run green**, with the one command above.

@@ -129,3 +129,22 @@ def test_s_says_the_counts_words():
     assert 'var sWord = size === "S" && ["print", "pause", "idle"].indexOf(p.cls) >= 0 && !result(p) && !p.start_uncertain ? t("cls." + p.cls) : "";' in WALL
     assert "if (sWord && st.indexOf(stateText(p)) === 0) st = sWord + st.slice(stateText(p).length);" in WALL
     assert 'sWord || stateText(p)' in WALL
+
+
+def test_slate_tiles_take_a_faint_state_tint_and_stay_readable():
+    # Feedback 2026-12-10 ("not sure I like the tile colour"), operator's choice "C + A" at 7 %
+    rule = ('body[data-size] #racks .tile:is(.c-print, .c-pause, .c-done, .c-error, .c-access, [class*=" res-"]) {\n'
+            "  background: color-mix(in srgb, var(--stripe) 7%, var(--tile-bg)); }")
+    assert rule in CSS
+    assert CSS.index(rule) > CSS.index('body:is([data-size="L"], [data-size="XL"]) #racks .tile { background: var(--tile-bg)')
+    # the chip lies on the plain tile colour, not on the tint, so the two do not add up
+    assert "background: color-mix(in srgb, var(--stripe) 10%, var(--tile-bg)); }" in CSS
+    from tests.test_design import DARK_MEDIA, LIGHT, contrast
+    for theme in (LIGHT, {**LIGHT, **DARK_MEDIA}):
+        tile, rack = theme["--tile-bg"], theme["--rack-bg"]
+        assert contrast(tile, rack) >= 1.35  # the depth of option C stays
+        for state in ("--print", "--done", "--pause", "--error"):
+            tinted = _mix(theme[state], tile, 0.07)
+            for text in ("--ink", "--muted"):
+                assert contrast(theme[text], tinted) >= 4.5, (state, text, tinted)
+            assert contrast(theme[state], _mix(theme[state], tile, 0.10)) >= 4.5, state

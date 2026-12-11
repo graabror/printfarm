@@ -22,6 +22,7 @@ from app.domain.requests import MAX_ANY_COUNT
 from app.domain.jobs import CANCELLABLE as J_CANCELLABLE, QUEUEABLE as J_QUEUEABLE, JobError, JobService, feeder_msg, startable_feeder
 from app.web.jobs import TRANSIENT as J_TRANSIENT
 from app.files.profile import OK
+from app.domain import slots as slots_mod
 from app.domain.slicing import MATERIALS, SlicingError, variant_name
 from app.domain.orca_exchange import project_name
 from app.web.orca import open_link
@@ -767,7 +768,7 @@ def register(
                         row["trays"] = [{"source": t["source"], "label": tr.text(feeder_msg(t["source"]), lang),
                                          "type": t.get("type"), "color": t.get("color")}
                                         for t in (trs.value or ()) if trs.known and t.get("source")
-                                        and startable_feeder(str(t["source"]))]
+                                        and startable_feeder(str(t["source"])) and slots_mod.loaded(t)]
             if f is not None:
                 models[cfg.model] = models.get(cfg.model, 0) + 1
                 # The queue slices again for the printer when it is sent: the card says so (operator

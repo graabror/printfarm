@@ -29,7 +29,7 @@ CASES = [
     ("p2s_01.03.00.00_push_full.json", "P2S", PrintState.FINISHED, 0.4, 30.0, "external", "PLA", ["external"]),
     ("h2s_01.03.00.00_push_full.json", "H2S", PrintState.FINISHED, 0.6, 29.0, None, None, []),
     ("h2c_01.01.05.00_push_full.json", "H2C", PrintState.PRINTING, None, 50.0, "external:254", "ASA",
-     ["ams:1", "external:254", "external:255"]),
+     ["ams:0", "ams:1", "ams:2", "ams:3", "external:254", "external:255"]),  # the empty slots too (2026-12-11)
 ]
 
 

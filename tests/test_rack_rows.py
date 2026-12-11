@@ -176,7 +176,7 @@ def test_new_rack_opens_by_itself_only_on_a_farm_with_no_racks_at_all(clock, ser
 
 
 def test_no_racks_yet_counts_the_simulated_racks(clock, services):
-    """Home demo after 1.0.14: with only simulated racks Settings › Racks said both "Every printer is in a rack." and
+    """Feedback after 1.0.14: with only simulated racks Settings › Racks said both "Every printer is in a rack." and
     "No racks yet." The note counts every rack, the simulator's too, as the New rack menu does."""
     from app.web.app import create_app
     from tests.conftest import make_manager

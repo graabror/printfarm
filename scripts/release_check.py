@@ -40,19 +40,30 @@ def check_tree() -> Tuple[bool, str]:
     return True, f"clean, on {git('rev-parse', '--abbrev-ref', 'HEAD')} at {git('rev-parse', '--short', 'HEAD')}"
 
 
-def check_changelog(v: str) -> Tuple[bool, str]:
-    """The newest section is for this version and says something about what changed since the last merge."""
+def check_changelog(v: str, release: bool = False) -> Tuple[bool, str]:
+    """The newest section is for this version and, with the fragments in changelog.d/ (scripts/changelog.py), says
+    something about what changed since the last merge. With --release the fragments must have been folded in."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import changelog as cl
+    ok, msg = cl.check(ROOT)
+    if not ok:
+        return False, "a fragment is wrong:\n" + "\n".join("      " + line for line in msg.splitlines())
+    frags = cl.fragment_paths(ROOT)
+    if release and frags:
+        return False, (f"{len(frags)} fragments in {cl.FOLDER}/ are not in CHANGELOG.md yet: "
+                       f"python3 scripts/changelog.py fold {v}")
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     m = re.search(r"^## (\S+)[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not m or m.group(1) != v:
         return False, f"the newest section is {m.group(1) if m else 'missing'}, the app is {v}"
-    if len(m.group(2).strip()) < 40:
-        return False, f"the section for {v} is empty"
+    if len(m.group(2).strip()) < 40 and not frags:
+        return False, f"the section for {v} is empty, and {cl.FOLDER}/ has no fragments"
     code = git("diff", "--name-only", "main...HEAD", "--", "app", "slicer", "packaging")
-    log = git("diff", "--name-only", "main...HEAD", "--", "CHANGELOG.md")
+    log = git("diff", "--name-only", "main...HEAD", "--", "CHANGELOG.md", cl.FOLDER)
     if code and not log:
-        return False, "code changed since main, but CHANGELOG.md did not"
-    return True, f"section {v} is there" + ("" if code else " (no code changed since main)")
+        return False, f"code changed since main, but neither CHANGELOG.md nor {cl.FOLDER}/ did"
+    return True, (f"section {v} is there" + (f", and {len(frags)} fragment{'s' if len(frags) != 1 else ''} to fold in" if frags else "")
+                  + ("" if code else " (no code changed since main)"))
 
 
 def check_docs_follow_code() -> Tuple[bool, str]:
@@ -178,7 +189,7 @@ def main() -> int:
     v = version()
     print(f"printfarm {v}: check before a merge to main\n")
     checks = [("Working tree", check_tree()),
-              ("Changelog", check_changelog(v)),
+              ("Changelog", check_changelog(v, args.release)),
               ("Private names", check_private_names()),
               ("Slicer", check_slicer()),
               ("Slicer image IDs", check_slicer_pinned(args.release)),

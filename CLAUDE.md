@@ -30,7 +30,8 @@ allowed that machine in their own `.claude/settings.local.json`; force-push, ski
 - Simulator by default. Never connect to, send to or start a real printer unless the person you work for says
   so, for that printer, in this session.
 - Every change carries its documents in the same commit: the table "When this changes, update that" in
-  [docs/release-checklist.md](docs/release-checklist.md). Every new text in the app is in `en.json`; Norwegian
+  [docs/release-checklist.md](docs/release-checklist.md); the changelog lines go in a fragment, `changelog.d/<branch>.md`
+  ([changelog.d/README.md](changelog.d/README.md)), never straight into `CHANGELOG.md`. Every new text in the app is in `en.json`; Norwegian
   and Ukrainian are filled in by the translation round before a release, and the release check refuses a release
   with a text missing there.
 - Someone with little technical knowledge must manage with the defaults; a professional must find how to

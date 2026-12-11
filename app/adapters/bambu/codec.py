@@ -296,8 +296,11 @@ class BambuStatusParser:
         if not changed and not self._active_known:
             return {}
         out: Dict[str, Any] = {
+            # Every AMS slot the printer reported, an empty one too (type None: the tile draws "–"), so a unit with
+            # one free slot shows four places, not three (quality review 2026-12-11). The external spool only when
+            # something is on it.
             "trays": tuple({"source": s, **v} for s, v in sorted(self._trays.items())
-                           if v["type"] or v["color"]),
+                           if s.startswith("ams:") or v["type"] or v["color"]),
         }
         if self._ams_units is not None:
             out["ams_units"] = self._ams_units

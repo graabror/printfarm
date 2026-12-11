@@ -2,6 +2,14 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.19 (2026-12-11)
+
+- **Status: slate tiles with a hint of their state.** The racks and tiles take a cool slate blue in place of flat grey, and a tile that has something to say takes a faint tint of its state's colour: green while printing, yellow when paused, violet when finished, red on an error. Idle and disconnected printers keep the plain tile, so they step back. All four sizes, light and dark; the depth between rack and tile stays. (Feedback.)
+- **A richer demo.** The demo with 96 simulated printers has eight files in the archive that can be printed at once (P1S, H2S, CORE One and CORE One L, one in two colours), printers with two and four AMS units, prints that end finished, stopped and failed a minute after start-up and stay so, prints that begin while you look (so XL shows when they started), and one warning shared by eight printing printers. Only the simulator changes; nothing on a farm machine.
+- **An empty AMS slot is shown on a Bambu printer.** A slot without a spool was left out, so an AMS with one free slot showed three spools on the L and XL tiles; it now shows four, the free one as "–". The external spool still shows only when something is on it. An empty slot is never offered or chosen for a print. (Quality review.)
+- Simulated: the slate tiles with tests (`tests/test_status_less_noise.py`: the rule, its order, and the text and state label on every tinted tile at 4.5:1 in both themes) and in the simulator: the computed colours at S, M, L and XL in light and dark. The new scenarios and the demo archive with tests (`tests/test_sim_fleet.py`), and in the demo simulator: the eight files under Files, the shared warning above the racks, the multi-AMS, finished, stopped and failed tiles. the empty AMS slot with tests from the printer's message to the tile (`tests/test_bambu_codec.py`: an H2S slot with colour 00000000, a slot with only its id, a spool taken out later; the real H2C capture now shows its four slots) and in the print path (`tests/test_slots.py`: an empty slot is never chosen, by hand or automatically, nor offered in the print window).
+- Physically verified: nothing yet.
+
 ## 1.0.18 (2026-12-10)
 
 - **Status: less noise.** A warning that five printers or more share is said once above the racks, "30 printers: warning: probably the camera", and their tiles show a yellow warning mark in place of the same line thirty times; the tooltip still has the whole text. The calibration a Bambu Lab printer runs by itself after setup is called "Calibration", not `new_machine_auto_cali_for_user`.

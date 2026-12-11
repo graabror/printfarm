@@ -19,7 +19,7 @@ last 7, the last 30, and "All", which is everything kept (Settings › Remote ac
 Sign-ins written before these columns existed are sorted once, at start-up, in batches (``backfill``).
 
 The proxy warning. Behind a CDN or a second proxy the app may see the proxy's address and not the visitor's
-(feedback item 22: the home demo saw Cloudflare's edge addresses). Nothing is fetched from the internet and no
+(feedback item 22: a test installation saw Cloudflare's edge addresses). Nothing is fetched from the internet and no
 CDN's address ranges are shipped; the app warns when, in the period chosen, every successful remote sign-in either
 
 1. came with a forwarding header naming another client than the address the app used, or

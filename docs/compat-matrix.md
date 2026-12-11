@@ -220,7 +220,7 @@ Read with the app and `scripts/capture_bambu.py`, reading only. No commands beyo
 | Active extruder: bits 4–7 in `device.extruder.state` | H2C | 0x8112 gives extruder 1 | interpreted, **must be confirmed** |
 | The external spool on P2S has id 255, on P1S 254 | P2S | The start command for the external spool uses `use_ams: false` without a slot id, so the id is not used. To be confirmed at the first start on P2S | open |
 | `nozzle_diameter` at the top level is one value also on H2C | H2C | The nozzle check per nozzle must use `device.nozzle.info` (id 0 and 1 are mounted, 16–21 are in the holder) | open |
-| An empty spool is reported as colour `00000000` | H2S | Treated as an empty slot | simulated |
+| An empty spool is reported as colour `00000000` | H2S | Treated as an empty slot: kept in the list with no type, so the tile draws "–" (2026-12-11; before, the slot was left out) | simulated |
 
 ## Milestone B: first start on H2S (2026-11-23)
 

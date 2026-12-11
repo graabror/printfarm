@@ -4,10 +4,20 @@ Usage (from the project folder on the development machine):
 
     .venv/bin/python scripts/fetch_feedback.py --ssh USER@HOST        # Docker on the server, over ssh
     .venv/bin/python scripts/fetch_feedback.py --zip printfarm-feedback-….zip   # ZIP downloaded in the app
+    .venv/bin/python scripts/fetch_feedback.py --source demo          # another installation, see below
 
 The server's address is never in Git: give it with ``--ssh`` or in the environment variable ``PRINTFARM_VM``.
 The folder with compose.yaml on the server is ``~/printfarm`` (changed with ``--dir`` or
 ``PRINTFARM_VM_DIR``).
+
+Several installations: each one numbers its reports from 1, so every report is kept under its source and id,
+``farm-38``, ``demo-1``. The source is a short name of your choosing, given with ``--source`` (or
+``PRINTFARM_FEEDBACK_SOURCE``); without it the source is ``farm``. A source's ssh target and folder may be kept in
+``local/feedback/sources.json`` (outside Git), so ``--source demo`` is enough:
+
+    {"demo": {"ssh": "USER@HOST", "dir": "printfarm"}}
+
+Reports fetched before sources existed have a bare number; they are read as the source ``farm``.
 
 On the server ``docker compose exec -T printfarm printfarm feedback-export`` is run. It is the same ZIP as
 "Export" in the app, and the reports are marked done there (exporting is what makes a report done; since
@@ -15,8 +25,8 @@ On the server ``docker compose exec -T printfarm printfarm feedback-export`` is 
 those exported or marked done before.
 
 Result:
-- ``local/feedback/incoming/<time>/report.md`` with the images in ``images/``. Each report is included only once
-  (``local/feedback/incoming/fetched.json`` remembers which).
+- ``local/feedback/incoming/<time>-<source>/report.md`` with the images in ``images/``. Each report is included
+  only once (``local/feedback/incoming/fetched.json`` remembers which, by ``<source>-<id>``).
 - ``local/feedback/status.md``: old beta test answers that did not work, and other feedback. Rewritten
   from everything fetched.
 
@@ -44,6 +54,9 @@ sys.path.insert(0, str(ROOT))
 BETA = ROOT / "local" / "feedback"  # outside Git: reports can show a farm's printers
 INBOX = BETA / "incoming"
 SEEN = INBOX / "fetched.json"
+SOURCES = BETA / "sources.json"
+DEFAULT_SOURCE = "farm"  # the source of the reports fetched before there were sources
+SOURCE_NAME = re.compile(r"^[a-z][a-z0-9]{0,19}$")
 IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 RESULT = {"ok": "Worked", "partial": "Partly", "fail": "Did not work", "skip": "Could not test"}
 KIND = {"bug": "Bug", "idea": "Wish", "other": "Other", "test": "Beta test"}
@@ -62,21 +75,45 @@ def scrub(v: Any) -> Any:
 def fetch_ssh(target: str, folder: str, everything: bool, key: str = "") -> bytes:
     remote = f"cd {shlex.quote(folder)} && docker compose exec -T printfarm printfarm feedback-export" + (
         " --all" if everything else "")
-    proc = subprocess.run(["ssh", "-o", "BatchMode=yes", *(["-i", key] if key else []), target, remote], capture_output=True, timeout=300)
+    proc = subprocess.run(["ssh", "-o", "BatchMode=yes", *(["-i", key] if key else []), "--", target, remote], capture_output=True, timeout=300)
     sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
     if proc.returncode != 0:
-        raise SystemExit(f"ssh feilet (kode {proc.returncode})")
+        raise SystemExit(f"ssh failed (code {proc.returncode})")
     return proc.stdout
 
 
+def check_source(name: str) -> str:
+    if not SOURCE_NAME.match(name or ""):
+        raise SystemExit(f"--source must be a short name of small letters and digits, such as farm or demo: {name!r}")
+    return name
+
+
+def key(source: str, report_id: Any) -> str:
+    """The report's name across installations: ``farm-38``."""
+    return f"{source}-{report_id}"
+
+
 def load_seen() -> Dict[str, Any]:
-    if SEEN.is_file():
-        return json.loads(SEEN.read_text(encoding="utf-8"))
-    return {"reports": {}}
+    """What has been fetched, by ``<source>-<id>``. A bare number (fetched before sources) is the source farm."""
+    seen = json.loads(SEEN.read_text(encoding="utf-8")) if SEEN.is_file() else {"reports": {}}
+    reports = {}
+    for k, r in seen["reports"].items():
+        if str(k).isdigit():
+            r = {**r, "source": DEFAULT_SOURCE}
+            k = key(DEFAULT_SOURCE, k)
+        reports[k] = r
+    seen["reports"] = reports
+    return seen
 
 
-def report_md(r: Dict[str, Any], shot: str) -> str:
-    head = f"### #{r['id']} · {KIND.get(r['kind'], r['kind'])}"
+def load_sources() -> Dict[str, Dict[str, str]]:
+    if SOURCES.is_file():
+        return json.loads(SOURCES.read_text(encoding="utf-8"))
+    return {}
+
+
+def report_md(r: Dict[str, Any], shot: str, source: str = DEFAULT_SOURCE) -> str:
+    head = f"### {key(source, r['id'])} · {KIND.get(r['kind'], r['kind'])}"
     if r.get("test_id"):
         head += f" {r['test_id']} · **{RESULT.get(r.get('result') or '', r.get('result'))}**"
     lines = [head, "", f"- Time: {r['at'][:16].replace('T', ' ')} UTC · by {r.get('created_by')} · version `{r.get('app_version')}`",
@@ -92,7 +129,7 @@ def report_md(r: Dict[str, Any], shot: str) -> str:
     if r.get("text"):
         lines += ["", "> " + "\n> ".join(r["text"].splitlines())]
     if shot:
-        lines += ["", f"![Image for #{r['id']}]({shot})"]
+        lines += ["", f"![Image for {key(source, r['id'])}]({shot})"]
     errs = r.get("app_errors") or []
     if errs:
         lines += ["", "<details><summary>Latest errors in the log</summary>", ""]
@@ -101,19 +138,20 @@ def report_md(r: Dict[str, Any], shot: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def import_zip(data: bytes) -> Path:
+def import_zip(data: bytes, source: str = DEFAULT_SOURCE) -> Path:
+    source = check_source(source)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         doc = json.loads(z.read("feedback.json"))
         seen = load_seen()
-        new = [r for r in doc["reports"] if str(r["id"]) not in seen["reports"]]
-        stamp = doc["exported_at"][:16].replace(":", "").replace("T", "-")
+        new = [r for r in doc["reports"] if key(source, r["id"]) not in seen["reports"]]
+        stamp = doc["exported_at"][:16].replace(":", "").replace("T", "-") + f"-{source}"
         folder = INBOX / stamp
         if not new:
             print("No new reports.")
             write_status(seen)
             return folder
         folder.mkdir(parents=True, exist_ok=True)
-        parts = [f"# Feedback fetched {doc['exported_at'][:16].replace('T', ' ')} UTC", "",
+        parts = [f"# Feedback from {source}, fetched {doc['exported_at'][:16].replace('T', ' ')} UTC", "",
                  f"App version on the server: `{doc.get('app_version')}`. {len(new)} new reports.", ""]
         for r in sorted(new, key=lambda x: x["id"]):
             r = scrub(r)
@@ -124,11 +162,12 @@ def import_zip(data: bytes) -> Path:
                     (folder / "images").mkdir(exist_ok=True)
                     (folder / "images" / name).write_bytes(z.read(r["screenshot"]))
                     shot = f"images/{name}"
-            parts.append(report_md(r, shot))
+            parts.append(report_md(r, shot, source))
             keep = {k: r.get(k) for k in ("id", "at", "kind", "test_id", "result", "text", "created_by", "app_version")}
             keep["printers"] = [p.get("name") for p in r.get("printers") or []]
             keep["folder"] = stamp
-            seen["reports"][str(r["id"])] = keep
+            keep["source"] = source
+            seen["reports"][key(source, r["id"])] = keep
         (folder / "report.md").write_text("\n".join(parts), encoding="utf-8")
     SEEN.write_text(json.dumps(seen, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     write_status(seen)
@@ -136,22 +175,28 @@ def import_zip(data: bytes) -> Path:
     return folder
 
 
+def name(r: Dict[str, Any]) -> str:
+    return key(r.get("source") or DEFAULT_SOURCE, r["id"])
+
+
 def write_status(seen: Dict[str, Any]) -> None:
     # The "Beta test" page has been removed from the app (2026-12-01). Answers given before that are still
     # listed.
-    reports: List[Dict[str, Any]] = sorted(seen["reports"].values(), key=lambda r: r["id"], reverse=True)
+    # Newest first by time: the numbers of two sources say nothing about which came first.
+    reports: List[Dict[str, Any]] = sorted(seen["reports"].values(), key=lambda r: (r.get("at") or "", r["id"]),
+                                           reverse=True)
     tests = [r for r in reports if r.get("test_id")]
     out = ["# Feedback status", "",
            "Written by `scripts/fetch_feedback.py` from everything fetched. Do not edit by hand.", "",
            f"{len(tests)} answers from the beta test (the page has been removed from the app), {len(reports) - len(tests)} other feedback reports."]
     bad = [r for r in tests if r.get("result") in ("fail", "partial")]
     out += ["", "## Did not work or partly", ""]
-    out += [f"- **{r['test_id']}** #{r['id']} {RESULT[r['result']]}, {', '.join(r.get('printers') or []) or 'no printer'}: "
+    out += [f"- **{r['test_id']}** {name(r)} {RESULT[r['result']]}, {', '.join(r.get('printers') or []) or 'no printer'}: "
             f"{(r.get('text') or '').strip().splitlines()[0] if (r.get('text') or '').strip() else '(no comment)'} "
             f"([report](incoming/{r['folder']}/report.md))" for r in bad] or ["None."]
     other = [r for r in reports if not r.get("test_id")]
     out += ["", "## Other feedback", ""]
-    out += [f"- #{r['id']} {KIND.get(r['kind'], r['kind'])}: {(r.get('text') or '').strip().splitlines()[0][:160]} "
+    out += [f"- {name(r)} {KIND.get(r['kind'], r['kind'])}: {(r.get('text') or '').strip().splitlines()[0][:160]} "
             f"([report](incoming/{r['folder']}/report.md))" for r in other if (r.get("text") or "").strip()] or ["None."]
     BETA.mkdir(parents=True, exist_ok=True)
     (BETA / "status.md").write_text("\n".join(out) + "\n", encoding="utf-8")
@@ -159,20 +204,32 @@ def write_status(seen: Dict[str, Any]) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--ssh", default=os.environ.get("PRINTFARM_VM"), help="USER@HOST (or PRINTFARM_VM)")
+    ap.add_argument("--source", default=os.environ.get("PRINTFARM_FEEDBACK_SOURCE", DEFAULT_SOURCE),
+                    help="which installation the reports come from, a short name such as farm or demo "
+                         "(or PRINTFARM_FEEDBACK_SOURCE; default farm)")
+    ap.add_argument("--ssh", default=None, help="USER@HOST (or PRINTFARM_VM, or the source in sources.json)")
     ap.add_argument("--key", default=os.environ.get("PRINTFARM_VM_KEY", ""), help="ssh key (or PRINTFARM_VM_KEY)")
-    ap.add_argument("--dir", default=os.environ.get("PRINTFARM_VM_DIR", "printfarm"), help="the folder with compose.yaml")
+    ap.add_argument("--dir", default=None, help="the folder with compose.yaml (or PRINTFARM_VM_DIR; default printfarm)")
     ap.add_argument("--zip", type=Path, help="read a ZIP downloaded from the app instead")
     ap.add_argument("--all", action="store_true", help="also fetch reports exported before")
     a = ap.parse_args()
+    source = check_source(a.source)
+    known = load_sources().get(source, {})
+    # PRINTFARM_VM is the farm's: another source needs --ssh or its entry in sources.json, so --source demo never
+    # fetches the farm's reports under the wrong name.
+    a.ssh = a.ssh or known.get("ssh") or (os.environ.get("PRINTFARM_VM") if source == DEFAULT_SOURCE else None)
+    a.dir = a.dir or known.get("dir") or os.environ.get("PRINTFARM_VM_DIR", "printfarm")
+    if a.ssh and a.ssh.startswith("-"):  # never an option for ssh, wherever it came from (sources.json too)
+        ap.error(f"the ssh target must be USER@HOST, not an option: {a.ssh!r}")
     INBOX.mkdir(parents=True, exist_ok=True)
     if a.zip:
         data = a.zip.read_bytes()
     elif a.ssh:
         data = fetch_ssh(a.ssh, a.dir, a.all, a.key)
     else:
-        ap.error("give --ssh USER@HOST, PRINTFARM_VM or --zip FILE")
-    import_zip(data)
+        ap.error(f"give --ssh USER@HOST, --zip FILE, or an entry for {source} in {os.path.relpath(SOURCES, ROOT)}"
+                 + (" (or PRINTFARM_VM)" if source == DEFAULT_SOURCE else ""))
+    import_zip(data, source)
     return 0
 
 

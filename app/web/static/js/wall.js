@@ -170,7 +170,7 @@
     var x = result(p);
     return x && x.reason && p.cls === "idle" ? '<div class="res-why" title="' + esc(x.reason) + '">' + esc(x.reason) + "</div>" : "";
   }
-  // The "!" takes the dot's place, so a long name with an error still fits inside the card (the home demo
+  // The "!" takes the dot's place, so a long name with an error still fits inside the card (feedback
   // 2026-12-08: name, dot and "!" together were wider than the card, and the "!" stood out over its edge).
   // 1.0.14 (operator review): the dot names its state when the pointer rests on it, with the same word as the
   // counts above the tiles. The screen reader hears the state in the tile's label.

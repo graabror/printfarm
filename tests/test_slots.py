@@ -282,3 +282,41 @@ def test_any_free_printer_names_the_missing_filaments(web_ams):
         r = c.post("/api/requests", json={"file_ids": [fid], "mode": "any", "model": "P1S"},
                    headers={"X-CSRF-Token": csrf})
         assert r.status_code >= 400 and "PETG svart og ASA rød" in r.text, r.text
+
+
+# --- an empty slot is never chosen (quality review 2026-12-11: the printer reports empty slots too) ----------
+EMPTY = {"source": "ams:1", "type": None, "color": None}
+SIM_EMPTY = {"source": "ams:3", "type": "", "color": ""}  # how the simulator reports one
+
+
+def test_a_filament_without_a_type_gets_no_empty_slot():
+    no_type = {"id": 1, "type": "", "color": None, "used_g": 5.0}
+    rows = S.plan([no_type], [{"source": "ams:0", "type": "PLA", "color": "#ffffff"}, EMPTY, SIM_EMPTY])
+    assert rows[0].source is None and S.missing(rows) == rows
+
+
+def test_an_empty_slot_chosen_by_hand_is_not_taken():
+    rows = _by_id(S.plan([BLACK_PETG], [*TRAYS[:1], EMPTY], manual={1: "ams:1"}, user="ola"))
+    assert rows[1].source == "ams:0" and rows[1].by == S.AUTO  # the hand choice is dropped, the spool found
+    rows = _by_id(S.plan([RED_ASA], [EMPTY], manual={2: "ams:1"}, user="ola"))
+    assert rows[2].source is None
+
+
+def test_the_print_window_offers_no_empty_slot(web_ams):
+    import time
+
+    from tests.conftest import login
+    from tests.fakes import files
+    factory, jobs, c, tmp = web_ams
+    factory.controls["p1s"].set_initial(trays=[*TRAYS[:3], {"source": "ams:3", "type": None, "color": None}, TRAYS[4]])
+    with c:
+        login(c, "ola", "operatør-passord-1")
+        p = files.bambu_3mf(tmp / "to.gcode.3mf", filament_tags=TAGS)
+        fid = jobs.archive.add(p, "to.gcode.3mf", "ola")
+        end = time.time() + 5
+        while time.time() < end:
+            pr = c.get(f"/api/print-options?files={fid}").json()["printers"][0]
+            if pr.get("trays"):
+                break
+            time.sleep(0.05)
+        assert [t["source"] for t in pr["trays"]] == ["ams:0", "ams:1", "ams:2", "external"]

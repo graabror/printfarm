@@ -124,7 +124,7 @@ Set-up and the reasons behind it: [docker.md](docker.md) and [features/slicing.m
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PRINTFARM_SIM_FLEET` | unset (`config/sim-fleet.json` in the development script) | A file with simulated printers. Never set it on a farm machine |
+| `PRINTFARM_SIM_FLEET` | unset (`config/sim-fleet.json` in the development script) | A file with simulated printers. Never set it on a farm machine. Its `archive` list, if any, puts synthetic demo files into an archive that has never had a file |
 | `PRINTFARM_SIM_TREE_PORT` | `8040` | The port of `scripts/start-sim-tree.sh`, the simulator that shows another working tree (development only). The script stops with a message, before it touches `data/sim-tree`, when the port is already in use |
 
 Two more are set by the packages and are not for you to change: `PRINTFARM_BUILD` (the version, set in the image) and `PRINTFARM_SUPERVISED` (set by the `.deb` service so that the app knows it is restarted automatically).
@@ -195,5 +195,6 @@ The whole USB procedure: [usb.md](usb.md).
 | `PRINTFARM_CHANNEL` | `release` or `dev`: whether a package is built as a release or as a development build. Without it the Git branch decides (`main` is a release) |
 | `PRINTFARM_STICK_SOURCE`, `PRINTFARM_STICK_SYSTEM_SOURCE`, `PRINTFARM_STICK_REGISTRY`, `PRINTFARM_STICK_SLICER_REGISTRY`, `PRINTFARM_STICK_ORCA_RELEASE`, `PRINTFARM_STICK_RELEASE`, `PRINTFARM_STICK_VOLUMES` | Where the stick tool fetches Docker, system packages, the OrcaSlicer image, the slicer image, the OrcaSlicer AppImage and printfarm's own release, and the removable volumes it may write to. They exist for the tests |
 | `PRINTFARM_VM`, `PRINTFARM_VM_KEY`, `PRINTFARM_VM_DIR`, `PRINTFARM_URL` | Defaults for the maintenance scripts in `scripts/` (smoke test, trial installation, fetching feedback) |
+| `PRINTFARM_FEEDBACK_SOURCE` | Which installation `scripts/fetch_feedback.py` fetches from, a short name such as `farm` or `demo` (default `farm`); reports are kept as `farm-38`, `demo-1`, so installations that number from 1 do not collide |
 
 `PRINTFARM_INSTALL_CHILD` and `PRINTFARM_SLICER_REEXEC` are set by the scripts for themselves. Do not set them.

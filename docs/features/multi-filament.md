@@ -18,6 +18,7 @@ Files uploaded before 2026-12-04 have no filament list and still count as `multi
 `app/domain/slots.py` gives one row per filament: the chosen slot (`ams:N` or `external`), the match (`exact`, `color_off` or `none`) and whether the printer has confirmed the slot content.
 
 - Each slot is used once.
+- Only a slot with a spool in it can be chosen, automatically or by hand. The printer reports empty slots too (no type), and they are shown on the tile as "–", but they are never offered in the print dialog and never matched, not even to a filament without a type in the file (2026-12-11).
 - Colour distance is ΔE in Lab (CIE76), limit 20.
 - Order of preference: the feeder set on the job, the active feeder, AMS slots in order, the external spool. `exact` first, then `color_off`.
 - An AMS exists when the printer reports `ams_units > 0` (from `ams_exist_bits`), or else reports `ams:` slots. A printer without an AMS does not fit a file with several filaments.
@@ -44,5 +45,5 @@ The printer **fits** when every filament is `exact`. A colour deviation, an unkn
 
 ## Verified
 
-- Simulated: mapping, colour deviation, no match, two filaments with the same material, unknown colour, no AMS, unused filaments, `ams_mapping`/`ams_mapping2`, and the stop when slots change (`tests/test_slots.py`).
+- Simulated: mapping, colour deviation, no match, two filaments with the same material, unknown colour, no AMS, unused filaments, `ams_mapping`/`ams_mapping2`, the stop when slots change, and that an empty slot is never chosen or offered (`tests/test_slots.py`).
 - Verified on printer: not yet. Open tests and questions are in [roadmap.md](../roadmap.md): the value for the external spool (254 or 255, P2S and H2S report 255), whether `-1` is accepted, whether H2S accepts `ams_mapping2`, whether Bambu allows one slot for two filaments, and the ΔE limit.

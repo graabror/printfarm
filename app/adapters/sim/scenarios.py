@@ -26,27 +26,56 @@ async def _wait_session(ctl: SimControl) -> None:
         await asyncio.sleep(0.2)
 
 
-async def printing(ctl: SimControl) -> None:
-    """Bambu-like: prints PETG, sends only changed fields."""
-    total_s = 45 * 60
-    progress = round(random.uniform(0, 95), 1)  # demo fleets must not start in step
-    ctl.set_initial(
+TOTAL_S = 45 * 60
+PRINT_TRAYS = ({"source": "ams:0", "type": "PLA", "color": "#e5e5e5"}, {"source": "ams:1", "type": "PETG", "color": "#d9822b"},
+               {"source": "external", "type": "PETG", "color": "#1f6feb"})
+# Spools for a printer with several AMS units (docs/features/multi-filament.md): four per unit, made up.
+MULTI_PALETTE = (("PLA", "#e5e5e5"), ("PLA", "#161616"), ("PETG", "#d9822b"), ("PETG", "#1f6feb"),
+                 ("ASA", "#f72323"), ("PLA", "#2ea043"), ("PETG", "#8a8a8a"), ("TPU", "#a371f7"))
+
+
+def multi_ams_trays(units: int) -> tuple:
+    """Four slots per AMS unit (sources ams:0 … ams:4n-1, as the Bambu codec numbers them) and the external
+    spool. The last slot of the last unit is empty: in the list without a type, so the
+    tile draws it as an empty slot (a slot left out of the list is not drawn at all; quality review L1)."""
+    trays = [{"source": f"ams:{n}", "type": MULTI_PALETTE[n % len(MULTI_PALETTE)][0],
+              "color": MULTI_PALETTE[n % len(MULTI_PALETTE)][1]} for n in range(units * 4 - 1)]
+    trays.append({"source": f"ams:{units * 4 - 1}", "type": "", "color": ""})
+    return tuple(trays) + ({"source": "external", "type": "PETG", "color": "#1f6feb"},)
+
+
+def _printing_fields(progress: float, *, ams_units: int = 1, errors: Optional[list] = None) -> Dict[str, Any]:
+    trays = PRINT_TRAYS if ams_units == 1 else multi_ams_trays(ams_units)
+    return dict(
         state=PrintState.PRINTING, raw_state="RUNNING", progress_pct=progress,
-        remaining_s=int(total_s * (1 - progress / 100)), job_name="petg_testbrikke", errors=[], firmware="sim-1.0",
+        remaining_s=int(TOTAL_S * (1 - progress / 100)), job_name="petg_testbrikke", errors=list(errors or []),
+        firmware="sim-1.0",
         nozzle_temp=250.0, nozzle_target=250.0, bed_temp=70.0, bed_target=70.0, nozzle_diameter=0.4,
-        filament={"source": "external", "type": "PETG", "color": "#1f6feb"},
+        filament={"source": "external", "type": "PETG", "color": "#1f6feb"} if ams_units == 1
+        else {"source": "ams:2", "type": trays[2]["type"], "color": trays[2]["color"]},
         wifi_dbm=-58, layer=int(progress * 2.4), layer_total=240, stage=2,
         # K7–K9: fans, AMS with K value, light and speed as on a P1S with AMS
         fans=({"key": "part", "pct": 70}, {"key": "aux", "pct": 0}, {"key": "chamber", "pct": 30}, {"key": "hotend", "pct": 100}),
-        trays=({"source": "ams:0", "type": "PLA", "color": "#e5e5e5"}, {"source": "ams:1", "type": "PETG", "color": "#d9822b"},
-               {"source": "external", "type": "PETG", "color": "#1f6feb"}),
-        ams_units=1,
+        trays=trays,
+        ams_units=ams_units,
         tray_k={"ams:0": 0.02, "ams:1": 0.035, "external": 0.04},
         lights={"chamber": True}, speed_level=2, speed_pct=100,
     )
+
+
+async def printing(ctl: SimControl, *, ams_units: int = 1, warning: Optional[PrinterError] = None) -> None:
+    """Bambu-like: prints PETG, sends only changed fields. ``ams_units`` above 1 gives several AMS units with
+    their spools; ``warning`` is a warning the printer reports the whole time (the same on many printers)."""
+    progress = round(random.uniform(0, 95), 1)  # demo fleets must not start in step
+    ctl.set_initial(**_printing_fields(progress, ams_units=ams_units, errors=[warning] if warning else []))
+    await _print_loop(ctl, progress, phases=[2, 2, 1, 1, 1, 0])
+
+
+async def _print_loop(ctl: SimControl, progress: float, phases: list) -> None:
+    """Prints for TOTAL_S, stands finished for FINISHED_S (the plate is cleared) and begins again."""
+    total_s = TOTAL_S
     # K3: each print begins with stages as on Bambu ("stg_cur"): heating the bed, levelling, then 0
     # (printing).
-    phases = [2, 2, 1, 1, 1, 0]
     while True:
         await _wait_session(ctl)
         await asyncio.sleep(TICK_S)
@@ -62,6 +91,66 @@ async def printing(ctl: SimControl) -> None:
             phases = [2, 1, 1, 0]
             continue
         ctl.push(progress_pct=round(progress, 1), remaining_s=int(total_s * (1 - progress / 100)), layer=int(progress * 2.4))
+
+
+async def print_soon(ctl: SimControl) -> None:
+    """Idle when the app connects, then a print begins that the app sees begin, so the XL tile has its time line
+    ("Started 14:02 · 3 min gone"). Then it prints as ``printing`` does."""
+    _idle_bambu(ctl)
+    await _idle_for(ctl, random.uniform(*SOON_S))
+    ctl.push(**_printing_fields(0.0))
+    await _print_loop(ctl, 0.0, phases=[2, 1, 1, 0])
+
+
+# Prints that end while the app looks, and stay so until someone clears the plate in the app (Status at S to
+# XL: the result strip "Finished 14:02 · 4 min", "Stopped 10:40 · 97%", "Failed …" with its reason).
+SOON_S = (15.0, 60.0)  # idle before the print begins: the app sees it begin
+LAST_S = (120.0, 300.0)  # how long the last part of the print takes
+BEAT_S = 2.0  # the polling interval of a Prusa printer
+STOP_CODE = PrinterError("PRINT_ERROR_0300_400C", "The task was cancelled (simulated)", "error")  # how Bambu reports a stop
+FAIL_ERROR = PrinterError("SIM_NOZZLE", "The nozzle may be clogged (simulated)", "error")
+ENDINGS = {
+    ("finished", "bambu"): {"state": PrintState.FINISHED, "raw_state": "FINISH", "progress_pct": 100.0},
+    ("finished", "prusa"): {"state": PrintState.FINISHED, "raw_state": "FINISHED", "progress_pct": 100.0},
+    ("stopped", "bambu"): {"state": PrintState.FAILED, "raw_state": "FAILED", "errors": [STOP_CODE]},
+    ("stopped", "prusa"): {"state": PrintState.STOPPED, "raw_state": "STOPPED"},
+    ("failed", "bambu"): {"state": PrintState.FAILED, "raw_state": "FAILED", "errors": [FAIL_ERROR]},
+    ("failed", "prusa"): {"state": PrintState.FAILED, "raw_state": "ERROR", "errors": [FAIL_ERROR]},
+}
+
+
+async def ends(ctl: SimControl, end: str = "finished", vendor: str = "bambu") -> None:
+    """Idle, then the last part of a print the app sees begin, then ``end`` (finished, stopped or failed), which
+    stays: the simulated printer is not cleared by itself."""
+    _idle_bambu(ctl)
+    await _idle_for(ctl, random.uniform(*SOON_S))
+    progress = 90.0
+    fields = {**_printing_fields(progress), "stage": 0}  # past heating and levelling: printing
+    if vendor == "prusa":  # no spools, AMS, light or speed: PrusaLink reports none of them
+        for key in ("filament", "trays", "ams_units", "tray_k", "lights", "speed_level", "speed_pct", "stage"):
+            fields.pop(key)
+    ctl.push(**fields)
+    steps = max(1, int(random.uniform(*LAST_S) / BEAT_S))
+    for _ in range(steps):
+        await _wait_session(ctl)
+        await asyncio.sleep(BEAT_S)
+        progress = min(99.9, progress + 10.0 / steps)
+        if end != "finished" and progress >= 97.0:
+            break
+        ctl.push(progress_pct=round(progress, 1), remaining_s=int(TOTAL_S * (1 - progress / 100)))
+    ctl.push(remaining_s=0, **({"stage": -1} if vendor == "bambu" else {}), **ENDINGS[(end, vendor)])
+    await _idle_for(ctl, float("inf"))
+
+
+async def _idle_for(ctl: SimControl, seconds: float) -> None:
+    """Stand as it is for ``seconds`` in session, with a sign of life every BEAT_S: a Prusa printer is out of date
+    after 10 s without one, and an empty Bambu message does not count as contact."""
+    waited = 0.0
+    while waited < seconds:
+        await _wait_session(ctl)
+        await asyncio.sleep(BEAT_S)
+        waited += BEAT_S
+        ctl.push(nozzle_temp=round(25.0 + random.uniform(0, 0.4), 1))
 
 
 async def idle_with_dropouts(ctl: SimControl) -> None:
@@ -114,6 +203,13 @@ async def idle_ams(ctl: SimControl) -> None:
     """Bambu-like, idle, with one AMS: PETG black, ASA red, PLA white, PETG grey and external PETG blue."""
     _idle_bambu(ctl, trays=AMS_TRAYS, ams_units=1,
                 filament={"source": "ams:0", "type": "PETG", "color": "#161616"})
+    await _stay(ctl)
+
+
+async def idle_multi_ams(ctl: SimControl, units: int = 2) -> None:
+    """Bambu-like, idle, with several AMS units (four spools each, the last slot empty), which accepts jobs."""
+    trays = multi_ams_trays(units)
+    _idle_bambu(ctl, trays=trays, ams_units=units, filament=dict(trays[0]))
     await _stay(ctl)
 
 
@@ -231,6 +327,10 @@ async def door_ready(ctl: SimControl) -> None:
             ctl.push(nozzle_temp=round(25.0 + random.uniform(0, 0.4), 1))
 
 
+# One warning on many printers at once (Status: "8 printers: warning …" said once above the racks).
+SHARED_WARNING = PrinterError("SIM_0C00_8001", "The camera lens may be dirty (simulated)", "warning")
+
+
 SCENARIOS: Dict[str, Callable[[SimControl], Awaitable[None]]] = {
     "printing": printing,
     "idle_with_dropouts": idle_with_dropouts,
@@ -241,4 +341,16 @@ SCENARIOS: Dict[str, Callable[[SimControl], Awaitable[None]]] = {
     "start_failures": start_failures,
     "start_failures_prusa": partial(start_failures, vendor="prusa"),
     "door_ready": door_ready,
+    # Richer demo fleet (1.0.19): what the reviews of the tiles needed to see on screen.
+    "printing_ams2": partial(printing, ams_units=2),
+    "printing_ams4": partial(printing, ams_units=4),
+    "idle_ams2": partial(idle_multi_ams, units=2),
+    "printing_shared_warning": partial(printing, warning=SHARED_WARNING),
+    "print_soon": print_soon,
+    "ends_finished": partial(ends, end="finished"),
+    "ends_stopped": partial(ends, end="stopped"),
+    "ends_failed": partial(ends, end="failed"),
+    "ends_finished_prusa": partial(ends, end="finished", vendor="prusa"),
+    "ends_stopped_prusa": partial(ends, end="stopped", vendor="prusa"),
+    "ends_failed_prusa": partial(ends, end="failed", vendor="prusa"),
 }

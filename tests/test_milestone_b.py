@@ -374,7 +374,7 @@ def test_h2c_two_external_spools_and_active_extruder():
                                                           {"id": "1", "tray_type": "PETG", "tray_color": "057748FF"}]}]}}}
     v = par.parse(msg).values
     assert v["chamber_temp"] == 48.0
-    assert {t["source"] for t in v["trays"]} == {"ams:1", "external:254", "external:255"}
+    assert {t["source"] for t in v["trays"]} == {"ams:0", "ams:1", "external:254", "external:255"}  # empty slot 0 kept (2026-12-11)
     assert v["filament"]["source"] == "ams:1"  # extruder 1 is active (bits 4–7 in state), slot 1 in AMS 0
 
 

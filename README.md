@@ -4,7 +4,7 @@
 
 A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
 
-Version 1.0.18. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
+Version 1.0.19. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
 
 > **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
 
@@ -91,7 +91,7 @@ The first run creates `.venv` and installs the locked dependencies from `require
 
 Then open <http://127.0.0.1:8000>.
 
-Demo with 96 simulated printers in 6 racks:
+Demo with 96 simulated printers in 6 racks, with files in the archive to print, printers with several AMS units, prints that end finished, stopped and failed while you look, and one warning shared by eight printers:
 
 ```bash
 PRINTFARM_SIM_FLEET=config/demo-fleet.json PRINTFARM_DATA_DIR=/tmp/pf-demo ./scripts/start-sim.sh

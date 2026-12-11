@@ -24,12 +24,12 @@ Done in the same commit as the change, not afterwards.
 | Change | Update |
 |---|---|
 | A page, button or menu name (`app/web/i18n/en.json`, templates) | `app/web/help/user-guide.md`; the feature document; `packaging/usb/guide.html` if it names it; `nb.json` and `uk.json` in the translation round before the release |
-| What a function does (start, queue, hold, files, stock …) | The feature document; `app/web/help/user-guide.md` if a user notices; `glossary.md` if a word changes meaning; `CHANGELOG.md` |
+| What a function does (start, queue, hold, files, stock …) | The feature document; `app/web/help/user-guide.md` if a user notices; `glossary.md` if a word changes meaning; a changelog fragment (`changelog.d/`) |
 | Something is removed | Every document that names it (search for the name); unused texts in the language files; the feature document says "Removed" with the date |
 | A setting (environment variable) is added, removed or gets a new default | `operations/configuration.md`; both `printfarm.env` examples (`packaging/docker/`, `packaging/deb/files/`); `docker.md` or `deb.md` when they show it |
 | The USB installer or the stick tool (a question, a default, a step) | `packaging/usb/guide.html`; `operations/usb.md`; `operations/configuration.md` when a variable changes; both stick tools (`.sh` and `.ps1`) stay alike |
 | `compose.yaml` or an image | `operations/docker.md`; `operations/ghcr.md` when it applies there too |
-| What the slicer image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`) | A new slicer version: `python3 scripts/slicer_version.py bump <version>` (`scripts/release_check.py` fails until it is done); `SLICER_MIN` in `app/domain/slicing.py` when the app needs the new slicer; the slicer version in the offline steps of `operations/docker.md` and Help (`tests/test_slicer_release.py` says where); `CHANGELOG.md` |
+| What the slicer image is built from (`slicer/`, `build_slicer.py`, `slicer.lock`, `slicer-files/`, `slicer-requirements.txt`) | A new slicer version: `python3 scripts/slicer_version.py bump <version>` (`scripts/release_check.py` fails until it is done); `SLICER_MIN` in `app/domain/slicing.py` when the app needs the new slicer; the slicer version in the offline steps of `operations/docker.md` and Help (`tests/test_slicer_release.py` says where); a changelog fragment (`changelog.d/`) |
 | A new OrcaSlicer version in `slicer.lock` | The above, and `python3 tests/fixtures/make_orca_names.py <source>/resources/profiles` for the profile check |
 | The update or backup format | `operations/update.md`; `features/updates.md` or `features/operations.md`; the user guide's "Keeping printfarm running" |
 | A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
@@ -37,6 +37,16 @@ Done in the same commit as the change, not afterwards.
 | A new page under Settings | The table in `app/web/help/user-guide.md`, section 9 |
 | A document that has a translation (`docs/uk/…`, `user-guide.uk.md`) | Nothing at once: the translation is behind until the next translation round. A heading added, removed or moved in `user-guide.md` makes Help show the English guide on a Ukrainian device until the translation has the same headings |
 | The version number | `app/__init__.py`, `pyproject.toml`, the version line in `README.md`, a new section in `CHANGELOG.md` |
+
+### The changelog
+
+A branch does not edit `CHANGELOG.md`. It adds a fragment, `changelog.d/<branch>.md`, with its lines for the
+version's section and one `Simulated:` and one `Physically verified:` line ([changelog.d/README.md](../changelog.d/README.md)
+shows the form), so two branches never edit the same lines and a merge does not conflict on the changelog.
+`scripts/changelog.py check` checks the fragments; the test run and the release check do too. At the release,
+`scripts/changelog.py fold <version>` puts them into the section in the order they were committed, with one
+combined Simulated line and one Physically verified line, and deletes them; the release check with `--release`
+fails while a fragment is left. A change a user does not notice needs no fragment.
 
 ## What the tests check
 
@@ -68,7 +78,7 @@ One command runs the automatic part and prints the rest:
 .venv/bin/python scripts/release_check.py
 ```
 
-It checks that the working tree is clean, that `CHANGELOG.md` has a section for the version and changed when the code did, that no tracked file holds a private name or address (`scripts/check_private_names.py`; without a pattern file it passes with a note that nothing was checked), and that every test passes. It also points out when pages, the installer or the compose files changed and their documents did not, and which translated documents the English has moved past.
+It checks that the working tree is clean, that `CHANGELOG.md` has a section for the version, that every fragment in `changelog.d/` has its form and that the changelog or a fragment changed when the code did, that no tracked file holds a private name or address (`scripts/check_private_names.py`; without a pattern file it passes with a note that nothing was checked), and that every test passes. It also points out when pages, the installer or the compose files changed and their documents did not, and which translated documents the English has moved past.
 
 ## Translated documents
 

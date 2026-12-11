@@ -18,6 +18,7 @@ from app.hms import HmsCatalog
 from app.i18n import Translator
 from app.racks import RackRepo
 from app.web.access import AccessPolicy
+from app.adapters.sim.demo_files import seed_archive
 from app.adapters.sim.scenarios import SCENARIOS
 from app.auth import AuthService
 from app.config import Settings, load_settings
@@ -94,6 +95,8 @@ def build_app(settings: Settings = None):
             scenario, ctl = SCENARIOS[cfg.scenario], factory.controls[cfg.id]
             background.append(lambda s=scenario, c=ctl: s(c))
     jobs = JobService(db, manager, JobServiceConfig(files_dir=settings.data_dir / "files"), audit=auth.audit)
+    if settings.sim_fleet:  # the demo's files in an archive that has never had any (app/adapters/sim/demo_files.py)
+        seed_archive(jobs.archive, settings.sim_fleet)
     access = AccessPolicy(auth, mode=settings.require_login,
                           local_nets=settings.local_nets.split(",") if settings.local_nets else None,
                           csrf_secret=csrf_secret(settings), trust_forwarded=settings.trust_forwarded,

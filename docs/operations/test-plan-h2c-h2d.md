@@ -112,7 +112,7 @@ Compare each with the printer's screen at the same moment. Phase 1, read-only.
 
 | # | Do | Expect | Sim | H2D | Risk | Needs |
 |---|---|---|---|---|---|---|
-| D1 | One AMS 2 Pro attached to the right extruder: four slots with different materials and colours | All four on the tile with type and colour; empty slots absent; `ams[].info` bits 8–11 give extruder 0 | Test | Yes | None | – |
+| D1 | One AMS 2 Pro attached to the right extruder: four slots with different materials and colours | All four on the tile with type and colour; an empty slot drawn as "–"; `ams[].info` bits 8–11 give extruder 0 | Test | Yes | None | – |
 | D2 | A second AMS 2 Pro attached to the left extruder (if available) | Slots 4–7; `info` gives extruder 1. Note the unit ids | Test | Yes | None | At machine |
 | D3 | An AMS HT (one slot) | Note its unit id (expected 128 and up), `info` and how `snow` reports it; today the app does not map it | No | Yes | None | At machine |
 | D4 | The external spools: different materials on 254 and 255 | "External spool 254" = left, "255" = right on the screen | Test | Yes | None | At machine |
