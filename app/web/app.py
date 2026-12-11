@@ -3406,6 +3406,14 @@ def create_app(
                              tr=tr, lang_of=lang_of, audit=audit, form_with_csrf=form_with_csrf)
         templates.env.globals["record_badge"] = records_web.badge_for(records)
         templates.env.globals["record_list"] = lambda sha: records.list(sha256=sha, limit=50) if sha else []
+        # TDP packages from TDP Builder (app/domain/tdp.py): part of the Quality records feature
+        from app.domain.tdp import TdpService
+        from app.web import tdp_web
+        tdp = TdpService(db, jobs.archive, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
+        records.tdp_lookup = tdp.for_record
+        tdp_web.register(app, tdp=tdp, records=records, require=require, render=render, forbidden=Forbidden, tr=tr,
+                         lang_of=lang_of)
+        templates.env.globals["tdp_links"] = tdp.links
 
     # --- stock (docs/features/stock.md, L1) -------------------------------------------------------------------
     from app.web import stock_web

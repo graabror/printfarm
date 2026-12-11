@@ -31,6 +31,15 @@
   {% if rec.warnings %}<ul class="rec-warn">{% for w in rec.warnings %}<li>{{ t('record.warn.' ~ ('target_not_held' if w.startswith('target_not_held_') else w), channel=t('record.ch.' ~ w.rsplit('_', 1)[-1]) if w.startswith('target_not_held_') else '') }}</li>{% endfor %}</ul>{% endif %}
 </section>
 
+{% if data.tdp %}
+<section class="panel" id="recTdp">
+  <h3>{{ t('tdp.record_block') }}</h3>
+  <p class="note">{{ t('tdp.record_help') }}</p>
+  <ul>{% for d in data.tdp %}<li><b>{{ d.package_name }} v{{ d.package_version }}</b> · {{ d.variant_id }}{% if d.variant_label %} ({{ d.variant_label }}){% endif %}{% if d.parts %} · {{ d.parts | join(', ') }}{% endif %} · <code class="muted">{{ (d.package_hash or '')[:16] }}…</code></li>{% endfor %}</ul>
+  <p><a class="btn primary" href="/records/{{ rec.id }}/folder.zip">{{ t('record.download_zip') }}</a></p>
+</section>
+{% endif %}
+
 <section class="panel">
   <h3>{{ t('record.graph') }}</h3>
   <div class="rec-chart" id="recChart" data-series="/api/records/{{ rec.id }}/series" data-live="{{ '1' if rec.state in ('armed', 'recording') else '' }}"

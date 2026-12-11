@@ -269,6 +269,8 @@ class RecordService:
         self._finalising: Dict[int, "asyncio.Task[Any]"] = {}
         self._stopped: Dict[int, str] = {}  # record → why sampling stopped (disk full)
         self._resumed = False
+        # TDP packages (app/domain/tdp.py): which package and sliced variant a file is; set by the web app.
+        self.tdp_lookup: Callable[[str], List[Dict[str, Any]]] = lambda sha: []
         ensure_schema(db)
 
     # --- settings ---------------------------------------------------------------------------------
@@ -505,6 +507,10 @@ class RecordService:
                                 "sha256": job["sha256"], "copy_sha256": copy_sha, "size": job.get("size"),
                                 "archive_id": job.get("file_id")},
                        "printer_at_start": snap_identity}
+        tdp = self._tdp(job["sha256"])
+        if tdp:
+            record_json["format"] = "printfarm-quality-record/2"
+            record_json["tdp"] = tdp
         self._write_json(root / "record.json", record_json)
         self._audit(job["created_by"], "record_armed", str(rid), f"job {job_id}")
         return rid
@@ -1075,6 +1081,13 @@ class RecordService:
         self.write_report(rid)
         return self.require(rid)
 
+    def _tdp(self, sha256: str) -> List[Dict[str, Any]]:
+        try:
+            return list(self.tdp_lookup(sha256) or [])
+        except Exception:  # noqa: BLE001  a missing TDP link never stops a record
+            log.warning("Quality record: TDP link lookup failed", exc_info=True)
+            return []
+
     def default_verdict(self, rec: Dict[str, Any]) -> str:
         return "approved" if rec.get("outcome") == "FINISHED" else "failed"
 
@@ -1092,6 +1105,10 @@ class RecordService:
                               "at": rec["verdict_at"], "history": self.history(rid)}
         data["report_version"] = n
         data["process_key"] = rec["process_key"]
+        tdp = self._tdp(rec["file_sha256"]) or data.get("tdp")
+        if tdp:
+            data["format"] = "printfarm-quality-record/2"
+            data["tdp"] = tdp
         self._write_json(root / "record.json", data)
         pdf = record_pdf.build(root, self._lang(), t=self._t(), options=self._report_options(rec, n))
         out = root / "report" / f"QA-report-v{n}.pdf"

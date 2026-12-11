@@ -18,7 +18,7 @@
     {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button>{% endif %}
     {# Operator 2026-12-06: the link to the full OrcaSlicer is here too, not only on a failed slice job. It is shown only when an administrator has added the address (Settings › Slicing). In the page head, since the toolbar below is full. #}
     {% if user.has_role('operator') and slice_gui_url %}<a class="btn" href="{{ slice_gui_url }}" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a>{% endif %}
-    {% if record_badge is defined and feature('records') %}<a class="btn" href="/files/qualified">{{ t('record.qualified.title') }}</a> <a class="btn" href="/records">{{ t('record.list.title') }}</a>{% endif %}
+    {% if record_badge is defined and feature('records') %}<a class="btn" href="/files/qualified">{{ t('record.qualified.title') }}</a> <a class="btn" href="/files/tdp">{{ t('tdp.title') }}</a> <a class="btn" href="/records">{{ t('record.list.title') }}</a>{% endif %}
     <a class="btn" href="/files/trash">{{ icon('trash') }} {{ t('files.trash') }}{% if stats.trash %} ({{ stats.trash }}){% endif %}</a>
   </div>
   {# Where to save in OrcaSlicer so the file shows up here (operator 2026-12-07) #}

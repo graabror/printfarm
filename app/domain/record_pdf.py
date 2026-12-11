@@ -447,7 +447,8 @@ def _columns(pdf: _Pdf, t: Callable[..., str], data: Dict[str, Any], rec: Dict[s
                                                         rec.get("plate_type")) if x) or "–"),
         (t("record.pdf.sent_by"), f"{job.get('sent_by') or '–'} · {_when(job.get('sent_at'))}"),
         (t("record.pdf.project"), " › ".join(str(x) for x in (proj.get("project_name"), proj.get("part_name")) if x) or "–"),
-    ])
+    ] + [(t("record.pdf.tdp"), f"{d.get('package_name')} v{d.get('package_version')} · {d.get('variant_id')}"
+                               f" · {str(d.get('package_hash') or '')[:12]}") for d in (data.get("tdp") or [])[:3]])
     serial = p0.get("serial")
     serial_text = (serial or "–") if opts.get("serial_full", True) else _mask(serial)
     h0, h1 = p0.get("hours") or {}, p1.get("hours") or {}

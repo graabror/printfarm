@@ -81,6 +81,20 @@ Computed from `quality_records` every time; there is no second source of truth.
   name, has **Download CSV**, and a print button per file.
 - An admin can revoke a qualification with a required reason. The record and its PDFs stay.
 
+## TDP packages (TDP Builder)
+
+Files › **TDP packages** (`/files/tdp`, operators import, everyone signed in sees the list) reads in the zip that
+TDP Builder releases (`TDP_<project>_v<N>.zip`). Every file listed in `manifest.json` must be in the zip with the
+same SHA-256 and size, and `PACKAGE.sha256` must be the SHA-256 of `manifest.json`; otherwise nothing is imported.
+Each sliced variant's file goes to Files › TDP › `<project> v<N>` (a file that is already in Files stays where it
+is), and table `tdp_links` (made by `ensure_schema`, keyed on the file's SHA-256) remembers package id, version,
+hash, variant, parts and the newest decision from `authorisations/*.json`. The decision is shown, never enforced.
+
+A quality record of a linked file gets `"tdp": [...]` in record.json (format `printfarm-quality-record/2`) and a
+TDP line in the PDF. After the inspection, **Download folder (zip)** gives the file that TDP Builder reads
+(Variants › Import Quality record): it checks SHA256SUMS, matches the file's SHA-256 to the variant and records
+Approved as Passed, Rejected or Failed as Failed.
+
 ## Roles
 
 | Action | Role |
