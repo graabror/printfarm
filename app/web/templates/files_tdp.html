@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t('tdp.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/css/records.css">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('css/records.css') }}">{% endblock %}
 {% block main %}
 <div class="panel-head">
   <h2><a href="/files">{{ t('nav.files') }}</a> › {{ t('tdp.title') }}</h2>
