@@ -2,6 +2,41 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.20 (2026-12-11)
+
+- **Nozzle and material under the printer's name.** On every tile size "0.4 · PETG" now stands under the name and state, so a tile with a camera and a button no longer cuts it to "0.4 · F". L and XL show the material there too, and keep the spool list as before.
+- **A calmer bottom line on the tiles.** The Wi-Fi symbol sits in the corner, the same distance from the edges as the buttons, with a warning mark beside it when the warning is already said above the racks. The buttons on the tiles are smaller and softer, and still easy to hit on a touch screen.
+- **The state on the tile lines up with the name,** and on a coloured tile its box takes the tile's colour instead of a grey patch.
+- **XL shows the firmware and running hours under the spools,** where they have room, and the hours say "Running hours:" so they are not read as a time ago.
+- **The printer's panel names a warning in full** with its code while the printer goes on printing.
+- **Test connection on a printer's settings page.** Tries the address, serial number and code in the form without
+  saving, and says in a line under the buttons whether the printer answers (with its firmware and Wi-Fi signal) or
+  what to check: the code, the serial number, the address or a changed certificate. It only reads the status.
+- **A printer registered with the wrong model is pointed out.** A Bambu Lab printer names its model when the app
+  connects. When it is another than the registered one, the tile and the panel show a warning, the printer's edit
+  page offers the right model, and Test connection names it. The warning blocks nothing.
+- **Your own colours.** Settings › General has a fourth theme under This device, Custom. Pick one of six ready palettes, among them one for colour vision deficiency and a calm grey, or choose four colours, and more under Advanced, including the colour of each state.
+  The app keeps every text readable and says when it had to make a colour lighter or darker. It also says when two state colours look alike, also for people with a colour vision deficiency.
+  Try on the wall shows the colours on Status first, with Keep and Cancel. An administrator can use a palette for the whole farm, for every screen that never chose a theme, such as a TV.
+- **Prints can be started on the Bambu Lab H2C.** The app reads in the file which extruder prints each filament and feeds it from the same side: the left external spool or an AMS on the left for the left extruder, the right external spool or an AMS on the right for the right one. The two external spools are called the left and the right external spool, and the printer form offers them only for a printer with two extruders. If the material is loaded only on the other side, the start is stopped and the app says which filament and where it is loaded.
+  The nozzle is checked for each side. On the right, a nozzle in the rack also counts, because the printer swaps by itself; the app asks the printer which nozzle to use before it starts. A different flow type (Standard or High Flow) is a warning you can send past. A file sliced for one nozzle is not started on the H2C.
+- **The H2S gets the external spool the way Bambu Studio sends it.** The H2C test showed that the older form makes the printer wait at the first filament change.
+- **"The printer is busy" instead of "ERROR STATE".** When a Bambu Lab printer refuses a start because it is loading filament, the job says so and asks you to try again when it is done.
+- **More print stages have names on the tile:** nozzle offset calibration, preparing the hotend, hotend type detection and the checks for objects on and under the bed.
+- **Quality records: qualify a sliced file with a documented print.** An optional feature, off until an
+  administrator turns it on under Settings › Features. Tick **Quality record (qualify this file)** in the print
+  dialog, and the print is sampled from start to end, an end photo is taken where the printer has a camera, and an
+  exact copy of the file is kept in a folder of its own. After the inspection (Approved, Rejected or Failed) a
+  report is stored: one HTML file with the temperature graph and the photo inside it, to print or save as PDF in
+  the browser. **Export** lets you tick what goes in. An Approved record makes the file **Qualified** in Files.
+  The idea and the first version came from Grabbarne (pull request 1).
+- The printer's serial number is stored masked in a record unless an administrator chooses otherwise, and an
+  export leaves it out unless it is ticked. The record folders are not in the backups.
+- **AMS HT.** An AMS HT now shows as "AMS HT 1" on the tile and in the filament list, and can be chosen as the feeder, on every Bambu model. A print from an AMS HT is allowed but not yet tried on a printer. Before, it was read as an unknown slot that could not be chosen.
+- **X2D chamber temperature.** The X2D's chamber temperature now shows on the tile. It sends it only in the newer status block, which the app already reads for H2S, H2C, P2S and X1C.
+- Simulated: every tile size in light and dark, mouse and touch, widths 1000–360 px with a long material name (scripts/tile_fit.js: ok), tests/test_tile_kit_head.py, tests/test_design.py and the tile tests. the test against a fake printer for every answer (tests/test_printer_conn_test.py), who may test what, that nothing is saved and that a new address never gets the stored code; the button and the "no answer" line on the edit page in the simulator. the model from a real P2S get_version, the warning on the tile, the edit page and Test connection, and none when the models agree or the name is unknown (tests/test_model_check.py). the menu, the six palettes, the warnings, Try on the wall with Keep and Cancel, and the tile fit check (ok in a light and a dark custom palette) in the simulator; tests/test_palette.py checks every palette and 40 random choices against the contrast rules, the farm palette's access rules, and that no inline style is used. the demo fleet now has an H2C with a two-colour file. The simulator's H2C (two extruders, a nozzle rack, an AMS on the right and both external spools) with starts on the left, on the right and on both sides, a filament on the wrong side, a wrong nozzle, the flow warning, a refused or missing nozzle mapping and "ERROR STATE", in `tests/test_h2c_support.py`; the full test suite. full prints on a simulated CORE One and P1S with the folder, the report, the export and the zip; the feature off (nothing made, the loop at rest) and switched off during a recording; inspection, correction, qualification and roles; the migration, also from the contributor's build (tests/test_records.py). the X2D recording with two AMS 2 Pro and an AMS HT, and the H2S, H2C, X1C and P2S recordings (none has an AMS HT); tests/test_ams_ht.py. the X2D, H2S, H2C, P2S and X1C recordings; tests/test_real_captures_x2d.py. There is no H2D recording, so the H2D is not checked.
+- Physically verified: H2S test printer (firmware 01.03.00.00), one test beside the running app: the printer answered in 3.7 s and the app's own connection stayed up. Also a P1S (firmware 01.10.00.00) not connected to the app: it answered in 1.3 s with its status and the PETG on the external spool. the start commands themselves on the test H2C (firmware 01.01.05.00, 2026-12-11), sent from a script, not from the app: the left start with the external spool, and a start on both sides with the nozzle mapping and a hotend swap. A start from the app, and the H2S with the new external spool form, are not verified yet. nothing yet. A print from an AMS HT is not tried.
+
 ## 1.0.19 (2026-12-11)
 
 - **Status: slate tiles with a hint of their state.** The racks and tiles take a cool slate blue in place of flat grey, and a tile that has something to say takes a faint tint of its state's colour: green while printing, yellow when paused, violet when finished, red on an error. Idle and disconnected printers keep the plain tile, so they step back. All four sizes, light and dark; the depth between rack and tile stays. (Feedback.)

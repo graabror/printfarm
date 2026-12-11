@@ -185,7 +185,7 @@ def test_racks_create_place_swap_and_delete(services):
         racks.create("rack_1a", None, False)  # the same name regardless of upper/lower case
     ids = [services.repo.create(PrinterInput(name=f"P{i}", vendor="prusa", model="CORE One", host=f"10.0.0.{i}",
                                              username="m", password="p")) for i in (1, 2)]
-    racks.place(ids[0], rid, None, "4-01")
+    racks.place(ids[0], rid, None, "1-01")
     racks.place(ids[1], rid, None, "4-02")
     pos = {r["id"]: r["position"] for r in services.repo.list()}
     assert (pos[ids[0]], pos[ids[1]]) == (1, 2)

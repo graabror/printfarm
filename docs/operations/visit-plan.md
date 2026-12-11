@@ -1,6 +1,6 @@
 # Plan for the next visit: hands-on tests
 
-Six tests on test printers, about half a day. They are the ones where a mistake gives a wrong print, or where the code is new and only simulated. The rest of the list in [roadmap.md](../roadmap.md) is sorted there as assumed from operation or deferred (operator 2026-12-06).
+Six tests on test printers, about half a day. They are the ones where a mistake gives a wrong print, or where the code is new and only simulated. The rest of the list in [roadmap.md](../roadmap.md) is sorted there as seen in operation (counted as tested, operator 2026-12-11) or deferred (operator 2026-12-06).
 
 Rules for the day:
 
@@ -16,7 +16,7 @@ Rules for the day:
 | P1 | The VM runs the version that is to be tested, and `scripts/smoke_test.py` passes | Claude | |
 | P2 | A PC with OrcaSlicer is at hand; note the Orca version | Operator | |
 | P3 | Test files in the archive, in the folder "Visit tests" (see below) | Claude | 2026-12-06 |
-| P4 | P1S 3A-05 and P2S 3B-05: two AMS slots loaded with different colours. H2S 2B-05: two materials loaded. One external spool ready for P1S and H2S | Operator | |
+| P4 | P1S with AMS and P2S test printer: two AMS slots loaded with different colours. H2S with AMS: two materials loaded. One external spool ready for P1S and H2S | Operator | |
 | P5 | An almost empty spool, or a spool that can be cut, for the runout case on one Bambu and one Prusa | Operator | |
 | P6 | The test printers are idle with a clean plate, and nobody else has a job queued on them | Operator | |
 | P7 | The firmware version of each test printer is read from the app and noted in the table at the bottom | Claude | |
@@ -45,25 +45,25 @@ The order keeps the printers busy in parallel: a print is started on one printer
 
 ### 1. Transfer and start after firmware 8.0.2 (15 min)
 
-Printers: CORE One 4-01 and 4-06.
+Printers: CORE One test and CORE One test 2.
 
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1.1 | Send the sliced cube from the archive to 4-01, with start | Transferred, start requested and print confirmed appear as separate states; the printer prints | |
-| 1.2 | The same on 4-06; cancel from the app after the first layer | The job ends as cancelled, and the printer is idle | |
+| 1.1 | Send the sliced cube from the archive to CORE One test, with start | Transferred, start requested and print confirmed appear as separate states; the printer prints | |
+| 1.2 | The same on CORE One test 2; cancel from the app after the first layer | The job ends as cancelled, and the printer is idle | |
 
-The print on 4-01 runs on while test 2 starts.
+The print on CORE One test runs on while test 2 starts.
 
 ### 2. Print a file the app has sliced (45 min, mostly waiting)
 
-Printers: P1S 2-05 and CORE One 4-06.
+Printers: P1S test printer and CORE One test 2.
 
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 2.1 | Request the cube STL on "any idle printer", model P1S, PETG | The slice job is done, a variant is in the archive, and the queue starts it on 2-05 after the go-ahead | |
-| 2.2 | The same for CORE One | As 2.1, on 4-06 | |
+| 2.1 | Request the cube STL on "any idle printer", model P1S, PETG | The slice job is done, a variant is in the archive, and the queue starts it on the P1S test printer after the go-ahead | |
+| 2.2 | The same for CORE One | As 2.1, on CORE One test 2 | |
 | 2.3 | Look at both prints when they are done | Right size, right plate temperature for the material, no error on the screen | |
-| 2.4 | Queue the `.gcode.3mf` from 2.1 for another model (P2S 3B-05) | The app slices again for the P2S without anyone asking, and the variant is used | |
+| 2.4 | Queue the `.gcode.3mf` from 2.1 for another model (P2S test printer) | The app slices again for the P2S without anyone asking, and the variant is used | |
 
 Seen in passing, noted but not tested on their own: the print stage on the tile ("Heating bed", "Levelling bed"), the file image, and the job page updating in place.
 
@@ -73,11 +73,11 @@ Design: [start-failure-reason.md](../design/start-failure-reason.md). One case a
 
 | # | Case | Printer | Expected | Result |
 |---|---|---|---|---|
-| 3.1 | Cancel on the printer's screen right after the start | P2S 3B-05 | "The printer stopped: …" with the text for 0300_400C | |
-| 3.2 | The same | P1S 2-05, H2S 2B-03, CORE One 4-01 | A reason is shown; note whether the printer gives a code | |
-| 3.3 | Missing plate, plate detection on | H2S 2B-03 or P2S 3B-05 | The printer's plate error as the reason; the job is held, not started again | |
-| 3.4 | Filament runout right after the start | One Bambu (P1S 2-05) and one Prusa (CORE One 4-01) | The runout text as the reason while the printer waits; the job goes on after the spool is changed | |
-| 3.5 | A file for the wrong nozzle or model, sent with "Send anyway" | P1S 2-05 and CORE One 4-06 | The printer's refusal reason, or "no reason given" if it gives none | |
+| 3.1 | Cancel on the printer's screen right after the start | P2S test printer | "The printer stopped: …" with the text for 0300_400C | |
+| 3.2 | The same | P1S test printer, H2S test printer, CORE One test | A reason is shown; note whether the printer gives a code | |
+| 3.3 | Missing plate, plate detection on | H2S test printer or P2S test printer | The printer's plate error as the reason; the job is held, not started again | |
+| 3.4 | Filament runout right after the start | One Bambu (P1S test printer) and one Prusa (CORE One test) | The runout text as the reason while the printer waits; the job goes on after the spool is changed | |
+| 3.5 | A file for the wrong nozzle or model, sent with "Send anyway" | P1S test printer and CORE One test 2 | The printer's refusal reason, or "no reason given" if it gives none | |
 
 The operator decides for each case whether it is worth the filament and the time. A case that is skipped stays open.
 
@@ -87,11 +87,11 @@ The risk here is the wrong filament in the print, so each start is checked on th
 
 | # | Step | Printer | Expected | Result |
 |---|---|---|---|---|
-| 4.1 | Two AMS filaments, the two-colour file | P1S 3A-05 | The printer uses the slots the app chose | |
-| 4.2 | AMS + external spool | P1S 3A-05 | Accepted; note whether `-1` is accepted and whether `254` is the right value for the external spool | |
-| 4.3 | Two materials | H2S 2B-05 | `ams_mapping` + `ams_mapping2` accepted, the chosen slots used; note the external spool value (254 or 255) | |
-| 4.4 | Two AMS filaments | P2S 3B-05 | The chosen slots used | |
-| 4.5 | One slot for two filaments in the file | P2S 3B-05 | Note whether the printer allows it, and whether the colour limit (ΔE) in the app needs adjusting | |
+| 4.1 | Two AMS filaments, the two-colour file | P1S with AMS | The printer uses the slots the app chose | |
+| 4.2 | AMS + external spool | P1S with AMS | Accepted; note whether `-1` is accepted and whether `254` is the right value for the external spool | |
+| 4.3 | Two materials | H2S with AMS | `ams_mapping` + `ams_mapping2` accepted, the chosen slots used; note the external spool value (254 or 255) | |
+| 4.4 | Two AMS filaments | P2S test printer | The chosen slots used | |
+| 4.5 | One slot for two filaments in the file | P2S test printer | Note whether the printer allows it, and whether the colour limit (ΔE) in the app needs adjusting | |
 
 Each print is cancelled after the first colour change, unless the operator wants the part.
 
@@ -104,8 +104,8 @@ Design: [manual-slicing.md](../design/manual-slicing.md), part A.
 | 5.1 | Request the too-large STL for a P1S | The slice job fails with a clear error, and "Open in OrcaSlicer" is shown | |
 | 5.2 | Download the project and open it in OrcaSlicer on the PC | It opens with the printer, process and filament the app chose; note the Orca version | |
 | 5.3 | Scale the model down, slice, export, and use "Upload sliced file" on the failed job | The job shows as sliced by hand, and the queue goes on with the variant | |
-| 5.4 | Go-ahead, and the queue prints it on P1S 2-05 | The print starts | |
-| 5.5 | The same with a Prusa profile (CORE One 4-06), down to the upload | The project opens with the Prusa profiles, and the upload is accepted | |
+| 5.4 | Go-ahead, and the queue prints it on the P1S test printer | The print starts | |
+| 5.5 | The same with a Prusa profile (CORE One test 2), down to the upload | The project opens with the Prusa profiles, and the upload is accepted | |
 | 5.6 | Upload a file sliced for the wrong model on a failed job | Refused with the reason | |
 
 Steps 5.1–5.3 need no printer and can be done by the operator before the visit.
@@ -125,13 +125,13 @@ Printers: prusa-mk4 and prusa-xl.
 
 | Printer | Model | Firmware |
 |---|---|---|
-| 2-05 | P1S | |
-| 3A-05 | P1S (AMS) | |
-| 2B-03 | H2S | |
-| 2B-05 | H2S (AMS) | |
-| 3B-05 | P2S | |
-| 4-01 | CORE One | |
-| 4-06 | CORE One | |
+| P1S test printer | P1S | |
+| P1S with AMS | P1S (AMS) | |
+| H2S test printer | H2S | |
+| H2S with AMS | H2S (AMS) | |
+| P2S test printer | P2S (AMS) | |
+| CORE One test | CORE One | |
+| CORE One test 2 | CORE One | |
 | prusa-mk4 | MK4S | |
 | prusa-xl | XL 2T | |
 

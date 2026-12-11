@@ -138,7 +138,7 @@ def test_wifi_is_a_symbol_with_its_strength_and_struck_through_without_a_connect
 
 def test_wifi_sits_first_on_the_bottom_line_of_every_size():
     """Operator 2026-12-09: corner B, bottom left, on S, M, L, XL and in full screen."""
-    assert "var foot = wifiMark(p) + kitLine(p, !!sp) + (size === \"XL\" ? metaLine(p) : \"\");" in WALL
+    assert 'var foot = wifiMark(p) + (err ? "" : footWarn(p));' in WALL
     assert 'body[data-wall] .t-foot { display: none' not in CSS
 
 
@@ -155,6 +155,7 @@ def test_review_l2_a_warning_on_a_tile_that_goes_on_is_short_yellow_text():
     warn = WALL.split("  function warnLine(p) {", 1)[1].split("\n  }\n", 1)[0]
     assert 'p.cls === "off" || p.cls === "access"' in warn and '<div class="warn-line" title="' in warn
     assert 'var warn = err ? "" : warnLine(p);' in WALL and "detail += warn;" in WALL
+    assert "if (!own.length) return \"\";" in warn  # a mark alone stands beside the Wi-Fi symbol (footWarn)
     assert ".tile .warn-line { font-size: 0.75em; color: var(--pause);" in CSS
     assert "-webkit-line-clamp: 2; line-clamp: 2; }" in CSS.split(".tile .warn-line", 1)[1].split("}", 1)[0] + "}"
 
@@ -203,11 +204,13 @@ def test_maintenance_is_said_once_while_a_print_runs():
     assert '(p.maintenance && p.cls !== "maint" ? \'<div class="queue">\' + esc(t("tile.maint_after"))' in WALL
 
 
-def test_the_material_is_not_shown_twice_on_l_and_xl():
-    """B3 (operator 2026-12-10, 2B-06 at L): "PETG" stood in the spool list and on the bottom line. With the spool
-    list the bottom line keeps the nozzle and the match with the next job, not the material."""
+def test_l_and_xl_name_the_material_under_the_name_beside_the_spool_list():
+    """B3 (operator 2026-12-10) left the material out of L's and XL's bottom line; on 2026-12-11 the operator moved the
+    kit under the name on every size and asked for the material and its dot there on L and XL too, with the spool
+    list (AMS) kept as its own field."""
     js = WALL
-    assert "kitLine(p, !!sp)" in js
-    k = js[js.index("function kitLine(p, noMat)"):js.index("function tileHTML(p)")]
-    assert "if (noMat) mat = \"\";" in k and "kit-noz" in k and "hit" in k
+    # Operator 2026-12-11: the kit stands under the name on every size, so L and XL name the material there too
+    assert "var kit = kitLine(p);" in js and "kitLine(p, " not in js
+    k = js[js.index("function kitLine(p)"):js.index("function tileHTML(p)")]
+    assert "kit-noz" in k and "hit" in k
     assert "title=\"' + esc(kitText(p))" in k  # the whole kit is still in the title

@@ -21,6 +21,7 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from app.domain import feeders
 from app.domain.activity import clean_name
 from app.hms import HmsCatalog
 from app.i18n import Translator
@@ -68,6 +69,14 @@ STAGES = {
     33: "paused_cutter",
     34: "paused_first_layer",
     35: "paused_nozzle_clog",
+    # Seen on H2C (2026-12-11); the names as Bambu Studio shows them (its stage list, read for the texts only).
+    # 54 is left unnamed: Bambu Studio calls it waiting for the bed, but the X1C screen showed "Homing toolhead"
+    # at stage 54 (2026-12-11).
+    39: "nozzle_offset_cali",
+    64: "preparing_hotend",
+    72: "hotend_type_detect",
+    74: "bed_object_check",
+    75: "bed_underside_check",
 }
 NO_STAGE = (-1, 0, 255)
 STAGE_STATES = ("PRINTING", "PAUSED", "PREPARING")
@@ -136,13 +145,15 @@ def feeder_text(source: Optional[str], t) -> str:
         return t("ui.unknown")
     if source == "external":
         return t("feeder.external")
+    if source in ("external:254", "external:255"):  # two extruders: 254 is the left spool, 255 the right one
+        return t("feeder.external_left") if source == "external:254" else t("feeder.external_right")
     if source.startswith("external:"):
         return t("feeder.external_n", n=source.split(":", 1)[1])
     if source == "single":
         return t("feeder.single")
-    if source.startswith("ams:") and source[4:].isdigit():
-        n = int(source[4:])
-        return t("feeder.ams", unit=n // 4 + 1, slot=n % 4 + 1)
+    parts = feeders.label_parts(source)
+    if parts is not None:
+        return t(parts[0], **parts[1])
     return source
 
 
@@ -361,12 +372,15 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
             continue
         kv = (kmap or {}).get(x.get("source"))
         src = str(x.get("source") or "")
-        n = int(src[4:]) if src.startswith("ams:") and src[4:].isdigit() else None
+        us = feeders.unit_slot(src)
+        name = feeders.unit_name(src)
         trays.append({"label": feeder_text(x.get("source"), t), "type": x.get("type") or unknown,
                       "color": x.get("color"), "k": f"{kv:.3f}" if isinstance(kv, (int, float)) else None,
                       "active": bool(active_src and x.get("source") == active_src),
                       # 1.0.15: the spools on the L and XL tile show one AMS at a time, its four slots in order
-                      "unit": n // 4 if n is not None else None, "slot": n % 4 + 1 if n is not None else None,
+                      "unit": us[0] if us else None, "slot": us[1] + 1 if us else None,
+                      # the unit's name on the XL tile's rows: "AMS 2", or "AMS HT 1" for unit 128
+                      "unit_name": t(name[0], **name[1]) if name else None,
                       "empty": not (isinstance(x.get("type"), str) and x["type"].strip())})
     if not trays and kf and fil:  # one feeder without a list (for example Prusa)
         trays.append({"label": feeder_text(fil.get("source"), t), "type": fil.get("type") or unknown,
@@ -448,6 +462,12 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
             fam = [t(f"hms.fam.{f}") for f in hms.families(e["code"], device)]
             hint = t("hms.fam_two", a=fam[0], b=fam[1]) if len(fam) == 2 else fam[0] if fam else None
         items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error"), "hint": hint})
+    # The printer names another model than the one it is registered as (feedback 2026-12-11): a warning of its own
+    # on the tile and in the panel. Shown only; it blocks nothing.
+    km, rep = val("reported_model")
+    if km and rep and rep != view["model"]:
+        items.append({"code": None, "severity": "warning", "hint": None,  # no code: not the printer's own
+                      "text": t("printer.model_mismatch", registered=view["model"], reported=rep)})
     # K2: what the tile's bottom line reads (wall.js wifiMark and metaLine): the connection and Wi-Fi always, then
     # maintenance and the operating hours when they apply. Since 1.0.16 no error or firmware badge: nothing has read
     # them since 1.0.15, and the errors are in ``errors``, the firmware in ``d.firmware`` (improvement 8, 2026-12-09).

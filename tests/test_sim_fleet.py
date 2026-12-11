@@ -57,7 +57,7 @@ def test_the_demo_archive_has_a_file_for_every_model_that_can_start_and_an_idle_
     keys = {models.file_key(e["model"]) for e in archive_entries(DEMO)}
     fleet_models = {p["model"] for p in _demo()}
     assert {models.file_key(m) for m in fleet_models} <= keys
-    idle = {p["model"] for p in _demo() if p["scenario"] in ("idle_with_dropouts", "idle_ams2")}
+    idle = {p["model"] for p in _demo() if p["scenario"] in ("idle_with_dropouts", "idle_ams2", "idle_h2c")}
     assert fleet_models == idle
     assert any(len(e.get("materials", [])) > 1 for e in archive_entries(DEMO))  # one with several colours
 

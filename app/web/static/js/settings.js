@@ -65,6 +65,7 @@
             .forEach(function (k) { localStorage.removeItem(k); });
         } catch (err) { /* no storage */ }
         document.documentElement.removeAttribute("data-theme");
+        if (window.pfPalette) window.pfPalette.clear();
         load();
         say("saved");
       });

@@ -1,0 +1,58 @@
+{
+ "info": {
+  "command": "get_version",
+  "module": [
+   {
+    "flag": 3,
+    "hw_ver": "N/A",
+    "loader_ver": "00.00.00.00",
+    "name": "ota",
+    "product_name": "Bambu Lab X1-Carbon",
+    "sn": "SERIAL00000000",
+    "sw_ver": "01.11.02.00",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "MC07",
+    "loader_ver": "00.00.00.28",
+    "name": "mc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.33.06",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "N/A",
+    "loader_ver": "00.00.00.00",
+    "name": "mc-sub",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.33.06",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "TH09",
+    "loader_ver": "00.00.00.14",
+    "name": "th",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.07.12",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AP05",
+    "loader_ver": "00.00.01.08",
+    "name": "ap",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.51.87",
+    "visible": false
+   }
+  ],
+  "sequence_id": "1"
+ }
+}

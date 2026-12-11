@@ -1,6 +1,6 @@
 # Sending to a two-nozzle printer by the nozzle each filament uses (proposal 2026-12-09)
 
-**Status:** proposal only, nothing built. Put on hold by the operator on 2026-12-09 for the release after 1.0.13. This changes how a print starts, so the operator decides first
+**Status:** option B built for the H2C on 2026-12-11 ([two-extruders.md](../features/two-extruders.md)); the H2D stays read only. Before that: proposal only, nothing built. Put on hold by the operator on 2026-12-09 for the release after 1.0.13. This changes how a print starts, so the operator decides first
 ([CLAUDE.md](../../CLAUDE.md)). No printer was touched for it: the findings come from the app's own recordings
 (`tests/fixtures/bambu/real/`), the code, and the OrcaSlicer 2.5.2 source the slicer image is built from
 (machine profiles, the 3MF writer and the print dialog's device checks; read for field names and meaning only).

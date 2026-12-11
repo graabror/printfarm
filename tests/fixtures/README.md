@@ -8,7 +8,9 @@ Ekte opptak legges inn når de er anonymisert og godkjent av operatøren. Firmwa
 |---|---|---|
 | `bambu/*.json` | Fellesskapets dokumentasjon (Bambuddy v1.3.2 som atferdsreferanse) | Simulert, ikke verifisert på skriver |
 | `prusalink/*.json` | PrusaLink OpenAPI 1.0.0-draft | Simulert, ikke verifisert på skriver |
-| `bambu/real/*.json` | Opptak 2026-11-23 med `scripts/capture_bambu.py` (bare lesing) av P2S 871 og 942, H2S 966 og H2C 893. Én full statusmelding og `get_version` per skriver | Godkjent av operatøren 2026-11-24. Anonymisert, IP som tall fjernet. Forventningene er bekreftet mot skjermen |
+| `bambu/real/*.json` | Recordings 2026-11-23 with `scripts/capture_bambu.py` (read only) of the P2S test printer and the read-only P2S, the H2S test printer and the H2C test printer. One full status message and `get_version` per printer | Approved by the operator 2026-11-24. Anonymised, IP addresses as numbers removed. The expectations are confirmed against the screen |
+| `bambu/real/h2c_01.01.05.00_*` (finish, printing, echoes, nozzle mapping, project file, hotend swap), `bambu/real/x1c_01.11.02.00_*` | Recordings 2026-12-11 of the H2C and X1C test printers (capture script and stand-alone control scripts): full status messages, `get_version`, the echoes of light, speed, pause, resume and stop, the H2C's `get_auto_nozzle_mapping` request and reply, four `project_file` starts with their echoes, and a hotend swap in the rack | Anonymised; checked by `tests/test_real_captures.py` and `tests/test_real_captures_h2c_x1c.py`. Approved by the operator as test samples 2026-12-11 |
+| `bambu/real/x2d_01.02.00.00_*` (get_version, push_full, echoes) | Recordings 2026-12-11 of an X2D bound to a Bambu account, over a VPN (capture script and a stand-alone light test), idle after a print | Anonymised; checked by `tests/test_real_captures.py` and `tests/test_real_captures_x2d.py`. Approved by the operator as test samples 2026-12-11 |
 
 ## Oppgradering (`upgrade/`)
 

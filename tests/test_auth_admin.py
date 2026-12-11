@@ -347,11 +347,11 @@ def test_saving_read_only_model_keeps_own_flag(setup):
     with c:
         login(c)
         form = c.get("/admin/printers/new?vendor=bambu")
-        c.post("/admin/printers", data={**BAMBU, "model": "H2C", "read_only": "1", "csrf": csrf_of(form.text)})
+        c.post("/admin/printers", data={**BAMBU, "model": "H2D", "read_only": "1", "csrf": csrf_of(form.text)})
         (row,) = svc.repo.list()
         edit = c.get(f"/admin/printers/{row['id']}/edit").text
         assert 'type="hidden" name="read_only" value="1"' in edit
-        data = {**BAMBU, "model": "H2C", "read_only": "1", "csrf": csrf_of(edit)}  # as the browser sends it
+        data = {**BAMBU, "model": "H2D", "read_only": "1", "csrf": csrf_of(edit)}  # as the browser sends it
         assert c.post(f"/admin/printers/{row['id']}", data=data, follow_redirects=False).status_code == 303
         assert svc.repo.get(row["id"])["read_only"] == 1
 

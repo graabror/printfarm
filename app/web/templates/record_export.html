@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{# Export of a quality record (docs/features/quality-records.md, "Export"): tick what goes in. The report opens as a
+   page to print or save as PDF in the browser; it is an extract of a stored version and says so. #}
+{% block title %}{{ t('record.export') }} · {{ t('record.title', id=rec.id) }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+<div class="panel-head">
+  <h2><a href="/records">{{ t('record.list.title') }}</a> › <a href="/records/{{ rec.id }}">{{ t('record.title', id=rec.id) }}</a> › {{ t('record.export') }}</h2>
+</div>
+<section class="panel narrow">
+  <h3>{{ t('record.export.report') }}</h3>
+  <p class="note">{% if versions %}{{ t('record.export.report_help') }}{% else %}{{ t('record.export.preview_help') }}{% endif %}</p>
+  <form method="get" action="/records/{{ rec.id }}/export/report" target="_blank" class="form">
+    {% if versions %}
+    <label>{{ t('record.export.version') }}
+      <select name="v">{% for v in versions | reverse %}<option value="{{ v }}">QA-report-v{{ v }}.html</option>{% endfor %}</select></label>
+    {% endif %}
+    <fieldset><legend>{{ t('record.export.parts') }}</legend>
+      {% for p in parts %}<label class="check"><input type="checkbox" name="part" value="{{ p }}" {% if p in ticked %}checked{% endif %}> {{ t('record.part.' ~ p) }}{% if p == 'serial' %} <span class="muted">{{ t('record.export.serial_help') }}</span>{% endif %}</label>{% endfor %}
+    </fieldset>
+    <div class="actions">
+      <button type="submit" class="btn primary">{{ t('record.export.open') }}</button>
+      <button type="submit" class="btn" name="download" value="1">{{ t('record.export.download') }}</button>
+    </div>
+  </form>
+</section>
+{% if can_zip %}
+<section class="panel narrow">
+  <h3>{{ t('record.export.zip') }}</h3>
+  <p class="note">{{ t('record.export.zip_help') }}</p>
+  <form method="get" action="/records/{{ rec.id }}/folder.zip" class="form">
+    <input type="hidden" name="pick" value="1">
+    <fieldset><legend>{{ t('record.export.parts') }}</legend>
+      {% for p in zip_parts %}<label class="check"><input type="checkbox" name="part" value="{{ p }}" checked> {{ t('record.zip.' ~ p) }}</label>{% endfor %}
+    </fieldset>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('record.download_zip') }}</button></div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

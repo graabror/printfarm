@@ -100,9 +100,12 @@ def test_the_browser_gets_the_duration_words():
     assert "dur." in JS_I18N_PREFIXES
 
 
-def test_the_nozzle_stays_whole_in_xl_s_footer():
-    # Found on screen: with three buttons the footer cut "0.4" to "0." before the muted line
-    assert 'body[data-size="XL"] #racks .t-foot .kit { flex-shrink: 0; }' in CSS
+def test_xl_s_muted_line_stands_under_the_spools_not_in_the_footer():
+    # Operator 2026-12-11: the footer cut "Firmware" to "Firmwa"; the left column has room, and the line may wrap there
+    assert "jobRow + extra + sp + metaLine(p) + '</div><div class=\"t-col\">'" in WALL
+    assert 'var foot = wifiMark(p) + (err ? "" : footWarn(p));' in WALL
+    assert 'body[data-size="XL"] .t-col .t-meta { flex-wrap: wrap; white-space: normal; }' in CSS
+    assert ".t-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }" in CSS  # L: "…", not a cut word
 
 
 def test_a_printer_out_of_reach_at_start_up_that_comes_back_printing_has_no_start_time(clock, services):
@@ -118,6 +121,6 @@ def test_a_printer_out_of_reach_at_start_up_that_comes_back_printing_has_no_star
     assert ev.started("p1s") is None
 
 
-def test_xl_on_a_phone_drops_the_muted_line_beside_two_buttons():
-    # Kvalitet N2: the footer cut the line to "0.4 · F"
-    assert '@container (max-width: 420px) { body[data-size="XL"] #racks .tile-wrap:has(.t-acts > * + *) .t-foot .t-meta { display: none; } }' in CSS
+def test_xl_on_a_phone_has_nothing_in_the_footer_to_cut():
+    # Kvalitet N2: the footer cut the line to "0.4 · F"; since 2026-12-11 the kit and the muted line are elsewhere
+    assert ".t-foot .t-meta" not in CSS and ".t-foot .kit" not in CSS

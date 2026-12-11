@@ -220,6 +220,36 @@ async def idle_no_ams(ctl: SimControl) -> None:
     await _stay(ctl)
 
 
+# Two extruders (docs/features/two-extruders.md): an idle H2C as the test printer was on 2026-12-11. Right
+# (extruder 0) and left (1) hold 0.4 Standard; the rack has a 0.4 Standard and a 0.6 High Flow. The AMS feeds the
+# right extruder; external spool 254 feeds the left and 255 the right.
+H2C_TRAYS = (
+    {"source": "ams:0", "type": "PLA", "color": "#ffffff", "side": "right"},
+    {"source": "ams:1", "type": "PLA", "color": "#161616", "side": "right"},
+    {"source": "ams:2", "type": "PETG", "color": "#d9822b", "side": "right"},
+    {"source": "ams:3", "type": "PLA", "color": "#2ea043", "side": "right"},
+    {"source": "external:254", "type": "PLA", "color": "#f0d020", "side": "left"},
+    {"source": "external:255", "type": "ASA", "color": "#8a8a8a", "side": "right"},
+)
+H2C_NOZZLES = (
+    {"id": 0, "temp": 25.0, "target": 0.0, "active": False, "diameter": 0.4, "flow": "Standard", "side": "right"},
+    {"id": 1, "temp": 25.0, "target": 0.0, "active": True, "diameter": 0.4, "flow": "Standard", "side": "left"},
+)
+H2C_INVENTORY = (
+    {"pos": 0, "diameter": 0.4, "flow": "Standard", "wear": 0.0, "cate": "GFL99", "color": "FFFFFFFF"},
+    {"pos": 1, "diameter": 0.4, "flow": "Standard", "wear": 0.0, "cate": "GFL99", "color": "F0D020FF"},
+    {"pos": 16, "diameter": 0.4, "flow": "Standard", "wear": 0.0, "cate": "GFL99", "color": "161616FF"},
+    {"pos": 18, "diameter": 0.6, "flow": "High Flow", "wear": 0.0, "cate": "GFB98", "color": "8A8A8AFF"},
+)
+
+
+async def idle_h2c(ctl: SimControl) -> None:
+    """H2C-like, idle: two extruders, a nozzle rack, one AMS on the right and two external spools."""
+    _idle_bambu(ctl, trays=H2C_TRAYS, ams_units=1, nozzles=H2C_NOZZLES, nozzle_inventory=H2C_INVENTORY,
+                filament={"source": "external:254", "type": "PLA", "color": "#f0d020"})
+    await _stay(ctl)
+
+
 async def auth_failure(ctl: SimControl) -> None:
     """Wrong access code registered: the printer rejects every login."""
     ctl.reject_auth = True
@@ -338,6 +368,7 @@ SCENARIOS: Dict[str, Callable[[SimControl], Awaitable[None]]] = {
     "partial_data": partial_data,
     "idle_ams": idle_ams,
     "idle_no_ams": idle_no_ams,
+    "idle_h2c": idle_h2c,
     "start_failures": start_failures,
     "start_failures_prusa": partial(start_failures, vendor="prusa"),
     "door_ready": door_ready,

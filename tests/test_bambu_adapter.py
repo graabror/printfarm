@@ -37,8 +37,8 @@ async def printer(tmp_path):
 
 
 def manager_for(printer: FakeBambuPrinter, clock, fp: MemFP, code: Optional[str] = None,
-                keepalive: int = 1, firmware: Optional[Dict[str, str]] = None) -> StatusManager:
-    cfg = PrinterConfig(id="p1s", name="P1S", vendor="bambu", model="P1S", transport="bambu_lan",
+                keepalive: int = 1, firmware: Optional[Dict[str, str]] = None, model: str = "P1S") -> StatusManager:
+    cfg = PrinterConfig(id="p1s", name="P1S", vendor="bambu", model=model, transport="bambu_lan",
                         stale_after_s=45, host=printer.host, serial=printer.serial)
 
     def factory(c):

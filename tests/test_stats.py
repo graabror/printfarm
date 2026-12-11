@@ -153,7 +153,7 @@ def test_numbers_success_utilization_problems_and_files(services):
         db.execute("INSERT INTO prints (printer_id, printer_name, model, job_name, started_at, ended_at, outcome, error_codes) "
                    "VALUES (?,?,?,?,?,?,?,?)", (pid, "1-01", "P1S", job, _iso(T0 + i * 3600), _iso(T0 + i * 3600 + 1800), oc, codes))
     d = compute(db, "24h", now, text_for=lambda c, p: "Filament ran out" if c == "0700_8010" else None,
-                printer_names={"p1s": ("1-01", "P1S"), "core": ("4-01", "CORE One")})
+                printer_names={"p1s": ("1-01", "P1S"), "core": ("2-01", "CORE One")})
     assert (d["prints"], d["finished"], d["failed"], d["cancelled"], d["success"]) == (4, 2, 1, 1, 67)
     assert d["util"] == 30  # 6 h of 20 known hours (p1s 10 h + core 10 h without contact)
     p1s = next(m for m in d["models"] if m["model"] == "P1S")
@@ -161,7 +161,7 @@ def test_numbers_success_utilization_problems_and_files(services):
     assert d["problems"] == [{"id": "p1s", "name": "1-01", "failed": 1, "success": 67, "error": "Filament ran out"}]
     assert d["errors"] == [{"code": "0700_8010", "text": "Filament ran out", "n": 1, "printers": 1}]
     assert d["files"] == [{"name": "kube", "prints": 3, "success": 67, "avg_s": 1800.0}]
-    assert [u["name"] for u in d["utilization"]] == ["1-01", "4-01"]
+    assert [u["name"] for u in d["utilization"]] == ["1-01", "2-01"]
 
 
 def test_stats_page_and_admin_only_settings(services):
@@ -189,7 +189,7 @@ def _app(services):
 
 
 def test_start_after_restart_is_unknown_unless_the_last_logged_state_is_a_print(services):
-    """2026-12-01: 4-01 got the start time 24.11. because the last transition to "printing" was old."""
+    """2026-12-01: 2-01 got the start time 24.11. because the last transition to "printing" was old."""
     db = services.auth.db
     _ev(db, T0 - 6 * 86400, "p1s", "PRINTING", "log.ev.state")
     _ev(db, T0 - 5 * 86400, "p1s", "FINISHED", "log.ev.state")

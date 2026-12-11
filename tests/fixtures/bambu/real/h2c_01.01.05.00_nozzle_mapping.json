@@ -1,0 +1,227 @@
+{
+ "reply": {
+  "print": {
+   "PA_used": [
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "command": "get_auto_nozzle_mapping",
+   "errno": 0,
+   "mapping": [
+    16,
+    1,
+    17,
+    16,
+    17,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1
+   ],
+   "result": "success",
+   "sequence_id": "pftad5d92",
+   "type": "auto"
+  }
+ },
+ "request": {
+  "print": {
+   "ams_mapping": [
+    65535,
+    3,
+    65024,
+    2,
+    1,
+    0,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535,
+    65535
+   ],
+   "calibration": 0,
+   "command": "get_auto_nozzle_mapping",
+   "extrude_cali_manual_mode": 0,
+   "fila_info": [
+    {
+     "cate": "GFA00",
+     "color": "FF8000FF",
+     "direction": 2,
+     "group": 4,
+     "id": 1,
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard"
+    },
+    {
+     "cate": "GFA00",
+     "color": "FFFF80FF",
+     "direction": 1,
+     "group": 0,
+     "id": 2,
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard"
+    },
+    {
+     "cate": "GFA00",
+     "color": "FFFFFFFF",
+     "direction": 2,
+     "group": 3,
+     "id": 3,
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard"
+    },
+    {
+     "cate": "GFA00",
+     "color": "0080C0FF",
+     "direction": 2,
+     "group": 2,
+     "id": 4,
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard"
+    },
+    {
+     "cate": "GFA00",
+     "color": "000000FF",
+     "direction": 2,
+     "group": 1,
+     "id": 5,
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard"
+    }
+   ],
+   "filament_seq": [
+    -1,
+    1,
+    0,
+    2,
+    350,
+    882
+   ],
+   "nozzle_info": [
+    {
+     "cate": ",",
+     "color": "2C000000",
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard",
+     "pos": 0,
+     "wear": 0.0
+    },
+    {
+     "cate": "",
+     "color": "00000000",
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard",
+     "pos": 1,
+     "wear": 0.0
+    },
+    {
+     "cate": "GFL99",
+     "color": "898989FF",
+     "nozzle_d": "0.40",
+     "nozzle_v": "Standard",
+     "pos": 16,
+     "wear": 0.0
+    },
+    {
+     "cate": "GFB98",
+     "color": "161616FF",
+     "nozzle_d": "0.60",
+     "nozzle_v": "Standard",
+     "pos": 18,
+     "wear": 0.0
+    },
+    {
+     "cate": "GFB98",
+     "color": "161616FF",
+     "nozzle_d": "0.60",
+     "nozzle_v": "High Flow",
+     "pos": 19,
+     "wear": 0.0
+    },
+    {
+     "cate": "GFG99",
+     "color": "2850E0FF",
+     "nozzle_d": "0.80",
+     "nozzle_v": "High Flow",
+     "pos": 20,
+     "wear": 0.0
+    }
+   ],
+   "sequence_id": "pftad5d92"
+  }
+ }
+}

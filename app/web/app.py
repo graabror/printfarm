@@ -38,6 +38,7 @@ from app.auth import ROLES, AuthError, AuthService, Session, csrf_ok, limiter_na
 from app.db import PerWrite
 from app.domain.circuits import DEFAULT_DRAW_W, DEFAULT_LIMIT_PCT, FUSES, UNKNOWN_MODEL_W, VOLTS, CircuitError
 from app.domain.hours import HoursCounter
+from app.domain import palette
 from app.domain.printer_files import FetchError, PrinterFileFetches
 from app.domain.jobs import JobService
 from app.domain.projects import ProjectError
@@ -52,6 +53,7 @@ from app.printers import (
     MODELS,
     PrinterInput,
     PrinterRepo,
+    TRANSPORT,
     ValidationError,
     feeder_choices,
 )
@@ -98,6 +100,7 @@ LOGIN_CSRF_COOKIE = "pf_login_csrf"
 LANG_COOKIE = "pf_lang"
 SETUP_CODE_USER = "\x00setup-code"  # the login limiter's name for guesses at the setup code (no user can have it)
 LANG_SWITCH_KEY = "ui.lang_switch"
+PALETTE_KEY = "ui.palette"  # the farm's standard own colours (JSON choice), set by an administrator
 UPDATE_CHANNEL_KEY = "update.channel"
 UPDATE_FEED_KEY = "update.feed"
 # Texts the browser needs (the status wall is drawn in JavaScript).
@@ -233,6 +236,17 @@ def create_app(
     control = PrinterControl(db, manager, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d), eventlog=eventlog,
                              on_job_control=jobs.operator_controlled if jobs is not None else None)
     hours = HoursCounter(db, manager)
+    # Quality records (docs/features/quality-records.md): an optional feature, off until switched on in Settings ›
+    # Features. The service is built with the job system; its loop rests while the feature is off, after letting a
+    # recording that was running finish.
+    records = None
+    if jobs is not None:
+        from app.domain.records import RecordService
+        records_dir = Path(os.environ.get("PRINTFARM_RECORDS_DIR", "").strip() or (data_root / "records"))
+        records = RecordService(db, manager, records_dir=records_dir, camera=camera, hours=hours, hms=hms, tr=tr,
+                                archive=jobs.archive, app_version=APP_VERSION,
+                                feature_on=lambda: features.on("records"),
+                                audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
     fetches = PrinterFileFetches(manager, jobs.archive, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d)) \
         if jobs is not None else None
     async def nightly_hide() -> None:
@@ -323,6 +337,8 @@ def create_app(
         tasks.append(asyncio.ensure_future(control_loop()))
         tasks.append(asyncio.ensure_future(temp_history.run()))
         tasks.append(hub.start())  # the tiles, built once for streams and notifications (tilehub.py)
+        if records is not None:  # rests while the feature is off
+            tasks.append(asyncio.ensure_future(records.run()))
         if slicing is not None and slicing.client.cfg.enabled:  # the loop rests while the feature is off
             tasks.append(asyncio.ensure_future(slicing.run()))
         if orca_mirror is not None:
@@ -348,6 +364,8 @@ def create_app(
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await notifier.close()  # the notifications still being sent (code review 2026-12-09, N3)
+            if records is not None:
+                records.close()  # flush and fsync the open recordings
             try:
                 hours.save()  # telt utskriftstid siden forrige lagring
             except Exception:  # noqa: BLE001
@@ -358,6 +376,7 @@ def create_app(
 
     app = FastAPI(title="Print farm", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.temp_history = temp_history
+    app.state.records = records
     app.state.manager = manager
     app.state.notifier = notifier
     app.state.eventlog = eventlog
@@ -379,6 +398,7 @@ def create_app(
     templates.env.globals["LANG_SHORT"] = {"en": "EN", "nb": "NO", "uk": "УКР"}
     templates.env.globals["feeder_choices"] = feeder_choices
     templates.env.globals["read_only_model"] = read_only_model
+    templates.env.globals["two_extruders"] = lambda m: getattr(BY_MODEL.get(m), "nozzles", 1) >= 2
     templates.env.globals["display_model"] = display_model
     templates.env.globals["model_mark"] = model_mark  # finding 26: the model image outside the wall too
 
@@ -518,7 +538,10 @@ def create_app(
     GATES = (host_and_origin_gate, upload_limits, feature_gate, remote_gate)
 
     def security_headers(request: Request, headers: MutableHeaders, status: int = 200) -> None:
-        headers["Content-Security-Policy"] = CSP
+        # A response may carry its own, stricter policy: a stored quality report (records_web.REPORT_CSP) has its
+        # styles inside and may run nothing at all.
+        if "content-security-policy" not in headers:
+            headers["Content-Security-Policy"] = CSP
         headers["X-Content-Type-Options"] = "nosniff"
         headers["Referrer-Policy"] = "no-referrer"
         headers["X-Frame-Options"] = "DENY"
@@ -679,6 +702,8 @@ def create_app(
             "lang_switch": lang_switch(),
             "flash": flash_ctx(request, lang),
             "here": here_of(request),
+            "farm_palette": farm_palette(),
+            "palette_presets": palette.PRESETS,
         }
         resp = templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status_code)
         if base["flash"] is not None or request.cookies.get(FLASH_COOKIE):
@@ -713,6 +738,66 @@ def create_app(
                    "updated_by = excluded.updated_by", (LANG_SWITCH_KEY, ",".join(codes), now_iso(), s.user.username))
         audit(request, s, "lang_switch", None, ",".join(codes) or "off")
         return set_flash(RedirectResponse("/settings#language", status_code=303), Msg("flash.saved"))
+
+    # --- own colours (Custom theme) ----------------------------------------------------------------------
+    palette_cache: Dict[str, str] = {}  # stored choice -> the palette as JSON for <html data-palette>
+
+    def farm_palette() -> str:
+        """The farm's standard palette as JSON for theme.js, or "" when there is none. A screen that never chose
+        a theme (a TV, a new browser) gets it; Settings › This device chooses otherwise for one screen."""
+        r = db.one("SELECT value FROM settings WHERE key = ?", (PALETTE_KEY,))
+        if r is None or not r["value"]:
+            return ""
+        if r["value"] not in palette_cache:
+            try:
+                p = palette.derive(json.loads(r["value"]))
+            except (ValueError, TypeError):
+                p = None  # an old or broken value: the app's own colours
+            palette_cache.clear()
+            palette_cache[r["value"]] = json.dumps({**{k: p[k] for k in ("base", "vars", "more", "extra")},
+                                                    "choice": json.loads(r["value"])},
+                                                   separators=(",", ":")) if p else ""
+        return palette_cache[r["value"]]
+
+    async def palette_choice(request: Request, s: Session) -> Any:
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise Forbidden()
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        return body.get("choice") if isinstance(body, dict) else None
+
+    @app.post("/appearance/derive")
+    async def appearance_derive(request: Request) -> JSONResponse:
+        """The palette for a choice of colours, for the live preview under Settings › This device. Changes
+        nothing; the choice for this device is kept in the browser."""
+        s = require(request)
+        choice = await palette_choice(request, s)
+        try:
+            return JSONResponse(palette.derive(choice if isinstance(choice, dict) else {}))
+        except palette.PaletteError:
+            return JSONResponse({"error": "invalid"}, status_code=400)
+
+    @app.post("/settings/appearance")
+    async def appearance_farm(request: Request) -> JSONResponse:
+        """An administrator sets the farm's standard colours (choice) or takes them away (choice: null)."""
+        s = require(request, "admin")
+        choice = await palette_choice(request, s)
+        if choice is None:
+            db.execute("DELETE FROM settings WHERE key = ?", (PALETTE_KEY,))
+            audit(request, s, "farm_palette", None, "off")
+            return JSONResponse({"ok": True, "palette": None})
+        try:
+            clean = palette.clean(choice if isinstance(choice, dict) else {})
+        except palette.PaletteError:
+            return JSONResponse({"error": "invalid"}, status_code=400)
+        value = json.dumps(clean, sort_keys=True, separators=(",", ":"))
+        db.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                   "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                   "updated_by = excluded.updated_by", (PALETTE_KEY, value, now_iso(), s.user.username))
+        audit(request, s, "farm_palette", None, value)
+        return JSONResponse({"ok": True, "palette": json.loads(farm_palette() or "null")})
 
     @app.get("/lang/{code}")
     async def set_lang(request: Request, code: str, next: str = "/") -> Response:
@@ -970,6 +1055,8 @@ def create_app(
             if t["last_thumb"] is None and seen and seen[0] == lp["job"]:
                 t["last_thumb"] = seen[1]
         t["camera"] = camera.available(pid)
+        if records is not None and records.on_now and pid in records.active:  # from memory (records.py)
+            t["badges"] = [{"kind": "rec", "tone": "warn", "text": tr.t("record.tile", lang)}] + list(t["badges"])
         t["queue_text"] = None
         t["hold_text"] = None
         t["hold_queue"] = None
@@ -1067,7 +1154,8 @@ def create_app(
         t["files"] = bool(t.get("conn") == "CONNECTED" and files_supported(pid))  # K11
         t["app_job"] = bool(avail and control.is_app_job(pid))
         t["start_job"] = waiting_job(pid) if t["cls"] == "idle" and not t["read_only"] else None
-        paused_error = t["state_code"] == "PAUSED" and bool(t["errors"])
+        # the printer's own errors only: the app's model warning (no code) is not a cause of a pause
+        paused_error = t["state_code"] == "PAUSED" and any(e["code"] for e in t["errors"])
         card = None
         if pend:
             card = None
@@ -1119,7 +1207,7 @@ def create_app(
     def tile_probe(pid: str) -> Any:
         """What can change a tile without a status message, as a small key the hub compares every 2 s (code review
         2026-12-09, L1): a hold in the background queue and what it takes next, maintenance, a start that is not
-        confirmed, the queue's next start, the door's undo, the newest job waiting for Start. All of it is in memory
+        confirmed, the queue's next start, the door's undo, the newest job waiting for Start, a quality record. All of it is in memory
         or read once for every printer, so a look at 1000 printers costs a few milliseconds."""
         if jobs is None:
             return maintenance.is_on(pid)
@@ -1130,7 +1218,8 @@ def create_app(
                 (ps.message.to_json(), ps.force, ps.next_request) if ps is not None else None,
                 (a["id"], a["state"]) if a else None,
                 tuple(sorted((k, str(v)) for k, v in q.items())) if q else None,
-                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid))
+                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid),
+                records is not None and records.on_now and pid in records.active)
 
     hub = TileHub(manager, tile_for, coalesce_s=coalesce_s, health=manager.health,
                   base_langs=lambda: [DEFAULT_LANG, *notifier.langs()], probe=tile_probe)
@@ -1946,10 +2035,20 @@ def create_app(
             app_lines.append({"text": tr.t("attention.docker_gateway", lang), "href": "/log?level=warning"})
         # Stock below the warn level (docs/features/stock.md, "Warnings"), when Stock is on and the setting is on
         stock_lines = app.state.stock_attention(lang) if features.on("stock") else []
+        record_lines = []  # Quality records: records to inspect, and recordings that stopped
+        if records is not None and features.on("records"):
+            for r in records.to_inspect():
+                record_lines.append({"text": tr.t("record.attn.inspect", lang, printer=r["printer_name"],
+                                                  file=r["file_name"],
+                                                  outcome=tr.t(f"record.outcome.{r['outcome'] or 'UNKNOWN'}", lang)),
+                                     "href": f"/records/{r['id']}"})
+            for key, params in records.problems():
+                record_lines.append({"text": tr.t(key, lang, **params),
+                                     "href": f"/records/{params['id']}" if "id" in params else "/records"})
         return render(request, "attention.html", s, circuit_full=circuit_full, groups=list(groups.items()), fold_keys=fold_keys, total=len(tiles),  # the same number as the badge in the menu (design review L8)
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
                       cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines,
-                      app_lines=app_lines, stock_lines=stock_lines)
+                      app_lines=app_lines, stock_lines=stock_lines, record_lines=record_lines)
 
     # --- power relays (P4b, administrator only) ---------------------------------------------
     async def relay_rows() -> List[Dict[str, Any]]:
@@ -3217,6 +3316,14 @@ def create_app(
         changed = pid in manager.configs and manager.view(pid)["connection"] == Connection.CERT_MISMATCH.value
         return {"pid": pid, "cert_fp": require_repo().fingerprint(pid), "cert_changed": changed}
 
+    def model_warn(pid: str, row: Dict[str, Any]) -> Optional[Dict[str, str]]:
+        """The model the printer names itself, when it is another than the registered one (feedback 2026-12-11)."""
+        if pid not in manager.configs:
+            return None
+        f = manager.view(pid)["fields"].get("reported_model") or {}
+        rep = f.get("value") if f.get("known") else None
+        return {"reported": str(rep)} if rep and rep != row["model"] and rep in MODELS[row["vendor"]] else None
+
     @app.get("/admin/printers/{pid}/edit", response_class=HTMLResponse)
     async def edit_printer(request: Request, pid: str) -> HTMLResponse:
         # Operators may change a printer's settings too (operator 2026-12-07), and accept a new certificate
@@ -3226,7 +3333,83 @@ def create_app(
         if row is None:
             return HTMLResponse("Not found", status_code=404)
         return render(request, "printer_form.html", s, vendor=row["vendor"], models=MODELS[row["vendor"]],
-                      editing=True, error=None, hours_info=hours.get(pid), **form_ctx(row), **cert_ctx(pid))
+                      editing=True, error=None, hours_info=hours.get(pid), model_warn=model_warn(pid, row),
+                      **form_ctx(row), **cert_ctx(pid))
+
+    testing_hosts: set = set()  # one connection test per address at a time
+
+    @app.post("/admin/printers/test")
+    async def test_printer(request: Request) -> JSONResponse:
+        """Test connection (feedback farm-42, operator 2026-12-11): tries what is in the printer form, without
+        saving, and says what the printer answered or why it did not. Only reads status (app/adapters/probe.py).
+        The rules of saving apply: operators test a printer they may edit, only an administrator tests a new
+        printer or a new address, and a new address never gets the stored code."""
+        from dataclasses import replace
+        from app.adapters import probe as probe_mod
+        from app.adapters.base import PrinterConfig
+
+        s = require(request, "operator")
+        r = require_repo()
+        data = await form_with_csrf(request, s)
+        lang = lang_of(request)
+        is_admin = s.user.has_role("admin")
+        pid = (data.get("id") or "").strip()
+        row = r.get(pid) if pid else None
+        if pid and row is None:
+            return JSONResponse({"ok": False, "text": tr.text(Msg("printer.err.not_found"), lang)}, status_code=404)
+        if row is None and not is_admin:
+            raise Forbidden()
+        vendor = str(row["vendor"]) if row else data.get("vendor", "")
+        if vendor not in MODELS:
+            raise Forbidden()
+
+        def answer(ok: bool, key: str, **kw: Any) -> JSONResponse:
+            return JSONResponse({"ok": ok, "text": tr.text(Msg(key, **kw), lang)})
+
+        inp = input_from({**data, "name": data.get("name") or (row or {}).get("name") or "-"}, vendor)
+        try:
+            inp.validate(require_secret=False)
+        except ValidationError as exc:
+            return JSONResponse({"ok": False, "text": err_text(exc, lang)})
+        same_host = row is not None and inp.host == str(row["host"])
+        if row is not None and not same_host and not is_admin:
+            return JSONResponse({"ok": False, "text": tr.text(Msg("printer.host_admin_only"), lang)},
+                                status_code=403)
+        secret = inp.secret()
+        if secret is None and same_host:
+            try:
+                secret = r.secret(pid) or None
+            except RuntimeError:
+                secret = None
+        if not secret:
+            return answer(False, "printer.test.need_code" if row is not None and not same_host else "printer.test.no_code")
+        if inp.host in testing_hosts:
+            return answer(False, "printer.test.busy")
+        base = r.to_config(row) if row is not None else PrinterConfig(
+            id="test", name=inp.name, vendor=vendor, model=inp.model, transport=TRANSPORT[vendor], stale_after_s=30.0)
+        cfg = replace(base, model=inp.model, host=inp.host, serial=inp.serial)
+        testing_hosts.add(inp.host)
+        try:
+            res = await probe_mod.probe(probe_mod.build(cfg, secret, r.fingerprint(pid) if same_host else None))
+        finally:
+            testing_hosts.discard(inp.host)
+        audit(request, s, "printer_tested", pid or None, "ok" if res["ok"] else res["why"])
+        if not res["ok"]:
+            why = res["why"]
+            return answer(False, f"printer.test.{why}_{vendor}" if why in ("auth", "no_status") else f"printer.test.{why}")
+        v = res["values"]
+        parts = [tr.text(Msg("printer.test.ok"), lang)]
+        rep = v.get("reported_model")
+        if rep:
+            parts.append(str(rep))
+        if v.get("firmware"):
+            parts.append(tr.text(Msg("tile.fw", v=str(v["firmware"])), lang))
+        if isinstance(v.get("wifi_dbm"), int):
+            parts.append(tr.text(Msg("printer.test.wifi", dbm=str(v["wifi_dbm"])), lang))
+        text = " · ".join(parts)
+        if rep and rep != inp.model:  # the printer names another model than the form (feedback 2026-12-11)
+            text += ". " + tr.text(Msg("printer.model_mismatch_form", reported=str(rep), registered=inp.model), lang)
+        return JSONResponse({"ok": True, "warn": bool(rep and rep != inp.model), "text": text})
 
     @app.post("/admin/printers/{pid}", response_class=HTMLResponse)
     async def update_printer(request: Request, pid: str) -> Response:
@@ -3361,6 +3544,15 @@ def create_app(
         from app.web import projects_web
         projects_web.register(app, jobs=jobs, manager=manager, racks=racks, require=require, render=render,
                               forbidden=Forbidden, tr=tr, lang_of=lang_of, refresh=manager.refresh)
+
+    # --- quality records (docs/features/quality-records.md) ----------------------------------------------------
+    if records is not None:
+        from app.web import records_web
+        records_web.register(app, records=records, jobs=jobs, require=require, render=render, forbidden=Forbidden,
+                             tr=tr, lang_of=lang_of, form_with_csrf=form_with_csrf)
+        # Asked only after feature('records') in the templates: nothing is read while the feature is off
+        templates.env.globals["record_badge"] = records_web.badge_for(records)
+        templates.env.globals["record_list"] = lambda sha: records.list(sha256=sha, limit=50) if sha else []
 
     # --- stock (docs/features/stock.md, L1) -------------------------------------------------------------------
     from app.web import stock_web

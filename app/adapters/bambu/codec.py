@@ -14,8 +14,9 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.domain import feeders
 from app.models import PROFILES
-from app.domain.status import PrinterError, PrintState, StatusDelta
+from app.domain.status import UNSET, PrinterError, PrintState, StatusDelta
 
 log = logging.getLogger("printfarm.bambu")
 
@@ -91,6 +92,20 @@ def door_open(stat: Any) -> Optional[bool]:
 # P1S reports chamber_temper = 5 without a chamber sensor (verified 2026-11-23). Only these have a real value.
 MODELS_WITH_CHAMBER_SENSOR = {p.model for p in PROFILES if p.vendor == "bambu" and p.chamber_sensor}
 MODELS_WITH_TWO_NOZZLES = {p.model for p in PROFILES if p.vendor == "bambu" and p.nozzles > 1}
+# Two extruders (H2C, H2D): the printer counts the right (main) extruder as 0 and the left as 1; Bambu Studio
+# shows 0 as "R" and 1 as "L" (verified on H2C 2026-12-11: the right start used extruder 0). The rack
+# positions on H2C are 16–21.
+SIDE_BY_EXTRUDER = {0: "right", 1: "left"}
+EXTRUDER_BY_SIDE = {v: k for k, v in SIDE_BY_EXTRUDER.items()}
+# The external spools on a two-extruder printer: 254 feeds the left extruder and 255 the right.
+SIDE_BY_EXTERNAL = {254: "left", 255: "right"}
+# The nozzle type the printer reports (``HS01``, ``HH01``) as the flow type the slicer writes in the file.
+FLOW_BY_TYPE = {"HS": "Standard", "HH": "High Flow"}
+
+
+def nozzle_flow(code: Any) -> Optional[str]:
+    """``HS01`` → "Standard", ``HH01`` → "High Flow"; anything else is unknown (None)."""
+    return FLOW_BY_TYPE.get(str(code or "")[:2].upper())
 
 
 def _color(v: Any) -> Optional[str]:
@@ -132,6 +147,10 @@ class BambuStatusParser:
         # L2: nozzle id → diameter, from device.nozzle (H2C recording). Read only through extruder.info[].hnow, so
         # the nozzles in an H2C's rack (id 16 and up) are stored but never shown
         self._noz_dia: Dict[int, float] = {}
+        # Two extruders: every nozzle the printer knows (mounted 0/1 and the rack 16–21), with its diameter, flow
+        # type, filament id and colour, for get_auto_nozzle_mapping. And the side each AMS unit feeds.
+        self._noz_inv: Dict[int, Dict[str, Any]] = {}
+        self._ams_side: Dict[int, Optional[str]] = {}
 
     def parse(self, msg: Any) -> Optional[StatusDelta]:
         """Returns a delta, or ``None`` for messages without status (echoes, unknown)."""
@@ -176,7 +195,9 @@ class BambuStatusParser:
             pi = _int(p["plate_idx"])
             fields["plate"] = pi if pi is not None and pi >= 1 else None
 
-        if "nozzle_diameter" in p:
+        if "nozzle_diameter" in p and not self._multi_ext:
+            # Two extruders: the top-level value is wrong on H2C (0.8 reported while both held 0.4,
+            # 2026-12-11). The value comes from device.nozzle instead (_parse_device).
             try:
                 fields["nozzle_diameter"] = float(p["nozzle_diameter"])
             except (TypeError, ValueError):
@@ -253,11 +274,20 @@ class BambuStatusParser:
                 if not isinstance(unit, dict):
                     continue
                 uid = _int(unit.get("id"))
+                if self._multi_ext and uid is not None and "info" in unit:
+                    # bits 8–11 of ams[].info: the extruder the unit feeds (H2C recording: "1003" → 0, right).
+                    # 0xE is behind a filament switch and feeds both: no side.
+                    try:
+                        ext = (int(str(unit["info"]), 16) >> 8) & 0xF
+                    except ValueError:
+                        ext = None
+                    self._ams_side[uid] = SIDE_BY_EXTRUDER.get(ext) if ext is not None else None
+                    changed = True
                 for tray in unit.get("tray") or []:
                     tid = _int(tray.get("id")) if isinstance(tray, dict) else None
-                    if uid is None or tid is None:
+                    src = feeders.source(uid, tid)  # AMS 0–3 with four slots, AMS HT 128–135 with one
+                    if src is None:
                         continue
-                    src = f"ams:{uid * 4 + tid}"
                     cur = self._trays.setdefault(src, {"type": None, "color": None})
                     if "tray_type" in tray:
                         cur["type"] = (str(tray["tray_type"]).upper() or None) if tray["tray_type"] else None
@@ -299,7 +329,7 @@ class BambuStatusParser:
             # Every AMS slot the printer reported, an empty one too (type None: the tile draws "–"), so a unit with
             # one free slot shows four places, not three (quality review 2026-12-11). The external spool only when
             # something is on it.
-            "trays": tuple({"source": s, **v} for s, v in sorted(self._trays.items())
+            "trays": tuple({"source": s, **v, **self._side_of(s)} for s, v in sorted(self._trays.items())
                            if s.startswith("ams:") or v["type"] or v["color"]),
         }
         if self._ams_units is not None:
@@ -310,7 +340,7 @@ class BambuStatusParser:
             cur = self._trays.get(src) if src else None
             out["filament"] = {"source": src, **cur} if cur and (cur["type"] or cur["color"]) else None
         elif now is not None:
-            src = "external" if now == "254" else None if now == "255" else f"ams:{_int(now)}" if _int(now) is not None else None
+            src = "external" if now == "254" else None if now == "255" else feeders.from_tray_id(_int(now))
             cur = self._trays.get(src) if src else None
             out["filament"] = {"source": src, **cur} if cur and (cur["type"] or cur["color"]) else None
         return out
@@ -349,14 +379,25 @@ class BambuStatusParser:
                 uid = _int(unit.get("id")) if isinstance(unit, dict) else None
                 for tray in (unit.get("tray") or []) if uid is not None else []:
                     tid = _int(tray.get("id")) if isinstance(tray, dict) else None
-                    if tid is not None:
-                        take(f"ams:{uid * 4 + tid}", tray)
+                    if feeders.source(uid, tid):
+                        take(feeders.source(uid, tid), tray)
         for slot in p.get("vir_slot") or []:
             if isinstance(slot, dict) and _int(slot.get("id")) is not None:
                 take(self._vir_source(_int(slot.get("id"))), slot)
         if isinstance(p.get("vt_tray"), dict):
             take("external", p["vt_tray"])
         return {"tray_k": dict(self._tray_k)} if changed else {}
+
+    def _side_of(self, src: str) -> Dict[str, Any]:
+        """Two extruders: ``{"side": "left"|"right"|None}`` for a feeder; nothing on other models."""
+        if not self._multi_ext:
+            return {}
+        if src.startswith("external:") and src[9:].isdigit():
+            return {"side": SIDE_BY_EXTERNAL.get(int(src[9:]))}
+        us = feeders.unit_slot(src)
+        if us is not None:
+            return {"side": self._ams_side.get(us[0])}
+        return {"side": None}
 
     def _vir_source(self, vid: int) -> str:
         """External spool: "external" when there is only one, otherwise "external:<id>" (H2C has 254 and 255).
@@ -379,11 +420,20 @@ class BambuStatusParser:
         # extruder holds (H2C recording 2026-11-23: hnow 0 and 1 → ids 0 and 1). Unconfirmed on a printer.
         noz = dev.get("nozzle")
         if isinstance(noz, dict) and isinstance(noz.get("info"), list):
+            exist = _int(noz.get("exist"))
+            inv: Dict[int, Dict[str, Any]] = {}
             for e in noz["info"]:
                 nid = _int(e.get("id")) if isinstance(e, dict) else None
                 dia = _float(e.get("diameter")) if isinstance(e, dict) else None
                 if nid is not None and dia is not None and dia > 0:
                     self._noz_dia[nid] = dia
+                    if exist is None or nid >= 32 or exist >> nid & 1:
+                        inv[nid] = {"pos": nid, "diameter": dia, "flow": nozzle_flow(e.get("type")),
+                                    "wear": _float(e.get("wear")) or 0.0, "cate": str(e.get("fila_id") or ""),
+                                    "color": str(e.get("color_m") or "00000000")}
+            if self._multi_ext:
+                self._noz_inv = inv
+                out["nozzle_inventory"] = tuple(inv[k] for k in sorted(inv))
         ctc = dev.get("ctc")
         if self._has_chamber and isinstance(ctc, dict) and isinstance(ctc.get("info"), dict):
             raw = _int(ctc["info"].get("temp"))
@@ -405,9 +455,17 @@ class BambuStatusParser:
                     held = _int(e.get("hnow"))
                     if held is not None and held in self._noz_dia:
                         n["diameter"] = self._noz_dia[held]
+                    if held is not None and held in self._noz_inv:
+                        n["flow"] = self._noz_inv[held]["flow"]
+                    if nid in SIDE_BY_EXTRUDER:
+                        n["side"] = SIDE_BY_EXTRUDER[nid]
                     nozzles.append(n)
                 if nozzles:
                     out["nozzles"] = tuple(sorted(nozzles, key=lambda n: n["id"]))
+                    # One diameter for the whole printer only when both mounted nozzles agree; otherwise it is
+                    # unknown, and the checks that need a side read "nozzles".
+                    dias = {n.get("diameter") for n in nozzles}
+                    out["nozzle_diameter"] = dias.pop() if len(dias) == 1 and None not in dias else UNSET
             for e in ext["info"]:
                 if isinstance(e, dict) and _int(e.get("id")) == active and "snow" in e:
                     snow = _int(e.get("snow"))
@@ -421,9 +479,7 @@ class BambuStatusParser:
         unit, slot = snow >> 8, snow & 0xFF
         if unit in (254, 255):
             return self._vir_source(unit)
-        if unit < 16 and slot < 4:
-            return f"ams:{unit * 4 + slot}"
-        return None  # for example AMS HT (unit 128+): not mapped yet
+        return feeders.source(unit, slot)  # AMS 0–3, or AMS HT 128–135 (slot 0); None for one the app does not know
 
     @staticmethod
     def _parse_info(info: Dict[str, Any]) -> Optional[StatusDelta]:
@@ -434,8 +490,29 @@ class BambuStatusParser:
             return None
         for m in modules:
             if isinstance(m, dict) and m.get("name") == "ota" and m.get("sw_ver"):
-                return StatusDelta(firmware=str(m["sw_ver"]))
+                values: Dict[str, Any] = {"firmware": str(m["sw_ver"])}
+                model = reported_model(m.get("product_name"))
+                if model:
+                    values["reported_model"] = model
+                return StatusDelta(**values)
         return None
+
+
+# How a printer names itself in get_version, where it differs from our model name. Seen: "Bambu Lab P2S",
+# "Bambu Lab H2S", "Bambu Lab H2C" (tests/fixtures/bambu/real).
+_PRODUCT_ALIASES = {"X1 Carbon": "X1C", "X1-Carbon": "X1C", "A1 Mini": "A1 mini"}
+
+
+def reported_model(product_name: Any) -> Optional[str]:
+    """The model a printer names itself, as one of our Bambu model names, or None when we do not know the name
+    (never a guess: an unknown name gives no warning)."""
+    if not isinstance(product_name, str):
+        return None
+    name = product_name.strip()
+    if name.startswith("Bambu Lab "):
+        name = name[len("Bambu Lab "):].strip()
+    name = _PRODUCT_ALIASES.get(name, name)
+    return name if any(p.vendor == "bambu" and p.model == name for p in PROFILES) else None
 
 
 def pushall(seq: int) -> Dict[str, Any]:
@@ -453,30 +530,42 @@ def get_version(seq: int) -> Dict[str, Any]:
 SDCARD_URL_TEMPLATE = "file:///sdcard/{name}"
 
 
-def feeder_mapping(feeder: str) -> Dict[str, Any]:
-    """``external`` → ekstern spole; ``ams:N`` → AMS-spor N (0-basert, AMS 1 = 0–3)."""
-    if feeder == "external":
-        return {"use_ams": False, "ams_mapping": []}
-    if feeder.startswith("ams:") and feeder[4:].isdigit() and 0 <= int(feeder[4:]) <= 15:
-        return {"use_ams": True, "ams_mapping": [int(feeder[4:])]}
+def feeder_mapping(feeder: str, model: str = "") -> Dict[str, Any]:
+    """One feeder for the whole job: ``external`` → the external spool; ``ams:N`` → AMS slot N (0-based,
+    AMS 1 = 0–3). On the models in STUDIO_FORM_MODELS in Bambu Studio's form: the external spool is -1 with
+    ``ams_mapping2`` 254/255 (without it H2C waited in stage 4 with 07FF_C006, 2026-12-11).
+    """
+    from app.domain.slots import EXTERNAL_ID, SIDED_MODELS, STUDIO_FORM_MODELS
+    studio = model in STUDIO_FORM_MODELS
+    if feeder in EXTERNAL_ID and (feeder == "external" or model in SIDED_MODELS):
+        if not studio:
+            return {"use_ams": False, "ams_mapping": []}
+        return {"use_ams": False, "ams_mapping": [-1], "ams_mapping2": [{"ams_id": EXTERNAL_ID[feeder], "slot_id": 0}]}
+    us = feeders.unit_slot(feeder)
+    if us is not None:
+        out: Dict[str, Any] = {"use_ams": True, "ams_mapping": [feeders.tray_id(feeder)]}
+        if studio:
+            out["ams_mapping2"] = [{"ams_id": us[0], "slot_id": us[1]}]
+        return out
     raise ValueError("Unknown feeder setup")
 
 
 def slots_mapping(slots: Any, model: str = "") -> Dict[str, Any]:
     """Multi-filament: one slot per filament in the file (app/domain/slots.py). VERIFY on a test printer
-    (docs/features/multi-filament.md). H2S also gets ``ams_mapping2`` (F4).
+    (docs/features/multi-filament.md). The models in MAPPING2_MODELS also get ``ams_mapping2``.
     """
     from app.domain.slots import MAPPING2_MODELS, ams_mapping, ams_mapping2
-    use_ams, mapping = ams_mapping(slots)
+    use_ams, mapping = ams_mapping(slots, model)
     out: Dict[str, Any] = {"use_ams": use_ams, "ams_mapping": mapping}
     if model in MAPPING2_MODELS:
-        out["ams_mapping2"] = ams_mapping2(slots)
+        out["ams_mapping2"] = ams_mapping2(slots, model)
     return out
 
 
 def project_file(seq: str, *, name: str, subtask_name: str, plate_param: str, md5: str, feeder: str,
                  url_template: str = SDCARD_URL_TEMPLATE, slots: Any = None, model: str = "",
-                 timelapse: bool = False) -> Dict[str, Any]:
+                 timelapse: bool = False, nozzle_mapping: Optional[List[int]] = None) -> Dict[str, Any]:
+    extra: Dict[str, Any] = {"nozzle_mapping": list(nozzle_mapping)} if nozzle_mapping else {}
     return {"print": {
         "sequence_id": seq,
         "command": "project_file",
@@ -491,8 +580,107 @@ def project_file(seq: str, *, name: str, subtask_name: str, plate_param: str, md
         "flow_cali": False,
         "vibration_cali": False,
         "layer_inspect": False,
-        **(slots_mapping(slots, model) if slots else feeder_mapping(feeder)),
+        **(slots_mapping(slots, model) if slots else feeder_mapping(feeder, model)),
+        **extra,
     }}
+
+
+# --- nozzle mapping before a start on H2C (docs/features/two-extruders.md) ----------------------
+# Before a start that uses the right extruder, H2C is asked which nozzle (mounted or in the rack) each filament
+# gets: ``get_auto_nozzle_mapping``, version 0, as Bambu Studio sends it (the format read from the public
+# Studio source for field names only; verified on H2C 01.01.05.00 on 2026-12-11: the reply's ``mapping`` sent
+# as ``nozzle_mapping`` started the print and the printer swapped the hotend). The lists indexed by filament
+# number have room for 32 filaments, as Studio's.
+MAX_FILAMENTS = 32
+UNUSED_TRAY = 0xFFFF
+
+
+def _packed_tray(src: Optional[str]) -> int:
+    """A feeder as ``(ams_id << 8) | slot``, the way the printer reports ``snow``: AMS slot N → unit N // 4,
+    slot N % 4; external 254/255 → 254 << 8 / 255 << 8; nothing → 0xFFFF.
+    """
+    from app.domain.slots import EXTERNAL_ID
+    if src in EXTERNAL_ID:
+        return EXTERNAL_ID[src] << 8
+    us = feeders.unit_slot(src)
+    if us is not None:
+        return us[0] << 8 | us[1]
+    return UNUSED_TRAY
+
+
+def needs_nozzle_mapping(model: str, filaments: Any) -> bool:
+    """H2C: only a start that uses the right extruder (the one with the rack). A left-only start does without
+    (Bambu Studio skips it too)."""
+    return model == "H2C" and any(isinstance(f, dict) and f.get("side") == "right" for f in filaments or ())
+
+
+def nozzle_mapping_request(seq: str, *, filaments: Any, sources: Dict[int, str],
+                           inventory: Any) -> Dict[str, Any]:
+    """``get_auto_nozzle_mapping`` (V0). ``filaments``: the file's filaments with side, nozzle, flow type,
+    filament id and group (app/files/profile.py). ``sources``: filament number → feeder (``ams:N``,
+    ``external:254``). ``inventory``: the printer's nozzles (status ``nozzle_inventory``).
+    """
+    fils = sorted((f for f in filaments if isinstance(f, dict) and f.get("id")), key=lambda f: int(f["id"]))
+    trays = [UNUSED_TRAY] * (MAX_FILAMENTS + 1)
+    # filament_seq: index = filament number, value = the position of its first use in the file's tool
+    # changes (read from the G-code, app/files/profile.py), -1 when unknown. Bambu Studio builds it from its
+    # own change sequence; ours from the G-code gave the values the printer accepted on 2026-12-11.
+    seq_list = [-1] * (max([int(f["id"]) for f in fils] or [0]) + 1)
+    for order, f in enumerate(fils):
+        n = int(f["id"])
+        if 1 <= n <= MAX_FILAMENTS:
+            trays[n] = _packed_tray(sources.get(n))
+            first = f.get("first_use")
+            seq_list[n] = int(first) if isinstance(first, int) else order
+    return {"print": {
+        "sequence_id": seq,
+        "command": "get_auto_nozzle_mapping",
+        "calibration": 0,
+        "extrude_cali_manual_mode": 0,
+        "filament_seq": seq_list,
+        "ams_mapping": trays,
+        "fila_info": [{
+            "id": int(f["id"]),
+            "direction": 1 if f.get("side") == "left" else 2,
+            "group": int(f.get("group") or 0),
+            "nozzle_d": f"{float(f.get('nozzle') or 0):.2f}",
+            "nozzle_v": str(f.get("volume") or "Standard"),
+            "cate": str(f.get("cate") or ""),
+            "color": (str(f.get("color") or "#000000").lstrip("#") + "FF").upper(),
+        } for f in fils],
+        "nozzle_info": [{
+            "pos": int(n["pos"]),
+            "nozzle_d": f"{float(n['diameter']):.2f}",
+            "nozzle_v": str(n.get("flow") or "Standard"),
+            "wear": float(n.get("wear") or 0.0),
+            "cate": str(n.get("cate") or ""),
+            "color": str(n.get("color") or "00000000"),
+        } for n in inventory or () if isinstance(n, dict) and n.get("pos") is not None and n.get("diameter")],
+    }}
+
+
+def nozzle_mapping_reply(msg: Any) -> Optional[Dict[str, Any]]:
+    """The printer's reply to ``get_auto_nozzle_mapping``: ``{sequence_id, result, reason, mapping}``, or
+    None for any other message."""
+    p = msg.get("print") if isinstance(msg, dict) else None
+    if not isinstance(p, dict) or p.get("command") != "get_auto_nozzle_mapping" or "result" not in p:
+        return None
+    mapping = p.get("mapping")
+    ok = isinstance(mapping, list) and all(isinstance(x, int) for x in mapping)
+    return {"sequence_id": str(p.get("sequence_id", "")), "result": str(p.get("result", "")).lower() or None,
+            "reason": p.get("reason") or (f"errno {p['errno']}" if p.get("errno") else None),
+            "mapping": [int(x) for x in mapping][:MAX_FILAMENTS] if ok else None}
+
+
+def mapping_covers(mapping: Optional[List[int]], filaments: Any) -> bool:
+    """Does the reply give every filament the start uses a nozzle? Index = filament number - 1."""
+    if not mapping:
+        return False
+    for f in filaments or ():
+        n = int(f.get("id") or 0) if isinstance(f, dict) else 0
+        if n < 1 or n > len(mapping) or mapping[n - 1] < 0:
+            return False
+    return True
 
 
 def print_control(seq: str, action: str) -> Dict[str, Any]:
@@ -534,5 +722,11 @@ def command_echo(msg: Any) -> Optional[Dict[str, Any]]:
     cmd = p.get("command")
     if cmd in (None, "push_status"):
         return None
+    if cmd == "get_auto_nozzle_mapping":
+        # Only the reply (with ``result``) settles the request; a copy without it is not an answer.
+        reply = nozzle_mapping_reply(msg)
+        if reply is None:
+            return {"command": cmd, "sequence_id": str(p.get("sequence_id", "")), "result": None, "pending": True}
+        return {"command": cmd, **reply}
     return {"command": cmd, "sequence_id": str(p.get("sequence_id", "")),
             "result": str(p.get("result", "")).lower() or None, "reason": p.get("reason")}

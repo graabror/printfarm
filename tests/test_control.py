@@ -208,8 +208,10 @@ def test_two_nozzle_temperatures_from_h2c_capture():
     from app.adapters.bambu.codec import BambuStatusParser
     msg = _json.loads((Path(__file__).parent / "fixtures/bambu/real/h2c_01.01.05.00_push_full.json").read_text())
     d = BambuStatusParser("H2C").parse(msg)
-    assert d.values["nozzles"] == ({"id": 0, "temp": 72.0, "target": 25.0, "active": False, "diameter": 0.8},
-                                   {"id": 1, "temp": 260.0, "target": 260.0, "active": True, "diameter": 0.8})
+    assert d.values["nozzles"] == (
+        {"id": 0, "temp": 72.0, "target": 25.0, "active": False, "diameter": 0.8, "flow": "High Flow", "side": "right"},
+        {"id": 1, "temp": 260.0, "target": 260.0, "active": True, "diameter": 0.8, "flow": "High Flow", "side": "left"})
+    assert d.values["nozzle_diameter"] == 0.8  # both mounted nozzles agree
     assert "nozzles" not in (BambuStatusParser("P1S").parse(msg).values)  # one nozzle: not set
 
 

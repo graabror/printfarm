@@ -10,7 +10,7 @@ The look follows Apple's design principles, adapted to a web app: "calm in the h
 - **Shape:** two radii (12 px for surfaces, 8 px for controls). Shadow only on layers above something (sheet, menu, message).
 - **Motion** only in response to an action, and `prefers-reduced-motion` is respected.
 - **One action per place:** one safe action on a tile, the rest in the panel; the safe choice is the default in dialogs; "Undo" instead of a warning where possible.
-- **Light and dark** both look good; the theme choice is System, Light or Dark per device.
+- **Light and dark** both look good; the theme choice is System, Light, Dark or Custom per device. Custom colours are worked out by `app/domain/palette.py`, which keeps them to the same contrast rules (see tiles-and-control.md, "Own colours").
 - **Text:** short help texts, names people recognise, a next step on empty pages, the same text keys in all languages, and missing data shown as unknown.
 
 ## Enforced by tests

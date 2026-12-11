@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_record_badge.html" import record_badge_for with context %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('files.title') }} · {{ t('app.title') }}{% endblock %}
 {% block head %}<script src="{{ asset('js/files.js') }}" defer></script><script src="{{ asset('js/quality.js') }}" defer></script>{% endblock %}
@@ -17,6 +18,7 @@
     {% if user.has_role('operator') %}<button type="button" class="btn primary files-upload-btn" data-dialog-open="uploadDlg">{{ icon('upload') }} {{ t('files.upload_button') }}</button>{% endif %}
     {# Operator 2026-12-06: the link to the full OrcaSlicer is here too, not only on a failed slice job. It is shown only when an administrator has added the address (Settings › Slicing). In the page head, since the toolbar below is full. #}
     {% if user.has_role('operator') and slice_gui_url %}<a class="btn" href="{{ slice_gui_url }}" target="_blank" rel="noopener noreferrer">{{ t('slicer.gui.open') }}</a>{% endif %}
+    {% if record_badge is defined and feature('records') %}<a class="btn" href="/files/qualified">{{ t('record.qualified.title') }}</a>{% endif %}
     <a class="btn" href="/files/trash">{{ icon('trash') }} {{ t('files.trash') }}{% if stats.trash %} ({{ stats.trash }}){% endif %}</a>
   </div>
   {# Where to save in OrcaSlicer so the file shows up here (operator 2026-12-07) #}
@@ -206,6 +208,7 @@
             <div class="file-meta muted"><span>{{ icon('printer', 13) }} {{ f.model_name }}</span><span>{{ dec(f.nozzle) if f.nozzle else '?' }} mm</span><span>{{ f.materials }}</span></div>{% endif %}
             {% if f.created_by == 'OrcaSlicer (browser)' %}<span class="chip">{{ t('files.from_orca') }}</span>{% endif %}
             {% if f.prints %}<span class="file-printed">{{ t('files.printed', n=f.prints) }}</span>{% endif %}
+            {{ record_badge_for(f) }}
             {% if f.ready_n is not none %}<span class="chip file-ready {{ 'ok' if f.ready_n else 'off' }}" data-ready-for="{{ f.id }}">{{ t('files.ready_n', n=f.ready_n) if f.ready_n else t('files.ready_none') }}</span>{% endif %}
           </div>
           {% if user.has_role('operator') and not f.profile_error_text %}<button type="button" class="btn file-print" data-print-files="{{ f.version_ids | join(',') }}"{% if send_to %} data-print-printer="{{ send_to.id }}"{% endif %} aria-label="{{ t('files.print_file', name=f.original_name) }}">{{ icon('printer', 16) }}</button>{% endif %}
@@ -222,7 +225,7 @@
             {% if user.has_role('operator') %}<td><label class="pick-hit"><input type="checkbox" name="ids" value="{{ f.id }}" class="file-pick" aria-label="{{ t('files.select', name=f.original_name) }}"></label></td>{% endif %}
             {# Beta report #11: thumbnail on the left, large image when the mouse hovers (or on focus) #}
             <td class="file-mini"><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}" tabindex="-1" aria-hidden="true">{% if f.thumb %}<img src="{{ f.thumb }}" alt="" loading="lazy"><span class="file-zoom"><img src="{{ f.thumb }}" alt="" loading="lazy"></span>{% else %}{{ icon('cube', 24) }}{% endif %}</a></td>
-            <td><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}">{{ f.original_name }}</a></td>
+            <td><a href="/files/{{ f.id }}{% if pp %}?{{ pp }}{% endif %}">{{ f.original_name }}</a> {{ record_badge_for(f) }}</td>
             <td>{% if f.profile_error_text %}<span class="chip bad">{{ t('files.unreadable') }}</span>{% else %}{{ f.model_name }} · {{ dec(f.nozzle) if f.nozzle else '?' }} mm · {{ f.materials }}{% endif %}</td>
             <td>{% if f.ready_n is not none %}<span class="chip file-ready {{ 'ok' if f.ready_n else 'off' }}" data-ready-for="{{ f.id }}">{{ t('files.ready_n', n=f.ready_n) if f.ready_n else t('files.ready_none') }}</span>{% endif %}</td>
             <td>{{ dec(f.size_text) }}</td><td>{{ f.time_text }}</td><td>{{ f.prints or '' }}</td>

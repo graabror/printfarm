@@ -8,6 +8,7 @@
     {"id": "sim-p1s-ams", "name": "P1S AMS (simulert)", "vendor": "bambu", "model": "P1S", "transport": "sim", "scenario": "idle_ams", "feeder": "ams:0"},
     {"id": "sim-p2s-noams", "name": "P2S uten AMS (simulert)", "vendor": "bambu", "model": "P2S", "transport": "sim", "scenario": "idle_no_ams", "feeder": "external"},
     {"id": "sim-h2s-ams", "name": "H2S AMS (simulert)", "vendor": "bambu", "model": "H2S", "transport": "sim", "scenario": "idle_ams", "feeder": "ams:0"},
+    {"id": "sim-h2c", "name": "H2C two extruders (simulated)", "vendor": "bambu", "model": "H2C", "transport": "sim", "scenario": "idle_h2c", "feeder": "external:254"},
     {"id": "sim-p2s-fails", "name": "P2S start failures (simulated)", "vendor": "bambu", "model": "P2S", "transport": "sim", "scenario": "start_failures", "feeder": "external"},
     {"id": "sim-coreone-fails", "name": "CORE One start failures (simulated)", "vendor": "prusa", "model": "CORE One", "transport": "sim", "scenario": "start_failures_prusa"},
     {"id": "sim-h2s-door", "name": "H2S door (simulated)", "vendor": "bambu", "model": "H2S", "transport": "sim", "scenario": "door_ready", "feeder": "external"}

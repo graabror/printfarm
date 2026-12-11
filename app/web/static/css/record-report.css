@@ -1,0 +1,89 @@
+/* The quality report (app/domain/record_report.py). Put inside the report file, so the file stands alone. A
+   document for paper: light, in the system font, and on A4 when printed or saved as PDF from the browser. */
+:root { --ink: #1d1d1f; --muted: #5f6368; --line: #d2d2d7; --soft: #f5f5f7;
+        --ok: #1f7a3a; --ok-bg: #e6f4ea; --bad: #b3261e; --bad-bg: #fce8e6; --fail: #7d4b48; --fail-bg: #f3ebea;
+        --wait: #8a5a00; --wait-bg: #fff4e0;
+        --noz: #c8384b; --bed: #2e6fba; --ch: #6b7a1f; --noz2: #8e44ad; }
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: #fff;
+       margin: 0 auto; padding: 24px; max-width: 980px; font-size: 14px; line-height: 1.4; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 3px; }
+h3 { font-size: 13px; margin: 10px 0 4px; }
+p { margin: 0 0 4px; }
+section { margin: 0 0 18px; break-inside: avoid; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.right { text-align: right; }
+.mono, code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+.extract, .preview { border: 1px solid var(--wait); background: var(--wait-bg); color: var(--ink); padding: 8px 10px;
+                     border-radius: 8px; margin-bottom: 12px; }
+.banner { display: flex; gap: 14px; align-items: center; border: 2px solid var(--wait); background: var(--wait-bg);
+          border-radius: 12px; padding: 10px 14px; }
+.banner .stamp { min-width: 140px; text-align: center; font-weight: 700; font-size: 16px; color: #fff;
+                 background: var(--wait); border-radius: 8px; padding: 10px; margin: 0; }
+.banner .headline { font-weight: 700; font-size: 16px; }
+.banner.v-approved { border-color: var(--ok); background: var(--ok-bg); }
+.banner.v-approved .stamp { background: var(--ok); }
+.banner.v-rejected { border-color: var(--bad); background: var(--bad-bg); }
+.banner.v-rejected .stamp { background: var(--bad); }
+.banner.v-failed { border-color: var(--fail); background: var(--fail-bg); }
+.banner.v-failed .stamp { background: var(--fail); }
+.figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+.figures .big { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.warn { margin: 0; padding-left: 18px; color: var(--wait); }
+.pics { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+.photo img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+.thumb img { width: 140px; height: 140px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px;
+             background: var(--soft); }
+figure { margin: 0; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.kv dd.note { white-space: pre-wrap; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
+table.events td:first-child { width: 80px; white-space: nowrap; }
+.key { display: inline-block; width: 14px; height: 0; border-top: 3px solid var(--muted); vertical-align: middle;
+       margin: 0 5px 0 0; }
+.key.noz { border-color: var(--noz); }
+.key.bed { border-color: var(--bed); }
+.key.ch { border-color: var(--ch); }
+.key.noz2 { border-color: var(--noz2); }
+.key.tgt { border-top-style: dashed; border-top-width: 2px; margin-left: 8px; }
+.legend { font-size: 12px; }
+.graph svg { width: 100%; height: auto; display: block; }
+.graph .grid { stroke: #e4e7ea; stroke-width: 1; }
+.graph .lbl { font-size: 11px; fill: var(--muted); }
+.graph .ln { fill: none; stroke-width: 1.6; }
+.graph .ln.tgt { stroke-width: 1; stroke-dasharray: 4 3; }
+.graph .noz { stroke: var(--noz); }
+.graph .bed { stroke: var(--bed); }
+.graph .ch { stroke: var(--ch); }
+.graph .noz2 { stroke: var(--noz2); }
+.proof { list-style: none; padding: 0; margin: 0; }
+.proof li { padding: 2px 0 2px 22px; position: relative; }
+.proof li::before { position: absolute; left: 0; font-weight: 700; }
+.proof li.ok::before { content: "\2713"; color: var(--ok); }
+.proof li.bad::before { content: "\2717"; color: var(--bad); }
+.proof li.na::before { content: "\2013"; color: var(--muted); }
+.proof code { color: var(--muted); }
+.sign { margin: 34px 0 0 auto; width: 260px; border-top: 1px solid var(--ink); padding-top: 3px; color: var(--muted);
+        font-size: 12px; }
+footer { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 10px; }
+@media (max-width: 700px) {
+  .figures, .pics, .cols { grid-template-columns: 1fr 1fr; }
+  .banner { flex-direction: column; align-items: stretch; }
+}
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body { padding: 0; max-width: none; font-size: 11px; }
+  h1 { font-size: 16px; }
+  .figures .big { font-size: 16px; }
+  .banner, .extract, .preview, .stamp { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  section { margin-bottom: 12px; }
+  .graph svg { max-height: 85mm; }
+}

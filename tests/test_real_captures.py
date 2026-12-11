@@ -75,7 +75,7 @@ def test_real_captures_hold_no_connection_data(path):
             assert val == 0, key
         if key in ("sn", "dev_id"):
             assert val in ("SERIAL00000000", ""), key
-        if key in ("ssid", "rtsp_url", "tutk_server"):
+        if key in ("ssid", "rtsp_url", "tutk_server", "timelapse_path"):  # the path holds the time of a print
             assert val == "", key
         if key == "mac":
             assert set(str(val)) <= set("0:"), key

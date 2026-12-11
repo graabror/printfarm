@@ -1,6 +1,6 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('nav.settings') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}<script src="{{ asset('js/settings.js') }}" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('js/settings.js') }}" defer></script><script src="{{ asset('js/palette.js') }}" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('settings.general') }}</h2>
 <section class="panel narrow">
@@ -45,7 +45,41 @@
   <p class="note">{{ t('device.help') }}</p>
   <h4>{{ t('pref.theme') }}</h4>
   <div class="seg" role="group" aria-label="{{ t('pref.theme') }}" id="themes">
-    <button type="button" data-theme-choice="system">{{ t('pref.system') }}</button><button type="button" data-theme-choice="light">{{ t('pref.light') }}</button><button type="button" data-theme-choice="dark">{{ t('pref.dark') }}</button>
+    <button type="button" data-theme-choice="system">{{ t('pref.system') }}</button><button type="button" data-theme-choice="light">{{ t('pref.light') }}</button><button type="button" data-theme-choice="dark">{{ t('pref.dark') }}</button><button type="button" data-theme-choice="custom">{{ t('pref.custom') }}</button>
+  </div>
+  <div id="palette" class="palette" hidden data-csrf="{{ csrf }}" data-l-moved="{{ t('pal.moved') }}" data-l-alike="{{ t('pal.alike') }}"
+       data-l-farm-saved="{{ t('pal.farm_saved') }}" data-l-farm-off="{{ t('pal.farm_removed') }}" data-l-failed="{{ t('pal.failed') }}"
+       {% for k in ('bg', 'panel', 'tile', 'accent', 'rack', 'line', 'muted', 'print', 'pause', 'error', 'done', 'idle') %}data-l-c-{{ k }}="{{ t('pal.c.' ~ k) }}" {% endfor %}
+       {% for k in ('normal', 'protan', 'deutan', 'tritan') %}data-l-v-{{ k }}="{{ t('pal.vision.' ~ k) }}" {% endfor %}
+       data-presets="{{ palette_presets | tojson | forceescape }}">
+    <p class="note">{{ t('pal.help') }}</p>
+    <div class="pal-presets" role="group" aria-label="{{ t('pal.presets') }}">
+      {% for k in palette_presets %}<button type="button" class="btn small" data-preset="{{ k }}">{{ t('pal.preset.' ~ k) }}</button>{% endfor %}
+    </div>
+    <div class="pal-grid">
+      {% for k in ('bg', 'panel', 'tile', 'accent') %}<label class="pal-pick"><input type="color" name="{{ k }}"> {{ t('pal.c.' ~ k) }}</label>{% endfor %}
+    </div>
+    <details class="pal-adv">
+      <summary>{{ t('pal.advanced') }}</summary>
+      <p class="muted small">{{ t('pal.advanced_help') }}</p>
+      <div class="pal-grid">
+        {% for k in ('rack', 'line', 'muted', 'print', 'pause', 'error', 'done', 'idle') %}<label class="pal-pick"><input type="color" name="{{ k }}" data-adv> {{ t('pal.c.' ~ k) }}</label>{% endfor %}
+      </div>
+      <button type="button" class="btn small" data-pal="auto">{{ t('pal.auto') }}</button>
+    </details>
+    <p class="muted small" id="palPreviewTitle">{{ t('pal.preview') }}</p>
+    <div class="pal-preview" aria-labelledby="palPreviewTitle">
+      {% for k in ('print', 'pause', 'error', 'done', 'idle', 'off') %}<div class="pal-tile c-{{ k }}"><span class="st-chip">{{ t('cls.' ~ k) if k != 'done' else t('pal.done') }}</span><span class="muted">{{ t('pal.sample') }}</span></div>{% endfor %}
+    </div>
+    <p class="small pal-notes" id="palNotes" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button type="button" class="btn primary" data-pal="save">{{ t('pal.save') }}</button>
+      <button type="button" class="btn" data-pal="try">{{ t('pal.try') }}</button>
+      <button type="button" class="btn" data-pal="reset">{{ t('pal.reset') }}</button>
+      {% if user and user.has_role('admin') %}<button type="button" class="btn" data-pal="farm">{{ t('pal.farm') }}</button>
+      {% if farm_palette %}<button type="button" class="btn" data-pal="farm-off">{{ t('pal.farm_off') }}</button>{% endif %}{% endif %}
+    </div>
+    {% if user and user.has_role('admin') %}<p class="muted small">{{ t('pal.farm_help') }}</p>{% endif %}
   </div>
   <form class="form" id="deviceForm" data-saved="{{ t('device.saved') }}" data-denied="{{ t('device.denied') }}" data-unsupported="{{ t('device.unsupported') }}" data-reset-confirm="{{ t('device.reset_confirm') }}">
     <label>{{ t('device.start_page') }}

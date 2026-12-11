@@ -51,6 +51,7 @@ from app.adapters.base import (
     UploadFailed,
 )
 from app.auth import now_iso
+from app.domain import extruders
 from app.domain import slots as slots_mod
 from app.domain.archive import Archive, ArchiveError
 from app.domain.circuits import Circuits
@@ -100,7 +101,8 @@ UPLOAD_BACKOFF_S = (60.0, 300.0, 900.0)  # the start queue: pause before a new t
 # "Send anyway" (docs/features/queue-and-start.md, K1): reasons from the file check that can be overridden. A wrong model or file
 # type cannot, because the printer cannot print the file at all.
 OVERRIDABLE_FIT = {"file.chk.nozzle", "file.chk.printer_nozzle_unknown", "file.chk.no_nozzle", "file.chk.material",
-                   "file.chk.no_material"}
+                   "file.chk.no_material", "file.chk.nozzle_side", "file.chk.nozzle_side_unknown",
+                   "file.chk.flow_side"}
 # States that give a message about the background (key, level). See app/domain/activity.py.
 ACTIVITY_STATES = {
     "START_REQUESTED": ("activity.start_sent", "info"),
@@ -736,9 +738,21 @@ class JobService:
         """All materials are approved (2026-11-23). The material is checked against what the printer has loaded.
         """
         cfg = self._printer(pid)
-        nozzle = self.manager.snapshot(pid).get("nozzle_diameter")
+        snap = self.manager.snapshot(pid)
+        nozzle = snap.get("nozzle_diameter")
+        by_side = None
+        if cfg.model in slots_mod.SIDED_MODELS and profile.format == "bambu_3mf":
+            if slots_mod.sided(profile.to_dict()):
+                # Two extruders: each side the file uses against the same side of the printer
+                noz, inv = snap.get("nozzles"), snap.get("nozzle_inventory")
+                by_side = extruders.check_sides(profile.filaments, noz.value if noz.known else None,
+                                                inv.value if inv.known else None)
+            else:
+                # The file does not say which extruder prints what (sliced for one nozzle, or read before
+                # 2026-12-11): the spool and nozzle cannot be chosen. Not overridable.
+                by_side = ([], [Msg("file.chk.no_sides")])
         v = check(profile, vendor=cfg.vendor, model=cfg.model,
-                  printer_nozzle=nozzle.value if nozzle.known else None)
+                  printer_nozzle=nozzle.value if nozzle.known else None, by_side=by_side)
         no_ams = self._no_ams(pid, profile.to_dict())
         if no_ams is not None:
             return Verdict(MISMATCH, [*(r for r in v.reasons), no_ams])
@@ -972,7 +986,7 @@ class JobService:
             return FeederPlan(None, False, None, None)
         if cfg.vendor != "bambu":
             return FeederPlan(cfg.feeder, False, None, None)
-        if slots_mod.is_multi(job["profile"]) and slots_mod.multi_supported(cfg.vendor, cfg.model):
+        if slots_mod.slot_mode(job["profile"], cfg.vendor, cfg.model):
             return self._slot_plan(job, cfg)
         mats = {m.strip().upper() for m in (job["profile"].get("materials") or []) if m}
         if job.get("material_override"):  # the print dialog: matched against the chosen material (docs/features/queue-and-start.md)
@@ -1026,6 +1040,10 @@ class JobService:
             active_src = active.value.get("source") if active.known and active.value else None
             rows = slots_mod.plan(job["profile"].get("filaments") or [], trays, prefer=[cfg.feeder, active_src])
         miss = slots_mod.missing(rows)
+        sides = slots_mod.wrong_side(rows, trays) if miss else []
+        if sides:  # two extruders: the material is loaded, but only on the other side
+            return FeederPlan(None, True, None, sides[0] if len(sides) == 1 else Msg(
+                "job.block.wrong_sides", list=slots_mod.join(sides).to_json()), slots=tuple(rows), hard=True)
         if miss:
             return FeederPlan(None, True, None, Msg("job.block.slots_missing", materials=", ".join(
                 f"{r.type}" for r in miss)), slots=tuple(rows), hard=True)
@@ -1052,9 +1070,12 @@ class JobService:
             adapter = self.manager.adapters[pid]
             remote = RemoteFile(**job["remote"])
             profile = FileProfile.from_dict(job["profile"])
+            inv = self.manager.snapshot(pid).get("nozzle_inventory")
             spec = StartSpec(remote=remote, marker=job["marker"], plate_param=profile.plate_param,
                              gcode_md5=profile.gcode_md5, feeder=plan.feeder, slots=plan.slots or None,
-                             timelapse=bool(job.get("timelapse")))
+                             timelapse=bool(job.get("timelapse")),
+                             filaments=tuple(dict(f) for f in profile.filaments if f.get("side")),
+                             nozzle_inventory=tuple(inv.value or ()) if inv.known else ())
             # Stored BEFORE sending. The unique index stops a new active start for the same printer.
             try:
                 extra = {"slots": json.dumps([r.to_json() for r in plan.slots])} if plan.slots else {}
@@ -1874,19 +1895,24 @@ class FeederPlan:
 
 
 def startable_feeder(source: str) -> bool:
-    """Feeders the start command can use (external spool and AMS slots 0–15)."""
-    return source == "external" or (source.startswith("ams:") and source[4:].isdigit() and int(source[4:]) <= 15)
+    """Feeders the start command can use (external spool, the two external spools on a two-extruder printer,
+    AMS slots 0–15 and an AMS HT, app/domain/feeders.py)."""
+    from app.domain import feeders
+    return source in ("external", "external:254", "external:255") or feeders.unit_slot(source) is not None
 
 
 def feeder_msg(source: Optional[str]) -> Msg:
     """The feeder's name as a translatable message (the same texts as on the status wall)."""
     if source == "external":
         return Msg("feeder.external")
+    if source in ("external:254", "external:255"):  # two extruders: 254 is the left spool, 255 the right one
+        return Msg("feeder.external_left") if source == "external:254" else Msg("feeder.external_right")
     if source and source.startswith("external:"):
         return Msg("feeder.external_n", n=source.split(":", 1)[1])
-    if source and source.startswith("ams:") and source[4:].isdigit():
-        n = int(source[4:])
-        return Msg("feeder.ams", unit=n // 4 + 1, slot=n % 4 + 1)
+    from app.domain import feeders
+    parts = feeders.label_parts(source)
+    if parts is not None:
+        return Msg(parts[0], **parts[1])
     return Msg("ui.unknown")
 
 

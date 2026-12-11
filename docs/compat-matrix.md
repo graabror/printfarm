@@ -13,10 +13,57 @@ Run the relevant tests again after firmware changes.
 | Bambu Lab P1S | 01.10.00.00 | LAN Only Mode | verified on printer | verified on printer (one-off script, not the app yet) | open | 2026-11-23 | 0.6 mm nozzle. Operator test M2 passed: state, progress, time remaining, job, pause, error codes and nozzle match the screen |
 | Prusa CORE One L | 6.8.1+16182 | PrusaLink | verified on printer | verified on printer (one-off script, not the app yet) | open | 2026-11-22 | Part C and A3 passed. **In production from 2026-11-22, not used for testing** |
 | Prusa CORE One | 6.8.1+16182 | PrusaLink | verified on printer. A3 and C accepted from CORE One L (same firmware) | open | open | 2026-11-23 | Test printer for Prusa. 0.4 mm. The API does not report the model; it is confirmed by the operator |
-| Bambu Lab P2S | 01.01.02.00 / 01.03.00.00 | LAN Only Mode | verified on printer (filament, material lock) | verified on printer (871, fw 01.01.02.00) | verified on printer (`ftp:///`, start observed, pause gives a note) | 2026-11-24 | Model key `N7` confirmed from a sliced file. Test printer: 871 (.53, 0.6 mm, from 2026-11-24). 942 (.218) is read-only |
-| Bambu Lab X1C | – | – | open | open | open | 2026-11-23 | Read-only (production). Model key `BL-P001` confirmed from a sliced file (0.6 mm) |
+| Bambu Lab P2S | 01.01.02.00 / 01.03.00.00 | LAN Only Mode | verified on printer (filament, material lock) | verified on printer (P2S test printer, fw 01.01.02.00) | verified on printer (`ftp:///`, start observed, pause gives a note) | 2026-11-24 | Model key `N7` confirmed from a sliced file. Test printer: the P2S test printer (0.6 mm, from 2026-11-24). The other P2S is read-only |
+| Bambu Lab X1C | 01.11.02.00 | LAN Only Mode | verified on printer (one-off scripts, not the app yet): status, light, pause, resume, stop | verified on printer (one-off script, FTPS) | verified on printer (`file:///sdcard`, external spool, job name on the screen; one-off script) | 2026-12-11 | The X1C test printer, from 2026-12-11, 0.4 mm `HX01`, no AMS. Model key `BL-P001` confirmed from sliced files. See "H2C and X1-Carbon test" below |
 | Bambu Lab H2S | 01.03.00.00 | LAN Only Mode | verified on printer (filament) | verified on printer (426 after STOR accepted with SIZE) | verified on printer (`ftp:///`, start observed) | 2026-11-23 | Test printer H2S, 0.6 mm. Model key `O1S`. ASA |
-| Bambu Lab H2C | – | – | open | open | open | – | Read-only (production, and the model is read-only until it has been tested). Model key `O1C2` from Bambu Studio, not confirmed with a file. Two nozzles |
+| Bambu Lab H2C | 01.01.05.00 | LAN Only Mode | verified on printer (test printer, 2026-12-11) | verified on printer (`ftp:///`) | verified on printer from a script (left, and both sides with the nozzle mapping); from the app simulated | 2026-12-11 | Assumed since 2026-12-11: start per side ([two-extruders.md](features/two-extruders.md)). Model key `O1C2` confirmed with a Bambu Studio 02.09.01.70 file. Two extruders and a nozzle rack. See "H2C and X1-Carbon test" below |
+| Bambu Lab X2D | 01.02.00.00 | Bound to a Bambu account (not LAN Only Mode), reached over a VPN | recorded (capture script): status, nozzles, AMS, lights; light off and on verified | open (FTPS login and listing verified; upload refused with `553` without a USB stick) | open | 2026-12-11 | The model stays read-only in the app. Two fixed nozzles, no rack; three AMS units behind a filament switch. See "X2D test" below |
+
+## H2C and X1-Carbon test (2026-12-11)
+
+Run with stand-alone scripts against the two test printers (never a second app), the operator at the printers.
+Recordings in `tests/fixtures/bambu/real/` (`h2c_01.01.05.00_*`, `x1c_01.11.02.00_*`), checked in
+`tests/test_real_captures_h2c_x1c.py`. Prints were started on the screen by the operator, except the X1C start.
+
+| Finding | Model | Result | Status |
+|---|---|---|---|
+| Light (`ledctrl`): echo `success` per light; H2C needs `chamber_light` and `chamber_light2` | Both | The light followed within about 1.5 s | **verified on printer** (operator saw it) |
+| Pause and resume while idle | Both | Echo `FAIL`, reason `ERROR STATE` (capitals); the app reads results in lower case | verified on printer |
+| Speed level during the preparation stages | Both | Echo `SUCCESS`, but `spd_lvl` stays 2. Not tried while layers print | partial |
+| Pause, resume, stop during a print | Both | Echo `SUCCESS`; `PAUSE` within 1.5 s, `RUNNING` again; stop gives `FAILED` with `PRINT_ERROR_0300_400C` for about 5–20 s | **verified on printer** |
+| Start from a script: FTPS upload, then `project_file` with `file:///sdcard/<name>`, external spool | X1C | Printed, with the job name on the screen | **verified on printer** |
+| Start from a script on the left extruder, external spool 254, `ftp:///<name>` | H2C | With the app's mapping today (`use_ams` false, `ams_mapping` empty): accepted, then held in stage 4 (changing filament) with `PRINT_ERROR_07FF_C006` (`07FF_8006` while paused). With Bambu Studio's mapping for an external spool (`ams_mapping` `[-1]`, `ams_mapping2` `[{"ams_id": 254, "slot_id": 0}]`): echo `SUCCESS`, stages 29, 13, 74, 72, 4, 54, 39, 8, left extruder active. A file sliced in the Bambu Studio GUI printed its first layer; a file sliced with the Bambu Studio 02.09.01.70 command line laid its purge line and then no filament (cause not found) | **verified on printer** (Studio file) |
+| Start refused while the printer loads filament (`ams_status` 263) | H2C | Echo `FAIL`, reason `ERROR STATE`; the same start went through once loading had ended | **verified on printer** |
+| `get_auto_nozzle_mapping` (the request Bambu Studio sends before a start on the right extruder), then `project_file` with `nozzle_mapping` | H2C | Five PLA, one on the left from spool 254 and four on the right from the AMS, four nozzle groups on the right. The printer answered one position per filament: `[16, 1, 17, 16, 17, -1, …]` (1 = left, 16 and 17 = rack places). The start with that mapping was accepted; the printer swapped the right hotend in the preparation (seen in `device.nozzle.exist` and `holder.stat`) and went to stage 39 with no prompt. Stopped before the first colour change | **verified on printer** |
+| Top-level `nozzle_diameter`/`nozzle_type` (0.8, `HH01-0.8`) differ from the mounted nozzles (0.4 `HS01` both, confirmed on the screen) | H2C | The nozzle check must use `device.nozzle.info` through `extruder.info[].hnow` | **verified on printer** |
+| A file from Bambu Studio puts four filaments on four nozzles of the right extruder (`<nozzle>` elements, `filament_maps` `2 2 2 2`) | H2C | A multi-colour print changes hotends from the rack; the start needs Bambu Studio's nozzle mapping | seen in a file |
+| Stage numbers 54 (X1C, "Homing toolhead" on the screen), 39, 72 and 74 (H2C) | Both | Shown as "Stage N" until 2026-12-11; 39, 72 and 74 now named after Bambu Studio's stage list; 54 stays "Stage 54" (Bambu Studio says waiting for the bed, the X1C screen said homing) | verified on printer; the names not checked against the screen |
+| X1C firmware 01.11 sends the chamber temperature only in `device.ctc`, not `chamber_temper` | X1C | Read correctly (27 °C) | recorded |
+| Filament unload prompt: `PRINT_ERROR_07FF_C003` and `HMS_07FF_2000_0002_0004` while unloading | X1C | Cleared when the spool was out | recorded |
+| Camera: RTSPS port 322 answers only with "LAN-only liveview" on; H.264 with Digest authentication | Both | Not fetched as an image (no ffmpeg on the test machine) | partial |
+| FTPS: vsFTPd; print files in the root; `/sdcard` empty | Both | As on P2S and H2S | verified on printer |
+
+## X2D test (2026-12-11)
+
+Read only, from the Mac over a VPN, with the printer bound to a Bambu account (not in LAN Only Mode). Recordings
+in `tests/fixtures/bambu/real/` (`x2d_01.02.00.00_*`), checked in `tests/test_real_captures_x2d.py`. Besides `get_version` and
+`pushall`, the operator approved one light test and one upload of a small text file (no print, no motion).
+
+| What | Result | Status |
+|---|---|---|
+| MQTT 8883 and FTPS 990 with the LAN access code while bound to the account | Login accepted on both; the same certificate on both ports | **verified on printer** |
+| Over the VPN | TCP connect about 47 ms, ping 45–157 ms; FTPS passive data port works; a listing takes about 0.4 s | **verified on printer** |
+| Light (`ledctrl` `chamber_light`) off, then back on, while bound to the account | Echo `success` in about 0.1 s; `lights_report` followed within about 2.5 s; the light was left as it was | **verified on printer** |
+| FTPS upload of a small text file to the root, without a USB stick | `553 Could not create file`; nothing was left on the printer. The FTPS root holds only `.` and `..`, and no folder can be entered (`/sdcard`, `/userdata`, `/media` and others give `550`): the 1 GB internal memory is not reached over FTPS. Bambu Studio's device file marks the X2D, like the H2S and P2S, as able to print without storage (`support_print_without_sd`), which Studio does by its own route, not FTPS. So the app, which sends by FTPS, needs a USB stick in an X2D (to be confirmed with one in it) | **verified on printer** (refusal) |
+| Camera, RTSPS 322 | Port closed: "LAN-only liveview" is off (`rtsp_url` empty) | open |
+| Status messages | A full status message (about 13 KB) about every 1.2 s, also when idle; no short delta messages | recorded |
+| Nozzles | Two fixed nozzles, `device.nozzle.info` ids 0 and 1, `exist` 3, no `holder`: no rack. New flow-type codes `HH05` and `HS05`. Top-level `nozzle_diameter`/`nozzle_type` are extruder 0's. Bambu Studio 02.09.01.70's device file for `N6` names id 0 "Auxiliary" and id 1 "Main" where the H2D and H2C have "Right" and "Left", and its machine profile puts the Direct Drive extruder (the main one, left on the printer) first and the Bowden second: the same numbering as the H2C (0 = right, 1 = left). Nozzle range 0–300 °C (H2D 350) | recorded; from Bambu Studio's files, not seen at the printer |
+| AMS | Two AMS 2 Pro and an AMS HT (unit id 128), all with bits 8–11 of `info` = 0xE: behind the filament switch (`device.fila_switch`, module "Filament Track Switch"), so no unit belongs to one side. Two external spools, 254 and 255, in `vir_slot`. The app reads the AMS HT as `ams:512`, "AMS HT 1", and it can be chosen as a feeder; a print from it is allowed but not tried (`ams_mapping` 128 and `ams_mapping2` 128/0 as Bambu Studio counts it; allowed untested by the operator 2026-12-11, VERIFY) | recorded |
+| Chamber | Only in `device.ctc.info.temp`; no `chamber_temper`. Read from there (24 °C in the recording), as on H2S, H2C, P2S and X1C | recorded |
+| Lights | `chamber_light` and `work_light` in `lights_report` | recorded |
+| Storage | `sdcard` false and the FTPS root empty: the X2D takes a USB stick, and none was in it. 1 GB internal memory for timelapses (`device.cam`) | recorded |
+| Door | `stat` `0x248000`, door bit `0x00800000` clear; not tried with the door open | open |
+| Extra devices in the report | `laser`, `fourth_axis`, `ext_tool`, `airduct`, `screen` | recorded |
 
 ## The door (2026-12-08)
 
@@ -44,8 +91,9 @@ PrusaSlicer's command line could not be used for test cubes: it makes files with
 | H2S | tested | `O1S` | file | **verified**: status, transfer, start |
 | X1C | assumed | `BL-P001` | file | open (the only X1C is in production and read-only) |
 | X1, X1E, P1P, A1, A1 mini | assumed | `BL-P002`, `C13`, `C11`, `N2S`, `N1` | profile file | open |
-| H2C | read-only | `O1C2` | profile file | open (production) |
-| H2D, H2D Pro, X2D, A2L, H3C | read-only | `O1D`, `O1E`, `N6`, `N9`, `N10` | profile file | open |
+| H2C | assumed | `O1C2` | file | start per side built and simulated; the start commands verified on the test printer from a script (2026-12-11) |
+| X2D | read-only | `N6` | profile file | status recorded 2026-12-11 (read only) |
+| H2D, H2D Pro, A2L, H3C | read-only | `O1D`, `O1E`, `N9`, `N10` | profile file | open |
 
 All 15 models in Bambu Studio 02.09.01.70 are added.
 
@@ -96,7 +144,8 @@ Decided after three tested Bambu models (P1S, P2S and H2S). They use the same lo
 |---|---|---|
 | Tested | P1S (`C12`), P2S (`N7`), H2S (`O1S`) | Everything; the material is confirmed by the printer |
 | Assumed | X1C (`BL-P001`), X1 (`BL-P002`), X1E (`C13`), P1P (`C11`), A1 (`N2S`), A1 mini (`N1`) | One nozzle. Start URL `file:///sdcard` like P1S. Slot choice and material lock are used, but the material is not counted as confirmed, so the operator checks the filament together with the plate. A wrong start URL gives a rejected start |
-| Read-only | H2C (`O1C2`), H2D (`O1D`), H2D Pro (`O1E`), X2D (`N6`), A2L (`N9`), H3C (`N10`) | Status is shown. Files and start are blocked whatever is chosen on the printer. Two nozzles (H2C, H2D, H2D Pro, X2D) or a new family (A2L, H3C) |
+| Assumed, two extruders (operator 2026-12-11) | H2C (`O1C2`) | Start URL `ftp:///`. Each filament from its own side, the nozzle checked per side, and the printer's nozzle mapping before a start on the right ([two-extruders.md](features/two-extruders.md)) |
+| Read-only | H2D (`O1D`), H2D Pro (`O1E`), X2D (`N6`), A2L (`N9`), H3C (`N10`) | Status is shown. Files and start are blocked whatever is chosen on the printer. Two nozzles (H2D, H2D Pro, X2D) or a new family (A2L, H3C) |
 
 Simulated: tests in `tests/test_milestone_b.py`. Physically verified: only the tested models. Developer Mode and LAN mode must be available in each printer's firmware (Bambu wiki: the X series first, P and A later).
 
@@ -214,12 +263,12 @@ Read with the app and `scripts/capture_bambu.py`, reading only. No commands beyo
 
 | Finding | Applies to | Consequence | Status |
 |---|---|---|---|
-| The external spool is reported in `vir_slot` (list, id 254/255), not `vt_tray` | P2S, H2S, H2C | Read as "External spool". H2C has two: "External spool 254/255" | **verified against the screen** 2026-11-23: P2S 871 ASA, H2C ASA external and PETG in AMS, H2S ASA (the operator) |
+| The external spool is reported in `vir_slot` (list, id 254/255), not `vt_tray` | P2S, H2S, H2C | Read as "External spool". H2C has two: "Left external spool" (254) and "Right external spool" (255) | **verified against the screen** 2026-11-23: P2S test printer ASA, H2C ASA external and PETG in AMS, H2S ASA (the operator) |
 | `device.*.info.temp` is packed as (target << 16) \| actual | P2S, H2S, H2C | Chamber from `device.ctc` (P2S 54 °C, H2C 50 °C, H2S 29 °C). Bed and nozzle match the unencoded fields | bed and nozzle checked against the unencoded fields. Chamber **verified against the screen** for H2S 2026-11-24 (23 °C). P2S and H2C not confirmed |
 | Active feeder: `device.extruder.info[].snow` = (unit << 8) \| slot, 0xFFFF = none | P2S, H2S, H2C | Used before `ams.tray_now` | **verified against the screen** for H2S 2026-11-24 (external spool active). H2C showed external 254 (ASA) active while AMS slot 2 has PETG, not confirmed |
 | Active extruder: bits 4–7 in `device.extruder.state` | H2C | 0x8112 gives extruder 1 | interpreted, **must be confirmed** |
 | The external spool on P2S has id 255, on P1S 254 | P2S | The start command for the external spool uses `use_ams: false` without a slot id, so the id is not used. To be confirmed at the first start on P2S | open |
-| `nozzle_diameter` at the top level is one value also on H2C | H2C | The nozzle check per nozzle must use `device.nozzle.info` (id 0 and 1 are mounted, 16–21 are in the holder) | open |
+| `nozzle_diameter` at the top level is one value also on H2C | H2C | Wrong on H2C (0.8 while both held 0.4, 2026-12-11): not read on two-extruder models. The nozzle check per side uses `device.nozzle.info` (id 0 and 1 are mounted, 16–21 are in the rack) | **verified on printer** 2026-12-11 |
 | An empty spool is reported as colour `00000000` | H2S | Treated as an empty slot: kept in the list with no type, so the tile draws "–" (2026-12-11; before, the slot was left out) | simulated |
 
 ## Milestone B: first start on H2S (2026-11-23)
@@ -227,10 +276,10 @@ Read with the app and `scripts/capture_bambu.py`, reading only. No commands beyo
 | Finding | Applies to | Consequence | Status |
 |---|---|---|---|
 | FTPS answers `426 Failure reading network stream` after STOR, but the whole file is on the printer (SIZE matches) | H2S fw 01.03.00.00 | 426 is accepted only when SIZE confirms the full size. Otherwise the file is deleted as before | verified on printer |
-| `project_file` with `url: file:///sdcard/<name>` is rejected with "ERROR STATE" and PRINT_ERROR_0500_4002 "Unsupported print file path or name". Nothing is printed | H2S | The start URL is set per model. H2S, H2C and P2S use `ftp:///<name>` | **verified on printer (H2S, P2S)**: H2S rejected with `file:///sdcard`, started with `ftp:///` (job 7). P2S 871 started with `ftp:///` (job 10, 2026-11-24). H2C not tested |
+| `project_file` with `url: file:///sdcard/<name>` is rejected with "ERROR STATE" and PRINT_ERROR_0500_4002 "Unsupported print file path or name". Nothing is printed | H2S | The start URL is set per model. H2S, H2C and P2S use `ftp:///<name>` | **verified on printer (H2S, P2S)**: H2S rejected with `file:///sdcard`, started with `ftp:///` (job 7). The P2S test printer started with `ftp:///` (job 10, 2026-11-24). H2C not tested |
 | The spool re-registered on the screen (ASA → PLA → ASA) | H2S, P2S | The material lock follows the printer's message in under 1 s | **verified on printer** 2026-11-24 (H2S job 9, P2S job 10) |
 | Pause from the screen after a start | H2S, P2S | "Started, but the printer stopped: Paused", the job list shows "Stopped". The note includes standing camera warnings | **verified on printer** 2026-11-24 (job 9) |
-| Cancelled on the screen after spaghetti (P2S 871, job 15, 2026-11-24) | P2S fw 01.01.02.00 | The printer reported `FAILED` **without** `PRINT_ERROR_0300_400C` (job 10 the same day had the code). The app set the outcome to FAILED, and the queue held the printer with a message. A cancel therefore cannot be told apart from a failure reliably by the code alone | **verified on printer**: hold and message worked as intended |
+| Cancelled on the screen after spaghetti (P2S test printer, job 15, 2026-11-24) | P2S fw 01.01.02.00 | The printer reported `FAILED` **without** `PRINT_ERROR_0300_400C` (job 10 the same day had the code). The app set the outcome to FAILED, and the queue held the printer with a message. A cancel therefore cannot be told apart from a failure reliably by the code alone | **verified on printer**: hold and message worked as intended |
 | The X1C in production has PLA (the operator) | X1C | Not registered in the app yet | – |
 
 ## Control from the app (docs/features/tiles-and-control.md, 2026-11-24)
@@ -243,7 +292,7 @@ Read with the app and `scripts/capture_bambu.py`, reading only. No commands beyo
 | The state after `DELETE` is STOPPED, after about 39 s | CORE One | Test 2026-11-24, CORE One test 2 | verified on printer |
 | There is a documented command to clear errors | Bambu, Prusa | Not found in OpenBambuAPI or PrusaLink OpenAPI | open |
 | Temperature per nozzle in `device.extruder.info[].temp`, packed as (target << 16) \| actual; active nozzle from bits 4–7 in `extruder.state` | H2C | Capture 2026-11-23 (72/25 and 260/260) | verified against the capture, not against the screen |
-| Which `id` is the left and the right nozzle | H2C, H2D | Not documented | open (shown as "Nozzle 1/2") |
+| Which `id` is the left and the right nozzle | H2C, H2D | Extruder 0 is the right (main), 1 the left (Bambu Studio's names; the right start of 2026-12-11 used extruder 0). An AMS unit's side is bits 8–11 of `ams[].info` | **verified on printer** for H2C 2026-12-11; H2D open |
 | H2C reports progress without a job name during a print | H2C | Observed 2026-11-24 (H2C) | verified on printer |
 | After a cancel, `FAILED` and `PRINT_ERROR_0300_400C` remain, also after acknowledgement on the screen (the status is fresh, but does not change) | P2S (fw 01.03.00.00) | Observed 2026-11-24 at 13:59 | verified on printer. "Wait for acknowledgement" therefore does not work on P2S after a cancel, and the code no longer blocks a new start |
 | Pause from the app is shown as PAUSED after 2 s | CORE One (fw 6.8.1) | Test 2026-11-24, CORE One test 2 | verified on printer |
@@ -256,7 +305,7 @@ Read with the app and `scripts/capture_bambu.py`, reading only. No commands beyo
 |---|---|---|---|
 | CORE One (test and test 2) | 8.0.2+17092 | 8.0.2 | Updated since M2 (was 6.8.1). Run the transfer and start tests again |
 | P1S | 01.10.00.00 | 01.10.00.00 | One package for the whole P1 series |
-| P2S (871, 942) | 01.03.00.00 | 01.03.00.00 | |
+| P2S (test printer and read-only P2S) | 01.03.00.00 | 01.03.00.00 | |
 | H2S | 01.03.00.00 | 01.03.00.00 | |
 | H2C | 01.01.05.00 | 01.03.00.00 or 01.01.05.00 | Two packages (O1C and O1C2-V2). Which applies is open |
 

@@ -60,6 +60,9 @@ class FakeBambuPrinter:
         # project_file: success | fail | silent (no echo) | drop (disconnect after receipt)
         self.project_file_mode = "success"
         self.start_on_project_file = True
+        # get_auto_nozzle_mapping (H2C): success (reply with ``nozzle_mapping``) | fail | silent (no reply)
+        self.nozzle_map_mode = "success"
+        self.nozzle_mapping: List[int] = [16, 1] + [-1] * 30
         self.connects = 0
         self.port = 0
         self._cert_n = 0
@@ -141,10 +144,22 @@ class FakeBambuPrinter:
                         writer.write(mqtt.publish(self.report_topic, json.dumps(self.full_status).encode(), 0))
                     if "info" in body and body["info"].get("command") == "get_version":
                         writer.write(mqtt.publish(self.report_topic, json.dumps(self.version).encode(), 0))
+                    if body.get("print", {}).get("command") == "get_auto_nozzle_mapping":
+                        p = body["print"]
+                        if self.nozzle_map_mode in ("success", "fail"):
+                            ok = self.nozzle_map_mode == "success"
+                            reply = {"print": {"command": "get_auto_nozzle_mapping", "sequence_id": p["sequence_id"],
+                                               "result": "success" if ok else "fail", "errno": 0 if ok else 5,
+                                               "reason": "" if ok else "no nozzle", "type": "auto",
+                                               "mapping": list(self.nozzle_mapping) if ok else []}}
+                            writer.write(mqtt.publish(self.report_topic, json.dumps(reply).encode(), 0))
                     if body.get("print", {}).get("command") == "project_file":
                         if self.project_file_mode == "drop":
                             return
                         p = body["print"]
+                        if self.project_file_mode == "error_state":  # H2C while it loads filament (2026-12-11)
+                            echo = {"print": {**p, "result": "FAIL", "reason": "ERROR STATE", "err_code": 84033549}}
+                            writer.write(mqtt.publish(self.report_topic, json.dumps(echo).encode(), 0))
                         if self.project_file_mode in ("success", "fail"):
                             echo = {"print": {**p, "result": self.project_file_mode, "reason": ""}}
                             writer.write(mqtt.publish(self.report_topic, json.dumps(echo).encode(), 0))

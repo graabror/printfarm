@@ -1,0 +1,179 @@
+[
+ {
+  "echo": {
+   "system": {
+    "command": "ledctrl",
+    "interval_time": 0,
+    "led_mode": "off",
+    "led_node": "chamber_light",
+    "led_off_time": 500,
+    "led_on_time": 500,
+    "loop_times": 0,
+    "reason": "",
+    "result": "success",
+    "sequence_id": "pftd930df"
+   }
+  },
+  "sent": "light off",
+  "test": "light"
+ },
+ {
+  "echo": {
+   "system": {
+    "command": "ledctrl",
+    "interval_time": 0,
+    "led_mode": "off",
+    "led_node": "chamber_light2",
+    "led_off_time": 500,
+    "led_on_time": 500,
+    "loop_times": 0,
+    "reason": "",
+    "result": "success",
+    "sequence_id": "pftd930dfn1"
+   }
+  },
+  "sent": "light off",
+  "test": "light"
+ },
+ {
+  "echo": {
+   "system": {
+    "command": "ledctrl",
+    "interval_time": 0,
+    "led_mode": "on",
+    "led_node": "chamber_light",
+    "led_off_time": 500,
+    "led_on_time": 500,
+    "loop_times": 0,
+    "reason": "",
+    "result": "success",
+    "sequence_id": "pftbe965a"
+   }
+  },
+  "sent": "light on",
+  "test": "light"
+ },
+ {
+  "echo": {
+   "system": {
+    "command": "ledctrl",
+    "interval_time": 0,
+    "led_mode": "on",
+    "led_node": "chamber_light2",
+    "led_off_time": 500,
+    "led_on_time": 500,
+    "loop_times": 0,
+    "reason": "",
+    "result": "success",
+    "sequence_id": "pftbe965an1"
+   }
+  },
+  "sent": "light on",
+  "test": "light"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "pause",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "",
+    "reason": "ERROR STATE",
+    "result": "FAIL",
+    "sequence_id": "pft3c9cb7"
+   }
+  },
+  "sent": "pause",
+  "test": "pause-idle"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "resume",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "",
+    "reason": "ERROR STATE",
+    "result": "FAIL",
+    "sequence_id": "pft6f5b45"
+   }
+  },
+  "sent": "resume",
+  "test": "pause-idle"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "print_speed",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "3",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pftbe39e6"
+   }
+  },
+  "sent": "speed 3",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "print_speed",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "2",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft13b7bf"
+   }
+  },
+  "sent": "speed 2",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "pause",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft6adafb"
+   }
+  },
+  "sent": "pause",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "resume",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pftdd27d9"
+   }
+  },
+  "sent": "resume",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "stop",
+    "err_code": 0,
+    "is_from_mqtt": true,
+    "param": "",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft43aba8"
+   }
+  },
+  "sent": "stop",
+  "test": "print-control"
+ }
+]

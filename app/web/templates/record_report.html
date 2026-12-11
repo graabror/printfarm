@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+{# The quality report (app/domain/record_report.py). One file that stands alone: no link out, no script. Each part an
+   export can leave out is marked with part comments; the comment extract marks where an export writes its note. #}
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="printfarm">
+<title>{{ title }}</title>
+<style>
+{{ style }}
+</style>
+</head>
+<body>
+<header class="head">
+  <div>
+    <h1>{{ title }}</h1>
+    <p class="muted">{{ sub }}{% if site %} · {{ site }}{% endif %}</p>
+  </div>
+  <p class="muted right">{{ generated }}</p>
+</header>
+<!--extract-->
+{% if preview %}<p class="preview">{{ t('record.report.preview_banner') }}</p>{% endif %}
+
+<section class="banner v-{{ verdict or 'none' }}">
+  <p class="stamp">{{ t('record.verdict.' ~ verdict) if verdict else t('record.report.not_inspected') }}</p>
+  <div>
+    <p class="headline">{{ headline }}</p>
+    <p>{{ t('record.report.for_process', process=process) }}</p>
+    <p class="muted">{{ t('record.report.outcome_line', outcome=outcome) }}{% if inspected_by %} · {{ inspected_by }}{% endif %}{% if corrected %} · {{ corrected }}{% endif %}</p>
+  </div>
+</section>
+
+<section class="figures">
+  {% for k, v, note in figures %}<div><p class="muted">{{ k }}</p><p class="big">{{ v }}</p>{% if note %}<p class="muted small">{{ note }}</p>{% endif %}</div>{% endfor %}
+</section>
+
+{% if warnings %}
+<section>
+  <h2>{{ t('record.report.s_warnings') }}</h2>
+  <ul class="warn">{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  <p class="muted small">{{ t('record.report.warnings_note') }}</p>
+</section>
+{% endif %}
+
+<div class="pics">
+<!--part:photo-->
+<section class="photo">
+  <h2>{{ t('record.part.photo') }}</h2>
+  {% if photo %}<figure><img src="{{ photo }}" alt="{{ t('record.part.photo') }}"><figcaption class="muted small">{{ photo_name }}</figcaption></figure>
+  {% else %}<p class="muted">{{ photo_none }}</p>{% endif %}
+</section>
+<!--/part:photo-->
+<!--part:preview-->
+<section class="thumb">
+  <h2>{{ t('record.part.preview') }}</h2>
+  {% if thumb %}<img src="{{ thumb }}" alt="{{ t('record.part.preview') }}">{% else %}<p class="muted">–</p>{% endif %}
+  <p class="muted small">{{ t('record.report.preview_note') }}</p>
+</section>
+<!--/part:preview-->
+</div>
+
+<div class="cols">
+<!--part:file-->
+<section>
+  <h2>{{ t('record.part.file') }}</h2>
+  <dl class="kv">{% for k, v, mono in file_rows %}<dt>{{ k }}</dt><dd{% if mono %} class="mono"{% endif %}>{{ v }}</dd>{% endfor %}</dl>
+</section>
+<!--/part:file-->
+<!--part:machine-->
+<section>
+  <h2>{{ t('record.part.machine') }}</h2>
+  <dl class="kv">{% for k, v in machine_rows %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+  <!--part:serial--><dt>{{ t('record.part.serial') }}</dt><dd class="mono">{{ serial }}</dd><!--/part:serial-->
+  </dl>
+  <p class="muted small">{{ t('record.report.hours_note') }}</p>
+</section>
+<!--/part:machine-->
+</div>
+
+<!--part:temps-->
+<section>
+  <h2>{{ temps_title }}</h2>
+  {% if channels %}
+  <table>
+    <thead><tr><th></th><th>{{ t('record.report.target') }}</th><th>{{ t('record.report.min') }}</th><th>{{ t('record.report.max') }}</th><th>{{ t('record.report.mean') }}</th><th>{{ t('record.report.within', band=band) }}</th><th>{{ t('record.report.drop') }}</th></tr></thead>
+    <tbody>{% for c in channels %}<tr><th scope="row"><span class="key {{ c.cls }}"></span>{{ c.name }}</th><td>{{ c.target }}</td><td>{{ c.min }}</td><td>{{ c.max }}</td><td>{{ c.mean }}</td><td>{{ c.within }}</td><td>{{ c.drop }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">{{ t('record.report.no_temps') }}</p>{% endif %}
+  <p class="muted small">{{ temps_note }}</p>
+</section>
+<!--/part:temps-->
+
+<!--part:graph-->
+<section class="graph">
+  <h2>{{ t('record.graph') }}</h2>
+  {% if graph %}
+  <svg class="report-graph" viewBox="0 0 {{ graph.W }} {{ graph.H }}" role="img" aria-label="{{ t('record.graph') }}">
+    {% for g in graph.grid %}<line class="grid" x1="{{ graph.x0 }}" x2="{{ graph.x1 }}" y1="{{ g.y }}" y2="{{ g.y }}"/><text class="lbl" x="{{ graph.x0 - 6 }}" y="{{ g.y }}" dy="4" text-anchor="end">{{ g.label }}</text>{% endfor %}
+    {% for k in graph.ticks %}<text class="lbl" x="{{ k.x }}" y="{{ graph.tick_y }}" text-anchor="middle">{{ k.label }}</text>{% endfor %}
+    {% for l in graph.lines %}<path class="ln {{ l.cls }}" d="{{ l.d }}"/>{% endfor %}
+  </svg>
+  <p class="legend">{% for k in graph['keys'] %}<span class="key {{ k }}"></span>{{ t('record.ch.' ~ {'noz': 'nozzle', 'bed': 'bed', 'ch': 'chamber', 'noz2': 'nozzle2'}[k]) }} {% endfor %}<span class="key tgt"></span>{{ t('record.target') }}</p>
+  {% else %}<p class="muted">{{ t('record.report.no_samples') }}</p>{% endif %}
+</section>
+<!--/part:graph-->
+
+<!--part:events-->
+<section>
+  <h2>{{ t('record.events') }}</h2>
+  {% if events %}<table class="events"><tbody>{% for e in events %}<tr>{% if e.more %}<td></td><td class="muted">{{ t('record.report.events_more', n=events_more) }}</td>{% else %}<td class="mono">{{ e.time }}</td><td>{{ e.text }}</td>{% endif %}</tr>{% endfor %}</tbody></table>
+  {% else %}<p class="muted">–</p>{% endif %}
+</section>
+<!--/part:events-->
+
+<!--part:proof-->
+<section>
+  <h2>{{ t('record.report.s_proof') }}</h2>
+  {% if proof %}<ul class="proof">{% for p in proof %}<li class="{{ 'ok' if p.ok else 'na' if p.ok is none else 'bad' }}"><span>{{ p.text }}</span> <code>{{ p.ref }}</code></li>{% endfor %}</ul>
+  {% else %}<p class="muted">{{ t('record.report.proof_pending') }}</p>{% endif %}
+  {% if sums %}<p class="muted small mono">{{ sums }}</p>{% endif %}
+  <p class="muted small">{{ t('record.report.proof_note') }}</p>
+</section>
+<!--/part:proof-->
+
+<!--part:inspection-->
+<section class="inspection">
+  <h2>{{ t('record.inspection') }}</h2>
+  {% if inspection %}
+  <dl class="kv">
+    <dt>{{ t('record.verdict') }}</dt><dd><b>{{ inspection.verdict }}</b></dd>
+    <dt>{{ t('record.defects') }}</dt><dd>{{ inspection.defects }}</dd>
+    <dt>{{ t('record.plate_type') }}</dt><dd>{{ inspection.plate_type }}</dd>
+    <dt>{{ t('record.lot') }}</dt><dd>{{ inspection.lot }}</dd>
+    <dt>{{ t('record.report.inspected') }}</dt><dd>{{ inspection.by }}</dd>
+    <dt>{{ t('record.note') }}</dt><dd class="note">{{ inspection.note }}</dd>
+  </dl>
+  {% if inspection.history %}<h3>{{ t('record.history') }}</h3><ul>{% for h in inspection.history %}<li>{{ h }}</li>{% endfor %}</ul>{% endif %}
+  {% else %}<p class="muted">{{ t('record.report.not_inspected_long') }}</p>{% endif %}
+  <p class="sign">{{ t('record.report.signature') }}</p>
+</section>
+<!--/part:inspection-->
+
+<footer class="muted small">{{ t('record.report.footer', folder=folder) }}</footer>
+</body>
+</html>

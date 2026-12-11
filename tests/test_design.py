@@ -160,6 +160,8 @@ def test_line_icons_share_stroke():
     # have their own widths and colours. It is still hidden from screen readers.
     assert all('aria-hidden="true"' in s for s in svgs if 'class="map-draw"' in s)
     svgs = [s for s in svgs if 'class="map-draw"' not in s]
+    # The quality report's temperature graph (record_report.html) is a drawing with its own label, not an icon
+    svgs = [s for s in svgs if 'class="report-graph"' not in s]
     assert svgs
     for s in svgs:
         assert 'stroke="currentColor"' in s and 'stroke-width="1.8"' in s, s
@@ -566,6 +568,8 @@ def test_the_same_placeholders_in_every_language():
 # Promises that only a browser can show: a script's behaviour or a rule in the style sheet that no request to the
 # app can run. Each is a fixed fault from a review; the line here keeps it from coming back unnoticed.
 BROWSER_ONLY = [
+    ("static/js/wall.js", 'esc(row[0].unit_name || t("tile.spool.unit", { n: u + 1 }))',
+     "the XL tile names an AMS HT's row \"AMS HT 1\", not \"AMS 129\""),
     ("static/js/snake.js", "e.stopPropagation();", "the hidden game keeps the keys to itself only while it is open"),
     ("static/js/common.js", "list.length >= CLICKS", "seven quick clicks on the farm name open the game; fewer work as before"),
     ("static/js/common.js", "WINDOW_MS = 7000", "the seven clicks may take seven seconds, for a slow device with many tiles (Kvalitet N2)"),
@@ -611,11 +615,54 @@ BROWSER_ONLY = [
     ("static/js/racks.js", "if (d) { e.preventDefault(); closePop(d, true); }", "Escape closes a rack dialog, focus back"),
     ("static/css/app.css", ".unplaced-tray { position: sticky;", "the printers not in a rack stay in view beside the racks"),
     ("static/js/wall.js", "return rack && rack.cols ? Math.min(rack.cols, n, fit) : fit;",
-     "a rack's own column count follows a narrow screen (the Farm-VM's phone check: four cut cards in a row)"),
+     "a rack's own column count follows a narrow screen (a phone check on 2026-12-10: four cut cards in a row)"),
     ("static/js/wall.js", "if (sh) sh = wrapShape(sh, fitCols(g.rack, sh.cols, share));",
      "a level wider than the screen wraps, the cards keeping one width and height"),
     ("static/js/wall.js", "return rowOf(rack) && !narrow() ? Math.max(Math.min(2, n), Math.min(n, fit)) : Math.max(1, fit);",
      "on a phone a rack in a row follows the width too, not two narrow columns (Kvalitet N1 on F2)"),
+    # Feedback 2026-12-11 (operator): the bottom line of an M tile with a camera squeezed "0.6 · PETG" to "0.6 · F".
+    # scripts/tile_fit.js measures every size on screen (docs/release-checklist.md).
+    ("static/js/wall.js", "(kit ? '<span class=\"t-kit\">' + kit + \"</span>\" : \"\")",
+     "nozzle and material stand under the name and state on every size, never on the bottom line"),
+    ("static/js/wall.js", 'var foot = wifiMark(p) + (err ? "" : footWarn(p));',
+     "the bottom line has the Wi-Fi symbol and a warning mark with no text of its own, beside the buttons"),
+    ("static/css/app.css", "padding: 0 8px 8px 11px; pointer-events: none; }",
+     "the Wi-Fi symbol 7 px from the stripe and the bottom, as the buttons are from the right and the bottom"),
+    ("static/css/app.css", 'content: ""; position: absolute; inset: -6px; }',
+     "the soft 32 px tile buttons have a 44 px hit area on touch"),
+    ("static/css/app.css", ".tile .name .model:has(.st-chip) { margin-left: -0.5em; }",
+     "the state chip's word starts under the name"),
+    ("static/css/app.css", "margin-left: calc(7px - 0.95em / 0.75); }",
+     "the mark before a warning's text has its middle above the Wi-Fi symbol's"),
+    ("static/js/wall.js", "jobRow + extra + sp + metaLine(p) + '</div><div class=\"t-col\">'",
+     "XL's muted line stands under the spools and may wrap, not cut in the footer"),
+    ("static/js/wall.js", 'esc(t("detail.hours") + ": " + by.hours.text)',
+     "the running hours on L and XL say what they are"),
+    ("static/js/wall.js", '<ul class="pd-warn">', "the panel names a warning in full while the printer goes on"),
+    ("static/js/wall.js", 'return e.code ? e.text + " (" + errCode(e.code) + ")" : e.text;',
+     "the app's own model warning has no code, and none is shown after it"),
+    ("static/js/wall.js", '!p.errors.some(function (e) { return e.code; })) return "";',
+     "a paused printer with only the model warning is not shown as paused by an error"),
+    ("static/js/wall.js", '.filter(function (e) { return e.code; }).map(function (e) { return e.text || e.code; })',
+     "resuming a paused printer names only the printer's own causes, not the model warning"),
+    ("static/css/app.css", ".form .model-warn .warn-note { margin: 0; }",
+     "the model warning on the edit page reads as a warning, not as grey help text"),
+    ("static/js/printer_form.js", 'sel.value = use.getAttribute("data-model");',
+     "Use P2S picks the model the printer names in the list; Save stores it"),
+    ("static/js/theme.js", 'sessionStorage.removeItem("pf-palette-try");',
+     "colours tried on the wall last for that page only: reloading or leaving it puts back the device's own"),
+    ("static/js/theme.js", 'else if (!t) apply(window.pfPalette.farm());',
+     "a screen that never chose a theme (a TV) gets the farm's colours; one that chose keeps its choice"),
+    ("static/js/common.js", 'cancelBtn.addEventListener("click", function () { window.location.reload(); });',
+     "Cancel on the try line puts back the colours the device had"),
+    ("static/js/palette.js", 'if (mine === seq) { show(p, sent); busy(false); }',
+     "only the newest answer is shown while a colour is dragged in the picker"),
+    ("static/js/palette.js", 'keep(last, lastChoice);',
+     "Use on this device stores the palette with the choice it was derived from, never a newer choice"),
+    ("static/js/palette.js", 'function later() { busy(true);',
+     "Use on this device and Try wait while a new palette is being derived (screen review 1.0.20, L1)"),
+    ("static/js/palette.js", 'if (b.getAttribute("data-theme-choice") === "custom") open();',
+     "Custom opens the pickers without saving anything; Use on this device saves"),
 ]
 
 

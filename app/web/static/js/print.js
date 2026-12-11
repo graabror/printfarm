@@ -18,6 +18,8 @@
   var chosen = {};
   // Record a timelapse of this send (Bambu). Off each time the dialog opens.
   var timelapse = false;
+  // Quality record (qualify this file). Off each time the dialog opens, shown only when the feature is on.
+  var record = false;
   // Counter for each time the dialog is opened: answers that arrive after the dialog has been opened again
   // are ignored (ChatGPT review 2026-12-01, item 5).
   var openSeq = 0;
@@ -116,7 +118,9 @@
     var rows = p.slots.map(function (r) {
       var cur = mine[r.filament] || r.source || "";
       var tray = p.trays.filter(function (t) { return t.source === cur; })[0];
-      var opts = '<option value="">' + esc(L("slot_pick")) + "</option>" + p.trays.map(function (t) {
+      // Two extruders: only the feeders on the side the file prints this filament with
+      var fits = p.trays.filter(function (t) { return !r.side || !t.side || t.side === r.side; });
+      var opts = '<option value="">' + esc(L("slot_pick")) + "</option>" + fits.map(function (t) {
         var busy = taken[t.source] && taken[t.source] !== r.filament;
         return '<option value="' + esc(t.source) + '"' + (t.source === cur ? " selected" : "") + (busy ? " disabled" : "") + ">" +
           esc(t.label + " · " + (t.type || L("unknown"))) + "</option>";
@@ -180,6 +184,13 @@
       '<option value="">' + esc(L("material_original")) + "</option>" +
       data.materials.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + "</option>"; }).join("") +
       "</select></label></details>";
+    // Quality record (qualify this file): only when the feature is on
+    if (data.record) {
+      html += '<div class="print-record"><label class="print-opt"><input type="checkbox" data-record' + (record ? " checked" : "") + "> " +
+        esc(data.record.label) + "</label>" + (data.record.lines || []).map(function (l) {
+          return '<p class="note">' + esc(l.text) + (l.href ? ' <a href="' + esc(l.href) + '" target="_blank" rel="noopener">' + esc(data.record.report) + "</a>" : "") + "</p>";
+        }).join("") + "</div>";
+    }
     body.innerHTML = html;
     paint(body);
     // Some of the rack ticked: the box shows a dash (a property, not an attribute)
@@ -210,7 +221,7 @@
     send.disabled = mode !== "any" && !n;
   }
   function open(ids, printer) {
-    data = null; picked = {}; chosen = {}; timelapse = false; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null; anyCount = 1;
+    data = null; picked = {}; chosen = {}; timelapse = false; record = false; showAll = false; mode = "printers"; confirmStep = null; confirmKey = null; anyCount = 1;
     var seq = ++openSeq;
     err.textContent = "";
     lock(false);  // a send from an earlier opened dialog may have left the buttons disabled
@@ -235,6 +246,7 @@
   function payload() {
     var b = { file_ids: data.files.map(function (x) { return x.id; }),
               material: (body.querySelector("[data-material]") || {}).value || "" };
+    if (record && data.record) b.record = true;
     if (mode === "any") {
       b.mode = "any";
       b.model = (body.querySelector("[data-any-model]") || {}).value || "";
@@ -335,6 +347,8 @@
       if (c0) c0.value = String(anyCount);
       return;
     }
+    var rc = e.target.closest("input[data-record]");
+    if (rc) { record = rc.checked; return; }
     var tl = e.target.closest("input[data-timelapse]");
     if (tl) { timelapse = tl.checked; return; }
     var wa = e.target.closest("input[data-row-all]");

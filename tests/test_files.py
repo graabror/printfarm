@@ -45,7 +45,7 @@ def test_multi_filament_fits_only_where_it_is_turned_on(tmp_path):
     assert check(prof, vendor="bambu", model="P1S", printer_nozzle=0.6).status == OK
     # The file is sliced for P1S, so H2S gets a model mismatch, but not the multi-filament block
     assert "file.chk.multi_material" not in keys_of(check(prof, vendor="bambu", model="H2S", printer_nozzle=0.6).reasons)
-    v = check(prof, vendor="bambu", model="H2C", printer_nozzle=0.6)
+    v = check(prof, vendor="bambu", model="H2D", printer_nozzle=0.6)
     assert v.status == MISMATCH and "file.chk.multi_material" in keys_of(v.reasons)
     old = type(prof).from_dict({**prof.to_dict(), "filaments": []})  # read before F1: does not know which filaments
     assert "file.chk.multi_material" in keys_of(check(old, vendor="bambu", model="P1S", printer_nozzle=0.6).reasons)

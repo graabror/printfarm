@@ -697,11 +697,12 @@
   },
   {
    "id": "demo-RACK_2B-16",
-   "name": "H2S_2B-16",
+   "name": "H2C_2B-16",
    "vendor": "bambu",
-   "model": "H2S",
+   "model": "H2C",
    "transport": "sim",
-   "scenario": "printing",
+   "scenario": "idle_h2c",
+   "feeder": "external:254",
    "rack": "RACK_2B",
    "position": 16,
    "short": "2B-16"
@@ -1087,6 +1088,19 @@
     "PLA"
    ],
    "minutes": 95
+  },
+  {
+   "name": "two_colour_tag_h2c.gcode.3mf",
+   "model": "H2C",
+   "materials": [
+    "PLA",
+    "PLA"
+   ],
+   "sides": [
+    "left",
+    "right"
+   ],
+   "minutes": 40
   },
   {
    "name": "enclosure_lid_asa.gcode.3mf",

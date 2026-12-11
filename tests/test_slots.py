@@ -105,18 +105,20 @@ def test_project_file_uses_the_slots():
 
 
 def test_h2s_also_gets_ams_mapping2():
-    """F4 (chosen 2026-12-06): H2S gets both ams_mapping and ams_mapping2. External spool 254, unused -1 (must be
-    verified).
+    """F4 (chosen 2026-12-06): H2S gets both ams_mapping and ams_mapping2, in Bambu Studio's form (chosen
+    2026-12-11, verified on H2C): the external spool is -1 in ams_mapping and 255 (the only one) in
+    ams_mapping2; a filament the plate does not use is 255/255.
     """
     third = {"id": 3, "type": "PETG", "color": "#1f6feb", "used_g": 2.0}
     trays = TRAYS + [{"source": "ams:5", "type": "TPU", "color": "#ffffff"}]  # AMS 2, spor 2
     rows = S.plan([BLACK_PETG, third, {"id": 4, "type": "TPU", "color": "#fefefe", "used_g": 1.0}], trays)
     p = project_file("1", name="a.gcode.3mf", subtask_name="a", plate_param="Metadata/plate_1.gcode", md5="x",
                      feeder="ams:3", slots=rows, model="H2S")["print"]
-    assert p["use_ams"] is True and p["ams_mapping"] == [0, -1, 254, 5]
-    assert p["ams_mapping2"] == [{"ams_id": 0, "slot_id": 0}, {"ams_id": -1, "slot_id": -1},
-                                 {"ams_id": 254, "slot_id": 0}, {"ams_id": 1, "slot_id": 1}]
-    assert S.multi_supported("bambu", "H2S") and not S.multi_supported("bambu", "H2C")
+    assert p["use_ams"] is True and p["ams_mapping"] == [0, -1, -1, 5]
+    assert p["ams_mapping2"] == [{"ams_id": 0, "slot_id": 0}, {"ams_id": 255, "slot_id": 255},
+                                 {"ams_id": 255, "slot_id": 0}, {"ams_id": 1, "slot_id": 1}]
+    assert S.multi_supported("bambu", "H2S") and S.multi_supported("bambu", "H2C")
+    assert not S.multi_supported("bambu", "H2D")
 
 
 # --- the job --------------------------------------------------------------------------------------

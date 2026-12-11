@@ -1,0 +1,136 @@
+[
+ {
+  "echo": {
+   "system": {
+    "command": "ledctrl",
+    "interval_time": 0,
+    "led_mode": "off",
+    "led_node": "chamber_light",
+    "led_off_time": 500,
+    "led_on_time": 500,
+    "loop_times": 0,
+    "reason": "",
+    "result": "success",
+    "sequence_id": "pft0ef1ab"
+   }
+  },
+  "sent": "light off",
+  "test": "light"
+ },
+ {
+  "echo": {
+   "system": {
+    "command": "ledctrl",
+    "interval_time": 0,
+    "led_mode": "on",
+    "led_node": "chamber_light",
+    "led_off_time": 500,
+    "led_on_time": 500,
+    "loop_times": 0,
+    "reason": "",
+    "result": "success",
+    "sequence_id": "pft025641"
+   }
+  },
+  "sent": "light on",
+  "test": "light"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "pause",
+    "err_code": 0,
+    "param": "",
+    "reason": "ERROR STATE",
+    "result": "FAIL",
+    "sequence_id": "pft07ebe9"
+   }
+  },
+  "sent": "pause",
+  "test": "pause-idle"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "resume",
+    "err_code": 0,
+    "param": "",
+    "reason": "ERROR STATE",
+    "result": "FAIL",
+    "sequence_id": "pft31e8c5"
+   }
+  },
+  "sent": "resume",
+  "test": "pause-idle"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "print_speed",
+    "err_code": 0,
+    "param": "3",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft8c4177"
+   }
+  },
+  "sent": "speed 3",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "print_speed",
+    "err_code": 0,
+    "param": "2",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft7a90c0"
+   }
+  },
+  "sent": "speed 2",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "pause",
+    "err_code": 0,
+    "param": "",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pftdc28b5"
+   }
+  },
+  "sent": "pause",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "resume",
+    "err_code": 0,
+    "param": "",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft96945c"
+   }
+  },
+  "sent": "resume",
+  "test": "print-control"
+ },
+ {
+  "echo": {
+   "print": {
+    "command": "stop",
+    "err_code": 0,
+    "param": "",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft8f1fbb"
+   }
+  },
+  "sent": "stop",
+  "test": "print-control"
+ }
+]

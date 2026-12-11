@@ -1,0 +1,335 @@
+{
+ "print": {
+  "3D": {
+   "layer_num": 0,
+   "total_layer_num": 0
+  },
+  "ams": {
+   "ams": [],
+   "ams_exist_bits": "0",
+   "ams_exist_bits_raw": "0",
+   "cali_id": 0,
+   "cali_stat": 0,
+   "insert_flag": false,
+   "power_on_flag": false,
+   "tray_exist_bits": "0",
+   "tray_is_bbl_bits": "0",
+   "tray_now": "254",
+   "tray_pre": "254",
+   "tray_read_done_bits": "0",
+   "tray_reading_bits": "0",
+   "tray_tar": "255",
+   "unbind_ams_stat": 0,
+   "version": 2
+  },
+  "ams_rfid_status": 6,
+  "ams_status": 0,
+  "ap_err": 0,
+  "aux": "280100C",
+  "aux_part_fan": true,
+  "batch_id": 0,
+  "bed_target_temper": 0.0,
+  "bed_temper": 23.0,
+  "big_fan1_speed": "0",
+  "big_fan2_speed": "0",
+  "cali_version": 0,
+  "canvas_id": 0,
+  "care": [
+   {
+    "id": "cr",
+    "info": "20631064"
+   },
+   {
+    "id": "ls",
+    "info": "9A00"
+   }
+  ],
+  "cfg": "DD280",
+  "command": "push_status",
+  "cooling_fan_speed": "0",
+  "design_id": "0",
+  "device": {
+   "bed": {
+    "info": {
+     "temp": 23
+    },
+    "state": 0
+   },
+   "bed_temp": 23,
+   "cam": {
+    "laser": {
+     "cond": 253,
+     "state": 0
+    }
+   },
+   "ctc": {
+    "info": {
+     "temp": 27
+    },
+    "state": 0
+   },
+   "ext_tool": {
+    "calib": 2,
+    "low_prec": true,
+    "mount": 0,
+    "th_temp": 0,
+    "type": ""
+   },
+   "extruder": {
+    "info": [
+     {
+      "filam_bak": [],
+      "hnow": 0,
+      "hpre": 0,
+      "htar": 0,
+      "id": 0,
+      "info": 10,
+      "snow": 65280,
+      "spre": 65535,
+      "star": 65535,
+      "stat": 393216,
+      "temp": 24
+     }
+    ],
+    "state": 1
+   },
+   "fan": 0,
+   "laser": {
+    "power": 0
+   },
+   "nozzle": {
+    "exist": 1,
+    "info": [
+     {
+      "diameter": 0.4,
+      "id": 0,
+      "tm": 0,
+      "type": "HX01",
+      "wear": 0
+     }
+    ],
+    "state": 0
+   },
+   "plate": {
+    "base": 1,
+    "cali2d_id": "",
+    "cur_id": "",
+    "mat": 1,
+    "tar_id": ""
+   },
+   "type": 1
+  },
+  "err": "0",
+  "fail_reason": "0",
+  "fan_gear": 0,
+  "file": "job_name.gcode.3mf",
+  "force_upgrade": false,
+  "fun": "20011830F9CFF",
+  "gcode_file": "job_name.gcode.3mf",
+  "gcode_file_prepare_percent": "0",
+  "gcode_state": "IDLE",
+  "heatbreak_fan_speed": "0",
+  "hms": [],
+  "home_flag": -1067070184,
+  "hw_switch_state": 1,
+  "info": {
+   "temp": 27
+  },
+  "ipcam": {
+   "agora_service": "disable",
+   "brtc_service": "enable",
+   "bs_state": 0,
+   "ipcam_dev": "",
+   "ipcam_record": "disable",
+   "laser_preview_res": 7,
+   "mode_bits": 2,
+   "resolution": "720p",
+   "rtsp_url": "",
+   "timelapse": "disable",
+   "tl_store_hpd_type": 2,
+   "tl_store_path_type": 2,
+   "tutk_server": ""
+  },
+  "job": {
+   "cur_stage": {
+    "idx": 0,
+    "state": 0
+   },
+   "stage": []
+  },
+  "job_attr": 3,
+  "job_id": "0",
+  "layer_num": 0,
+  "lights_report": [
+   {
+    "mode": "on",
+    "node": "chamber_light"
+   },
+   {
+    "mode": "flashing",
+    "node": "work_light"
+   }
+  ],
+  "mapping": [],
+  "mc_action": 0,
+  "mc_err": 0,
+  "mc_percent": 0,
+  "mc_print_error_code": "0",
+  "mc_print_stage": "1",
+  "mc_print_sub_stage": 0,
+  "mc_remaining_time": 0,
+  "mc_stage": 1,
+  "model_id": "0",
+  "net": {
+   "conf": 16,
+   "info": [
+    {
+     "ip": 0,
+     "mask": 0
+    },
+    {
+     "ip": 0,
+     "mask": 0
+    }
+   ]
+  },
+  "nozzle_diameter": "0.4",
+  "nozzle_target_temper": 0.0,
+  "nozzle_temper": 24.0,
+  "nozzle_type": "HX01",
+  "online": {
+   "ahb": false,
+   "ext": false,
+   "version": 3
+  },
+  "percent": 0,
+  "plate_cnt": 0,
+  "plate_id": 0,
+  "plate_idx": 0,
+  "prepare_per": 0,
+  "print_error": 0,
+  "print_gcode_action": 0,
+  "print_real_action": 0,
+  "print_type": "",
+  "profile_id": "0",
+  "project_id": "0",
+  "queue": 0,
+  "queue_est": 0,
+  "queue_number": 0,
+  "queue_sts": 0,
+  "queue_total": 0,
+  "remain_time": 0,
+  "s_obj": [],
+  "sdcard": true,
+  "sequence_id": "2021",
+  "spd_lvl": 2,
+  "spd_mag": 100,
+  "stat": "47A58000",
+  "state": 0,
+  "stg": [],
+  "stg_cur": -1,
+  "subtask_id": "0",
+  "subtask_name": "job_name",
+  "task_id": "0",
+  "total_layer_num": 0,
+  "upgrade_state": {
+   "ahb_new_version_number": "",
+   "ams_new_version_number": "",
+   "consistency_request": false,
+   "dis_state": 0,
+   "err_code": 0,
+   "ext_new_version_number": "",
+   "force_upgrade": false,
+   "idx": 3,
+   "idx2": 1239612411,
+   "lower_limit": "00.00.00.00",
+   "message": "",
+   "module": "",
+   "new_version_state": 2,
+   "ota_new_version_number": "",
+   "progress": "0",
+   "sequence_id": 0,
+   "sn": "SERIAL00000000",
+   "status": "IDLE"
+  },
+  "upload": {
+   "file_size": 0,
+   "finish_size": 0,
+   "message": "Good",
+   "oss_url": "",
+   "progress": 0,
+   "sequence_id": "0903",
+   "speed": 0,
+   "status": "idle",
+   "task_id": "0",
+   "time_remaining": 0,
+   "trouble_id": ""
+  },
+  "ver": "20018",
+  "vir_slot": [
+   {
+    "bed_temp": "0",
+    "bed_temp_type": "0",
+    "cali_idx": -1,
+    "cols": [
+     "898989FF"
+    ],
+    "ctype": 0,
+    "drying_temp": "0",
+    "drying_time": "0",
+    "id": "255",
+    "nozzle_temp_max": "240",
+    "nozzle_temp_min": "190",
+    "remain": 0,
+    "tag_uid": "0000000000000000",
+    "total_len": 330000,
+    "tray_color": "898989FF",
+    "tray_diameter": "1.75",
+    "tray_id_name": "",
+    "tray_info_idx": "GFL99",
+    "tray_sub_brands": "",
+    "tray_type": "PLA",
+    "tray_uuid": "00000000000000000000000000000000",
+    "tray_weight": "0",
+    "xcam_info": "000000000000000000000000"
+   }
+  ],
+  "vt_tray": {
+   "bed_temp": "0",
+   "bed_temp_type": "0",
+   "cali_idx": -1,
+   "cols": [
+    "898989FF"
+   ],
+   "ctype": 0,
+   "drying_temp": "0",
+   "drying_time": "0",
+   "id": "255",
+   "nozzle_temp_max": "240",
+   "nozzle_temp_min": "190",
+   "remain": 0,
+   "tag_uid": "0000000000000000",
+   "total_len": 330000,
+   "tray_color": "898989FF",
+   "tray_diameter": "1.75",
+   "tray_id_name": "",
+   "tray_info_idx": "GFL99",
+   "tray_sub_brands": "",
+   "tray_type": "PLA",
+   "tray_uuid": "00000000000000000000000000000000",
+   "tray_weight": "0",
+   "xcam_info": "000000000000000000000000"
+  },
+  "wifi_signal": "-57dBm",
+  "xcam": {
+   "allow_skip_parts": false,
+   "buildplate_marker_detector": false,
+   "first_layer_inspector": true,
+   "halt_print_sensitivity": "medium",
+   "print_halt": true,
+   "printing_monitor": true,
+   "spaghetti_detector": true
+  },
+  "xcam_status": "0"
+ }
+}

@@ -83,9 +83,12 @@ STATUS_FIELDS = (
     "filament",  # dict {type, color, source} for the active feeder, or None (none active)
     "trays",  # tuple of dict {source, type, color} for all feeders the printer reports
     "ams_units",  # int: number of AMS units (Bambu "ams_exist_bits"), 0 = no AMS (multi-filament, docs/features/multi-filament.md)
-    # Models with two nozzles (H2C, H2D): one entry per nozzle {id, temp, target, active}. Which id is left
-    # and right is not documented; shown as "Nozzle 1/2" by id.
+    # Models with two nozzles (H2C, H2D): one entry per extruder {id, temp, target, active, diameter, flow,
+    # side}. Id 0 is the right (main) extruder and 1 the left (verified on H2C 2026-12-11).
     "nozzles",
+    # Two extruders: every nozzle the printer knows, mounted (pos 0/1) and in the H2C's rack (pos 16–21), as
+    # {pos, diameter, flow, wear, cate, color} (Bambu device.nozzle.info).
+    "nozzle_inventory",
     # Tile proposals K7–K9 (2026-11-26, recordings from P1S, P2S, H2S and CORE One):
     "fans",  # tuple of dict {key, pct} (Bambu, 0–100 in steps of about 7 %) or {key, rpm} (PrusaLink). key: part|aux|chamber|hotend
     "lights",  # dict {"chamber": bool} (Bambu "lights_report"). Unknown when the printer does not report it
@@ -95,6 +98,9 @@ STATUS_FIELDS = (
     # The door (docs/features/door-ready.md): True = open. Only models where it was measured (Bambu "stat" bit
     # 0x00800000 on H2S and P2S, 2026-12-08); unknown elsewhere.
     "door_open",
+    # The model the printer names itself (Bambu get_version, the "ota" module's product_name), as one of our model
+    # names; only set when we know the name. Compared with the registered model (feedback 2026-12-11).
+    "reported_model",
 )
 
 

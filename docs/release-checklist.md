@@ -33,6 +33,7 @@ Done in the same commit as the change, not afterwards.
 | A new OrcaSlicer version in `slicer.lock` | The above, and `python3 tests/fixtures/make_orca_names.py <source>/resources/profiles` for the profile check |
 | The update or backup format | `operations/update.md`; `features/updates.md` or `features/operations.md`; the user guide's "Keeping printfarm running" |
 | A printer model or firmware is tested or changes status | `compat-matrix.md`; the hands-on list in `roadmap.md` |
+| A status tile's layout or style (`tileHTML` in `wall.js`, the tile rules in `app.css`) | `docs/features/tiles-and-control.md`; on the status wall of the simulator, run `scripts/tile_fit.js` (paste it into the browser's console, then `await tileFit.sweep()`) in light and in dark: it must report `ok: true` (every size, mouse and touch, widths 1000–360 px, no line cut) |
 | A new term | `glossary.md`, and the same word in the app, the guides and the code |
 | A new page under Settings | The table in `app/web/help/user-guide.md`, section 9 |
 | A document that has a translation (`docs/uk/…`, `user-guide.uk.md`) | Nothing at once: the translation is behind until the next translation round. A heading added, removed or moved in `user-guide.md` makes Help show the English guide on a Ukrainian device until the translation has the same headings |

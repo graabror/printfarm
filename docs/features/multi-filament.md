@@ -15,7 +15,7 @@ Files uploaded before 2026-12-04 have no filament list and still count as `multi
 
 ## Mapping: filament → slot
 
-`app/domain/slots.py` gives one row per filament: the chosen slot (`ams:N` or `external`), the match (`exact`, `color_off` or `none`) and whether the printer has confirmed the slot content.
+`app/domain/slots.py` gives one row per filament: the chosen slot (`ams:N` or `external`; `app/domain/feeders.py` names the slots: an AMS with four slots, unit 0–3, is `ams:0`–`ams:15`, and an AMS HT, unit 128–135 with one slot, is `ams:512`–`ams:540`, "AMS HT 1"–"AMS HT 8", on every Bambu model), the match (`exact`, `color_off` or `none`) and whether the printer has confirmed the slot content.
 
 - Each slot is used once.
 - Only a slot with a spool in it can be chosen, automatically or by hand. The printer reports empty slots too (no type), and they are shown on the tile as "–", but they are never offered in the print dialog and never matched, not even to a filament without a type in the file (2026-12-11).
@@ -35,13 +35,14 @@ The printer **fits** when every filament is `exact`. A colour deviation, an unkn
 
 ## The start command
 
-- `use_ams` is true when at least one filament comes from the AMS. `ams_mapping` has one value per filament in the file in `id` order: the slot number 0–15, `-1` for unused filaments, and `254` for the external spool in a mixed job.
-- **H2S** also gets `ams_mapping2` (`[{"ams_id", "slot_id"}]`): AMS slot N becomes unit N // 4, slot N % 4; the external spool becomes `ams_id` 254, slot 0; unused filaments become -1/-1. P1S and P2S send only `ams_mapping`.
+- `use_ams` is true when at least one filament comes from the AMS. `ams_mapping` has one value per filament in the file in `id` order: the slot number 0–15 (an AMS HT: its unit id, 128–135), `-1` for unused filaments, and for the external spool in a mixed job `254` on P1S and P2S.
+- **H2S and H2C** (and the read-only H2D) get Bambu Studio's form, also with one filament (operator 2026-12-11, after the H2C test): `ams_mapping` has `-1` for the external spool, and `ams_mapping2` (`[{"ams_id", "slot_id"}]`) says which: AMS slot N becomes unit N // 4, slot N % 4; the external spool becomes `ams_id` 255 (H2S, and the right spool on H2C) or 254 (the left spool on H2C), slot 0; unused filaments become 255/255. Verified on H2C 2026-12-11; on H2S not yet. P1S and P2S send only `ams_mapping`. The form is one switch, `STUDIO_FORM_MODELS` in `app/domain/slots.py`: if the first H2S starts on the farm stop at the first filament change, taking H2S out of it brings back exactly the H2S start commands from before (254 for the external spool, -1/-1 for unused filaments in `ams_mapping2`, no `ams_mapping2` with a single feeder); a test holds them byte for byte. H2C, H2D and H2D Pro need the form and stay in it.
+- **Two extruders** (H2C): each filament is fed from the side of its extruder, and the right extruder gets the printer's nozzle mapping first: [two-extruders.md](two-extruders.md).
 - A confirmed transfer is not a confirmed start. If the printer starts with another slot than chosen, the job is not cancelled; the deviation is shown on the tile and the job page.
 
 ## Simulator
 
-`config/sim-fleet.json`: `idle_ams` (P1S with four AMS slots), `idle_no_ams` (P2S) and `sim-h2s-ams` (H2S with four AMS slots).
+`config/sim-fleet.json`: `idle_ams` (P1S with four AMS slots), `idle_no_ams` (P2S), `sim-h2s-ams` (H2S with four AMS slots) and `sim-h2c` (H2C with two extruders, an AMS on the right and both external spools).
 
 ## Verified
 

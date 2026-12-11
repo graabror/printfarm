@@ -43,6 +43,9 @@ from app.adapters.bambu.codec import (
     BambuStatusParser,
     command_echo,
     get_version,
+    mapping_covers,
+    needs_nozzle_mapping,
+    nozzle_mapping_request,
     light_control,
     print_control,
     project_file,
@@ -178,6 +181,9 @@ class BambuLanAdapter(PrinterAdapter):
             raise StartRejected(Msg("start.err.incomplete"))
         self._start_seq += 1
         seq = f"pf{secrets.token_hex(3)}{self._start_seq}"
+        nozzle_map = None
+        if needs_nozzle_mapping(self.config.model, spec.filaments):
+            nozzle_map = await self._nozzle_mapping(spec, f"{seq}n")
         try:
             # Job name on the screen and in the status: the file name without extension, which contains the
             # marker.
@@ -187,7 +193,8 @@ class BambuLanAdapter(PrinterAdapter):
             payload = project_file(seq, name=spec.remote.name, subtask_name=subtask,
                                    plate_param=spec.plate_param, md5=spec.gcode_md5, feeder=spec.feeder,
                                    url_template=self.url_template, slots=spec.slots,
-                                   model=self.config.model, timelapse=spec.timelapse)
+                                   model=self.config.model, timelapse=spec.timelapse,
+                                   nozzle_mapping=nozzle_map)
         except ValueError as exc:
             raise StartRejected(str(exc)) from exc
         fut: "asyncio.Future[dict]" = asyncio.get_event_loop().create_future()
@@ -208,8 +215,49 @@ class BambuLanAdapter(PrinterAdapter):
         if echo.get("result") == "success":
             return
         if echo.get("result") in ("fail", "failed", "error"):
+            if str(echo.get("reason") or "").upper() == "ERROR STATE":
+                # The printer cannot take the command in its present state; H2C answers so while it loads
+                # filament (ams_status 263, 2026-12-11), and to a pause when idle.
+                raise StartRejected(Msg("start.err.error_state"))
             raise StartRejected(Msg("start.err.rejected_reason", reason=echo.get("reason") or "-"))
         raise StartUncertain(Msg("start.err.unclear", result=echo.get("result")))
+
+    async def _nozzle_mapping(self, spec: StartSpec, seq: str) -> List[int]:
+        """H2C, right extruder: ask the printer which nozzle each filament gets, before the start. Nothing has
+        been started when this fails, so every failure is a refusal (docs/features/two-extruders.md).
+        """
+        send = self._send
+        if send is None:
+            raise StartRejected(Msg("start.err.not_sent"))
+        if not spec.nozzle_inventory:
+            raise StartRejected(Msg("start.err.nozzles_unknown"))
+        sources: Dict[int, str] = {}
+        if spec.slots:
+            sources = {int(r.filament): str(r.source) for r in spec.slots if r.source}
+        elif spec.feeder:
+            sources = {int(f["id"]): spec.feeder for f in spec.filaments if isinstance(f, dict) and f.get("id")}
+        payload = nozzle_mapping_request(seq, filaments=spec.filaments, sources=sources,
+                                         inventory=spec.nozzle_inventory)
+        fut: "asyncio.Future[dict]" = asyncio.get_event_loop().create_future()
+        self._pending[seq] = fut
+        try:
+            try:
+                await send(payload)
+            except (ConnectionError, OSError) as exc:
+                raise StartRejected(Msg("start.err.nozzle_map_failed", reason=type(exc).__name__)) from exc
+            try:
+                reply = await asyncio.wait_for(asyncio.shield(fut), self.start_ack_timeout_s)
+            except asyncio.TimeoutError as exc:
+                raise StartRejected(Msg("start.err.nozzle_map_failed", reason="-")) from exc
+        finally:
+            self._pending.pop(seq, None)
+        if reply.get("lost"):
+            raise StartRejected(Msg("start.err.nozzle_map_failed", reason="-"))
+        mapping = reply.get("mapping")
+        if reply.get("result") != "success" or not mapping_covers(mapping, spec.filaments):
+            raise StartRejected(Msg("start.err.nozzle_map_failed",
+                                    reason=reply.get("reason") or reply.get("result") or "-"))
+        return list(mapping)
 
     async def send_control(self, action: str, job_name: Optional[str] = None) -> None:
         """Pause, resume or cancel. An echo with ``result`` is an acknowledgement; the effect is read from
@@ -479,7 +527,7 @@ class BambuLanAdapter(PrinterAdapter):
                     echo = command_echo(msg)
                     if echo is not None:
                         fut = self._pending.get(echo["sequence_id"])
-                        if fut is not None and not fut.done():
+                        if fut is not None and not fut.done() and not echo.get("pending"):
                             fut.set_result(echo)
                         sink.alive()
                         continue

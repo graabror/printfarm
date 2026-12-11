@@ -126,9 +126,9 @@ def test_the_card_says_why_it_matches_a_material_filter():
 
 
 def test_the_line_is_drawn_on_every_size_with_dec_and_without_doubling_on_l_and_xl():
-    # 1.0.15: on the bottom line of every size, beside the camera and the main button
-    assert "var foot = wifiMark(p) + kitLine(p, !!sp)" in WALL_JS and '<div class="t-bar"><div class="t-foot">' in WALL_JS
-    assert ".t-foot .kit { display: flex;" in CSS
+    # Operator 2026-12-11: under the name and state on every size (the bottom line squeezed it to "0.4 · F")
+    assert "(kit ? '<span class=\"t-kit\">' + kit + \"</span>\" : \"\")" in WALL_JS
+    assert ".tile .name .t-kit { display: flex;" in CSS and ".tile-wrap .kit { display: flex;" in CSS
     assert "window.pfDec(k.nozzle)" in WALL_JS  # the decimal comma in Norwegian and Ukrainian
     # A long material name is cut with an ellipsis, the whole line is in the title and in the card's label
     assert ".tile-wrap .kit-mt { flex: 0 1 auto; min-width: 2em; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }" in CSS

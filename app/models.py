@@ -54,7 +54,7 @@ PROFILES: Tuple[ModelProfile, ...] = (
                  support=TESTED),
     ModelProfile("bambu", "P2S", "N7", "verified 2026-11-23: file sliced in Bambu Studio 02.09.01.70",
                  chamber_sensor=True, storage=("sdcard",), start_url=FTP_ROOT,
-                 start_url_source="verified 2026-11-24: P2S 871 started with ftp:/// (job 10)", support=TESTED),
+                 start_url_source="verified 2026-11-24: a P2S test printer started with ftp:/// (job 10)", support=TESTED),
     ModelProfile("bambu", "H2S", "O1S", "verified 2026-11-23: file sliced in Bambu Studio 02.09.01.70",
                  chamber_sensor=True, storage=("sdcard",), start_url=FTP_ROOT,
                  start_url_source="verified 2026-11-23: file:///sdcard rejected with 0500_4002, ftp:/// started (job 7)",
@@ -74,15 +74,21 @@ PROFILES: Tuple[ModelProfile, ...] = (
                  start_url_source="assumed like P1S (family)"),
     ModelProfile("bambu", "A1 mini", "N1", STUDIO, chamber_sensor=False, storage=("sdcard",), start_url=SDCARD,
                  start_url_source="assumed like P1S (family)"),
+    # Assumed (operator 2026-12-11): two extruders and a nozzle rack on the right. Each side is checked on its
+    # own, and the printer chooses the rack nozzle before a start on the right (docs/features/two-extruders.md).
+    # Starts on the left, and on both sides with a hotend swap, were tried on test printer 2026-12-11.
+    ModelProfile("bambu", "H2C", "O1C2", "verified 2026-12-11: file sliced in Bambu Studio 02.09.01.70", nozzles=2,
+                 chamber_sensor=True, storage=("sdcard",), start_url=FTP_ROOT,
+                 start_url_source="verified 2026-12-11: H2C 01.01.05.00 started with ftp:///"),
     # Read only until they are tested: two nozzles (a wrong nozzle or material is possible) and the newest
     # models.
-    ModelProfile("bambu", "H2C", "O1C2", STUDIO, nozzles=2, chamber_sensor=True,
-                 storage=("sdcard",), start_url=FTP_ROOT, start_url_source="community, unverified", support=READ_ONLY),
     ModelProfile("bambu", "H2D", "O1D", STUDIO, nozzles=2, chamber_sensor=True, storage=("sdcard",),
                  start_url=FTP_ROOT, start_url_source="assumed like H2S (family)", support=READ_ONLY),
     ModelProfile("bambu", "H2D Pro", "O1E", STUDIO, nozzles=2, chamber_sensor=True, storage=("sdcard",),
                  start_url=FTP_ROOT, start_url_source="assumed like H2S (family)", support=READ_ONLY),
-    ModelProfile("bambu", "X2D", "N6", STUDIO, nozzles=2, storage=("sdcard",), support=READ_ONLY),
+    ModelProfile("bambu", "X2D", "N6", STUDIO, nozzles=2, chamber_sensor=True,
+                 chamber_sensor_source="recorded 2026-12-11: only device.ctc.info.temp, no chamber_temper",
+                 storage=("sdcard",), support=READ_ONLY),
     ModelProfile("bambu", "A2L", "N9", STUDIO, storage=("sdcard",), support=READ_ONLY),
     ModelProfile("bambu", "H3C", "N10", STUDIO, storage=("sdcard",), support=READ_ONLY),
     ModelProfile("prusa", "CORE One", "COREONE", "verified 2026-11-23: sliced bgcode and physical printer",

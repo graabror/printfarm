@@ -1,0 +1,337 @@
+[
+ {
+  "case": "left, app mapping (held in stage 4)",
+  "echo": null,
+  "sent": {
+   "print": {
+    "ams_mapping": [],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "flow_cali": false,
+    "layer_inspect": false,
+    "md5": "13cff565e225d2a7228214abcc77c08f",
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "sequence_id": "pftac64da",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-2311bdb7.gcode.3mf",
+    "use_ams": false,
+    "vibration_cali": false
+   }
+  }
+ },
+ {
+  "case": "left, Studio external mapping",
+  "echo": {
+   "print": {
+    "ams_mapping": [
+     -1
+    ],
+    "ams_mapping2": [
+     {
+      "ams_id": 254,
+      "slot_id": 0
+     }
+    ],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "err_code": 0,
+    "flow_cali": false,
+    "is_from_mqtt": true,
+    "layer_inspect": false,
+    "md5": "13cff565e225d2a7228214abcc77c08f",
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pft20dfc7",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-2311bdb7.gcode.3mf",
+    "use_ams": false,
+    "vibration_cali": false
+   }
+  },
+  "sent": {
+   "print": {
+    "ams_mapping": [
+     -1
+    ],
+    "ams_mapping2": [
+     {
+      "ams_id": 254,
+      "slot_id": 0
+     }
+    ],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "flow_cali": false,
+    "layer_inspect": false,
+    "md5": "13cff565e225d2a7228214abcc77c08f",
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "sequence_id": "pft20dfc7",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-2311bdb7.gcode.3mf",
+    "use_ams": false,
+    "vibration_cali": false
+   }
+  }
+ },
+ {
+  "case": "left, refused while loading (ams_status 263)",
+  "echo": {
+   "print": {
+    "ams_mapping": [
+     -1
+    ],
+    "ams_mapping2": [
+     {
+      "ams_id": 254,
+      "slot_id": 0
+     }
+    ],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "err_code": 84033549,
+    "flow_cali": false,
+    "is_from_mqtt": true,
+    "layer_inspect": false,
+    "md5": "f1db46997a39f60cb4d2924bfa51eb17",
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "reason": "ERROR STATE",
+    "result": "FAIL",
+    "sequence_id": "pft614e8e",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-3dfc4604.gcode.3mf",
+    "use_ams": false,
+    "vibration_cali": false
+   }
+  },
+  "sent": {
+   "print": {
+    "ams_mapping": [
+     -1
+    ],
+    "ams_mapping2": [
+     {
+      "ams_id": 254,
+      "slot_id": 0
+     }
+    ],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "flow_cali": false,
+    "layer_inspect": false,
+    "md5": "f1db46997a39f60cb4d2924bfa51eb17",
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "sequence_id": "pft614e8e",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-3dfc4604.gcode.3mf",
+    "use_ams": false,
+    "vibration_cali": false
+   }
+  }
+ },
+ {
+  "case": "left + right, nozzle_mapping",
+  "echo": {
+   "print": {
+    "ams_mapping": [
+     3,
+     -1,
+     2,
+     1,
+     0
+    ],
+    "ams_mapping2": [
+     {
+      "ams_id": 0,
+      "slot_id": 3
+     },
+     {
+      "ams_id": 254,
+      "slot_id": 0
+     },
+     {
+      "ams_id": 0,
+      "slot_id": 2
+     },
+     {
+      "ams_id": 0,
+      "slot_id": 1
+     },
+     {
+      "ams_id": 0,
+      "slot_id": 0
+     }
+    ],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "err_code": 0,
+    "flow_cali": false,
+    "is_from_mqtt": true,
+    "layer_inspect": false,
+    "md5": "c79953f96e9c51d3cf6039e2394b11c0",
+    "nozzle_mapping": [
+     16,
+     1,
+     17,
+     16,
+     17,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1
+    ],
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "reason": "SUCCESS",
+    "result": "SUCCESS",
+    "sequence_id": "pftd3e3b8",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-bdae85d1.gcode.3mf",
+    "use_ams": true,
+    "vibration_cali": false
+   }
+  },
+  "sent": {
+   "print": {
+    "ams_mapping": [
+     3,
+     -1,
+     2,
+     1,
+     0
+    ],
+    "ams_mapping2": [
+     {
+      "ams_id": 0,
+      "slot_id": 3
+     },
+     {
+      "ams_id": 254,
+      "slot_id": 0
+     },
+     {
+      "ams_id": 0,
+      "slot_id": 2
+     },
+     {
+      "ams_id": 0,
+      "slot_id": 1
+     },
+     {
+      "ams_id": 0,
+      "slot_id": 0
+     }
+    ],
+    "bed_levelling": true,
+    "bed_type": "auto",
+    "command": "project_file",
+    "flow_cali": false,
+    "layer_inspect": false,
+    "md5": "c79953f96e9c51d3cf6039e2394b11c0",
+    "nozzle_mapping": [
+     16,
+     1,
+     17,
+     16,
+     17,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1
+    ],
+    "param": "Metadata/plate_1.gcode",
+    "profile_id": "0",
+    "project_id": "0",
+    "sequence_id": "pftd3e3b8",
+    "subtask_id": "0",
+    "subtask_name": "job_name",
+    "task_id": "0",
+    "timelapse": false,
+    "url": "ftp:///pftest-h2c-bdae85d1.gcode.3mf",
+    "use_ams": true,
+    "vibration_cali": false
+   }
+  }
+ }
+]

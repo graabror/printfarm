@@ -92,6 +92,12 @@ Remote access as a whole is described in [features/camera-and-remote.md](../feat
 
 How updates work: [update.md](update.md).
 
+### Quality records
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PRINTFARM_RECORDS_DIR` | `records` in the data folder | Where quality records are kept, one folder per record ([features/quality-records.md](../features/quality-records.md)). Point it at a bigger disk or a mounted share if you keep many. The app never deletes these folders, and they are not in the backups |
+
 ### Slicing
 
 | Variable | Default | Meaning |

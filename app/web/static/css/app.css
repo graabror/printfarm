@@ -3,7 +3,7 @@
 :root {
   --bg: #dfe4ea; --panel: #ffffff; --ink: #14181d; --muted: #5b6573; --line: #c3cad3; --field-line: #76808f; --hover: #f4f6f8;
   --accent: #225bb8; --accent-ink: #ffffff;
-  --rack-bg: #c8d3e0; --rack-ink: #3f4753; --tile-bg: #ffffff; --tile-line: #b3c0d0;  /* #39 B on M: the rack a plane, the tiles on it; slate (2026-12-10) */
+  --rack-bg: #c8d3e0; --rack-ink: #3f4753; --tile-bg: #ffffff; --tile-line: #b3c0d0; --chip-mix: 8%;  /* #39 B on M: the rack a plane, the tiles on it; slate (2026-12-10) */
   /* Surfaces with depth (design analysis 2026-12-10, option C): page, rack and tile are told apart (tile/rack 1.49:1,
      1.40:1 in dark); in the light theme a tile on a rack also has a soft shadow. */
   --tile-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
@@ -18,7 +18,7 @@
   --thumb-bg: #e6eaef; --thumb-ink: #7b8491;
   --accent-on-ink: #9cc0ff;
   --muted-wall: #3f4753;
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;  /* K6: graf (dyse, seng, kammer) */
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #8e44ad;  /* K6: graf (dyse, seng, kammer, dyse 2) */
   --scrim: #0009;
   --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;  /* the hidden game's LCD: the same in every theme */
   /* Type scale (design review finding 6): six steps in rem, so the text follows the browser's text size.
@@ -32,26 +32,26 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0a0c0f; --panel: #20262e; --ink: #e7eaee; --muted: #a3adba; --line: #39414c; --field-line: #7a8494; --hover: #2a313a;
-    --rack-bg: #131a24; --rack-ink: #a3adba; --tile-bg: #2a3444; --tile-line: #435166; --tile-shadow: none;
+    --rack-bg: #131a24; --rack-ink: #a3adba; --tile-bg: #2a3444; --tile-line: #435166; --tile-shadow: none; --chip-mix: 4%;
     --accent: #7aa7ff; --accent-ink: #0f1216;
     --print: #4cc27c; --print-bg: #133222; --error: #ff8f86; --error-bg: #3d1714;
     --done: #b49cff; --done-bg: #2a1f4a; --pause: #f2bd55; --pause-bg: #3a2a0c;
     --idle: #b3bcc8; --idle-bg: #20252c; --off: #808a97; --off-bg: #1a1e24;
     --attn: #ff8a80; --attn-bg: #3d1714; --focus: #7aa7ff; --accent-on-ink: #1d4fa8; --muted-wall: #c2cad5;
-    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #b37fdc;
     --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0a0c0f; --panel: #20262e; --ink: #e7eaee; --muted: #a3adba; --line: #39414c; --field-line: #7a8494; --hover: #2a313a;
-  --rack-bg: #131a24; --rack-ink: #a3adba; --tile-bg: #2a3444; --tile-line: #435166; --tile-shadow: none;
+  --rack-bg: #131a24; --rack-ink: #a3adba; --tile-bg: #2a3444; --tile-line: #435166; --tile-shadow: none; --chip-mix: 4%;
   --accent: #7aa7ff; --accent-ink: #0f1216;
   --print: #4cc27c; --print-bg: #133222; --error: #ff8f86; --error-bg: #3d1714;
   --done: #b49cff; --done-bg: #2a1f4a; --pause: #f2bd55; --pause-bg: #3a2a0c;
   --idle: #b3bcc8; --idle-bg: #20252c; --off: #808a97; --off-bg: #1a1e24;
   --attn: #ff8a80; --attn-bg: #3d1714; --focus: #7aa7ff; --accent-on-ink: #1d4fa8; --muted-wall: #c2cad5;
-  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #b37fdc;
   --lcd-bg: #b4c8a8; --lcd-ink: #1f2b14; --lcd-dim: #a8bd9c;
   color-scheme: dark;
 }
@@ -577,6 +577,11 @@ a.pd-gear { display: grid; place-items: center; text-decoration: none; }
 .pd-time { margin: 0; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .pd-cause { margin: 0; padding: 10px 12px 10px 28px; border-radius: var(--r-ctrl); background: var(--attn-bg); display: grid; gap: 4px; font-size: var(--fs-s); }
 .pd-cause b { font-size: var(--fs-base); color: var(--attn); }
+/* A warning while the printer goes on: the whole text and code under the status (operator 2026-12-11) */
+.pd-warn { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--fs-s); color: var(--pause); }
+.pd-warn li { display: flex; gap: 8px; align-items: flex-start; }
+.pd-warn .warn-mark { width: 16px; height: 16px; flex: none; margin: 1px 0 0; }
+.pd-warn code { color: var(--muted); font-size: 0.9em; }
 .pd-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* B4: Cancel print on its own row at the bottom, apart from Pause and Resume */
 .pd-danger { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -804,7 +809,13 @@ body:is([data-size="M"], [data-size="S"]) #racks .tile.res-ok { --res: var(--don
 body:is([data-size="M"], [data-size="S"]) #racks .tile[class*=" res-"]::before { display: none; }
 body[data-size="S"] #racks .tile[class*=" res-"] .state { color: var(--stripe); }
 .tile .model .st-chip { display: inline-block; margin-right: 0.6em; padding: 0 0.5em; border-radius: 3px; font-weight: 600;
-  color: var(--stripe); background: color-mix(in srgb, var(--stripe) 10%, var(--tile-bg)); }  /* not on the tile's tint: holds 4.5:1 */
+  color: var(--stripe); background: color-mix(in srgb, var(--stripe) 10%, var(--tile-bg)); }
+/* Operator 2026-12-11: the chip's word starts under the name (the line moves out by the chip's padding, so the box
+   keeps the same room on both sides), and on a tinted tile the box is mixed from the tint, not the plain tile, so it
+   is no grey hole; --chip-mix keeps its text at 4.5:1 (8 % light, 4 % dark). */
+.tile .name .model:has(.st-chip) { margin-left: -0.5em; }
+body[data-size] #racks .tile:is(.c-print, .c-pause, .c-done, .c-error, .c-access, [class*=" res-"]) .model .st-chip {
+  background: color-mix(in srgb, var(--stripe) var(--chip-mix), color-mix(in srgb, var(--stripe) 7%, var(--tile-bg))); }
 .c-off .st-chip, .c-unknown .st-chip, .c-maint .st-chip { color: var(--muted); }  /* the muted state colour is too weak for text */
 /* L, option B "calm content", and XL, option A "L in two columns" (operator 2026-12-10): the rack plane, stripe and chip of M, and fewer boxes in the
    box: the temperatures on one line of text ("Nozzle 250 °C  Bed 70 °C  Chamber –") and the spools as colour dots
@@ -848,10 +859,11 @@ body[data-size="XL"] #racks .tile .spools:not(.unknown) .spool-note.unit { margi
 .t-tune b { color: var(--ink); font-weight: 400; }
 .t-tune > span { white-space: nowrap; }
 body[data-size="XL"] #racks .tile-wrap .card-stop { border-color: var(--line); }
-body[data-size="XL"] #racks .t-foot .kit { flex-shrink: 0; }  /* the nozzle stays whole; the muted line is cut first */
-/* #29/#30: nozzle and loaded material, one line under the model on every size ("0.4 · PETG" with the colour
-   dot). A long material name is cut with an ellipsis; L and XL add the unit and the feeder. */
-.t-foot .kit { display: flex; align-items: center; min-width: 0; font: 400 0.8em var(--sans); color: var(--muted);
+/* #29/#30: nozzle and loaded material, one line under the name and state on every size ("0.4 · PETG" with the
+   colour dot; operator 2026-12-11, out of the bottom line). A long material name is cut with an ellipsis; L and XL
+   add the unit and the feeder. */
+.tile .name .t-kit { display: flex; min-width: 0; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
+.tile-wrap .kit { display: flex; align-items: center; min-width: 0; font: 400 0.8em var(--sans); color: var(--muted);
   white-space: nowrap; overflow: hidden; }
 .tile-wrap .kit-noz, .tile-wrap .kit-sep { flex: none; font-variant-numeric: tabular-nums; }
 .tile-wrap .kit-sep { margin: 0 0.35em; }  /* a flex item loses its own leading and trailing spaces */
@@ -898,12 +910,25 @@ body[data-size="L"] .tile-wrap .kit .kit-mt.kit-l, body[data-size="XL"] .tile-wr
    writes only what each size shows. */
 .tile { padding-bottom: calc(0.8em + 1.25em); }
 .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 32px); }
-@media (pointer: coarse) { .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 44px); } }
+/* Operator 2026-12-11: the Wi-Fi symbol 7 px from the stripe and from the bottom, as the buttons are from the right
+   and the bottom (4 px stripe + 7, 1 px border + 7), on every size */
 .t-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; min-width: 0;
-  padding: 0 8px 8px 0.95em; pointer-events: none; }  /* a click on the line reaches the tile under it */
-.t-foot { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; overflow: hidden; font-size: 0.8em; color: var(--muted); }
-.t-foot .kit { flex: 0 1 auto; font-size: 1em; }
-.tile-wrap .t-foot .kit .kit-unit, .tile-wrap .t-foot .kit .kit-feed { display: none; }  /* "0.4 · PETG"; L and XL show the feeder in the spools */
+  padding: 0 8px 8px 11px; pointer-events: none; }  /* a click on the line reaches the tile under it */
+.t-foot { flex: 1 1 auto; display: flex; align-items: flex-end; align-self: flex-end; line-height: 16px; min-width: 0;
+  overflow: hidden; font-size: 0.8em; color: var(--muted); }
+/* A warning mark with no text of its own beside the Wi-Fi symbol, the same size (operator 2026-12-11) */
+.t-foot .m-warn { display: inline-flex; align-items: center; flex: none; margin-left: 8px; color: var(--pause); }
+.t-foot .m-warn .warn-mark { width: 16px; height: 16px; margin: 0; }
+/* Soft buttons on the tiles (operator 2026-12-11): 32 px, no border, a light fill; on touch the hit area is 44 px
+   (6 px round each, 12 px apart so they never overlap). Only on the status wall's tiles; buttons elsewhere keep
+   their 3:1 border. */
+#racks .t-acts { gap: 12px; }
+#racks .t-acts .btn.card-act, #racks .t-acts .tile-cam { position: relative; height: 32px; min-height: 32px;
+  border-color: transparent; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+#racks .t-acts .btn.card-act { padding: 0 14px; border-radius: 999px; font-size: var(--fs-s); }
+#racks .t-acts .tile-cam { width: 32px; }
+#racks .t-acts .btn.card-act::after, #racks .t-acts .tile-cam::after { content: ""; position: absolute; inset: -6px; }
+.t-kit .kit { flex: 0 1 auto; font-size: 1em; }
 .t-acts { flex: none; display: flex; align-items: center; gap: 6px; pointer-events: auto; }
 .tile-cam { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
   border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--muted); cursor: pointer; }
@@ -961,6 +986,7 @@ body[data-size="S"] .tile .err { -webkit-line-clamp: 2; line-clamp: 2; }
 .t-meta { font-size: 0.75em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t-meta { display: flex; align-items: center; min-width: 0; }
 .t-meta .m-maint { color: var(--pause); }
+.t-meta .m-rec { color: var(--pause); }
 /* The Wi-Fi symbol first on the bottom line (operator 2026-12-09, corner B), every size and full screen */
 .m-wifi { display: inline-flex; align-items: center; flex: none; color: var(--ink); margin-right: 0.45em; }
 .m-wifi .wifi-ico { width: 16px; height: 16px; }
@@ -976,6 +1002,11 @@ body[data-size="S"] .tile .err { -webkit-line-clamp: 2; line-clamp: 2; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 /* #39: a warning many printers share is said once above the racks; the tile keeps the mark */
 .warn-mark { color: var(--pause); margin-right: 0.3em; vertical-align: -1px; }
+/* S and M: the mark before a warning's text is 16 px, its middle above the Wi-Fi symbol's (15 px from the stripe;
+   the line's em is 0.75 of the tile's, whose padding is 0.95em on M and 0.7em on S) */
+#racks .tile > .warn-line > .warn-mark:first-child { width: 16px; height: 16px; }
+body[data-size="M"] #racks .tile > .warn-line:has(> .warn-mark:first-child) { margin-left: calc(7px - 0.95em / 0.75); }
+body[data-size="S"] #racks .tile > .warn-line:has(> .warn-mark:first-child) { margin-left: calc(7px - 0.7em / 0.75); }
 .shared-warn { margin: 4px 0 0; font-size: 0.875em; color: var(--pause); }
 .t-meta .kit-sep { margin: 0 0.35em; }
 /* XL: L's content in two columns; the footer line carries the connection too */
@@ -984,11 +1015,12 @@ body[data-size="S"] .tile .err { -webkit-line-clamp: 2; line-clamp: 2; }
 .t-chart .pd-legend { gap: 2px 10px; font-size: var(--fs-xs); }
 .t-chart .pd-chart { margin: 0; pointer-events: none; }
 .t-chart p { margin: 0; font-size: var(--fs-xs); }
-body[data-size="XL"] .t-foot .t-meta { flex: 0 1 auto; font-size: 1em; }
-body[data-size="XL"] .t-foot .kit + .t-meta::before { content: "·"; margin: 0 0.35em; }
+/* XL: the muted line under the spools, where there is room, on as many lines as it needs (operator 2026-12-11) */
+body[data-size="XL"] .t-col .t-meta { flex-wrap: wrap; white-space: normal; }
+.t-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.t-meta > .kit-sep { flex: none; }
 /* S: only as tall as its lines (name, state or bar, numbers, bottom line) */
 body[data-size="S"] .tile { padding: 0.55em 0.7em calc(0.5em + 1.15em); gap: 0.3em; }
-body[data-size="S"] .t-bar { padding: 0 0.7em 0.5em; }
 body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="S"] .tile .state { line-height: 1.25; }
 /* A narrow tile (a phone, or a rack whose shape keeps many columns): the bottom line takes a row of its own above the
    buttons, and L and XL shrink their picture, temperatures and spools instead of running past the edge. */
@@ -999,8 +1031,6 @@ body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="
   .t-acts { margin-left: auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
   .t-acts .card-act { min-width: 0; padding-inline: 10px; }
   .t-foot { flex-wrap: wrap; }
-  .t-foot .t-meta { white-space: normal; }
-  body[data-size="XL"] .t-foot .kit + .t-meta::before { content: none; }  /* the connection on a line of its own */
   .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 32px + 1.3em); }
   /* XL: the footer's connection line wraps under the nozzle and filament, and Cancel print … takes a row of its own
      under Pause and Resume */
@@ -1023,17 +1053,9 @@ body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="
   body:is([data-size="L"], [data-size="XL"]) #racks .tile .ttemp { justify-content: space-between; }
   body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools, body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools.one { display: grid; }
 }
-@media (pointer: coarse) {
-  @container (max-width: 220px) {
-    .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 44px + 1.3em); }
-    body[data-size="XL"] .tile-wrap.has-btns > .tile { padding-bottom: calc(16px + 44px + 4em); }
-    body[data-size="XL"] .tile-wrap.has-btns:has(.card-stop) > .tile { padding-bottom: calc(24px + 88px + 4em); }
-  }
-}
 @container (max-width: 420px) { .t-cols { grid-template-columns: minmax(0, 1fr); } }
 /* XL on a phone: with two buttons or more the footer has room for the nozzle only, so the muted line goes (it read
    "0.4 · F" beside Pause and Cancel print); the Wi-Fi symbol stays, and the full tile has it all (Kvalitet N2) */
-@container (max-width: 420px) { body[data-size="XL"] #racks .tile-wrap:has(.t-acts > * + *) .t-foot .t-meta { display: none; } }
 /* Feedback 10: the search field on Files gets a sensible width, and "Upload" is in the toolbar. */
 .files-toolbar input[type="search"] { flex: 0 1 320px; }
 .files-upload-btn { display: inline-flex; align-items: center; gap: 6px; }
@@ -2193,3 +2215,39 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 @media (max-width: 700px) {
   .snake-dlg { width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); border: 0; border-radius: 0; }
 }
+
+/* Test connection on the printer form (feedback farm-42): the help, then the answer, under the buttons */
+.conn-test { margin: 8px 0 0; font-size: var(--fs-s); color: var(--muted); }
+.conn-test.ok, .conn-test.bad { padding: 7px 10px; border-radius: var(--r-ctrl); }
+.conn-test.ok { background: var(--print-bg); color: var(--print); }
+.conn-test.bad { background: var(--error-bg); color: var(--error); }
+/* The model the printer names, under the model field (feedback 2026-12-11): a warning, not help text */
+.form .model-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -4px 0 4px; }
+.form .model-warn .warn-note { margin: 0; }
+/* Own colours under Settings › This device (operator 2026-12-11): presets, pickers and a tile in every state, drawn
+   with the same state variables as the wall, so the preview is what the wall will show. */
+.palette { margin: 8px 0 16px; }
+.palette .pal-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.palette .pal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin: 0 0 10px; }
+.palette .pal-pick { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 400; }
+.palette .pal-pick input[type="color"] { width: 44px; height: 36px; padding: 2px; border: 1px solid var(--field-line);
+  border-radius: var(--r-ctrl); background: var(--panel); flex: none; cursor: pointer; }
+.palette .pal-pick input[data-auto] { border-style: dashed; }
+.palette .pal-adv { margin: 4px 0 12px; }
+.palette .pal-adv summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.palette .pal-preview { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px;
+  padding: 10px; background: var(--rack-bg); border-radius: var(--r-ctrl); margin: 4px 0 8px; }
+.palette .pal-tile { --stripe: var(--s); background: var(--sbg); border: 1px solid var(--tile-line); border-radius: var(--r-ctrl);
+  padding: 8px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-s); }
+.palette .pal-tile.c-error, .palette .pal-tile.c-done { border-color: var(--s); }
+.palette .pal-tile .st-chip { align-self: flex-start; padding: 0 0.5em; border-radius: 3px; font-weight: 600; color: var(--s);
+  background: color-mix(in srgb, var(--s) var(--chip-mix), var(--sbg)); }
+.palette .pal-tile.c-off .st-chip { color: var(--muted); }
+.palette .pal-notes:empty { display: none; }
+/* The line at the top of a page while own colours are tried (Prøv på veggen): keep them or go back. */
+.pal-try-bar { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 8px 14px; background: var(--panel); color: var(--ink); border-bottom: 2px solid var(--accent); }
+.pal-try-bar p { margin: 0; flex: 1 1 200px; }
+/* Quality record option in the print dialog (docs/features/quality-records.md) */
+.print-record { margin-top: .5rem; }
+.print-record .note { margin: .15rem 0 0 2.4rem; }

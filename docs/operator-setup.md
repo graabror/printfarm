@@ -91,9 +91,18 @@ Restart the app afterwards. The command never prints secrets.
 
 ## 6. Troubleshooting
 
+**Test connection** on a printer's settings page (**Edit**, and **+ Add printer** for an administrator) tries the
+address, serial number and code in the form without saving anything. It only asks the printer for its status, and
+answers in a line under the buttons: "The printer answers" with the model it names (Bambu Lab), the firmware and the Wi-Fi signal, or what to check
+(the code, the serial number, the address, a changed certificate). An empty code field uses the stored code, unless the
+address is new: a new address never gets the stored code, so enter it to test. Operators can test a printer they may
+edit, but not a new address. Each test is in the log, with who ran it and the result, never the code. Saving reconnects
+the printer at once, so there is no separate refresh.
+
 | The app shows | Probable cause |
 |---|---|
 | Code missing after a new address | A new address does not keep the stored code: enter it again under **Edit** (see "A new address" below) |
+| "Registered as P1S, but the printer reports P2S" | The printer was registered with the wrong model. Bambu Lab printers name their model when the app connects; change it under **Edit** (the page offers the model the printer names). Until then the file checks use the wrong model |
 | Access rejected | Wrong access code or password. On Bambu it can also be the wrong serial number, or Developer Mode is off |
 | No connection | Wrong IP, the printer is off, a firewall, or VLAN routing from the server |
 | Certificate changed | A firmware update, a reset, or another device on the same IP |

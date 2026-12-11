@@ -37,7 +37,7 @@ printer, is marked *(spec)* and must be confirmed.
 | Door | Has a door | Has a door | Door bit measured only on H2S and P2S (`DOOR_MODELS`). H2C and H2D: not measured, not offered |
 | HMS texts | Codes per model; the text file is chosen by the first three characters of the serial | Same; Bambu ships a separate `hms_en_<key>.json` per model | Works for any model whose file is imported. Which key the H2C and H2D files use is not confirmed |
 | Model key in files | `O1D` (H2D), `O1E` (H2D Pro) | `O1C2` | From Bambu Studio's profiles, never from a sliced file |
-| Start command | `project_file` with `ftp:///<name>`, `ams_mapping`, `ams_mapping2`, and `ams_mapping_info` with the side per filament | The same, and Bambu Studio first sends a **nozzle-mapping request** so the printer can plan rack changes | Blocked: H2C, H2D and H2D Pro are `READ_ONLY` in `app/models.py`. `ams_mapping2` only for H2S; no `ams_mapping_info`; no nozzle-mapping request |
+| Start command | `project_file` with `ftp:///<name>`, `ams_mapping`, `ams_mapping2`, and `ams_mapping_info` with the side per filament | The same, and Bambu Studio first sends a **nozzle-mapping request** so the printer can plan rack changes | H2C since 2026-12-11: Bambu Studio's mapping and the nozzle-mapping request ([two-extruders.md](../features/two-extruders.md)); no `ams_mapping_info` (the LAN start worked without it). H2D and H2D Pro are still `READ_ONLY` |
 | Firmware | 01.04.20.00 latest known | Two packages exist (O1C and O1C2-V2); which applies is open | `app/firmware.py` |
 | Power draw | 2200 W in the circuit table | Not in the table: counted as 1100 W | `app/domain/circuits.py` |
 

@@ -1,6 +1,7 @@
 """SQLite layer. One connection, protected by a lock; the volume is small."""
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -9,7 +10,8 @@ from typing import Any, Callable, Generic, Iterable, List, Optional, TypeVar, Un
 
 T = TypeVar("T")
 
-SCHEMA = [
+# A migration is SQL; _migrate runs it through _guarded (an ADD COLUMN for a column already there is left out).
+SCHEMA: List[str] = [
     # versjon 1
     """
     CREATE TABLE users (
@@ -945,7 +947,69 @@ SCHEMA = [
     ALTER TABLE stock_moves ADD COLUMN batch_id INTEGER;
     CREATE INDEX stock_moves_batch ON stock_moves(batch_id) WHERE batch_id IS NOT NULL;
     """,
+    # 53: Quality records (docs/features/quality-records.md). A record flag that follows a send to its job, the way
+    # timelapse does, and the index of the record folders. Run through _guarded: an installation that ran the
+    # contributor's build before this was merged has the tables and columns already, made outside the migrations.
+    """
+    ALTER TABLE print_requests ADD COLUMN record INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN record INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE IF NOT EXISTS quality_records (
+        id INTEGER PRIMARY KEY,
+        job_id INTEGER UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+        printer_id TEXT NOT NULL,
+        printer_name TEXT NOT NULL,
+        model TEXT NOT NULL,
+        folder TEXT NOT NULL UNIQUE,
+        state TEXT NOT NULL CHECK (state IN ('armed','recording','awaiting_inspection','inspected','abandoned')),
+        armed_by TEXT NOT NULL, armed_at TEXT NOT NULL,
+        started_at TEXT, ended_at TEXT,
+        outcome TEXT,
+        verdict TEXT CHECK (verdict IN ('approved','rejected','failed')),
+        defects TEXT NOT NULL DEFAULT '[]',
+        note TEXT NOT NULL DEFAULT '',
+        lot TEXT NOT NULL DEFAULT '',
+        plate_type TEXT NOT NULL DEFAULT '',
+        verdict_by TEXT, verdict_at TEXT,
+        report_version INTEGER NOT NULL DEFAULT 0,
+        photo_end TEXT,
+        warnings TEXT NOT NULL DEFAULT '[]',
+        file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+        file_sha256 TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        nozzle REAL, material TEXT NOT NULL DEFAULT '', process_key TEXT NOT NULL,
+        sums_sha256 TEXT,
+        revoked_by TEXT, revoked_at TEXT, revoke_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS quality_records_file ON quality_records(file_sha256, process_key);
+    CREATE INDEX IF NOT EXISTS quality_records_state ON quality_records(state);
+    CREATE INDEX IF NOT EXISTS quality_records_printer ON quality_records(printer_id, id);
+    CREATE TABLE IF NOT EXISTS quality_record_verdicts (
+        id INTEGER PRIMARY KEY,
+        record_id INTEGER NOT NULL REFERENCES quality_records(id) ON DELETE CASCADE,
+        verdict TEXT NOT NULL, defects TEXT NOT NULL, note TEXT NOT NULL,
+        by TEXT NOT NULL, at TEXT NOT NULL, source TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS quality_record_verdicts_record ON quality_record_verdicts(record_id, id);
+    -- the record loop looks for flagged jobs that have no record yet; few jobs carry the flag
+    CREATE INDEX IF NOT EXISTS jobs_record ON jobs(id) WHERE record = 1;
+    """,
 ]
+
+
+_ADD_COLUMN = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\b[^;]*;", re.I | re.M)
+
+
+def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    return any(r[1] == column for r in conn.execute(f"PRAGMA table_info({table})").fetchall())
+
+
+def _guarded(conn: sqlite3.Connection, script: str) -> str:
+    """The migration without an ADD COLUMN for a column the table has already. An installation that ran the
+    contributor's build of quality records (53) has its columns, made outside the migrations; the rest of that
+    migration is CREATE ... IF NOT EXISTS."""
+    def drop(m: "re.Match[str]") -> str:
+        return "" if _has_column(conn, m.group(1), m.group(2)) else m.group(0)
+    return _ADD_COLUMN.sub(drop, script)
 
 
 class PerWrite(Generic[T]):
@@ -1012,6 +1076,7 @@ class Database:
             raise DatabaseTooNew(f"database schema {version} is newer than this version ({len(SCHEMA)})")
         for i, script in enumerate(SCHEMA[version:], start=version + 1):
             try:
+                script = _guarded(self._conn, script)
                 self._conn.executescript("BEGIN;" + script + f"PRAGMA user_version = {i}; COMMIT;")
             except sqlite3.Error:
                 if self._conn.in_transaction:

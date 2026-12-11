@@ -1,0 +1,11 @@
+{# Qualification badge of an archive file (docs/features/quality-records.md). Asks feature('records') first, so it
+   costs nothing while the feature is off; with it on, one read serves the whole page (records_web.badge_for). #}
+{% macro record_badge_for(f) -%}
+{%- if record_badge is defined and feature('records') -%}
+{%- set q = record_badge(f) -%}
+{%- if q.state == 'qualified' -%}<a class="chip ok qbadge" href="/records/{{ q.id }}">{{ t('record.qual.qualified_short') }}</a>
+{%- elif q.state == 'failed' -%}<a class="chip bad qbadge" href="/records/{{ q.id }}">{{ t('record.qual.failed_short') }}</a>
+{%- elif q.state == 'revoked' -%}<a class="chip off qbadge" href="/records/{{ q.id }}">{{ t('record.qual.revoked_short') }}</a>
+{%- endif -%}
+{%- endif -%}
+{%- endmacro %}

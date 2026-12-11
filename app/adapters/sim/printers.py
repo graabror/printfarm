@@ -28,6 +28,7 @@ from app.adapters.base import (
     StatusSink,
     UploadFailed,
 )
+from app.adapters.bambu.codec import needs_nozzle_mapping
 from app.domain.status import PrintState, StatusDelta
 
 # Start behaviour for tests and demo:
@@ -36,7 +37,9 @@ from app.domain.status import PrintState, StatusDelta
 # lost_started – starts, but the answer is lost (unresolved)
 # lost_idle    – the answer is lost, and the printer did not start (unresolved)
 # acked_idle   – acknowledges, but never starts
-START_MODES = ("ok", "busy", "lost_started", "lost_idle", "acked_idle")
+# error_state  – rejects with "ERROR STATE", as H2C does while it loads filament
+# nozzle_map_refused – H2C: the printer gives no nozzle for the right extruder (get_auto_nozzle_mapping)
+START_MODES = ("ok", "busy", "lost_started", "lost_idle", "acked_idle", "error_state", "nozzle_map_refused")
 
 
 class SimControl:
@@ -57,6 +60,7 @@ class SimControl:
         self.upload_mode = "ok"  # ok | partial | conflict
         self.upload_delay_s = 0.0
         self.start_mode = "ok"
+        self.nozzle_map_requests: list = []  # H2C: starts that asked for a nozzle mapping first
         # Called on each start with the job name; a message refuses the start with that reason (scenario
         # "start_failures", docs/design/start-failure-reason.md).
         self.on_start: Optional[Any] = None
@@ -196,6 +200,15 @@ class _SimAdapter(PrinterAdapter):
         if ctl.start_delay_s:
             await asyncio.sleep(ctl.start_delay_s)
         mode = ctl.start_mode
+        if needs_nozzle_mapping(self.config.model, spec.filaments):
+            # H2C, right extruder: the nozzle mapping comes before the start (docs/features/two-extruders.md)
+            ctl.nozzle_map_requests.append(spec.marker)
+            if not spec.nozzle_inventory:
+                raise StartRejected(Msg("start.err.nozzles_unknown"))
+            if mode == "nozzle_map_refused":
+                raise StartRejected(Msg("start.err.nozzle_map_failed", reason="simulated"))
+        if mode == "error_state":
+            raise StartRejected(Msg("start.err.error_state"))
         if ctl.on_start is not None and mode == "ok":
             refused = ctl.on_start(self._job_name(spec))
             if refused is not None:

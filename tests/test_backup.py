@@ -22,7 +22,7 @@ def _setup(tmp_path: Path):
     key = Fernet.generate_key()
     (data / "secret.key").write_bytes(key)
     db.execute("INSERT INTO printers (id, name, vendor, model, transport, host, created_at, updated_at) "
-               "VALUES ('p1', 'P2S 871', 'bambu', 'P2S', 'bambu_lan', '10.0.0.5', 'x', 'x')")
+               "VALUES ('p1', 'P2S test', 'bambu', 'P2S', 'bambu_lan', '10.0.0.5', 'x', 'x')")
     db.execute("INSERT INTO printer_secrets (printer_id, blob) VALUES ('p1', ?)", (Fernet(key).encrypt(b"kode"),))
     db.execute("INSERT INTO event_log (at, level, source, detail) VALUES ('x', 'info', 'app', 'hei')")
     db.execute("INSERT INTO users (id, username, pw_hash, role, created_at) VALUES (1, 'u', 'x', 'admin', 'x')")

@@ -174,7 +174,9 @@ FIX = json.loads((ROOT / "tests" / "fixtures" / "orca-profile-names.json").read_
 SUPPORTED = [p for p in PROFILES if p.support != READ_ONLY]
 # Supported models OrcaSlicer (the version in slicer.lock) has no printer profile for: slicing them says "no printer
 # profile". A new OrcaSlicer that adds one makes this list wrong, and the test says so.
-NO_SLICER_PROFILE = {"MK3.9", "MK3.9S", "HT90", "HT90 HT"}
+# H2C (supported since 2026-12-11): the app does not slice for it; a file sliced with the Bambu Studio command line
+# laid its purge line and no more (2026-12-11), so H2C files come sliced from Bambu Studio.
+NO_SLICER_PROFILE = {"MK3.9", "MK3.9S", "HT90", "HT90 HT", "H2C"}
 # Types with a printer profile but no process profile of their own: slicing says "no process profile" instead of
 # using another model's (before 1.0.12 the app took any "0.20mm" profile, of any maker).
 NO_PROCESS = {"MK4|0.6", "MK4|0.8", "MK3.5|0.8"}

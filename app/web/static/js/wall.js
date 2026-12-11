@@ -267,14 +267,14 @@
     if (hit) parts.push(t("tile.kit.match", { material: hit.m, feeder: hit.f }));
     return parts.join(", ");
   }
-  // B3 (operator 2026-12-10): on L and XL the spool list already names the material and its colour, so the bottom
-  // line leaves it out (noMat) and keeps the nozzle and the match with the next job; its title still says it all.
-  function kitLine(p, noMat) {
+  // Nozzle and loaded material under the state chip on every size (feedback, operator 2026-12-11: the bottom line
+  // squeezed it to "0.4 · F" beside the camera and the button). L and XL name the material here too, beside the spool
+  // list (operator 2026-12-11, in place of B3); its title says it all.
+  function kitLine(p) {
     var k = p.kit || {}, parts = [], hit = kitMatch(k);
     if (k.nozzle) parts.push('<span class="kit-noz">' + esc(window.pfDec(k.nozzle)) + '<span class="kit-unit"> mm</span></span>');
     var mat = "";
-    if (noMat) mat = "";
-    else if (k.material) {
+    if (k.material) {
       mat = kitDot(k.color) + '<span class="kit-mt">' + esc(k.material) + "</span>" +
         (k.feeder && !hit ? '<span class="kit-feed">· ' + esc(k.feeder) + "</span>" : "");  // room for the match
     } else if (k.ams) {
@@ -292,8 +292,8 @@
     return '<span class="kit" title="' + esc(kitText(p)) + '">' + parts.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</span>";
   }
   // 1.0.15 (operator 2026-12-09): one order on every size. Name and model; state; detail (job and progress, the
-  // error, or the last print); nozzle and loaded filament on the bottom line, beside the camera and the main
-  // button. S is the short form, M adds the job and the printer image, L adds the plate picture, temperatures,
+  // error, or the last print). Nozzle and loaded filament stand under the name and state (operator 2026-12-11); the
+  // bottom line has the Wi-Fi symbol, a warning mark, and the camera and the main button. S is the short form, M adds the job and the printer image, L adds the plate picture, temperatures,
   // spools and one muted line about the connection, and XL sets L's content in two columns with the
   // temperature graph. The sizes are chosen here (size), so each one gets only what it shows.
   function tileHTML(p) {
@@ -310,9 +310,11 @@
     // L and XL have the chip too (L option B, XL option A, operator 2026-12-10), with calm content: see app.css.
     var chip = ["M", "L", "XL"].indexOf(size) < 0 ? "" : ["print", "pause", "idle"].indexOf(p.cls) >= 0 && !result(p) && !p.start_uncertain
       ? t("cls." + p.cls) : stateText(p);
+    var kit = kitLine(p);
     var head = '<div class="name"><span class="nm"><span class="nm1"><span class="n" title="' + esc(p.name) + '">' + esc(size === "S" ? label(p) : p.name) + "</span>" +
       (warnMark(p) || (chip || size === "S" ? "" : '<i class="dot" title="' + esc(dotName(p)) + '"></i>')) + "</span>" +
-      (size === "S" ? "" : '<span class="model"' + (chip ? ' title="' + esc(p.model) + '"' : "") + ">" + (chip ? '<span class="st-chip">' + esc(chip) + "</span>" : "") + esc(p.model) + "</span>") + "</span>" +
+      (size === "S" ? "" : '<span class="model"' + (chip ? ' title="' + esc(p.model) + '"' : "") + ">" + (chip ? '<span class="st-chip">' + esc(chip) + "</span>" : "") + esc(p.model) + "</span>") +
+      (kit ? '<span class="t-kit">' + kit + "</span>" : "") + "</span>" +
       (size === "S" ? modelLabel(p) : modelVisual(p, 34, "t-img")) + "</div>";
     // The state line: not while printing or paused by a person (the dot, the bar and "Paused" say it), and not
     // for an error (the error line names the state). L and XL add the print phase.
@@ -354,10 +356,10 @@
       var temps = tempRow(p);
       sp = spools(p);
       body = size === "XL"
-        ? '<div class="t-cols"><div class="t-col">' + jobRow + extra + sp + '</div><div class="t-col">' + temps + tempChart(p) + tuneLines(p) + "</div></div>"
+        ? '<div class="t-cols"><div class="t-col">' + jobRow + extra + sp + metaLine(p) + '</div><div class="t-col">' + temps + tempChart(p) + tuneLines(p) + "</div></div>"
         : jobRow + extra + temps + sp + metaLine(p);
     } else body = detail + extra;
-    var foot = wifiMark(p) + kitLine(p, !!sp) + (size === "XL" ? metaLine(p) : "");
+    var foot = wifiMark(p) + (err ? "" : footWarn(p));
     return '<div class="tile-wrap' + (cam ? " has-cam" : "") + (act || cam ? " has-btns" : "") + '"><button type="button" class="tile c-' + p.cls + resultClass(p) + '" data-id="' + esc(p.id) + '"' + (p.stale ? " data-stale" : "") + (p.attention ? " data-attn" : "") + (act ? " data-has-act" : "") +
       (selecting ? ' aria-pressed="' + (selected[p.id] ? "true" : "false") + '"' + (selected[p.id] ? " data-sel" : "") : "") +
       ' aria-label="' + esc(tileLabel(p, showJob)) + '">' + (selecting ? '<span class="selmark" aria-hidden="true"></span>' : "") +
@@ -377,13 +379,13 @@
       : t(err ? "tile.err_code" : "tile.warn_code", { code: errCode(e.code) });
   }
   function errFull(e) {
-    if (e.text) return e.text + " (" + errCode(e.code) + ")";
+    if (e.text) return e.code ? e.text + " (" + errCode(e.code) + ")" : e.text;  // no code: the app's own warning
     return t("tile.no_text", { code: errCode(e.code) }) + (e.hint ? " " + t("tile.no_text_hint", { hint: e.hint }) : "") +
       " " + t("tile.no_text_own");
   }
   function errBlock(p) {
     // An error, or a pause with a cause the printer reports (it waits for a person, like an error)
-    if ((p.cls !== "error" && p.cls !== "pause") || !p.errors || !p.errors.length) return "";
+    if ((p.cls !== "error" && p.cls !== "pause") || !p.errors || !p.errors.some(function (e) { return e.code; })) return "";
     var head = ["PAUSED", "FAILED", "ERROR"].indexOf(p.state_code) >= 0 ? p.d.state : t("cls.error");
     var text = p.errors.map(function (e) { return errShort(e); }).join("; ");
     var full = p.errors.map(function (e) { return errFull(e); }).join("\n");
@@ -393,13 +395,22 @@
   // on every size, cut like the error text; the progress stays (operator 2026-12-09, review L2).
   // #39 (operator 2026-12-10, less noise): a warning that many printers have at once is said once above the racks;
   // the tile keeps a mark, and its title and its label for a screen reader keep the whole text.
+  // A mark with no text of its own (every warning is said above the racks) stands beside the Wi-Fi symbol instead
+  // (footWarn, operator 2026-12-11).
   function warnLine(p) {
     if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
     var own = p.errors.filter(function (e) { return !isShared(e); });
+    if (!own.length) return "";
     var mark = own.length < p.errors.length ? WARN_SVG : "";
     var text = own.map(function (e) { return errShort(e); }).join("; ");
     var full = p.errors.map(function (e) { return errFull(e); }).join("\n");
     return '<div class="warn-line" title="' + esc(full) + '">' + mark + esc(text) + "</div>";
+  }
+  function footWarn(p) {
+    if (!p.errors || !p.errors.length || p.cls === "off" || p.cls === "access") return "";
+    if (p.errors.some(function (e) { return !isShared(e); })) return "";
+    var full = p.errors.map(function (e) { return errFull(e); }).join("\n");
+    return '<span class="m-warn" title="' + esc(full) + '">' + WARN_SVG + "</span>";
   }
   // A warning (never an error) with the same code on SHARED_MIN printers or more that can be reached.
   var SHARED_MIN = 5, shared = {}, sharedKey = "";
@@ -490,8 +501,10 @@
       var k = p.kit || {}, one = ext || (p.trays || []).filter(function (x) { return x.unit == null; })[0];
       var m = k.material || (one && !one.empty ? one.type : "–");
       if (m === "–" && !ext) return '<ul class="spools one unknown"><li class="spool-note">' + esc(t("tile.spool.unknown")) + "</li></ul>";
-      return '<ul class="spools one">' + slot(k.color || (one && one.color), m, t("tile.spool.external"), !!ext, m === "–") +
-        '<li class="spool-note">' + esc(t("tile.spool.external")) + "</li></ul>";
+      // Two extruders: the spool's own name, "Left external spool" (screen review 1.0.20, N1)
+      var name = (one && one.label) || t("tile.spool.external");
+      return '<ul class="spools one">' + slot(k.color || (one && one.color), m, name, !!ext, m === "–") +
+        '<li class="spool-note">' + esc(name) + "</li></ul>";
     }
     var act = trays.filter(function (x) { return x.active; })[0];
     var unit = act ? act.unit : trays[0].unit, units = {};
@@ -502,7 +515,7 @@
     if (size === "XL" && more > 0) {
       return '<div class="spool-units">' + Object.keys(units).map(Number).sort(function (a, b) { return a - b; }).map(function (u) {
         var row = trays.filter(function (x) { return x.unit === u; }).sort(function (a, b) { return a.slot - b.slot; }).slice(0, 4);
-        return '<ul class="spools"><li class="spool-note unit">' + esc(t("tile.spool.unit", { n: u + 1 })) + "</li>" +
+        return '<ul class="spools"><li class="spool-note unit">' + esc(row[0].unit_name || t("tile.spool.unit", { n: u + 1 })) + "</li>" +
           row.map(function (x) { return slot(x.color, x.empty ? "–" : x.type, x.label, x.active, x.empty); }).join("") + "</ul>";
       }).join("") + "</div>";
     }
@@ -529,17 +542,20 @@
     return '<span class="m-wifi' + (off ? " m-off" : w && w.tone === "bad" ? " m-weak" : "") + '" role="img" aria-label="' + esc(words) + '" title="' + esc(words) + '">' +
       wifiIcon(w ? w.level || 0 : 0, off) + "</span>";
   }
-  // One small muted line on L (in XL's footer): maintenance and an old last contact only when they apply
+  // One small muted line on L (on XL under the spools, operator 2026-12-11): maintenance and an old last contact only when they apply
   // (operator 2026-12-09, review L1; "Last contact" by the panel's rule, finding 49), then the operating hours.
   function metaLine(p) {
     var by = {}, parts = [];
     (p.badges || []).forEach(function (b) { by[b.kind] = b; });
+    // A quality record is being taken of this print (docs/features/quality-records.md)
+    if (by.rec) parts.push('<span class="m-rec">' + esc(by.rec.text) + "</span>");
     // While a print runs, "Maintenance after this print" says it already (operator 2026-12-09)
     if (by.maint && p.cls !== "maint" && !printing(p)) parts.push('<span class="m-maint">' + esc(by.maint.text) + "</span>");
     if (p.cls !== "off" && p.cls !== "access" && !p.stale && p.age_s > 120)
       parts.push("<span>" + esc(t("tile.contact")) + ': <span data-age="' + esc(p.id) + '">' + esc(age(p)) + "</span></span>");
-    if (by.hours) parts.push("<span>" + esc(by.hours.text) + "</span>");
-    // XL's footer names the firmware too (operator 2026-12-10)
+    // The panel's label before the hours, so "1 h since 10.12.2026" is not read as a time ago (operator 2026-12-11)
+    if (by.hours) parts.push("<span>" + esc(t("detail.hours") + ": " + by.hours.text) + "</span>");
+    // XL names the firmware too (operator 2026-12-10)
     if (size === "XL" && p.d.firmware && p.d.firmware !== t("ui.unknown") && p.cls !== "off" && p.cls !== "access")
       parts.push('<span title="' + esc(t("tile.firmware")) + '">' + esc(t("tile.fw", { v: p.d.firmware })) + "</span>");
     return parts.length ? '<div class="t-meta">' + parts.join('<span class="kit-sep" aria-hidden="true">·</span>') + "</div>" : "";
@@ -864,7 +880,7 @@
     return Math.floor((($racks.clientWidth || window.innerWidth) - 50 + 6) / (tileMin() + 6)) < 2;
   }
   // A rack's own column count, or its levels, is the most it gets: on a narrow screen it follows the width as the
-  // other racks do (the Farm-VM's phone check 2026-12-10: four 77 px cards in a row, their text cut).
+  // other racks do (a phone check on 2026-12-10: four 77 px cards in a row, their text cut).
   function columnsFor(rack, n, width) {
     var fit = fitCols(rack, n, width);
     return rack && rack.cols ? Math.min(rack.cols, n, fit) : fit;
@@ -1808,9 +1824,15 @@
     if (p.attention) {
       var lines = (p.attention_text || []).map(function (x) { return "<li><b>" + esc(x) + "</b></li>"; });
       if (p.hold_text) lines.push("<li>" + esc(p.hold_text) + "</li>");
-      (p.errors || []).forEach(function (e) { lines.push("<li><code>" + esc(e.code) + "</code> " + esc(e.text || "") + "</li>"); });
+      (p.errors || []).forEach(function (e) { lines.push("<li>" + (e.code ? "<code>" + esc(e.code) + "</code> " : "") + esc(e.text || "") + "</li>"); });
       if ((p.cls === "off" || p.cls === "access") && d.connection_detail) lines.push("<li>" + esc(d.connection_detail) + "</li>");
       cause = '<ul class="pd-cause">' + lines.join("") + "</ul>";
+    } else if (p.errors && p.errors.length && p.cls !== "off" && p.cls !== "access") {
+      // A warning while the printer goes on: the tile has a mark or a short line, the panel the whole text and code
+      // (operator 2026-12-11)
+      cause = '<ul class="pd-warn">' + p.errors.map(function (e) {
+        return "<li>" + WARN_SVG + "<span>" + esc(e.text || e.code) + (e.text && e.code ? ' <code>' + esc(e.code) + "</code>" : "") + "</span></li>";
+      }).join("") + "</ul>";
     }
     // What is waiting for the printer and why. Removing it needs operator access (operator 2026-12-07).
     var next = p.next_request ? '<section class="pd-next"><p><b>' + esc(t("detail.next")) + ':</b> <a href="/jobs?tab=waiting#req-' +
@@ -2084,7 +2106,7 @@
     var job = p.d.job_full || p.d.job || "";
     var text = action === "stop"
       ? t("control.confirm_stop", { name: p.name, job: job, progress: p.d.progress })
-      : t("control.confirm_resume", { name: p.name, cause: (p.errors || []).map(function (e) { return e.text || e.code; }).join("; ") });
+      : t("control.confirm_resume", { name: p.name, cause: (p.errors || []).filter(function (e) { return e.code; }).map(function (e) { return e.text || e.code; }).join("; ") });
     if (action === "stop" && !p.app_job) text += " " + t("control.not_app_job");
     window.pfConfirm({ text: text, ok: t("control.action." + action), cancel: t(action === "stop" ? "control.keep" : "control.not_now"),
       danger: action === "stop" }).then(function (yes) { if (yes) send(true); });

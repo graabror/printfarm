@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from app.i18n import Msg
-from app.models import models_for, read_only_model
+from app.models import models_for, profile as model_profile, read_only_model
 from app.adapters.base import PrinterConfig
 from app.auth import now_iso
 from app.db import Database
@@ -27,15 +27,18 @@ ACCESS_CODE_RE = re.compile(r"^[0-9A-Za-z]{8}$")
 # Feeder setup: one documented setup per printer. The default for Bambu is the external spool (the operator's
 # choice 2026-11-23); the best way to choose the feeder is an open item (compat-matrix.md).
 DEFAULT_FEEDER = {"bambu": "external", "prusa": "single"}
-FEEDER_RE = re.compile(r"^(external|ams:(?:[0-9]|1[0-5]))$")
+# Two extruders (H2C, H2D): external:254 is the left external spool and external:255 the right one.
+# AMS slots: ams:0–15 (four-slot units 0–3) and ams:512–540 (AMS HT, unit 128–135; app/domain/feeders.py).
+FEEDER_RE = re.compile(r"^(external|external:25[45]|ams:(?:[0-9]|1[0-5]|5(?:1[26]|2[048]|3[26]|40)))$")
 
 
 def feeder_choices(vendor: str) -> List[tuple]:
     if vendor == "prusa":
         return [("single", "One extruder (no MMU)")]
-    return [("external", "External spool")] + [
+    return [("external", "External spool"), ("external:254", "External spool, left (two extruders)"),
+            ("external:255", "External spool, right (two extruders)")] + [
         (f"ams:{i}", f"AMS {i // 4 + 1}, slot {i % 4 + 1}") for i in range(16)
-    ]
+    ] + [(f"ams:{u * 4}", f"AMS HT {u - 127}") for u in range(128, 136)]
 
 
 def feeder_label(vendor: str, feeder: Optional[str]) -> str:
@@ -114,6 +117,8 @@ class PrinterInput:
             self.feeder = (self.feeder or "").strip() or None
             if self.feeder is not None and not FEEDER_RE.match(self.feeder):
                 raise ValidationError(Msg("printer.err.feeder"))
+            if self.feeder in ("external:254", "external:255") and (getattr(model_profile(self.model or ""), "nozzles", 1) < 2):
+                raise ValidationError(Msg("printer.err.feeder_side"))
 
     def secret(self) -> Optional[Dict[str, str]]:
         if self.vendor == "bambu" and self.access_code:

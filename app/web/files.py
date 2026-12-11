@@ -766,7 +766,7 @@ def register(
                         row["slots"] = [{**r.to_json(), "label": tr.text(feeder_msg(r.source), lang) if r.source else None,
                                          "why": tr.t(f"slot.{r.match}", lang)} for r in rows]
                         row["trays"] = [{"source": t["source"], "label": tr.text(feeder_msg(t["source"]), lang),
-                                         "type": t.get("type"), "color": t.get("color")}
+                                         "type": t.get("type"), "color": t.get("color"), "side": t.get("side")}
                                         for t in (trs.value or ()) if trs.known and t.get("source")
                                         and startable_feeder(str(t["source"])) and slots_mod.loaded(t)]
             if f is not None:
@@ -800,7 +800,23 @@ def register(
             # Rows of racks, when they are in use (Settings › Features): the rows that have a printer here
             "rows": [w for w in getattr(reqs, "rack_rows", lambda: [])()
                      if any(manager.configs[p["id"]].rack_id in w["racks"] for p in printers)],
-            "timelapse": any(p["vendor"] == "bambu" and p["fits"] for p in printers)}, headers={"Cache-Control": "no-store"})
+            "timelapse": any(p["vendor"] == "bambu" and p["fits"] for p in printers),
+            # Quality record (docs/features/quality-records.md): the check box and the file's state per printer type
+            "record": record_options(files, sorted(models), lang)}, headers={"Cache-Control": "no-store"})
+
+    def record_options(files: List[Dict[str, Any]], models: List[str], lang: str) -> Optional[Dict[str, Any]]:
+        """None while the feature is off: the dialog then has no check box and nothing is read."""
+        rec = getattr(app.state, "records", None)
+        if rec is None or not files or not rec.feature_on():
+            return None
+        lines = []
+        for model in models or [""]:
+            q = rec.qualification(files[0]["sha256"], model or None)
+            text = tr.t(f"record.qual.{q['state']}", lang, date=(q["at"] or "")[:10])
+            lines.append({"text": f"{model}: {text}" if model else text,
+                          "href": f"/records/{q['record']['id']}" if q["record"] else None})
+        return {"label": tr.t("record.dialog.label", lang), "report": tr.t("record.dialog.report", lang),
+                "lines": lines}
 
     @app.get("/files/{file_id}/thumb.png")
     async def file_thumb(request: Request, file_id: int) -> Response:

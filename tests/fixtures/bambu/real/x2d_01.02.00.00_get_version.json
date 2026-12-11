@@ -1,0 +1,131 @@
+{
+ "info": {
+  "command": "get_version",
+  "module": [
+   {
+    "flag": 15,
+    "hw_ver": "N/A",
+    "loader_ver": "00.00.00.00",
+    "name": "ota",
+    "new_ver": "01.03.00.00",
+    "product_name": "Bambu Lab X2D",
+    "sn": "SERIAL00000000",
+    "sw_ver": "01.02.00.00",
+    "visible": true
+   },
+   {
+    "flag": 4,
+    "hw_ver": "N3F05",
+    "loader_ver": "00.00.00.00",
+    "name": "n3f/0",
+    "new_ver": "05.00.22.22",
+    "product_name": "AMS 2 Pro (1)",
+    "sn": "SERIAL00000000",
+    "sw_ver": "05.00.22.19",
+    "visible": true
+   },
+   {
+    "flag": 4,
+    "hw_ver": "N3F05",
+    "loader_ver": "00.00.00.00",
+    "name": "n3f/1",
+    "new_ver": "05.00.22.22",
+    "product_name": "AMS 2 Pro (2)",
+    "sn": "SERIAL00000000",
+    "sw_ver": "05.00.22.19",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "N3S05",
+    "loader_ver": "00.00.00.00",
+    "name": "n3s/128",
+    "product_name": "AMS HT (1)",
+    "sn": "SERIAL00000000",
+    "sw_ver": "05.00.22.19",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AHB-N602",
+    "loader_ver": "00.00.08.14",
+    "name": "ahb",
+    "product_name": "Filament Buffer - for X2",
+    "sn": "SERIAL00000000",
+    "sw_ver": "02.00.17.18",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "EEF01",
+    "loader_ver": "00.00.00.24",
+    "name": "eef",
+    "product_name": "Bambu Lab External Exhaust Fan",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.13.35",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "FS01",
+    "loader_ver": "00.00.00.22",
+    "name": "fs",
+    "product_name": "Filament Track Switch",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.16.65",
+    "visible": true
+   },
+   {
+    "flag": 0,
+    "hw_ver": "N/A",
+    "loader_ver": "00.00.00.00",
+    "name": "ixmj",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.54.32",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "TH06",
+    "loader_ver": "00.00.07.10",
+    "name": "th",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "03.00.27.22",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "SMC03",
+    "loader_ver": "00.00.06.03",
+    "name": "smc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "02.00.18.23",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "MC12",
+    "loader_ver": "00.01.02.33",
+    "name": "mc",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "03.00.91.36",
+    "visible": false
+   },
+   {
+    "flag": 0,
+    "hw_ver": "AP04",
+    "loader_ver": "00.00.02.04",
+    "name": "ap2",
+    "product_name": "",
+    "sn": "SERIAL00000000",
+    "sw_ver": "00.00.54.32",
+    "visible": false
+   }
+  ],
+  "sequence_id": "1"
+ }
+}

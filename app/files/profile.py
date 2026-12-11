@@ -165,11 +165,38 @@ _ATTR_RE = re.compile(r'([\w:-]+)="([^"]*)"')
 _HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?$")
 
 
+# Two-extruder files (H2C, H2D): the plate's ``filament_maps`` gives the slicer extruder per filament in the
+# project, 1 = left and 2 = right (verified on an H2C file from Bambu Studio 02.09.01.70, 2026-12-11).
+SIDE_BY_SLICER_EXTRUDER = {"1": "left", "2": "right"}
+
+
+# A tool change in the G-code: "T<n>" with n below 32 (T1000, T65279 and the like are other commands). Tool n
+# is filament n + 1.
+_TOOL_RE = re.compile(rb"^T(\d+)\b")
+MAX_TOOL = 32
+
+
+def _filament_sides(si: str) -> Dict[int, str]:
+    """Filament id → "left" | "right", only for a file sliced for two extruders (two ``nozzle_diameters``)."""
+    def meta(key: str) -> str:
+        m = re.search(r'<metadata\s+key="%s"\s+value="([^"]*)"' % re.escape(key), si)
+        return m.group(1) if m else ""
+    if len([x for x in re.split(r"[\s,]+", meta("nozzle_diameters")) if x]) < 2:
+        return {}
+    maps = [x for x in re.split(r"[\s,]+", meta("filament_maps")) if x]
+    return {i: SIDE_BY_SLICER_EXTRUDER[v] for i, v in enumerate(maps, start=1) if v in SIDE_BY_SLICER_EXTRUDER}
+
+
 def _slice_filaments(si: str) -> List[Dict]:
     """The filaments in ``slice_info.config`` (one plate). Filaments with a consumption of 0 are not included:
     the slicer often lists filaments that are not used on the plate. If the consumption is missing, the
     filament counts as used (unknown amount).
+
+    A file for two extruders also gives each filament its ``side`` (left/right), the ``nozzle`` diameter and
+    the flow type (``volume``: Standard, High Flow), and the filament id the printer knows (``cate``, for
+    example GFL99) and the nozzle ``group``. The start on H2C needs them (docs/features/two-extruders.md).
     """
+    sides = _filament_sides(si)
     out: List[Dict] = []
     for tag in re.findall(r"<filament\b[^>]*>", si):
         a = dict(_ATTR_RE.findall(tag))
@@ -181,8 +208,15 @@ def _slice_filaments(si: str) -> List[Dict]:
             continue
         fid = (a.get("id") or "").strip()
         hexm = _HEX_RE.match((a.get("color") or "").strip())
-        out.append({"id": int(fid) if fid.isdigit() else None, "type": typ,
-                    "color": "#" + hexm.group(1).lower() if hexm else None, "used_g": used})
+        row: Dict = {"id": int(fid) if fid.isdigit() else None, "type": typ,
+                     "color": "#" + hexm.group(1).lower() if hexm else None, "used_g": used}
+        if sides and row["id"] in sides:
+            group = (a.get("group_id") or "").strip().split(",")[0].strip()
+            row.update(side=sides[row["id"]], nozzle=_float((a.get("nozzle_diameter") or "").strip() or None),
+                       volume=(a.get("volume_type") or "").strip() or None,
+                       cate=(a.get("tray_info_idx") or "").strip() or None,
+                       group=int(group) if group.isdigit() else None)
+        out.append(row)
     return out
 
 
@@ -209,9 +243,22 @@ def _read_3mf(path: Path) -> FileProfile:
         try:
             si = z.read("Metadata/slice_info.config").decode("utf-8", errors="replace")
             md5 = hashlib.md5()
+            first_use: Dict[int, int] = {}
             with z.open(plates[0]) as f:
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                    md5.update(chunk)
+                if _filament_sides(si):
+                    # Two extruders: the order each filament is first used, for the nozzle mapping
+                    # (filament_seq). Read line by line from the same pass as the MD5.
+                    changes, last = 0, None
+                    for line in f:
+                        md5.update(line)
+                        m = _TOOL_RE.match(line)
+                        if m and int(m.group(1)) < MAX_TOOL and int(m.group(1)) != last:
+                            last = int(m.group(1))
+                            first_use.setdefault(last + 1, changes)
+                            changes += 1
+                else:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                        md5.update(chunk)
         except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
             raise FileFormatError(Msg("file.err.zip_damaged", error=type(exc).__name__))
 
@@ -220,7 +267,13 @@ def _read_3mf(path: Path) -> FileProfile:
         return m.group(1) if m else None
 
     filaments = _slice_filaments(si)
+    for fil in filaments:
+        if fil.get("side") and fil.get("id") in first_use:
+            fil["first_use"] = first_use[fil["id"]]
     nozzle = _float((meta("nozzle_diameters") or "").split(",")[0].strip() or None)
+    sided = {f.get("nozzle") for f in filaments if f.get("side")}
+    if len(sided) == 1 and None not in sided:
+        nozzle = sided.pop()  # two extruders: the nozzle the filaments use, not the left one by default
     pred = meta("prediction")
     return FileProfile(
         format="bambu_3mf",
@@ -376,8 +429,12 @@ def _read_gcode(path: Path) -> FileProfile:
 
 # --- check against a printer --------------------------------------------------
 def check(profile: FileProfile, *, vendor: str, model: str, printer_nozzle: Optional[float],
-          material: Optional[str] = None) -> Verdict:
-    """Compare the file profile with the printer. Order: mismatch before unknown."""
+          material: Optional[str] = None, by_side: Optional[Tuple[List[Msg], List[Msg]]] = None) -> Verdict:
+    """Compare the file profile with the printer. Order: mismatch before unknown.
+
+    ``by_side``: a two-extruder printer, with the nozzle checked per side (app/domain/extruders.py) as
+    (mismatch, unknown); it takes the place of the one-nozzle check.
+    """
     mismatch: List[Msg] = []
     unknown: List[Msg] = []
     if profile.format == "source":
@@ -397,7 +454,10 @@ def check(profile: FileProfile, *, vendor: str, model: str, printer_nozzle: Opti
     elif profile.printer_key not in MODEL_FILE_KEYS[model]:
         mismatch.append(Msg("file.chk.model", file_model=display_model(profile.printer_key), model=model))
 
-    if profile.nozzle is None:
+    if by_side is not None:
+        mismatch.extend(by_side[0])
+        unknown.extend(by_side[1])
+    elif profile.nozzle is None:
         unknown.append(Msg("file.chk.no_nozzle"))
     elif printer_nozzle is None:
         unknown.append(Msg("file.chk.printer_nozzle_unknown"))

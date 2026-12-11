@@ -109,6 +109,7 @@ def _model(value: str, vendor: Optional[str]) -> Optional[Tuple[str, str]]:
 
 
 AMS_RE = re.compile(r"^(?:ams\s*)?([1-4])\s*[-/ .:]\s*([1-4])$")
+HT_RE = re.compile(r"^ams\s*ht\s*([1-8])$")  # an AMS HT: "AMS HT 1" (unit 128) to "AMS HT 8"
 
 
 def feeder_value(text: str) -> Optional[str]:
@@ -120,6 +121,9 @@ def feeder_value(text: str) -> Optional[str]:
         return "external"
     if FEEDER_RE.match(v):
         return v
+    m = HT_RE.match(v)
+    if m:
+        return f"ams:{(int(m.group(1)) + 127) * 4}"
     m = AMS_RE.match(v)
     if m:
         return f"ams:{(int(m.group(1)) - 1) * 4 + int(m.group(2)) - 1}"
@@ -131,7 +135,11 @@ def feeder_text(feeder: Optional[str], t: T) -> str:
         return ""
     if feeder == "external":
         return t("pimport.val.external")
+    if feeder.startswith("external:"):  # the left or right spool on two extruders; read back as it is written
+        return feeder
     n = int(feeder.split(":", 1)[1])
+    if n >= 512:  # AMS HT, unit 128–135: "AMS HT 1"
+        return f"AMS HT {n // 4 - 127}"
     return f"AMS {n // 4 + 1}-{n % 4 + 1}"
 
 

@@ -42,7 +42,8 @@ def write_demo_file(folder: Path, entry: Dict[str, Any]) -> Path:
     minutes = int(entry.get("minutes", 30))
     path = folder / name
     if name.endswith(".gcode.3mf"):
-        _bambu_3mf(path, profile.file_key, materials, minutes)
+        sides = list(entry.get("sides") or []) if profile.nozzles >= 2 else []
+        _bambu_3mf(path, profile.file_key, materials, minutes, sides)
     elif name.endswith(".bgcode"):
         _bgcode(path, profile.file_key, materials[0], minutes)
     else:
@@ -71,16 +72,29 @@ def seed_archive(archive: Any, fleet_path: Path) -> int:
     return added
 
 
-def _bambu_3mf(path: Path, key: str, materials: List[str], minutes: int) -> None:
+def _bambu_3mf(path: Path, key: str, materials: List[str], minutes: int, sides: List[str] = ()) -> None:
+    """``sides`` ("left"/"right" per material) makes a file for two extruders, as Bambu Studio writes it for H2C:
+    two nozzle diameters, ``filament_maps`` and a tool change for each filament in the G-code."""
     colours = ("#00AE42", "#F72323", "#1F6FEB", "#E5E5E5")
-    fil = "".join(f'<filament id="{i + 1}" type="{m}" color="{colours[i % len(colours)]}" used_g="12.0"/>'
+    sided = ""
+    if sides:
+        sided = ' tray_info_idx="GFL99" nozzle_diameter="0.40" volume_type="Standard"'
+    fil = "".join(f'<filament id="{i + 1}" type="{m}" color="{colours[i % len(colours)]}" used_g="12.0"'
+                  + (f'{sided} group_id="{i}"' if sides else "") + "/>"
                   for i, m in enumerate(materials))
+    extra = ""
+    if sides:
+        maps = " ".join("1" if (sides[i] if i < len(sides) else "right") == "left" else "2"
+                        for i in range(len(materials)))
+        extra = f'<metadata key="filament_maps" value="{maps}"/>'
     info = ('<?xml version="1.0" encoding="UTF-8"?><config><plate><metadata key="index" value="1"/>'
-            f'<metadata key="printer_model_id" value="{key}"/><metadata key="nozzle_diameters" value="0.4"/>'
-            f'<metadata key="prediction" value="{minutes * 60}"/>{fil}</plate></config>')
+            f'<metadata key="printer_model_id" value="{key}"/>'
+            f'<metadata key="nozzle_diameters" value="{"0.4,0.4" if sides else "0.4"}"/>'
+            f'<metadata key="prediction" value="{minutes * 60}"/>{extra}{fil}</plate></config>')
+    gcode = "; simulated demo file\nG28\n" + ("".join(f"T{i}\nG1 X10\n" for i in range(len(materials))) if sides else "")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("Metadata/slice_info.config", info)
-        z.writestr("Metadata/plate_1.gcode", "; simulated demo file\nG28\n")
+        z.writestr("Metadata/plate_1.gcode", gcode)
         z.writestr("Metadata/plate_1.png", sim_png(path.name, 128))
         z.writestr("3D/3dmodel.model", "<model/>")
 

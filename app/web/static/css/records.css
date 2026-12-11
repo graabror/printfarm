@@ -1,0 +1,41 @@
+/* Quality records (docs/features/quality-records.md). Colours are the app's tokens (app.css), so light and dark
+   both work. */
+.rec-banner .rec-state { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 0 0 .3rem; }
+.rec-banner.rec-approved { border-left: 4px solid var(--done); }
+.rec-banner.rec-rejected { border-left: 4px solid var(--error); }
+.rec-banner.rec-failed { border-left: 4px solid var(--off); }
+.rec-banner.rec-recording, .rec-banner.rec-armed, .rec-banner.rec-awaiting_inspection { border-left: 4px solid var(--attn); }
+.rec-warn { margin: .4rem 0 0; padding-left: 1.2rem; }
+.rec-chart { width: 100%; }
+.rec-svg { width: 100%; height: auto; display: block; }
+.rec-svg .grid { stroke: var(--line); stroke-width: 1; }
+.rec-svg .lbl { font-size: 11px; fill: var(--muted); }
+.rec-svg .ln { fill: none; stroke-width: 1.6; }
+.rec-svg .ln.tgt { stroke-width: 1; stroke-dasharray: 4 3; }
+.rec-svg .noz { stroke: var(--series-1); }
+.rec-svg .bed { stroke: var(--series-2); }
+.rec-svg .ch { stroke: var(--series-3); }
+.rec-svg .noz2 { stroke: var(--series-4); }
+.rec-legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: var(--fs-s); }
+.rec-legend .key::before { content: ""; display: inline-block; width: 1.4rem; height: 0; border-top: 3px solid currentColor; vertical-align: middle; margin-right: .35rem; }
+.rec-legend .key.noz { color: var(--series-1); }
+.rec-legend .key.bed { color: var(--series-2); }
+.rec-legend .key.ch { color: var(--series-3); }
+.rec-legend .key.noz2 { color: var(--series-4); }
+.rec-legend .key.tgt::before { border-top-style: dashed; border-top-width: 2px; }
+.rec-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+.rec-photos { display: flex; flex-wrap: wrap; gap: .75rem; }
+.rec-photos figure { margin: 0; }
+.rec-photos img { max-width: 100%; width: 320px; height: auto; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--thumb-bg); }
+.rec-proof { list-style: none; padding: 0; }
+.rec-defects { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .2rem 1rem; }
+.rec-events { list-style: none; padding: 0; max-height: 24rem; overflow: auto; }
+.qbadge { margin-left: .4rem; }
+
+/* Proof check marks, drawn by CSS so the templates carry no symbol characters (tests/test_design.py). */
+.rec-proof .proof-mark { display: inline-block; width: 1.1em; font-weight: 600; }
+.rec-proof .proof-mark.ok { color: var(--done); }
+.rec-proof .proof-mark.bad { color: var(--error); }
+.rec-proof .proof-mark.ok::before { content: "\2713"; }
+.rec-proof .proof-mark.bad::before { content: "\2717"; }
+.rec-proof .proof-mark.muted::before { content: "\2013"; }

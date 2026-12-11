@@ -92,6 +92,10 @@ class StartSpec:
     feeder: Optional[str] = None  # Bambu: "external" | "ams:0".."ams:15"
     slots: Optional[Tuple[Any, ...]] = None  # Bambu, flerfilament: SlotRow per filament (app/domain/slots.py)
     timelapse: bool = False  # Bambu: record a timelapse of this print (ticked in the print dialog)
+    # Two extruders (H2C): the file's filaments with side, nozzle and flow type, and the printer's nozzles
+    # (status "nozzle_inventory"), for the nozzle mapping before the start (docs/features/two-extruders.md).
+    filaments: Tuple[Dict[str, Any], ...] = ()
+    nozzle_inventory: Tuple[Dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -122,7 +126,7 @@ class PrinterConfig:
     scenario: Optional[str] = None  # kun simulator
     secret_ref: Optional[str] = None  # points to a secret, never the value itself
     feeder: Optional[str] = None  # Bambu: "external" | "ams:N"; Prusa: "single". None = not set
-    # Placement (display): rack id, place in the rack and short name (for example "4-01"). Does not affect the
+    # Placement (display): rack id, place in the rack and short name (for example "1-01"). Does not affect the
     # connection.
     rack_id: Optional[str] = None
     position: Optional[int] = None

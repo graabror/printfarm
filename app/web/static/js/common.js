@@ -11,11 +11,13 @@ window.pfDec = function (v) {
   var root = document.documentElement;
 
   function currentTheme() {
+    if (root.hasAttribute("data-palette-on")) return "custom";  // own colours, this device's or the farm's
     try { return localStorage.getItem("pf-theme") || "system"; } catch (e) { return "system"; }
   }
   function applyTheme(choice) {
+    if (choice !== "custom" && window.pfPalette) window.pfPalette.clear();
     if (choice === "light" || choice === "dark") root.setAttribute("data-theme", choice);
-    else root.removeAttribute("data-theme");
+    else if (choice !== "custom") root.removeAttribute("data-theme");
     document.querySelectorAll("#themes [data-theme-choice]").forEach(function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-choice") === choice));
     });
@@ -27,9 +29,41 @@ window.pfDec = function (v) {
       var b = e.target.closest("[data-theme-choice]");
       if (!b) return;
       var c = b.getAttribute("data-theme-choice");
+      if (c === "custom") { applyTheme(c); return; }  // kept only with "Use on this device" (palette.js)
       try { localStorage.setItem("pf-theme", c); } catch (err) { /* no storage */ }
       applyTheme(c);
     });
+  }
+
+  // Own colours being tried on the wall (Settings › This device › Try on the wall): a line at the top with Keep and
+  // Cancel. theme.js has put them on this page only; Cancel, leaving or reloading the page puts back the own.
+  var trial = window.pfPalette && window.pfPalette.trying;
+  if (trial && document.body) {
+    var bar = document.createElement("div");
+    bar.className = "pal-try-bar";
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", document.body.getAttribute("data-l-pal-try") || "");
+    var p = document.createElement("p");
+    p.textContent = document.body.getAttribute("data-l-pal-try") || "";
+    var keepBtn = document.createElement("button");
+    keepBtn.type = "button"; keepBtn.className = "btn primary";
+    keepBtn.textContent = document.body.getAttribute("data-l-pal-keep") || "OK";
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button"; cancelBtn.className = "btn";
+    cancelBtn.textContent = document.body.getAttribute("data-l-pal-cancel") || "Cancel";
+    bar.appendChild(p); bar.appendChild(keepBtn); bar.appendChild(cancelBtn);
+    document.body.insertBefore(bar, document.body.firstChild);
+    keepBtn.addEventListener("click", function () {
+      var pal = trial.palette;
+      try {
+        localStorage.setItem("pf-theme", "custom");
+        localStorage.setItem("pf-palette", JSON.stringify({ base: pal.base, vars: pal.vars, more: pal.more, extra: pal.extra }));
+        localStorage.setItem("pf-palette-choice", JSON.stringify(trial.choice || {}));
+      } catch (err) { /* no storage */ }
+      window.pfPalette.trying = null;
+      bar.remove();
+    });
+    cancelBtn.addEventListener("click", function () { window.location.reload(); });
   }
 
   // Collapsible menu and view options on narrow screens (button with aria-controls).

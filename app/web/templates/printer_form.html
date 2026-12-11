@@ -1,6 +1,7 @@
 {% extends "settings_base.html" %}
 {% from "_cert_accept.html" import cert_accept with context %}
 {% block title %}{{ t('printer.edit_title') if editing else t('printer.new_title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/printer_form.js') }}" defer></script>{% endblock %}
 {% block settings %}
 <section class="panel narrow">
   <h2>{{ t('printer.edit_title') if editing else t('printer.new_title') }} · {{ t('vendor.' ~ vendor) }}</h2>
@@ -21,17 +22,21 @@
     {% endif %}
   </div>
   {% endif %}
-  <form method="post" action="{{ '/admin/printers/' ~ printer.id if editing else '/admin/printers' }}" class="form" autocomplete="off">
+  <form method="post" action="{{ '/admin/printers/' ~ printer.id if editing else '/admin/printers' }}" class="form" autocomplete="off" id="printerForm">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="vendor" value="{{ vendor }}">
     <label>{{ t('printer.name') }}
       <input name="name" required maxlength="80" value="{{ printer.name or '' }}">
     </label>
     <label>{{ t('printer.model') }}
-      <select name="model" required>
-        {% for m in models %}<option value="{{ m }}" {% if printer.model == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      <select name="model" required{% if model_warn %} aria-describedby="modelWarn"{% endif %}>
+        {% for m in models %}<option value="{{ m }}" {% if printer.model == m %}selected{% endif %}{% if two_extruders(m) %} data-two-extruders{% endif %}>{{ m }}</option>{% endfor %}
       </select>
     </label>
+    {# The printer names another model than the registered one (feedback 2026-12-11), outside the label so the
+       select keeps its name. The button only picks it in the list; Save stores it. #}
+    {% if model_warn %}<div class="model-warn"><p class="warn-note" id="modelWarn" role="alert">{{ t('printer.model_mismatch_form', reported=model_warn.reported, registered=printer.model) }}</p>
+      <button type="button" class="btn small" id="modelUse" data-model="{{ model_warn.reported }}">{{ t('printer.model_use', model=model_warn.reported) }}</button></div>{% endif %}
     <label>{{ t('printer.host') }}
       <input name="host" required value="{{ printer.host or '' }}" placeholder="192.168.50.20" inputmode="url"{% if editing and not user.has_role('admin') %} readonly{% endif %}>
       <small>{{ t('printer.host_help') }}{% if editing %} {{ t('printer.host_change_code') if user.has_role('admin') else t('printer.host_admin_only') }}{% endif %}</small>
@@ -49,7 +54,10 @@
     <label>{{ t('printer.feeder') }}
       <select name="feeder">
         {% for value, _label in feeder_choices('bambu') %}
-        <option value="{{ value }}" {% if (printer.feeder or 'external') == value %}selected{% endif %}>{{ feeder_text(value) }}{% if value == 'external' %} ({{ t('printer.default') }}){% endif %}</option>
+        {# The left and right external spools only for a model with two extruders; printer_form.js follows the model #}
+        {% set sided = value in ('external:254', 'external:255') %}
+        {% set hide = sided and not two_extruders(printer.model or '') %}
+        <option value="{{ value }}" {% if (printer.feeder or 'external') == value %}selected{% endif %}{% if sided %} data-side{% endif %}{% if hide %} hidden disabled{% endif %}>{{ feeder_text(value) }}{% if value == 'external' %} ({{ t('printer.default') }}){% endif %}</option>
         {% endfor %}
       </select>
       <small>{{ t('printer.feeder_help') }}</small>
@@ -78,7 +86,7 @@
         <input name="position" inputmode="numeric" pattern="[0-9]{1,3}" value="{{ printer.position or '' }}">
       </label>
       <label>{{ t('printer.short_name') }}
-        <input name="short_name" maxlength="16" value="{{ printer.short_name or '' }}" placeholder="4-01">
+        <input name="short_name" maxlength="16" value="{{ printer.short_name or '' }}" placeholder="1-01">
       </label>
     </div>
     <small class="note">{{ t('printer.place_help') }}</small>
@@ -108,8 +116,13 @@
     {% endif %}
     <div class="actions">
       <button type="submit" class="btn primary">{{ t('act.save') }}</button>
+      {# Test connection (feedback farm-42): what is in the form, without saving; only reads the status #}
+      {% if editing or user.has_role('admin') %}<button type="button" class="btn" id="connTest" data-id="{{ printer.id if editing else '' }}"
+        data-running="{{ t('printer.test.running') }}" data-failed="{{ t('printer.test.failed') }}"
+        aria-describedby="connTestOut">{{ t('printer.test.button') }}</button>{% endif %}
       <a class="btn" href="{{ '/admin/printers' if user.has_role('admin') else '/' }}">{{ t('act.cancel') }}</a>
     </div>
+    {% if editing or user.has_role('admin') %}<p class="conn-test" id="connTestOut" role="status" aria-live="polite">{{ t('printer.test.help') }}</p>{% endif %}
   </form>
 </section>
 {% endblock %}

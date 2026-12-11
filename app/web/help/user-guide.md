@@ -67,6 +67,8 @@ sudo printfarm setup-code
 
 **Settings › General** has the language (English, Norwegian or Ukrainian) and a light or dark theme. Both are saved on the device you are using, so the TV on the wall and your phone can differ.
 
+**Custom** beside System, Light and Dark gives the app your own colours. Pick a ready palette or choose four colours: background, surroundings (panels and menus), tile surface and accent. **Advanced** also lets you choose the rack plane, edges, muted text and the colour of each state. The app works out the rest, so every text stays readable. If a chosen colour has to be made a little lighter or darker for that, it says so under the pickers. It also says when two state colours look alike, for everyone or for people with a colour vision deficiency. The tiles always say the state in words as well. **Try on the wall** shows the colours on Status first, with **Keep** and **Cancel** at the top. **Use on this device** keeps them. **Reset to standard** goes back to the app's own colours. An administrator can also choose **Use for the whole farm**: every screen that never chose a theme, such as a TV, then gets those colours.
+
 Where people read different languages, an administrator can put a language switch at the top of every page: under **Language** on the same page, tick the languages under **Language switch on every page** and save. The page then says that the switch is on and which languages it offers. Everyone then changes language with one click, on their own device. It is off until two or more languages are ticked.
 
 **Setup wizard.** The first time an administrator opens a new farm, printfarm opens the **Setup wizard**: five short steps for the language, the farm's name, who must log in, the first printers and which parts of the app to use. Every step has **Skip**, and **Skip the setup wizard** leaves everything as it is; the defaults work. Run it again at any time with **Run the setup wizard again** on **Settings › About and setup**; what you have set up is kept. It is not the same as a setup file, which adds printers from a file. Until the first things are done (a printer, racks, a print and who must log in), Status shows **Getting started** to administrators, with a link to each; it ticks them off by itself, never shows on full screen, and **Hide** takes it away for the whole farm.
@@ -77,7 +79,7 @@ You do this once per printer, as an administrator, under **Settings › Printers
 
 1. **Get the printer onto the network.** "See how to connect a new printer" on the same page shows how for each make. For Prusa printers it also makes the settings file you put on the printer's USB drive.
 2. **Register it.** Press **+ Add printer**, choose the make at the top of the form and fill it in:
-   - a name, and a short name that fits on a small tile, for example `4-01`
+   - a name, and a short name that fits on a small tile, for example `1-01`
    - the model
    - the printer's IP address or host name. Give the printer a fixed address in your router, so that it does not change
    - **Bambu Lab:** the serial number and the access code. The printer shows both on its screen, and it must be in LAN Only mode with Developer Mode on
@@ -225,6 +227,8 @@ On an H2S or P2S the app can see the door. With "The door means the plate is cle
 
 It is off until you turn it on: for a whole printer type under **Settings › Start rules**, or for one printer in its settings, which can also turn it off for that printer alone. The printer itself does not check that the plate is empty, so a door opened and closed with the part still inside starts the next print onto it. If the printer shows another finished print than the one the door cleared (it printed while the app was away), the app asks about the part again.
 
+**A printer with two extruders (H2C).** A file sliced for the H2C in Bambu Studio says which extruder prints each filament. The app feeds each filament from its own side: the left external spool or an AMS on the left for the left extruder, the right external spool or an AMS on the right for the right one. When the material is loaded only on the other side, the print does not start, and the app says which filament and where it is loaded. The nozzle is checked for each side; on the right a nozzle in the rack counts, because the printer swaps it by itself. A file sliced for one nozzle cannot be started on the H2C: slice it for the H2C in Bambu Studio. See [features/two-extruders.md](../../../docs/features/two-extruders.md).
+
 ### Files that do not fit
 
 When automatic slicing is set up, the app can slice a model (STL or a 3MF project) for the printer it is going to, and "Slice for …" makes a version for another model or nozzle. The slice form has the same **Print quality** and **Adjust**; with nothing chosen, each model uses its default from Settings › Slicing. Without it, slice the file yourself and upload the result. See [features/slicing.md](../../../docs/features/slicing.md).
@@ -245,6 +249,14 @@ Every place in the app that takes a file also takes files dragged onto it.
 A send can wait for an ordinary reason. The line says which: the printer is still printing, the file is being transferred, or a start rule holds it back for a few minutes so that not all printers heat up at once. When it waits for its power circuit, the printer is also listed under Attention, so you can see which fuse is full.
 
 To stop a print, open the printer and choose **Cancel print**. A cancelled print cannot be resumed.
+
+**Quality records.** When an administrator has switched on **Quality records** (Settings › Features), the print dialog has a check box **Quality record (qualify this file)**. It is empty each time the dialog opens. Under it the dialog says whether the file is qualified for each printer type that fits.
+
+Tick it for a new or changed file. The printer is then sampled every 10 seconds for the whole print, the camera takes a picture at the end where the printer has one, and an exact copy of the file goes into a folder of its own. The printer's tile says **Quality record** on its bottom line while it records (the larger tile sizes).
+
+When the print has ended, **Attention** lists it under **Quality records**. Open it, look at the part, and choose **Approved**, **Rejected** or **Failed** (Rejected and Failed need a defect or a note). Press **Save inspection and make the report**: the report, with the temperature graph and the photo inside it, is stored in the folder. **Open report** shows it; print it or save it as PDF from the browser. **Export** lets you tick what goes in before you hand it out (the serial number is left out unless you tick it), and gives operators the folder as a zip, for a USB stick.
+
+An Approved record makes the file **Qualified**: Files shows a badge, and **Qualified files** lists every qualified file with its printer type, nozzle, material and plate. A file that is sliced again is a new file and needs a new record. How it works in detail: [features/quality-records.md](../../../docs/features/quality-records.md).
 
 ## 6. When something needs a person
 
@@ -333,6 +345,7 @@ A page in several sections, such as Slicing, lists its sections under its name i
 | **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
 | **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
 | **Slicing** | The slicer service, and per printer type (model and nozzle) the default print quality, which filament profile slices each material ("PETG → Bambu PETG Basic"; the material itself comes from the print or the loaded filament) and the process profile; **Filament per material** is folded until you open it, and **Save the printer types** saves the cards above it. Also OrcaSlicer in the browser |
+| **Quality records** | How often a record samples the printer, how long it waits before the end photo, the temperature band, the report language, the site name on the report, whether the full serial number is stored, and what is ticked when a report is exported. Off until it is switched on under Features |
 | **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
 | **Texts** | Change any text in the app, per language. Each row shows the English text, with its key below it. Your changes survive updates. Off until it is switched on under Features |
 | **Log** | What the app and the users have done |
@@ -361,6 +374,7 @@ A new installation starts with only the camera on the tiles, and Slicing when th
 | **Camera on the tiles** | The camera button on the tiles is gone; the camera is still in the printer's panel | On |
 | **Power circuits** | Starts are not held back by fuses, and the Power circuits page is out of Settings. Circuits that are set up are kept | Off |
 | **Feedback button** | The Feedback button at the top of every page is gone. The list of reports under Settings stays | Off |
+| **Quality records** | The check box in the print dialog, the Quality records page and Qualified files are gone, and nothing is recorded. A record that is running finishes. Records that exist are kept | Off |
 
 Sign-in, roles, the log, backup, update, remote access, the start rules and the questions the app asks before a start are not features, and cannot be switched off.
 

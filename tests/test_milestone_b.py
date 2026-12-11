@@ -41,8 +41,11 @@ def test_support_levels():
     for m in ("X1C", "X1", "X1E", "P1P", "A1", "A1 mini"):
         p = models.profile(m)
         assert p.support == models.ASSUMED and p.nozzles == 1 and p.file_key and p.start_url == models.SDCARD, m
-    for m in ("H2C", "H2D", "H2D Pro", "X2D", "A2L", "H3C"):
+    for m in ("H2D", "H2D Pro", "X2D", "A2L", "H3C"):
         assert models.read_only_model(m), m
+    # H2C: assumed since 2026-12-11 (two extruders, checked per side; docs/features/two-extruders.md)
+    h2c = models.profile("H2C")
+    assert h2c.support == models.ASSUMED and h2c.start_url == models.FTP_ROOT and not models.read_only_model("H2C")
     for m in ("H2C", "H2D", "H2D Pro", "X2D"):
         assert models.profile(m).nozzles == 2, m
 

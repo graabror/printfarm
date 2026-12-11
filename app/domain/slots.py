@@ -20,15 +20,30 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from app.domain import feeders
 from app.i18n import Msg
 
 # Starting value for the colour distance (ΔE CIE76). A visible difference, but not another colour. Adjusted
 # after the tests.
 COLOR_LIMIT = 20.0
-# Models where multi-filament is turned on (F2: P1S and P2S, F4: H2S).
-MULTI_MODELS = {"P1S", "P2S", "H2S"}
-# Models that also get ``ams_mapping2`` in the start command (F4, chosen by the operator 2026-12-06).
-MAPPING2_MODELS = {"H2S"}
+# Models where multi-filament is turned on (F2: P1S and P2S, F4: H2S, H2C 2026-12-11).
+MULTI_MODELS = {"P1S", "P2S", "H2S", "H2C"}
+# Models that get Bambu Studio's form of the start mapping (F4, chosen by the operator 2026-12-06; the external
+# spool as -1 with ``ams_mapping2`` 254/255, chosen 2026-12-11 after the H2C test). H2D and H2D Pro are read
+# only: the form is assumed from the same family.
+MAPPING2_MODELS = {"H2S", "H2C", "H2D", "H2D Pro"}
+# The one switch for Bambu Studio's form (operator 2026-12-11 for H2S): the external spool as -1 with
+# ``ams_mapping2`` 254/255, unused filaments 255/255 in ``ams_mapping2``, and ``ams_mapping2`` with a single
+# feeder. A model taken out of it starts exactly as in 1.0.19 (``ams_mapping`` 254 for the external spool,
+# -1/-1 for unused; tests/test_h2c_support.py). The models with two extruders need the form and stay in it.
+STUDIO_FORM_MODELS = {"H2S", "H2C", "H2D", "H2D Pro"}
+# Models with two extruders: each filament is fed from the side of the extruder the file prints it with
+# (docs/features/two-extruders.md).
+SIDED_MODELS = {"H2C", "H2D", "H2D Pro"}
+SIDES = ("left", "right")
+# The external spool in ``ams_mapping2``: 255 is the main (right) extruder's, and the only one on a model with
+# one; 254 is the left extruder's (Bambu Studio's VIRTUAL_TRAY_MAIN_ID / DEPUTY_ID; P2S and H2S report 255).
+EXTERNAL_ID = {"external": 255, "external:254": 254, "external:255": 255}
 EXACT, COLOR_OFF, COLOR_UNKNOWN, MATERIAL_OFF, NONE = "exact", "color_off", "color_unknown", "material_off", "none"
 AUTO = "auto"
 
@@ -44,6 +59,7 @@ class SlotRow:
     tray_color: Optional[str]
     match: str
     by: str  # "auto" or the user name of the person who chose
+    side: Optional[str] = None  # two extruders: the side the file prints the filament with (left/right)
 
     def to_json(self) -> Dict[str, Any]:
         return asdict(self)
@@ -52,7 +68,8 @@ class SlotRow:
     def from_json(cls, d: Mapping[str, Any]) -> "SlotRow":
         return cls(filament=int(d["filament"]), type=str(d.get("type") or ""), color=d.get("color"),
                    used_g=d.get("used_g"), source=d.get("source"), tray_type=d.get("tray_type"),
-                   tray_color=d.get("tray_color"), match=str(d.get("match") or NONE), by=str(d.get("by") or AUTO))
+                   tray_color=d.get("tray_color"), match=str(d.get("match") or NONE), by=str(d.get("by") or AUTO),
+                   side=d.get("side") if d.get("side") in SIDES else None)
 
 
 def is_multi(profile: Mapping[str, Any]) -> bool:
@@ -65,6 +82,32 @@ def is_multi(profile: Mapping[str, Any]) -> bool:
 
 def multi_supported(vendor: str, model: str) -> bool:
     return vendor == "bambu" and model in MULTI_MODELS
+
+
+def sided(profile: Mapping[str, Any]) -> bool:
+    """Does the file say which extruder each filament uses (a file for two extruders)?"""
+    fils = profile.get("filaments") or []
+    return bool(fils) and all(f.get("id") and f.get("side") in SIDES for f in fils)
+
+
+def slot_mode(profile: Mapping[str, Any], vendor: str, model: str) -> bool:
+    """Is a slot chosen per filament for this file on this model? Multi-filament on the models where it is on,
+    and every file on a two-extruder model, where even one filament must come from its own side.
+    """
+    if vendor != "bambu":
+        return False
+    if model in SIDED_MODELS:
+        return sided(profile) or (is_multi(profile) and model in MULTI_MODELS)
+    return is_multi(profile) and model in MULTI_MODELS
+
+
+def side_fits(fil: Mapping[str, Any], tray: Mapping[str, Any]) -> bool:
+    """Can the tray feed the filament's extruder? A side that is unknown on either end does not stop it; a
+    two-extruder printer reports a side for each feeder (None for an AMS behind a filament switch, which feeds
+    both).
+    """
+    want, have = fil.get("side"), tray.get("side")
+    return want not in SIDES or have not in SIDES or want == have
 
 
 def has_ams(ams_units: Optional[int], trays: Iterable[Mapping[str, Any]]) -> bool:
@@ -117,7 +160,7 @@ def _match(fil: Mapping[str, Any], tray: Optional[Mapping[str, Any]]) -> str:
 
 def _row(fil: Mapping[str, Any], source: Optional[str], tray: Optional[Mapping[str, Any]], by: str) -> SlotRow:
     return SlotRow(filament=int(fil["id"]), type=str(fil.get("type") or "").upper(), color=fil.get("color"),
-                   used_g=fil.get("used_g"), source=source,
+                   used_g=fil.get("used_g"), source=source, side=fil.get("side") if fil.get("side") in SIDES else None,
                    tray_type=(str(tray.get("type")).upper() if tray and tray.get("type") else None),
                    tray_color=tray.get("color") if tray else None, match=_match(fil, tray) if source else NONE, by=by)
 
@@ -176,7 +219,7 @@ def plan(filaments: Sequence[Mapping[str, Any]], trays: Iterable[Mapping[str, An
     used: set = set()
     for fil in filaments:
         src = manual.get(int(fil["id"]))
-        if src is not None and src in by_src and src not in used:
+        if src is not None and src in by_src and src not in used and side_fits(fil, by_src[src]):
             rows[int(fil["id"])] = _row(fil, src, by_src[src], user)
             used.add(src)
 
@@ -194,6 +237,8 @@ def plan(filaments: Sequence[Mapping[str, Any]], trays: Iterable[Mapping[str, An
         for src, t in by_src.items():
             if src in used or str(t.get("type") or "").upper() != str(fil.get("type") or "").upper():
                 continue
+            if not side_fits(fil, t):
+                continue
             d = color_distance(fil.get("color"), t.get("color"))
             pairs.append((d is None, d if d is not None else 0.0, rank(src), int(fil["id"]), src))
     for _unknown, _d, _r, fid, src in sorted(pairs):
@@ -205,6 +250,26 @@ def plan(filaments: Sequence[Mapping[str, Any]], trays: Iterable[Mapping[str, An
     for fil in filaments:
         rows.setdefault(int(fil["id"]), _row(fil, None, None, AUTO))
     return [rows[int(f["id"])] for f in filaments]
+
+
+def wrong_side(rows: Sequence[SlotRow], trays: Iterable[Mapping[str, Any]]) -> List[Msg]:
+    """Two extruders: for each filament without a slot whose material is loaded only on the other side, a
+    message that says so ("Filament 2 (PLA) prints with the right extruder; PLA is loaded only on the left:
+    Left external spool"). Empty when nothing is on the wrong side.
+    """
+    from app.domain.jobs import feeder_msg
+    loaded_trays = [t for t in trays if t.get("source") and loaded(t)]
+    out = []
+    for r in rows:
+        if r.source or r.side not in SIDES:
+            continue
+        other = [t for t in loaded_trays if str(t.get("type") or "").upper() == r.type
+                 and t.get("side") in SIDES and t.get("side") != r.side]
+        if other:
+            out.append(Msg("slot.wrong_side", n=r.filament, material=r.type,
+                           side=Msg(f"side.{r.side}").to_json(),
+                           feeders=join([feeder_msg(str(t["source"])) for t in other]).to_json()))
+    return out
 
 
 def all_exact(rows: Sequence[SlotRow]) -> bool:
@@ -236,10 +301,11 @@ def changed(rows: Sequence[SlotRow], trays: Iterable[Mapping[str, Any]]) -> List
     return out
 
 
-def ams_mapping(rows: Sequence[SlotRow]) -> Tuple[bool, List[int]]:
+def ams_mapping(rows: Sequence[SlotRow], model: str = "") -> Tuple[bool, List[int]]:
     """The start command (Bambu): ``use_ams`` and one value per filament in the file, in order of the number. AMS
-    slots are 0–15. Filaments the file does not use on the plate get -1. The external spool is 254. VERIFY on
-    a test printer: 254 for the external spool in a mixed job (docs/features/multi-filament.md, item 6).
+    slots are 0–15 and an AMS HT is its unit id, 128–135 (app/domain/feeders.py). Filaments the file does not use on the plate get -1. The external spool is 254 on P1S and
+    P2S (VERIFY on a test printer, docs/features/multi-filament.md, item 6); on the models in MAPPING2_MODELS it
+    is -1, as Bambu Studio sends it, and ``ams_mapping2`` says which spool (verified on H2C 2026-12-11).
     """
     if not rows or any(not r.source for r in rows):
         raise ValueError("The mapping is missing a slot")
@@ -249,28 +315,35 @@ def ams_mapping(rows: Sequence[SlotRow]) -> Tuple[bool, List[int]]:
         src = by_id.get(n)
         if src is None:
             out.append(-1)
-        elif src == "external":
-            out.append(254)
-        elif src.startswith("ams:") and src[4:].isdigit() and 0 <= int(src[4:]) <= 15:
-            out.append(int(src[4:]))
+        elif src in EXTERNAL_ID:
+            if src != "external" and model not in SIDED_MODELS:
+                raise ValueError("Unknown slot")
+            out.append(-1 if model in STUDIO_FORM_MODELS else 254)
+        elif feeders.unit_slot(src) is not None:
+            out.append(feeders.tray_id(src))  # AMS 0–15, an AMS HT its unit id 128–135
         else:
             raise ValueError("Unknown slot")
     return any(v not in (-1, 254) for v in out), out
 
 
-def ams_mapping2(rows: Sequence[SlotRow]) -> List[Dict[str, int]]:
+def ams_mapping2(rows: Sequence[SlotRow], model: str = "") -> List[Dict[str, int]]:
     """Newer firmware: ``[{"ams_id", "slot_id"}]`` per filament in the file, in the same order as
-    ``ams_mapping``. AMS slot N is unit N // 4, slot N % 4. The external spool is ``ams_id`` 254, slot 0.
-    Unused filaments are -1/-1. VERIFY on H2S 2B-05: that the field is accepted together with ``ams_mapping``,
-    and the values for the external spool and unused ones.
+    ``ams_mapping``. AMS slot N is unit N // 4, slot N % 4 (an AMS HT: unit 128–135, slot 0). The external spool is ``ams_id`` 254 (left) or 255
+    (right, and the only one on H2S), slot 0. Unused filaments are 255/255, as Bambu Studio sends them.
+    Verified on H2C 2026-12-11 (left external 254, and a mixed start with AMS slots and 254); on H2S chosen by
+    the operator 2026-12-11 to match, VERIFY on the H2S with AMS.
     """
-    _use, flat = ams_mapping(rows)
+    ams_mapping(rows, model)  # the same checks
+    studio = model in STUDIO_FORM_MODELS  # outside it: 1.0.19's form, -1/-1 unused and 254 for the external spool
+    by_id = {r.filament: r.source for r in rows}
     out = []
-    for v in flat:
-        if v == -1:
-            out.append({"ams_id": -1, "slot_id": -1})
-        elif v == 254:
-            out.append({"ams_id": 254, "slot_id": 0})
+    for n in range(1, max(by_id) + 1):
+        src = by_id.get(n)
+        if src is None:
+            out.append({"ams_id": 255, "slot_id": 255} if studio else {"ams_id": -1, "slot_id": -1})
+        elif src in EXTERNAL_ID:
+            out.append({"ams_id": EXTERNAL_ID[src] if studio else 254, "slot_id": 0})
         else:
-            out.append({"ams_id": v // 4, "slot_id": v % 4})
+            unit, slot = feeders.unit_slot(src)  # checked by ams_mapping above
+            out.append({"ams_id": unit, "slot_id": slot})
     return out
