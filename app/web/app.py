@@ -233,6 +233,16 @@ def create_app(
     control = PrinterControl(db, manager, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d), eventlog=eventlog,
                              on_job_control=jobs.operator_controlled if jobs is not None else None)
     hours = HoursCounter(db, manager)
+    # Quality records (docs/features/quality-records.md): off until switched on in Settings › Features. The
+    # service is always built, so a record that is running finishes quietly if the feature is switched off.
+    records = None
+    if jobs is not None:
+        from app.domain.records import RecordService
+        records_dir = Path(os.environ.get("PRINTFARM_RECORDS_DIR", "").strip() or (data_root / "records"))
+        records = RecordService(db, manager, records_dir=records_dir, camera=camera, hours=hours, hms=hms, tr=tr,
+                                archive=jobs.archive, app_version=APP_VERSION,
+                                feature_on=lambda: features.on("records"),
+                                audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
     fetches = PrinterFileFetches(manager, jobs.archive, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d)) \
         if jobs is not None else None
     async def nightly_hide() -> None:
@@ -323,6 +333,8 @@ def create_app(
         tasks.append(asyncio.ensure_future(control_loop()))
         tasks.append(asyncio.ensure_future(temp_history.run()))
         tasks.append(hub.start())  # the tiles, built once for streams and notifications (tilehub.py)
+        if records is not None:
+            tasks.append(asyncio.ensure_future(records.run()))
         if slicing is not None and slicing.client.cfg.enabled:  # the loop rests while the feature is off
             tasks.append(asyncio.ensure_future(slicing.run()))
         if orca_mirror is not None:
@@ -348,6 +360,8 @@ def create_app(
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await notifier.close()  # the notifications still being sent (code review 2026-12-09, N3)
+            if records is not None:
+                records.close()  # flush and fsync the open recordings
             try:
                 hours.save()  # telt utskriftstid siden forrige lagring
             except Exception:  # noqa: BLE001
@@ -358,6 +372,7 @@ def create_app(
 
     app = FastAPI(title="Print farm", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.temp_history = temp_history
+    app.state.records = records
     app.state.manager = manager
     app.state.notifier = notifier
     app.state.eventlog = eventlog
@@ -927,6 +942,15 @@ def create_app(
         f = view["fields"].get("job_name") or {}
         return str(f["value"]) if f.get("known") and f.get("value") else None
 
+    rec_cache: Dict[str, Any] = {"at": 0.0, "pids": {}}
+
+    def recording_now() -> Dict[str, int]:
+        """Printers with a Quality record that is armed or recording (read at most every 2 s)."""
+        if time.monotonic() - rec_cache["at"] > 2.0:
+            rec_cache["pids"] = records.recording_printers() if records is not None else {}
+            rec_cache["at"] = time.monotonic()
+        return rec_cache["pids"]
+
     def tile_for(view: Dict[str, Any], lang: str) -> Dict[str, Any]:
         pid = view["id"]
         uncertain = False
@@ -970,6 +994,8 @@ def create_app(
             if t["last_thumb"] is None and seen and seen[0] == lp["job"]:
                 t["last_thumb"] = seen[1]
         t["camera"] = camera.available(pid)
+        if records is not None and pid in recording_now():
+            t["badges"] = [{"kind": "rec", "tone": "warn", "text": tr.t("record.tile", lang)}] + list(t["badges"])
         t["queue_text"] = None
         t["hold_text"] = None
         t["hold_queue"] = None
@@ -1119,10 +1145,11 @@ def create_app(
     def tile_probe(pid: str) -> Any:
         """What can change a tile without a status message, as a small key the hub compares every 2 s (code review
         2026-12-09, L1): a hold in the background queue and what it takes next, maintenance, a start that is not
-        confirmed, the queue's next start, the door's undo, the newest job waiting for Start. All of it is in memory
+        confirmed, the queue's next start, the door's undo, the newest job waiting for Start, a Quality record. All of it is in memory
         or read once for every printer, so a look at 1000 printers costs a few milliseconds."""
         if jobs is None:
             return maintenance.is_on(pid)
+        rec = records is not None and pid in recording_now()  # the Quality record mark (read at most every 2 s)
         ps = jobs.requests.printer_status.get(pid)
         a = jobs.active_start(pid)
         q = jobs.queue_info(pid)
@@ -1130,7 +1157,7 @@ def create_app(
                 (ps.message.to_json(), ps.force, ps.next_request) if ps is not None else None,
                 (a["id"], a["state"]) if a else None,
                 tuple(sorted((k, str(v)) for k, v in q.items())) if q else None,
-                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid))
+                jobs.door.undo_open(pid), jobs.door.cleared(pid) is not None, waiting_job(pid), rec)
 
     hub = TileHub(manager, tile_for, coalesce_s=coalesce_s, health=manager.health,
                   base_langs=lambda: [DEFAULT_LANG, *notifier.langs()], probe=tile_probe)
@@ -1940,6 +1967,15 @@ def create_app(
         app_lines = []  # about the app itself, not a printer
         if remote_state["forced_off"] and access.mode == "off" and s.user.has_role("admin"):  # gone once someone logs in
             app_lines.append({"text": tr.t("attention.remote_forced_off", lang), "href": "/admin/remote"})
+        record_lines = []  # Quality records: Records to inspect, and recordings that stopped
+        if records is not None and features.on("records"):
+            for r in records.to_inspect():
+                record_lines.append({"text": tr.t("record.attn.inspect", lang, printer=r["printer_name"],
+                                                  file=r["file_name"], outcome=tr.t(f"record.outcome.{r['outcome'] or 'UNKNOWN'}", lang)),
+                                     "href": f"/records/{r['id']}"})
+            for key, params in records.problems():
+                record_lines.append({"text": tr.t(key, lang, **params),
+                                     "href": f"/records/{params['id']}" if "id" in params else "/records"})
         if s.user.has_role("admin"):  # names whose sign-ins from outside wait after many wrong passwords (M2b)
             app_lines.extend(paused_lines(lang))
         if gateway["seen"] and s.user.has_role("admin"):  # until the next start (security review 2026-12-10, M3)
@@ -1947,6 +1983,7 @@ def create_app(
         # Stock below the warn level (docs/features/stock.md, "Warnings"), when Stock is on and the setting is on
         stock_lines = app.state.stock_attention(lang) if features.on("stock") else []
         return render(request, "attention.html", s, circuit_full=circuit_full, groups=list(groups.items()), fold_keys=fold_keys, total=len(tiles),  # the same number as the badge in the menu (design review L8)
+                      record_lines=record_lines,
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
                       cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines,
                       app_lines=app_lines, stock_lines=stock_lines)
@@ -3361,6 +3398,22 @@ def create_app(
         from app.web import projects_web
         projects_web.register(app, jobs=jobs, manager=manager, racks=racks, require=require, render=render,
                               forbidden=Forbidden, tr=tr, lang_of=lang_of, refresh=manager.refresh)
+
+    # --- quality records (docs/features/quality-records.md) ----------------------------------------------------
+    if records is not None:
+        from app.web import records_web
+        records_web.register(app, records=records, jobs=jobs, require=require, render=render, forbidden=Forbidden,
+                             tr=tr, lang_of=lang_of, audit=audit, form_with_csrf=form_with_csrf)
+        templates.env.globals["record_badge"] = records_web.badge_for(records)
+        templates.env.globals["record_list"] = lambda sha: records.list(sha256=sha, limit=50) if sha else []
+        # TDP packages from TDP Builder (app/domain/tdp.py): part of the Quality records feature
+        from app.domain.tdp import TdpService
+        from app.web import tdp_web
+        tdp = TdpService(db, jobs.archive, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
+        records.tdp_lookup = tdp.for_record
+        tdp_web.register(app, tdp=tdp, records=records, require=require, render=render, forbidden=Forbidden, tr=tr,
+                         lang_of=lang_of)
+        templates.env.globals["tdp_links"] = tdp.links
 
     # --- stock (docs/features/stock.md, L1) -------------------------------------------------------------------
     from app.web import stock_web

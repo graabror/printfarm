@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_record_badge.html" import record_badge_for with context %}
 {% block title %}{{ f.original_name }} · {{ t('app.title') }}{% endblock %}
 {% block head %}<script src="{{ asset('js/files.js') }}" defer></script><script src="{{ asset('js/quality.js') }}" defer></script>{% endblock %}
 {% block main %}
@@ -6,13 +7,15 @@
   <a href="/files">{{ t('files.root') }}</a>{% for c in crumbs %} / <a href="/files?folder={{ c.id }}">{{ c.name }}</a>{% endfor %}
 </p>
 <section class="panel">
-  <h2>{{ f.original_name }}</h2>
+  <h2>{{ f.original_name }} {{ record_badge_for(f) }}</h2>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if f.thumb %}<img src="{{ f.thumb }}" alt="" width="128" height="128">{% endif %}
   <dl class="kv">
     <dt>{{ t('files.col_profile') }}</dt>
     <dd>{% if f.profile_error_text %}<span class="chip bad">{{ f.profile_error_text }}</span>{% else %}{{ t('files.profile_line', model=f.model_name, nozzle=dec(f.nozzle) if f.nozzle else '?', materials=f.materials) }}{% endif %}{% include "_filaments.html" %}</dd>
     <dt>{{ t('files.sort_size') }}</dt><dd>{{ dec(f.size_text) }}</dd>
+    {% if tdp_links is defined and feature('records') %}{% set file_tdp = tdp_links(f.sha256) %}{% if file_tdp %}<dt>{{ t('tdp.file_links') }}</dt><dd>{% for d in file_tdp %}<a href="/files/tdp">{{ d.package_name }} v{{ d.package_version }}</a> · {{ d.variant_id }} · {{ d.decision or t('tdp.no_decision') }}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}{% endif %}
+    {% if record_badge is defined and feature('records') %}{% set file_records = record_list(f.sha256) %}{% if file_records %}<dt>{{ t('record.list.title') }}</dt><dd>{% for r in file_records %}<a href="/records/{{ r.id }}">#{{ r.id }}</a> {{ (r.verdict_at or r.armed_at or '')[:10] }} {{ r.printer_name }} {% if r.verdict %}<b>{{ t('record.verdict.' ~ r.verdict) }}</b>{% else %}{{ t('record.st.' ~ r.state) }}{% endif %}{% if r.revoked_at %} ({{ t('record.qual.revoked_short') }}){% endif %}{% if r.report_version %} · <a href="/records/{{ r.id }}/report.pdf">PDF</a>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}{% endif %}
     <dt>{{ t('files.col_added') }}</dt><dd><time datetime="{{ f.created_at }}" data-local="datetime">{{ f.created_at[:16].replace('T', ' ') }} UTC</time></dd>
   </dl>
   {# Finding 48: technical details collapsed, as on the job page #}

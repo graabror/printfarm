@@ -25,3 +25,7 @@ python-multipart==0.0.20
 httpx==0.28.1
 httpcore==1.0.9
 certifi==2026.11.20
+# Quality records: the PDF report (docs/features/quality-records.md)
+reportlab==5.1.3
+pillow==13.0.0
+charset-normalizer==3.5.3

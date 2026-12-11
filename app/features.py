@@ -70,6 +70,9 @@ REGISTRY: List[Feature] = [
             page=SettingsPage("/admin/power", "power.title", words=("power",))),
     Feature("power_circuits", new=False, before=False, paths=("/admin/power-circuits",), jobs=True,
             page=SettingsPage("/admin/power-circuits", "circuits.title", words=("circuits",))),
+    # Quality records (docs/features/quality-records.md): off until an admin turns it on, also on old installations
+    Feature("records", new=False, before=False, paths=("/records", "/api/records", "/files/qualified", "/files/tdp", "/settings/records"),
+            jobs=True, page=SettingsPage("/settings/records", "record.settings.title", words=("record.settings",))),
     # The Feedback button had its own setting before the Features page: the same key and values are kept.
     Feature("feedback", new=False, before=True, key=("feedback.enabled", "on", "off")),
 ]

@@ -25,6 +25,7 @@
       <a href="/attention" class="nav-attn" {% if path == '/attention' %}aria-current="page"{% endif %}>{{ t('nav.attention') }}<span class="badge" id="navAttn" {% if not attention_count %}hidden{% endif %} aria-label="{{ t('nav.attention_count', n=attention_count) }}">{{ attention_count }}</span></a>
       {% if HAS_JOBS %}<a href="/files" {% if path.startswith('/files') or path.startswith('/operations') %}aria-current="page"{% endif %}>{{ t('nav.files') }}</a>
       <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}>{{ t('nav.jobs') }}</a>{% endif %}
+      {% if HAS_JOBS and feature('records') %}<a href="/records" class="nav-opt" {% if path.startswith('/records') %}aria-current="page"{% endif %}>{{ t('nav.records') }}</a>{% endif %}
       {% if HAS_JOBS and feature('projects') %}<a href="/projects" class="nav-opt" {% if path.startswith('/projects') %}aria-current="page"{% endif %}>{{ t('nav.projects') }}</a>{% endif %}
       {% if feature('stock') %}<a href="/stock" class="nav-stock nav-opt" {% if path.startswith('/stock') %}aria-current="page"{% endif %}>{{ t('nav.stock') }}</a>{% endif %}
       {% if feature('stats') %}<a href="/stats" class="nav-opt" {% if path.startswith('/stats') %}aria-current="page"{% endif %}>{{ t('nav.stats') }}</a>{% endif %}

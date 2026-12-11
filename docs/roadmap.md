@@ -45,6 +45,8 @@ Everything else below is open but not prioritized. It is taken up again when ite
 | **P4** Fire and safety, new plan | Operator 2026-11-30 | M | **Set aside.** Only if the operator asks. Needs two levels, the printer's own safety codes and a day without false alarms |
 | **P10** Projects, the rest: a trial of the schema step on a copy of a production database, and use on real printers | Design P10 | S | All three phases are built and simulated (1.0.16): [features/projects.md](features/projects.md) |
 | Firmware update of printers without internet | Backlog 5 | M–L | Prusa `.bbf` via PrusaLink; Bambu must be investigated |
+| Quality records, phase 2: Projects link (clearing a plate ⇄ verdict, a per-project switch), first-layer photo, Prusa serial from `/api/v1/info`, Prusa planned grams, Bambu plate type from the 3MF, "different process" note in the print dialog | [features/quality-records.md](features/quality-records.md) | M | Phase 1 built |
+| Quality records, phase 3: Record next print (prints not started from the app), Buddy3D RTSP camera for Prusa, editable defect list, photos added at inspection, a `records` section in backups | [design/quality-records.md](design/quality-records.md) | M | |
 | PostgreSQL | "700 printers" 5 | M | Only if measurements show a need |
 
 ## Network add-ons (from the update plan)

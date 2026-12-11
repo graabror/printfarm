@@ -1,0 +1,38 @@
+/* Quality records (docs/features/quality-records.md) */
+.rec-banner .rec-state { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 0 0 .3rem; }
+.rec-banner.rec-approved { border-left: 4px solid #1f7a3a; }
+.rec-banner.rec-rejected { border-left: 4px solid #b3261e; }
+.rec-banner.rec-failed { border-left: 4px solid #7d4b48; }
+.rec-banner.rec-recording, .rec-banner.rec-armed, .rec-banner.rec-awaiting_inspection { border-left: 4px solid #d9822b; }
+.rec-warn { margin: .4rem 0 0; padding-left: 1.2rem; color: #8a5a00; }
+.rec-chart { width: 100%; }
+.rec-svg { width: 100%; height: auto; display: block; }
+.rec-svg .grid { stroke: #e4e7ea; stroke-width: 1; }
+.rec-svg .lbl { font-size: 11px; fill: #66707a; }
+.rec-svg .ln { fill: none; stroke-width: 1.6; }
+.rec-svg .ln.tgt { stroke-width: 1; stroke-dasharray: 4 3; }
+.rec-svg .noz { stroke: #d1495b; }
+.rec-svg .bed { stroke: #2e6fba; }
+.rec-svg .ch { stroke: #7a8a2a; }
+.rec-legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .85rem; }
+.rec-legend .key::before { content: ""; display: inline-block; width: 1.4rem; height: 0; border-top: 3px solid currentColor; vertical-align: middle; margin-right: .35rem; }
+.rec-legend .key.noz { color: #d1495b; }
+.rec-legend .key.bed { color: #2e6fba; }
+.rec-legend .key.ch { color: #7a8a2a; }
+.rec-legend .key.tgt::before { border-top-style: dashed; border-top-width: 2px; }
+.rec-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+.rec-photos { display: flex; flex-wrap: wrap; gap: .75rem; }
+.rec-photos figure { margin: 0; }
+.rec-photos img { max-width: 100%; width: 320px; height: auto; border: 1px solid #c9ced3; border-radius: 4px; background: #f2f4f6; }
+.rec-proof { list-style: none; padding: 0; }
+.rec-proof .ok { color: #1f7a3a; font-weight: bold; }
+.rec-proof .bad { color: #b3261e; font-weight: bold; }
+.rec-defects { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .2rem 1rem; }
+.rec-events { list-style: none; padding: 0; max-height: 24rem; overflow: auto; }
+.qbadge { margin-left: .4rem; }
+
+/* Proof check marks, drawn by CSS so the templates carry no symbol characters (tests/test_design.py). */
+.rec-proof .proof-mark { display: inline-block; width: 1.1em; font-weight: 600; }
+.rec-proof .proof-mark.ok::before { content: "\2713"; }
+.rec-proof .proof-mark.bad::before { content: "\2717"; }
+.rec-proof .proof-mark.muted::before { content: "\2013"; }

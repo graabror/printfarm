@@ -1,0 +1,342 @@
+"""Quality records in the web app (docs/features/quality-records.md).
+
+Pages: ``/records`` (list, filters, CSV), ``/records/{id}`` (graph, photo, facts, inspection),
+``/files/qualified`` (Files › Qualified files) and ``/settings/records`` (admin). The feature switch ``records``
+hides them all (app/features.py answers 404).
+
+Roles (design 5): viewers see and download; operators inspect and correct; admins change the settings, revoke a
+qualification and delete a record. Every verdict, correction, revocation, deletion and settings change is audited.
+"""
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import quote
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
+
+from app.auth import csrf_ok
+from app.domain.records import DEFECTS, OUTCOMES, SETTINGS, STATES, VERDICTS, RecordError, RecordService, check_sums
+from app.i18n import Msg, Translator
+from app.web.flash import set_flash
+
+
+def _local(iso: Optional[str], seconds: bool = False) -> str:
+    if not iso:
+        return ""
+    try:
+        return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M" + (":%S" if seconds else ""))
+    except ValueError:
+        return iso
+
+
+def _cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)):
+        return str(value)
+    v = str(value)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
+def _csv(rows: List[List[Any]], name: str) -> Response:
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    for r in rows:
+        w.writerow([_cell(c) for c in r])
+    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+def _mask(serial: Optional[str]) -> str:
+    if not serial:
+        return ""
+    return serial[:3] + "•" * max(0, len(serial) - 6) + serial[-3:] if len(serial) > 6 else "•" * len(serial)
+
+
+def badge_for(records: RecordService) -> Callable[[Dict[str, Any], Optional[str]], Dict[str, Any]]:
+    """For templates: the qualification badge of an archive file ({"state", "record"})."""
+    def badge(f: Dict[str, Any], model: Optional[str] = None) -> Dict[str, Any]:
+        if not f or not f.get("sha256") or not records.feature_on():
+            return {"state": "", "record": None}
+        try:
+            return records.qualification(f["sha256"], model)
+        except Exception:  # noqa: BLE001  a badge never breaks the file list
+            return {"state": "", "record": None}
+    return badge
+
+
+def register(app: FastAPI, *, records: RecordService, jobs: Any, require: Callable[..., Any],
+             render: Callable[..., HTMLResponse], forbidden: Callable[[], Exception], tr: Translator,
+             lang_of: Callable[[Request], str], audit: Callable[..., None],
+             form_with_csrf: Callable[..., Any]) -> None:
+    manager = jobs.manager
+
+    def err(exc: RecordError, lang: str) -> str:
+        return tr.t(exc.key, lang, **exc.params)
+
+    def record_or_404(rid: int) -> Optional[Dict[str, Any]]:
+        return records.get(rid)
+
+    def printers() -> List[List[str]]:
+        seen = {r["printer_id"]: r["printer_name"] for r in records.db.all(
+            "SELECT DISTINCT printer_id, printer_name FROM quality_records")}
+        for pid, cfg in manager.configs.items():
+            seen.setdefault(pid, cfg.name)
+        return sorted([[k, v] for k, v in seen.items()], key=lambda x: x[1].lower())
+
+    # --- list ---------------------------------------------------------------------------------------
+    @app.get("/records", response_class=HTMLResponse)
+    async def records_list(request: Request) -> Response:
+        s = require(request)
+        lang = lang_of(request)
+        qp = request.query_params
+        printer, verdict, state = qp.get("printer", ""), qp.get("verdict", ""), qp.get("state", "")
+        model = qp.get("model", "")
+        since, until = qp.get("from", ""), qp.get("to", "")
+
+        def day(v: str, add: int = 0) -> str:
+            try:
+                d = datetime.strptime(v, "%Y-%m-%d") + timedelta(days=add)
+            except ValueError:
+                return ""
+            return d.astimezone().astimezone(timezone.utc).isoformat(timespec="seconds")  # armed_at is stored in UTC
+
+        rows = records.list(printer=printer, verdict=verdict, state=state, model=model, since=day(since),
+                            until=day(until, 1))
+        if qp.get("format") == "csv":
+            out = [["id", "folder", "printer", "model", "file", "sha256", "material", "nozzle", "plate", "state",
+                    "outcome", "verdict", "defects", "note", "lot", "inspected_by", "inspected_at", "armed_at",
+                    "started_at", "ended_at", "qualified", "revoked_reason"]]
+            for r in rows:
+                out.append([r["id"], r["folder"], r["printer_name"], r["model"], r["file_name"], r["file_sha256"],
+                            r["material"], r["nozzle"], r["plate_type"], r["state"], r["outcome"], r["verdict"],
+                            ",".join(r["defects"]), r["note"], r["lot"], r["verdict_by"], _local(r["verdict_at"], True),
+                            _local(r["armed_at"], True), _local(r["started_at"], True), _local(r["ended_at"], True),
+                            "yes" if r["verdict"] == "approved" and not r["revoked_at"] else "no", r["revoke_reason"]])
+            return _csv(out, "quality-records.csv")
+        models = sorted({r["model"] for r in records.db.all("SELECT DISTINCT model FROM quality_records")})
+        return render(request, "records.html", s, rows=rows, printers=printers(), models=models,
+                      f={"printer": printer, "verdict": verdict, "state": state, "model": model, "from": since,
+                         "to": until}, verdicts=VERDICTS, states=STATES, local=_local,
+                      csv_url="/records?" + "&".join(f"{k}={quote(v)}" for k, v in qp.items() if k != "format")
+                      + ("&" if qp else "") + "format=csv",
+                      records_dir=str(records.records_dir), free=records.free_bytes())
+
+    # --- one record ----------------------------------------------------------------------------------
+    @app.get("/records/{rid}", response_class=HTMLResponse)
+    async def record_page(request: Request, rid: int) -> Response:
+        s = require(request)
+        rec = record_or_404(rid)
+        if rec is None:
+            return HTMLResponse("Not found", status_code=404)
+        root = records.folder(rec)
+        data = records._read_json(root)
+        from app.domain.record_pdf import EVENT_KEYS, _event_text, font_status
+        lang = lang_of(request)
+        events: List[Dict[str, Any]] = []
+        try:
+            for line in (root / "raw" / "events.jsonl").read_text(encoding="utf-8").splitlines()[-200:]:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                e["text"] = _event_text(lambda k, **p: tr.t(k, lang, **p), e)
+                events.append(e)
+        except OSError:
+            pass
+        photos = sorted(p.name for p in (root / "photos").glob("*") if p.is_file()) if (root / "photos").exists() else []
+        reports = sorted((p.name for p in (root / "report").glob("QA-report-v*.pdf")),
+                         key=lambda n: int(n.rsplit("v", 1)[1].split(".")[0])) if (root / "report").exists() else []
+        sums_ok: Optional[bool] = None
+        if (root / "SHA256SUMS").exists():
+            try:
+                sums_ok = not check_sums(root)
+            except (OSError, ValueError):
+                sums_ok = False
+        p0 = data.get("printer_at_start") or {}
+        job = jobs.get(rec["job_id"]) if rec["job_id"] else None
+        return render(request, "record.html", s, rec=rec, data=data, events=events, photos=photos, reports=reports,
+                      history=records.history(rid), defects=DEFECTS, verdicts=VERDICTS, local=_local,
+                      can_inspect=s.user.has_role("operator"), is_admin=s.user.has_role("admin"),
+                      serial=_mask(p0.get("serial")), font=font_status(), sums_ok=sums_ok, job=job,
+                      default_verdict=records.default_verdict(rec), folder_path=str(root),
+                      qual=records.qualification(rec["file_sha256"], rec["model"]),
+                      error=request.query_params.get("error", ""))
+
+    @app.get("/api/records/{rid}/series")
+    async def record_series(request: Request, rid: int) -> Response:
+        require(request)
+        rec = record_or_404(rid)
+        if rec is None:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        return JSONResponse({**records.series(rec), "state": rec["state"]}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/records/{rid}/photo/{name}")
+    async def record_photo(request: Request, rid: int, name: str) -> Response:
+        require(request)
+        rec = record_or_404(rid)
+        types = {".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml"}
+        if rec is None or "/" in name or "\\" in name or name.startswith(".") or Path(name).suffix not in types:
+            return Response(status_code=404)
+        p = records.folder(rec) / "photos" / name
+        if not p.is_file():
+            return Response(status_code=404)
+        # SVG from the simulator: shown as an image, never as a page (CSP keeps scripts out either way)
+        return FileResponse(p, media_type=types[Path(name).suffix],
+                            headers={"Cache-Control": "private, max-age=60", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
+
+    @app.get("/records/{rid}/report.pdf")
+    async def record_report(request: Request, rid: int) -> Response:
+        """The latest saved report; before the inspection a preview that is not saved."""
+        require(request)
+        rec = record_or_404(rid)
+        if rec is None:
+            return Response(status_code=404)
+        v = request.query_params.get("v")
+        if v and v.isdigit():
+            p = records.folder(rec) / "report" / f"QA-report-v{int(v)}.pdf"
+        else:
+            p = records.latest_report(rec)
+        name = f"QA-report-{rid}"
+        if p is not None and p.is_file():
+            return FileResponse(p, media_type="application/pdf", filename=f"{name}-{p.stem.rsplit('-', 1)[-1]}.pdf")
+        if v:
+            return Response(status_code=404)
+        pdf = await asyncio.to_thread(records.preview_report, rid)
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{name}-preview.pdf"', "Cache-Control": "no-store"})
+
+    @app.get("/records/{rid}/folder.zip")
+    async def record_zip(request: Request, rid: int) -> Response:
+        require(request)
+        rec = record_or_404(rid)
+        if rec is None:
+            return Response(status_code=404)
+        tmp = Path(tempfile.mkstemp(suffix=".zip")[1])
+        await asyncio.to_thread(records.zip_folder, rec, tmp)
+        return FileResponse(tmp, media_type="application/zip", filename=Path(rec["folder"]).name + ".zip",
+                            background=BackgroundTask(lambda: tmp.unlink(missing_ok=True)))
+
+    # --- inspection ------------------------------------------------------------------------------------
+    def _verdict_args(data: Dict[str, Any]) -> Dict[str, Any]:
+        defects = data.get("defects")
+        if isinstance(defects, str):
+            defects = [d for d in defects.split(",") if d]
+        return {"defects": list(defects or []), "note": str(data.get("note") or ""), "lot": str(data.get("lot") or ""),
+                "plate_type": str(data.get("plate_type") or "")}
+
+    @app.post("/records/{rid}/verdict")
+    async def record_verdict_form(request: Request, rid: int) -> Response:
+        s = require(request, "operator")
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise forbidden()
+        data = {k: str(v) for k, v in form.items()}
+        data["defects"] = [str(v) for v in form.getlist("defects")]
+        lang = lang_of(request)
+        try:
+            await asyncio.to_thread(records.verdict, rid, data.get("verdict", ""), s.user.username,
+                                    **_verdict_args(data))
+        except RecordError as exc:
+            return RedirectResponse(f"/records/{rid}?error={quote(err(exc, lang))}#inspect", status_code=303)
+        return set_flash(RedirectResponse(f"/records/{rid}", status_code=303), Msg("record.flash.saved"))
+
+    @app.post("/api/records/{rid}/verdict")
+    async def record_verdict_api(request: Request, rid: int) -> Response:
+        """{verdict, defects: [...], note, lot, plate_type}. Header X-CSRF-Token."""
+        s = require(request, "operator")
+        if not csrf_ok(s.csrf, request.headers.get("x-csrf-token")):
+            raise forbidden()
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "message": "JSON"}, status_code=400)
+        try:
+            rec = await asyncio.to_thread(records.verdict, rid, str(body.get("verdict", "")), s.user.username,
+                                          **_verdict_args(body))
+        except RecordError as exc:
+            status = 404 if exc.key == "record.err.not_found" else 409
+            return JSONResponse({"ok": False, "key": exc.key, "message": err(exc, lang_of(request))}, status_code=status)
+        return JSONResponse({"ok": True, "verdict": rec["verdict"], "report_version": rec["report_version"]})
+
+    @app.post("/records/{rid}/revoke")
+    async def record_revoke(request: Request, rid: int) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        try:
+            records.revoke(rid, s.user.username, data.get("reason", ""))
+        except RecordError as exc:
+            return RedirectResponse(f"/records/{rid}?error={quote(err(exc, lang_of(request)))}", status_code=303)
+        return set_flash(RedirectResponse(f"/records/{rid}", status_code=303), Msg("record.flash.revoked"))
+
+    @app.post("/records/{rid}/delete")
+    async def record_delete(request: Request, rid: int) -> Response:
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        try:
+            records.delete(rid, s.user.username)
+        except RecordError as exc:
+            return RedirectResponse(f"/records/{rid}?error={quote(err(exc, lang_of(request)))}", status_code=303)
+        return set_flash(RedirectResponse("/records", status_code=303), Msg("record.flash.deleted"))
+
+    # --- Files › Qualified files -------------------------------------------------------------------------
+    @app.get("/files/qualified", response_class=HTMLResponse)
+    async def qualified_files(request: Request) -> Response:
+        s = require(request)
+        qp = request.query_params
+        model, material, q = qp.get("model", ""), qp.get("material", ""), qp.get("q", "")
+        folder = int(qp["folder"]) if qp.get("folder", "").isdigit() else None
+        rows = records.qualified_files(model=model, material=material, folder=folder, q=q)
+        folders: Dict[Any, str] = {}
+        try:
+            for r in records.db.all("SELECT id, name FROM folders"):
+                folders[r["id"]] = r["name"]
+        except Exception:  # noqa: BLE001
+            pass
+        if qp.get("format") == "csv":
+            out = [["file", "sha256", "folder", "model", "nozzle", "material", "plate", "qualified_at", "qualified_by",
+                    "record", "record_folder", "report"]]
+            for r in rows:
+                f = r.get("file") or {}
+                out.append([r["file_name"], r["file_sha256"], folders.get(f.get("folder_id"), ""), r["model"],
+                            r["nozzle"], r["material"], r["plate_type"], _local(r["verdict_at"], True), r["verdict_by"],
+                            r["id"], r["folder"], f"/records/{r['id']}/report.pdf"])
+            return _csv(out, "qualified-files.csv")
+        all_rows = records.qualified_files()
+        return render(request, "files_qualified.html", s, rows=rows, folders=folders, local=_local,
+                      models=sorted({r["model"] for r in all_rows}), materials=sorted({r["material"] for r in all_rows if r["material"]}),
+                      f={"model": model, "material": material, "q": q, "folder": folder},
+                      csv_url="/files/qualified?" + "&".join(f"{k}={quote(v)}" for k, v in qp.items() if k != "format")
+                      + ("&" if qp else "") + "format=csv")
+
+    # --- Settings › Quality records ------------------------------------------------------------------------
+    @app.get("/settings/records", response_class=HTMLResponse)
+    async def records_settings(request: Request) -> Response:
+        s = require(request, "admin")
+        from app.domain.record_pdf import font_status
+        return render(request, "admin_records.html", s, st=records.settings(), limits=SETTINGS,
+                      records_dir=str(records.records_dir), free=records.free_bytes(), font=font_status(),
+                      error=request.query_params.get("error", ""), saved=request.query_params.get("saved"))
+
+    @app.post("/settings/records")
+    async def records_settings_save(request: Request) -> Response:
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        values = {k: data.get(k, "") for k in SETTINGS}
+        values["serial_full"] = data.get("serial_full", "") == "1"
+        try:
+            records.save_settings(values, s.user.username)
+        except RecordError as exc:
+            return RedirectResponse(f"/settings/records?error={quote(err(exc, lang_of(request)))}", status_code=303)
+        return RedirectResponse("/settings/records?saved=1", status_code=303)

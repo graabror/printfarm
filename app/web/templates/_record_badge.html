@@ -1,0 +1,10 @@
+{# Qualification badge of an archive file (docs/features/quality-records.md). Shown only with the feature on. #}
+{% macro record_badge_for(f) -%}
+{%- if record_badge is defined and feature('records') -%}
+{%- set q = record_badge(f) -%}
+{%- if q.state == 'qualified' -%}<a class="chip ok qbadge" href="/records/{{ q.record.id }}" title="{{ t('record.qual.qualified', date=(q.at or '')[:10]) }}">{{ t('record.qual.qualified_short') }}</a>
+{%- elif q.state == 'failed' -%}<a class="chip bad qbadge" href="/records/{{ q.record.id }}">{{ t('record.qual.failed_short') }}</a>
+{%- elif q.state == 'revoked' -%}<a class="chip off qbadge" href="/records/{{ q.record.id }}" title="{{ q.record.revoke_reason }}">{{ t('record.qual.revoked_short') }}</a>
+{%- endif -%}
+{%- endif -%}
+{%- endmacro %}
