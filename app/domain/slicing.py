@@ -348,6 +348,9 @@ class SliceService:
         self.last_error: Optional[Msg] = None
         self.exchange: Any = None  # app/domain/orca_exchange.Exchange, when the folder is set up
         self.mirror: Any = None  # app/domain/orca_mirror.Mirror: the archive shown in the full OrcaSlicer
+        # While the update helper switches the slicer (app/slicer_update.py), new jobs wait in the queue; jobs
+        # already sent are followed as usual
+        self.held: Callable[[], bool] = lambda: False
         self.log_event: Callable[[Msg], None] = lambda msg: None  # a line in the event log (Log › App)
 
     @property
@@ -612,6 +615,8 @@ class SliceService:
             job = dict(row)
             try:
                 if job["state"] == "queued":
+                    if self.held():
+                        continue
                     await self._send(job)
                 else:
                     await self._follow(job)

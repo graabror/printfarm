@@ -169,6 +169,8 @@ def stage(arch: str, build_id: str, py_tar: Path, site: Path, dest: Path, layers
     shutil.rmtree(tmp)
     opt = dest / "opt" / "printfarm"
     deb.write_release(opt, arch, "docker")
+    # The slicer this version belongs with (app/slicer_update.py): the app compares, the update helper switches to it
+    shutil.copy2(HERE / "slicer.version", opt / "slicer.version")
     for name in ("docker-entrypoint", "docker-healthcheck", "orca-gate"):
         (opt / "bin" / name).write_text((HERE / "files" / name).read_text(encoding="utf-8").replace("@BUILD@", build_id),
                                         encoding="utf-8")
@@ -393,7 +395,7 @@ def slicer_txt() -> str:
     architecture (slicer.lock). Plain lines, so that sh and PowerShell read it without a JSON tool."""
     version = json.loads((HERE / "slicer.version").read_text(encoding="utf-8"))["version"]
     orca = json.loads((HERE / "slicer.lock").read_text(encoding="utf-8"))["orcaslicer"]
-    lines = ["# Automatic slicing without internet: read by printfarm-stick and printfarm-installer.sh.",
+    lines = ["# Automatic slicing without internet: read by printfarm-stick and printfarm-install-linux.sh.",
              f"SLICER_IMAGE=ghcr.io/graabror/printfarm-slicer:{version}",
              f"ORCA_VERSION={orca['version']}",
              f"ORCA_RELEASE={orca['release']}"]
@@ -407,6 +409,20 @@ def slicer_txt() -> str:
     return "\n".join(lines) + "\n"
 
 
+def ffmpeg_txt() -> str:
+    """The camera add-on (ffmpeg.lock): what the installer and printfarm-stick fetch, and what they check it against.
+    The archive's checksum and that of the program inside it. Plain lines, as slicer.txt."""
+    lock = json.loads((HERE / "ffmpeg.lock").read_text(encoding="utf-8"))
+    lines = ["# The camera add-on (ffmpeg): read by printfarm-stick and printfarm-install-linux.sh.",
+             f"FFMPEG_VERSION={lock['version']}", f"FFMPEG_RELEASE={lock['release']}",
+             f"FFMPEG_SOURCE={lock['source']}", f"FFMPEG_BUILD_SOURCE={lock['build_source']}",
+             f"FFMPEG_LICENCE={lock['licence']}"]
+    for arch in ("amd64", "arm64"):
+        a = lock["archive"][arch]
+        lines.append(f"FFMPEG_{arch}={a['name']} {a['size']} {a['sha256']} {a['ffmpeg_sha256']}")
+    return "\n".join(lines) + "\n"
+
+
 def bundle_files(folder: Path, tag: str) -> None:
     (folder / "compose.yaml").write_text((HERE / "compose.yaml").read_text(encoding="utf-8").replace("@TAG@", tag),
                                          encoding="utf-8")
@@ -416,6 +432,7 @@ def bundle_files(folder: Path, tag: str) -> None:
         shutil.copy2(HERE / ("files" if name == "printfarm-update" else "systemd") / name, folder / name)
     (folder / "printfarm-update").chmod(0o755)
     (folder / "slicer.txt").write_text(slicer_txt(), encoding="utf-8")
+    (folder / "ffmpeg.txt").write_text(ffmpeg_txt(), encoding="utf-8")
     sums = [f"{deb.sha256(p)}  {p.name}" for p in sorted(folder.iterdir())
             if p.is_file() and p.name != "SHA256SUMS"]
     (folder / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")

@@ -1,3 +1,4 @@
+{% from '_file_held.html' import held_by with context %}
 {# The file panel in the archive (operator 2026-12-01, approved sketch): like the printer panel on the status wall. Summary and
    actions at the top, the rest under "More". files.js inserts this into <aside id="fileDrawer">. #}
 {% set is_source = f.profile.format == 'source' %}
@@ -65,7 +66,8 @@
   </details>
   <form method="post" action="/files/{{ f.id }}/delete" class="inline" data-confirm="{{ t('files.panel_delete_confirm', name=f.original_name) }}" data-confirm-ok="{{ t('files.to_trash') }}" data-confirm-cancel="{{ t('files.panel_keep') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="panel" value="1">
-    <button type="submit" class="btn danger" {% if in_use %}disabled title="{{ t('file.err.in_use') }}"{% endif %}>{{ t('files.to_trash') }}…</button>
+    <button type="submit" class="btn danger" {% if holders %}disabled aria-describedby="heldBy"{% endif %}>{{ t('files.to_trash') }}…</button>
+    {% if holders %}<p class="note" id="heldBy">{{ t('files.used_by') }} {{ held_by(holders[:5]) }}{% if holders|length > 5 %} {{ t('files.kept_more', n=holders|length - 5) }}{% endif %}</p>{% endif %}
   </form>
 </section>
 {% endif %}

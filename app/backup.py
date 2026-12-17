@@ -358,6 +358,9 @@ class Backups:
         safety = None if fresh else self.create(SECTIONS, kind="before-restore", live_db=live_db)
         pending = self.data_dir / PENDING
         if pending.exists():
+            # restore.json first: a stop in here must not leave a half-cleared folder that the next start would put
+            # in place of the files in use (Kvalitet, N6)
+            (pending / "restore.json").unlink(missing_ok=True)
             shutil.rmtree(pending)
         pending.mkdir(parents=True)
         checked = set((info.get("files") or {}).keys())
@@ -396,11 +399,28 @@ def _login_mode(db_path: Path) -> Optional[str]:
     return row[0] if row and row[0] in _MODES else None
 
 
-def _keep_login_mode(db_path: Path, before: Optional[str], env_mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def _write_settings(db_path: Path, rows: Dict[str, str]) -> None:
+    """Writes settings in a database that is not in use. An error goes up: a restore that cannot keep the stricter
+    access must not go on without it. Without a write-ahead log, so all of it is in the one file that is moved."""
+    con = sqlite3.connect(str(db_path))
+    try:
+        if con.execute("PRAGMA journal_mode = DELETE").fetchone()[0] != "delete":
+            raise sqlite3.OperationalError("the restored database is in use")
+        for key, value in rows.items():
+            con.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
+                        "updated_by = excluded.updated_by", (key, value, _now(), "restore"))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _keep_login_mode(db_path: Path, before: Optional[str], env_mode: Optional[str] = None,
+                     write: bool = True) -> Optional[Dict[str, Any]]:
     """A restore never makes logging in less strict without anyone noticing (security review of the login mode,
     LOW): the stricter of the current choice and the backup's is kept. With no choice saved in the app, the
     current mode is the one from PRINTFARM_REQUIRE_LOGIN (``env_mode``). Returns what happened when the backup's
-    value was not kept, for the log."""
+    value was not kept, for the log; ``write=False`` only works that out."""
     restored = _login_mode(db_path)
     if before is None:
         if env_mode not in _MODES or restored is None:
@@ -408,49 +428,104 @@ def _keep_login_mode(db_path: Path, before: Optional[str], env_mode: Optional[st
         before = env_mode
     if restored is not None and _MODES.index(restored) >= _MODES.index(before):
         return None
-    con = sqlite3.connect(str(db_path))
-    try:
-        con.execute("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
-                    "updated_by = excluded.updated_by", (LOGIN_MODE_KEY, before, _now(), "restore"))
-        con.commit()
-    except sqlite3.Error:
-        return None
-    finally:
-        con.close()
+    if write:
+        _write_settings(db_path, {LOGIN_MODE_KEY: before})
     return {"kept": before, "backup": restored or "none"}
+
+
+REMOTE_KEY = "remote_access"  # app/web/access.py; no row means on
+VPN_NETS_KEY = "access.vpn_nets"
+
+
+def _access_rows(db_path: Path) -> Dict[str, str]:
+    """Access from outside and the VPN's ranges, as they stand in a database; empty when it cannot be read."""
+    try:
+        con = sqlite3.connect(str(db_path))
+        try:
+            return {k: str(v) for k, v in con.execute("SELECT key, value FROM settings WHERE key IN (?, ?)",
+                                                      (REMOTE_KEY, VPN_NETS_KEY))}
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+
+
+def _keep_access(db_path: Path, before: Dict[str, str], write: bool = True) -> Dict[str, str]:
+    """A restore never opens access from outside that was closed, and never forgets a VPN's range: its devices would
+    go straight in (farm-46). Returns what was kept against the backup, for the log; ``write=False`` only works
+    that out."""
+    after = _access_rows(db_path)
+    keep: Dict[str, str] = {}
+    if before.get(REMOTE_KEY) == "off" and after.get(REMOTE_KEY) != "off":
+        keep[REMOTE_KEY] = "off"
+    mine, theirs = ([n for n in rows.get(VPN_NETS_KEY, "").split(",") if n] for rows in (before, after))
+    if set(mine) - set(theirs):
+        keep[VPN_NETS_KEY] = ",".join(dict.fromkeys(theirs + mine))
+    if keep and write:
+        _write_settings(db_path, keep)
+    return keep
+
+
+RESTORED_FOLDERS = (("files", "files"), ("history", "feedback"))  # section, folder in the data folder
 
 
 def apply_pending(data_dir: Path, db_path: Path, key_file: Path,
                   env_mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Called at start-up before the database is opened. Replaces the data with a checked, unpacked copy."""
+    """Called at start-up before the database is opened. Replaces the data with a checked, unpacked copy.
+
+    A start can stop anywhere in here (a full disk, a power cut), and the next one goes through it again. So every
+    step can be done twice: something in the data folder is removed only while its unpacked replacement is there, and
+    the replacement leaves the unpacked folder in one move, when it is in place (Kvalitet, M1 and M2)."""
     pending = Path(data_dir) / PENDING
     marker = pending / "restore.json"
     if not marker.is_file():
         return None
     info = json.loads(marker.read_text())
-    before = _login_mode(db_path)  # who must log in, as chosen in the app before the restore
-    for suffix in ("", "-wal", "-shm"):
-        Path(str(db_path) + suffix).unlink(missing_ok=True)
-    shutil.move(str(pending / "printfarm.sqlite3"), str(db_path))
-    kept = _keep_login_mode(db_path, before, env_mode)
-    if kept:
-        info["login_mode"] = kept
-    for section, folder in (("files", "files"), ("history", "feedback")):
-        if section in info.get("sections", []):
+    incoming = pending / "printfarm.sqlite3"
+    if not incoming.is_file() and not Path(db_path).is_file():
+        raise FileNotFoundError(f"Neither {incoming} nor {db_path} is there. Restore the newest backup by hand.")
+    if incoming.is_file():  # else an earlier start has swapped the database in: it is kept
+        # A chosen section without files gives an empty folder. Only here, before anything is moved: later a folder
+        # that is not there has been moved already.
+        for section, folder in RESTORED_FOLDERS:
+            if section in info.get("sections", []):
+                (pending / folder).mkdir(exist_ok=True)
+        # Who gets in is settled in the unpacked copy, before anything in use is deleted or moved: when that cannot be
+        # written, the database in use is untouched. What is kept is noted first, so the log says it whichever start
+        # finishes.
+        mode, rows = _login_mode(db_path), _access_rows(db_path)
+        kept = _keep_login_mode(incoming, mode, env_mode, write=False)
+        kept_access = _keep_access(incoming, rows, write=False)
+        if kept or kept_access:
+            info.update({k: v for k, v in (("login_mode", kept), ("access", kept_access)) if v})
+            noted = pending / "restore.json.new"
+            noted.write_text(json.dumps(info, ensure_ascii=False))
+            os.replace(noted, marker)
+        _keep_login_mode(incoming, mode, env_mode)
+        _keep_access(incoming, rows)
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(db_path) + suffix).unlink(missing_ok=True)
+        shutil.move(str(incoming), str(db_path))
+    for section, folder in RESTORED_FOLDERS:
+        if section in info.get("sections", []) and (pending / folder).is_dir():
             dest = Path(data_dir) / folder
             if dest.exists():
                 shutil.rmtree(dest)
-            if (pending / folder).exists():
-                shutil.move(str(pending / folder), str(dest))
-    if (pending / "secret.key").is_file():
+            shutil.move(str(pending / folder), str(dest))
+    if (pending / "secret.key").is_file():  # copied, and taken away with the folder at the end
         Path(key_file).parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(str(key_file) + ".new")
-        shutil.move(str(pending / "secret.key"), str(tmp))
-        os.chmod(tmp, 0o600)
-        tmp.replace(key_file)
-    shutil.rmtree(pending)
+        tmp.unlink(missing_ok=True)
+        with os.fdopen(os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write((pending / "secret.key").read_bytes())
+            f.flush()
+            os.fsync(f.fileno())  # on the disk before the unpacked one is removed
+        os.replace(tmp, key_file)
     info["applied_at"] = _now()
     (Path(data_dir) / "backups").mkdir(exist_ok=True)
     (Path(data_dir) / "backups" / f"restored-{time.strftime('%Y%m%d-%H%M%S')}.json").write_text(json.dumps(info))
+    for left in pending.iterdir():  # restore.json last: while it is there, the next start clears up the rest
+        if left != marker:
+            shutil.rmtree(left) if left.is_dir() else left.unlink()
+    shutil.rmtree(pending)
     return info

@@ -123,6 +123,14 @@ today's app.
   wizard asks for a **setup code**: a one-time code the installer (and `printfarm setup-code`) prints on the
   machine. With the code the browser may create the first administrator. Without users and without a code,
   the login page stays as today.
+- **Changed 2026-12-11 (operator, with the installer per platform):** the first account needs no code while the
+  farm has no account at all, and only from a device on the local network (never from outside, or through a proxy
+  the app does not trust). Such a device is an administrator already when login is "off" or "remote", the
+  installer's default. The window closes when the first account exists; the account is written to the log and
+  the audit log as made without a code. Every later case keeps the setup code (app/web/app.py,
+  `first_account_open`).
+- **Changed 2026-12-16 (operator, farm-46):** step 2 and Remote access ask two things instead of one of three: let
+  people in from outside, and log in on the local network too ([camera-and-remote.md](../features/camera-and-remote.md#remote-access)).
 - Who must log in is today an environment variable read at start. Proposal: the installer keeps asking (the
   default for a newcomer), and the app may **override** it from the database (`access.mode`), set in step 2
   and under People and access › Remote access. The env file stays the fallback and wins when set explicitly

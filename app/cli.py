@@ -8,6 +8,8 @@
     python -m app.cli import-printers printers.xlsx|printers.csv [--dry-run]   (the template from Settings › Printers)
     python -m app.cli feedback-export [--all] [--out FILE|-]
     python -m app.cli update-verify PACKAGE      (used by the update helper)
+    python -m app.cli slicer-busy                (used by the update helper: exit 0 when no slicing runs, 3 when one does)
+    python -m app.cli slicer-check --arch A [FILE]   (used by the update helper: the pinned slicer, and is FILE it?)
 
 Passwords are read from the terminal (not shown) or from PRINTFARM_ADMIN_PASSWORD for automation.
 """
@@ -21,6 +23,7 @@ import sys
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 from app.auth import AuthError, AuthService
 from app.config import load_settings
@@ -87,7 +90,17 @@ def main(argv=None) -> int:
     uv.add_argument("path", nargs="?", help="the package, or leave out with --request")
     uv.add_argument("--request", action="store_true",
                     help="Check the approved request (updates/approved/request.json) and print shell variables")
+    sub.add_parser("slicer-busy", help="Exit 0 when no slice job is with the slicer, 3 when one is (update helper)")
+    sk = sub.add_parser("slicer-check", help="Print the slicer this version belongs with, and check a docker save file "
+                                             "against it (update helper)")
+    sk.add_argument("--arch", required=True, choices=("amd64", "arm64"))
+    sk.add_argument("path", nargs="?")
     args = parser.parse_args(argv)
+
+    if args.cmd == "slicer-busy":
+        return slicer_busy()
+    if args.cmd == "slicer-check":
+        return slicer_check(args.arch, Path(args.path) if args.path else None)
 
     if args.cmd == "update-verify":
         if args.request:
@@ -142,6 +155,44 @@ def main(argv=None) -> int:
     except AuthError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def slicer_busy() -> int:
+    """Is a slice job with the slicer now (sent, or slicing)? Read only, so it can run beside the app."""
+    import sqlite3
+    settings = load_settings()
+    try:
+        con = sqlite3.connect(f"file:{settings.db_path}?mode=ro", uri=True, timeout=10)
+        try:
+            n = con.execute("SELECT COUNT(*) FROM slice_jobs WHERE state IN ('sent','slicing')").fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    print(f"BUSY={n}")
+    return 3 if n else 0
+
+
+def slicer_check(arch: str, path: Optional[Path]) -> int:
+    """``SLICER_VERSION=`` and ``SLICER_IMAGE_ID=`` for ``arch`` from this version's pin, and, with a file,
+    whether that file is exactly that slicer image. The helper runs this from the new app image, without a network.
+    """
+    from app import i18n, slicer_update
+    want = slicer_update.pin()
+    image_id = ((want or {}).get("images") or {}).get(arch)
+    if not want or not image_id:
+        print("Error: no slicer pin for this processor", file=sys.stderr)
+        return 1
+    if path is not None:
+        try:
+            slicer_update.check_tar(path, want["version"], image_id)
+        except slicer_update.SlicerTarError as exc:
+            print(f"Error: {i18n.Translator().text(exc.msg, 'en')}", file=sys.stderr)
+            return 1
+    print(f"SLICER_VERSION={want['version']}")
+    print(f"SLICER_IMAGE_ID={image_id}")
     return 0
 
 

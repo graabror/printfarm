@@ -3,6 +3,8 @@ and upload of own profiles. Administrator only.
 """
 from __future__ import annotations
 
+import calendar
+import time
 from typing import Any, Callable, Dict, List
 
 import httpx
@@ -16,13 +18,16 @@ from app.domain.slicing import (FILAMENT_MODEL, MATERIALS, SLICER_MIN, SlicingEr
                                 filament_names, missing_features,
                                 load_defaults, load_gui_url, pick_filament, save_defaults, save_gui_url, slicer_model,
                                 type_key)
+from app import slicer_update, updates
 from app.i18n import Msg, Translator
 from app.web.flash import set_flash
 from app.web.orca import gate_on, gate_port
 
 
 def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Callable[..., HTMLResponse],
-             forbidden: Callable[[], Exception], tr: Translator, lang_of: Callable[[Request], str]) -> None:
+             forbidden: Callable[[], Exception], tr: Translator, lang_of: Callable[[Request], str],
+             slicer_store: Any = None, audit: Callable[..., None] = lambda *a, **k: None,
+             pull_mode: bool = False) -> None:
     def svc() -> Any:
         return getattr(jobs, "slicing", None)
 
@@ -51,6 +56,38 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
         if model in FILAMENT_MODEL:
             tags += _model_tags(FILAMENT_MODEL[model])
         return any(n.endswith(t) or (t + " ") in n for t in tags)
+
+    def local_at(st: Any) -> Any:
+        """The helper writes UTC; the page shows local time, like the rest of the app (review N1)."""
+        if isinstance(st, dict):
+            try:
+                st = {**st, "at": time.strftime("%Y-%m-%d %H:%M", time.localtime(
+                    calendar.timegm(time.strptime(str(st.get("at")), "%Y-%m-%dT%H:%M:%SZ"))))}
+            except (TypeError, ValueError):
+                st = {**st, "at": ""}
+        return st
+
+    def version_view(health: Any) -> Dict[str, Any]:
+        """The slicer in use against the one this printfarm belongs with, and what the update helper is doing
+        (app/slicer_update.py)."""
+        want = slicer_update.pin()
+        docker_files = slicer_store is not None and not pull_mode and updates.installed()["kind"] == "docker"
+        running = str((health or {}).get("version") or "") or None
+        req = slicer_store.request() if slicer_store is not None else None
+        stale = False
+        if req:  # an old helper (from before 1.0.21) never picks the request up
+            try:
+                stale = time.time() - calendar.timegm(time.strptime(str(req.get("at")), "%Y-%m-%dT%H:%M:%SZ")) > 180
+            except (TypeError, ValueError):
+                stale = True
+        return {"running": running, "want": (want or {}).get("version"),
+                "state": slicer_update.compare(running, want),
+                "can": docker_files and slicer_store.helper_can(),
+                "old_helper": docker_files and not slicer_store.helper_can(),
+                "staged": slicer_store.staged_file() if slicer_store is not None else None,
+                "request": req, "stale": stale,
+                "status": local_at(slicer_store.status() if slicer_store is not None else None),
+                "pull_mode": pull_mode}
 
     async def page(request: Request, s: Any, *, error: str = "", status_code: int = 200,
                    gui_typed: Any = None) -> HTMLResponse:
@@ -84,6 +121,7 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
         return render(request, "admin_slicer.html", s, status_code=status_code, enabled=bool(sl and sl.enabled),
                       health=health, rows=rows, problem=problem, error=error,
                       too_old=bool(health) and bool(missing_features(health)), slicer_min=SLICER_MIN,
+                      sv=version_view(health),
                       gui_url=load_gui_url(jobs.db) if gui_typed is None else gui_typed,
                       gate_on=gate_on(), gate_port=gate_port(),
                       exchange=sl.exchange.status() if sl is not None and getattr(sl, "exchange", None) is not None
@@ -93,6 +131,39 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
     @app.get("/admin/slicer", response_class=HTMLResponse)
     async def admin_slicer(request: Request) -> HTMLResponse:
         return await page(request, require(request, "admin"))
+
+    @app.post("/admin/slicer/version")
+    async def admin_slicer_version(request: Request) -> Response:
+        """Ask the update helper on the host to update the slicer to the one this printfarm belongs with (it may
+        pull it from ghcr.io), or to go back to the one from before its last switch. Administrator only; the app
+        itself fetches and changes nothing."""
+        s = require(request, "admin")
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise forbidden()
+        action = str(form.get("action", ""))
+        if slicer_store is None or action not in slicer_update.ACTIONS:
+            raise forbidden()
+        if pull_mode or updates.installed()["kind"] != "docker":
+            return set_flash(RedirectResponse("/admin/slicer", status_code=303), Msg("slicer.up.not_here"))
+        if not slicer_store.helper_can():
+            return set_flash(RedirectResponse("/admin/slicer", status_code=303), Msg("slicer.up.old_helper"))
+        if slicer_store.request():
+            return set_flash(RedirectResponse("/admin/slicer", status_code=303), Msg("slicer.up.pending"))
+        slicer_store.ask(action, s.user.username)
+        audit(request, s, f"slicer_{action}", (slicer_update.pin() or {}).get("version"))
+        return set_flash(RedirectResponse("/admin/slicer#status", status_code=303), Msg("slicer.up.asked"))
+
+    @app.post("/admin/slicer/version/cancel")
+    async def admin_slicer_version_cancel(request: Request) -> Response:
+        s = require(request, "admin")
+        form = await request.form()
+        if not csrf_ok(s.csrf, str(form.get("csrf", ""))):
+            raise forbidden()
+        if slicer_store is not None and slicer_store.request():
+            slicer_store.cancel()
+            audit(request, s, "slicer_cancel")
+        return RedirectResponse("/admin/slicer#status", status_code=303)
 
     @app.post("/admin/slicer/defaults")
     async def admin_slicer_defaults(request: Request) -> Response:

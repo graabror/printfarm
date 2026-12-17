@@ -1,24 +1,25 @@
 #!/bin/sh
-# printfarm-stick: makes a USB stick for a printfarm machine that has no network (scenario B in
-# docs/design/installer-docker.md, step I3b). Run it on a Mac or a Linux PC that is online, in the folder
-# that holds printfarm-installer.sh and the folder printfarm-docker-<version>:
+# printfarm-stick: makes an installer USB stick for a printfarm machine (scenario B in docs/design/installer-docker.md,
+# step I3b; operator 2026-12-11). It is option 2 of the installer, "Make an installer USB stick": the build puts this
+# file inside printfarm-install-linux.sh, which runs it as the user who started it. Run on its own (a copy from the
+# repository) it works the same:
 #
 #   sh printfarm-stick.sh
 #
-# It asks whether to bring automatic slicing, and fetches, for every system and processor printfarm runs on
-# unless told otherwise (E2, operator 2026-12-10), Docker's own packages from download.docker.com, checks each
-# against the checksum in Docker's package list, and puts them in the folder docker/ next to the installer.
-# The installer checks Docker's signature on the list before it installs anything.
-#
-# With automatic slicing (the default) it also fetches printfarm's slicer image from ghcr.io into slicer/, and
+# It asks which machines the stick is for (every system and processor by default, which can be narrowed), and then
+# the add-ons one at a time: automatic slicing (default yes), the full OrcaSlicer in the browser (default no) and the
+# camera (ffmpeg, default yes). It
+# fetches printfarm's files from the release of its own version, Docker's own packages from download.docker.com
+# (each checked against the checksum in Docker's package list; the installer checks Docker's signature on the list
+# before it installs anything), and with automatic slicing printfarm's slicer image from ghcr.io into slicer/ and
 # the OrcaSlicer AppImage it uses, locked in slicer.txt, into third-party/. The full OrcaSlicer for the browser
-# (lscr.io/linuxserver/orcaslicer) only with PRINTFARM_STICK_ORCA=yes.
+# (lscr.io/linuxserver/orcaslicer) goes into third-party/ too when it is chosen, and ffmpeg, locked in ffmpeg.txt,
+# into third-party/ffmpeg/<processor>/ with its licence and where its source code is.
 #
 # Needs only what macOS and Linux come with: sh, curl, awk, sed, sort, tar, gzip and sha256sum or shasum.
 # Settings: PRINTFARM_STICK_SYSTEM (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all, default all),
 # PRINTFARM_STICK_ARCH (amd64, arm64 or both, default both), PRINTFARM_STICK_SLICER (yes or no, default yes),
-# PRINTFARM_STICK_ORCA (no or yes, default no) and PRINTFARM_STICK_YES=1. "sh printfarm-stick.sh --help" says
-# what it does.
+# PRINTFARM_STICK_ORCA (no or yes, default no), PRINTFARM_STICK_CAMERA (yes or no, default yes) and PRINTFARM_STICK_YES=1. "--stick --help" says what it does.
 # Keep it in step with printfarm-stick.ps1.
 set -eu
 
@@ -45,40 +46,39 @@ fail() { printf '\n!!  %s\n' "$1" >&2; shift; for l in "$@"; do printf '    %s\n
 case "${1:-}" in
   --help|-h)
     cat <<'HELP'
-printfarm-stick: makes a USB stick for a printfarm machine that has no internet, for printfarm in Docker.
+Make an installer USB stick: printfarm in Docker, for a printfarm machine with or without internet.
 
-  sh printfarm-stick.sh
+  sh printfarm-install-linux.sh --stick [FOLDER]
 
-Run it on a Mac or a Linux PC that is online, in a folder that holds printfarm-installer.sh and the folder
-printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks one question, whether
-to bring automatic slicing (default yes), and then fetches for every system and processor printfarm runs on
-(Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM), checked against their checksums:
+Run it on a Mac or a Linux PC that is online. It asks which machines the stick is for (Enter alone: all of them),
+then the add-ons one at a time, and fetches what they need, checked against their checksums:
+  printfarm-install-linux.sh, printfarm-docker-<version>/   printfarm, from its release page
   docker/        Docker's own packages (and iptables and nftables for Debian)
   slicer/        printfarm's slicer for automatic slicing, from ghcr.io
-  third-party/   the OrcaSlicer it uses, from GitHub
-That is about 1.7 GB. Making the stick is the only step that uses the internet. It says how large the stick
-must be; copy everything in the folder to it. Without automatic slicing: printfarm-installer.sh alone.
-When the folder printfarm-docker-<version> is already there, it asks nothing and brings automatic slicing;
-PRINTFARM_STICK_SLICER=no leaves the slicer out.
+  third-party/   the OrcaSlicer it uses, from GitHub, the full OrcaSlicer for the browser when chosen, and
+                 ffmpeg for the cameras of X1, H2 and P2S printers
+For every system and processor, with automatic slicing and the camera, that is about 1.9 GB. Making the stick is the only step
+that uses the internet. It lists the USB sticks it finds; without one it writes to the folder of the installer.
 
-A smaller stick for one machine (about 700 MB): say which system and processor it has, for example
-  PRINTFARM_STICK_SYSTEM=ubuntu-24.04 PRINTFARM_STICK_ARCH=amd64 sh printfarm-stick.sh
+A smaller stick for one machine (about 750 MB): choose "Let me choose", or say which system and processor it has:
+  PRINTFARM_STICK_SYSTEM=ubuntu-24.04 PRINTFARM_STICK_ARCH=amd64 sh printfarm-install-linux.sh --stick
 PRINTFARM_STICK_SYSTEM: ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all (default all).
 PRINTFARM_STICK_ARCH: amd64 (an ordinary PC), arm64 (a Raspberry Pi) or both (default both).
-
-The full OrcaSlicer for the browser (about 1.3 GB for each processor): PRINTFARM_STICK_ORCA=yes.
-Docker without the slicer: PRINTFARM_STICK_SLICER=no.
-Without a keyboard: also PRINTFARM_STICK_WAY (docker or simple) and PRINTFARM_STICK_YES=1.
+The add-ons without questions: --with slicer,orca,camera and --without slicer,orca,camera (or
+PRINTFARM_STICK_SLICER, PRINTFARM_STICK_ORCA and PRINTFARM_STICK_CAMERA, yes or no). Without a keyboard: also --yes (PRINTFARM_STICK_YES=1).
 HELP
     exit 0 ;;
 esac
 
-TOOLDIR=$(cd "$(dirname "$0")" && pwd)
+# The folder of the installer this runs in (PRINTFARM_STICK_INSTALLER), or of this file when it runs on its own.
+TOOLDIR=$(cd "$(dirname "${PRINTFARM_STICK_INSTALLER:-$0}")" && pwd)
+INSTALLER=printfarm-install-linux.sh
 # The release this copy belongs to, and its key, filled in by packaging/usb/build.py. The tool fetches that
 # release's files, never "latest", so the stick holds the version the tool came with.
 RELEASE_TAG="@RELEASE_TAG@"
 RELEASE_KEY='@RELEASE_KEY@'
-# PRINTFARM_STICK_RELEASE, PRINTFARM_STICK_VOLUMES, PRINTFARM_STICK_SLICER_REGISTRY and PRINTFARM_STICK_ORCA_RELEASE
+# PRINTFARM_STICK_RELEASE, PRINTFARM_STICK_VOLUMES, PRINTFARM_STICK_SLICER_REGISTRY, PRINTFARM_STICK_ORCA_RELEASE
+# and PRINTFARM_STICK_FFMPEG_RELEASE
 # are for the tests, which read from folders instead.
 RELEASE=${PRINTFARM_STICK_RELEASE:-https://github.com/graabror/printfarm/releases/download/$RELEASE_TAG}
 SREGISTRY=${PRINTFARM_STICK_SLICER_REGISTRY:-https://ghcr.io}
@@ -88,7 +88,17 @@ else sha() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
 command -v curl >/dev/null 2>&1 || fail "This needs the program curl, and it is not on this machine."
 TTY=no
 if [ -t 0 ]; then TTY=yes; fi
-fetch() { curl -fsSL --retry 2 -o "$2" "$1"; }
+# Three tries of our own, not curl's --retry: the curl in macOS 27 then answers 0 for a download that failed
+# (seen 2026-12-16 with curl 8.14.1), and the failure would be told as a wrong checksum.
+tries() { "$@" || { sleep 1; "$@"; } || { sleep 1; "$@"; }; }
+fetch() { tries curl -fsSL -o "$2" "$1"; }
+# A size and a checksum read from slicer.txt are used in $(( )) and compared: digits only, and 64 hex characters,
+# checked before any use (bash, which is sh on macOS, evaluates a[$(...)] inside $(( ))).
+pinned() {  # pinned <size> <sha256>
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  case "$2" in *[!0-9a-f]*) return 1 ;; esac
+  [ ${#2} -eq 64 ]
+}
 
 ask() {  # ask <highest number> <default, or "" for none> [<lowest number, 1 unless given>]
   while :; do
@@ -100,13 +110,89 @@ ask() {  # ask <highest number> <default, or "" for none> [<lowest number, 1 unl
     note "Type a number from the list."
   done
 }
+yesno() {  # yesno <y or n, what Enter alone gives>: ANSWER=yes or no
+  while :; do
+    printf '    Type y or n and press Enter (Enter alone gives %s): ' "$1"
+    read -r ANSWER || ANSWER=
+    case "${ANSWER:-$1}" in [yY]|[yY][eE][sS]) ANSWER=yes; return 0 ;; [nN]|[nN][oO]) ANSWER=no; return 0 ;; esac
+    note "Type y or n."
+  done
+}
 free_mb() { df -Pk "$1" | awk 'NR == 2 {printf "%d", $4 / 1024}'; }
 
-step "printfarm-stick: a USB stick for a printfarm machine without a network"
-note "This tool fetches from the internet, on this computer and only now: printfarm's files from its release"
-note "page on GitHub, and for the Docker way Docker's packages and the slicer. The printfarm machine needs none."
-note "This is for a printfarm machine (the computer that will run printfarm) with no internet. If it has internet,"
-note "install there with one line instead: see Install in printfarm's README."
+step "Make an installer USB stick"
+note "This fetches from the internet, on this computer and only now: printfarm's files from its release page on"
+note "GitHub, Docker's packages, and the add-ons you choose. The printfarm machine (the computer that will run"
+note "printfarm) needs no internet afterwards."
+
+# --- which machines, and the add-ons one at a time (operator 2026-12-11) ---------------------------------------
+# Everything by default ("Alt som standard, kan snevres"): a person who knows the printfarm machine can narrow it.
+# The answers go into the same settings a run with no keyboard gives (PRINTFARM_STICK_SYSTEM, _ARCH, _SLICER, _ORCA,
+# _CAMERA).
+if [ "$TTY" = yes ] && [ -z "${PRINTFARM_STICK_SYSTEM:-}" ] && [ -z "${PRINTFARM_STICK_ARCH:-}" ]; then
+  step "Which machines should the stick install on?"
+  note "1) All of them: Linux on a PC or a Raspberry Pi (Ubuntu 24.04 and 26.04, Debian 12 and 13,"
+  note "   Raspberry Pi OS) (recommended)"
+  note "2) Let me choose"
+  ask 2 1
+  if [ "$ANSWER" = 2 ]; then
+    step "Which system does the printfarm machine run?"
+    note "1) All of them"
+    note "2) Ubuntu 24.04"
+    note "3) Ubuntu 26.04"
+    note "4) Debian 12"
+    note "5) Debian 13"
+    note "6) Raspberry Pi OS (64-bit)"
+    ask 6 1
+    case "$ANSWER" in 2) PRINTFARM_STICK_SYSTEM=ubuntu-24.04 ;; 3) PRINTFARM_STICK_SYSTEM=ubuntu-26.04 ;;
+      4) PRINTFARM_STICK_SYSTEM=debian-12 ;; 5) PRINTFARM_STICK_SYSTEM=debian-13 ;; 6) PRINTFARM_STICK_SYSTEM=pios ;; esac
+    if [ "${PRINTFARM_STICK_SYSTEM:-}" != pios ]; then
+      step "Which processor does it have?"
+      note "1) Both"
+      note "2) An ordinary PC (amd64)"
+      note "3) ARM, for example a Raspberry Pi (arm64)"
+      ask 3 1
+      case "$ANSWER" in 2) PRINTFARM_STICK_ARCH=amd64 ;; 3) PRINTFARM_STICK_ARCH=arm64 ;; esac
+    fi
+  fi
+fi
+# One question for all three add-ons, when none of them is answered already (operator 2026-12-16).
+if [ "$TTY" = yes ] && [ -z "${PRINTFARM_STICK_SLICER:-}${PRINTFARM_STICK_ORCA:-}${PRINTFARM_STICK_CAMERA:-}" ]; then
+  step "Add-ons"
+  note "printfarm works without add-ons, and each can be added later. Recommended:"
+  note "  Automatic slicing: yes. printfarm makes the print file itself from a 3D model."
+  note "  The full OrcaSlicer in the browser: no. For those who want to fix a model by hand."
+  note "  The camera: yes. Pictures from X1, H2 and P2S printers (P1 and A1 do not need it)."
+  note "1) Use the recommended choices"
+  note "2) Let me choose"
+  ask 2 1
+  if [ "$ANSWER" = 1 ]; then PRINTFARM_STICK_SLICER=yes PRINTFARM_STICK_ORCA=no PRINTFARM_STICK_CAMERA=yes; fi
+fi
+if [ "$TTY" = yes ] && [ -z "${PRINTFARM_STICK_SLICER:-}" ]; then
+  step "Add-on 1 of 3: automatic slicing"
+  note "printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)."
+  note "About 400 MB on the stick for each processor. It can be added later, from another stick or from the internet."
+  note "Bring automatic slicing? (Recommended: yes)"
+  yesno y
+  PRINTFARM_STICK_SLICER=$ANSWER
+fi
+if [ "$TTY" = yes ] && [ -z "${PRINTFARM_STICK_ORCA:-}" ]; then
+  step "Add-on 2 of 3: the full OrcaSlicer in the browser"
+  note "OrcaSlicer itself, in the web browser, behind printfarm's login. It is not part of printfarm."
+  note "About 1.3 GB on the stick for each processor."
+  note "Bring the full OrcaSlicer?"
+  yesno n
+  PRINTFARM_STICK_ORCA=$ANSWER
+fi
+if [ "$TTY" = yes ] && [ -z "${PRINTFARM_STICK_CAMERA:-}" ]; then
+  step "Add-on 3 of 3: the camera"
+  note "Needed for the camera pictures from X1, H2 and P2S printers, not for P1 and A1. It is a program that is"
+  note "not part of printfarm. About 60 MB on the stick for each processor."
+  note "It can be added later, from another stick or from the internet."
+  note "Bring the camera? (Recommended: yes)"
+  yesno y
+  PRINTFARM_STICK_CAMERA=$ANSWER
+fi
 
 # --- where to write: a USB stick, or a folder (never a disk that is not removable) ------------------------------
 # One mounted folder per line: a removable or external disk's volume, found by the system's own tools. The system's
@@ -186,24 +272,7 @@ TP=$HERE/third-party
 SL=$HERE/slicer
 note "Writing to: $HERE ($(free_mb "$HERE") MB free). Nothing there is deleted, and nothing is formatted."
 
-# --- the way: one file, or Docker with automatic slicing -------------------------------------------------------
-WAY=${PRINTFARM_STICK_WAY:-}
-if [ -z "$WAY" ] && ls -d "$HERE"/printfarm-docker-*/ >/dev/null 2>&1; then WAY=docker; fi
-if [ -z "$WAY" ]; then
-  [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_WAY (simple or docker) is not set."
-  # E2 (operator 2026-12-10): one question, slicing as the choice; yes is the default and brings everything.
-  step "Automatic slicing?"
-  note "printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings)."
-  note "1) Yes (recommended). printfarm, Docker and the slicer, for every system and processor printfarm runs on:"
-  note "   about 1.7 GB. The machine needs no network."
-  note "2) No. printfarm alone, about 50 MB. You send files you sliced yourself"
-  note "   in OrcaSlicer, Bambu Studio or PrusaSlicer. Slicing can be added later."
-  ask 2 1
-  case "$ANSWER" in 1) WAY=docker ;; 2) WAY=simple ;; *) WAY=docker ;; esac
-fi
-case "$WAY" in simple|docker) ;; *) fail "PRINTFARM_STICK_WAY must be simple or docker (got: $WAY)." ;; esac
-# The simple way needs about 50 MB; the Docker way's need is counted and checked before anything big is fetched.
-[ "$WAY" = docker ] || [ "$(free_mb "$HERE")" -ge 60 ] || fail "There is too little free space on $HERE (the simple way needs about 60 MB)."
+# printfarm in Docker is the only way on the stick (operator 2026-12-11); the .deb has its own installer.
 
 # --- printfarm's own files, from the release of this tool's version --------------------------------------------
 RELEASED=yes
@@ -226,7 +295,7 @@ if [ "$RELEASED" = yes ]; then
   step "Fetching printfarm $RELEASE_TAG from its release page"
   fetch "$RELEASE/SHA256SUMS" "$WORK0/SHA256SUMS" || fail "Could not fetch SHA256SUMS from $RELEASE." "Is this computer online?"
   # A release without a signature answers 404; any other failure is said as such, not as "no signature" (N1).
-  SIGCODE=$(curl -sSL --retry 2 -o "$WORK0/SHA256SUMS.sig" -w '%{http_code}' "$RELEASE/SHA256SUMS.sig" 2>/dev/null) && RC=0 || RC=$?
+  SIGCODE=$(curl -sSL -o "$WORK0/SHA256SUMS.sig" -w '%{http_code}' "$RELEASE/SHA256SUMS.sig" 2>/dev/null) && RC=0 || RC=$?
   case "$RELEASE" in file://*) if [ "$RC" = 0 ]; then SIGCODE=200; else SIGCODE=404; fi ;; esac  # a folder (the tests)
   case "$SIGCODE" in
     200) ;;
@@ -253,45 +322,40 @@ if [ "$RELEASED" = yes ]; then
     rm -f "$HERE/SHA256SUMS.sig"
     note "Removed SHA256SUMS.sig from an earlier release: it does not belong to the new SHA256SUMS."
   fi
-  release_file printfarm-installer.sh
-  if [ "$WAY" = docker ]; then
-    TGZ=$(awk '$2 ~ /^\*?printfarm-docker-[A-Za-z0-9.+_-]*\.tar\.gz$/ {sub(/^\*/, "", $2); print $2; exit}' "$HERE/SHA256SUMS")
-    [ -n "$TGZ" ] || fail "The release's SHA256SUMS lists no printfarm-docker-<version>.tar.gz."
-    THIS=$HERE/${TGZ%.tar.gz}
-    # Unpacked and complete already (checked against the folder's own SHA256SUMS): the archive is not needed.
-    if [ -d "$THIS" ] && (cd "$THIS" && while read -r SUM F; do F=${F#\*}; [ -f "$F" ] && [ "$(sha "$F")" = "$SUM" ] || exit 1; done < SHA256SUMS) 2>/dev/null; then
-      note "already here and checked: ${TGZ%.tar.gz}"
-    else
-      release_file "$TGZ"
-      note "unpacking $TGZ"
-      tar -xzf "$HERE/$TGZ" -C "$HERE" || fail "Could not unpack $TGZ."
-    fi
-    # The archive is not used on the machine: it goes once the folder is unpacked (round 4, N2).
-    rm -f "$HERE/$TGZ"
-    THIS_BUNDLE=$THIS
+  # The installer this runs in is the release's own when its checksum is listed: it is copied, not fetched again.
+  if [ -n "${PRINTFARM_STICK_INSTALLER:-}" ] && [ -f "$PRINTFARM_STICK_INSTALLER" ] && [ -n "$(listed "$INSTALLER")" ] \
+    && [ "$(sha "$PRINTFARM_STICK_INSTALLER")" = "$(listed "$INSTALLER")" ] \
+    && [ "$(cd "$(dirname "$PRINTFARM_STICK_INSTALLER")" && pwd -P)/$(basename "$PRINTFARM_STICK_INSTALLER")" != "$(cd "$HERE" && pwd -P)/$INSTALLER" ]; then
+    cp "$PRINTFARM_STICK_INSTALLER" "$HERE/$INSTALLER.part" && mv "$HERE/$INSTALLER.part" "$HERE/$INSTALLER" \
+      || fail "Could not write $INSTALLER to $HERE."
+    note "copied this installer: $INSTALLER"
+  else
+    release_file "$INSTALLER"
   fi
+  TGZ=$(awk '$2 ~ /^\*?printfarm-docker-[A-Za-z0-9.+_-]*\.tar\.gz$/ {sub(/^\*/, "", $2); print $2; exit}' "$HERE/SHA256SUMS")
+  [ -n "$TGZ" ] || fail "The release's SHA256SUMS lists no printfarm-docker-<version>.tar.gz."
+  THIS=$HERE/${TGZ%.tar.gz}
+  # Unpacked and complete already (checked against the folder's own SHA256SUMS): the archive is not needed.
+  if [ -d "$THIS" ] && (cd "$THIS" && while read -r SUM F; do F=${F#\*}; [ -f "$F" ] && [ "$(sha "$F")" = "$SUM" ] || exit 1; done < SHA256SUMS) 2>/dev/null; then
+    note "already here and checked: ${TGZ%.tar.gz}"
+  else
+    release_file "$TGZ"
+    note "unpacking $TGZ"
+    tar -xzf "$HERE/$TGZ" -C "$HERE" || fail "Could not unpack $TGZ."
+  fi
+  # The archive is not used on the machine: it goes once the folder is unpacked (round 4, N2).
+  rm -f "$HERE/$TGZ"
+  THIS_BUNDLE=$THIS
 else
   note "This copy of printfarm-stick is not from a release, so it fetches no printfarm files: it uses the ones here."
-  [ -f "$HERE/printfarm-installer.sh" ] || fail "printfarm-installer.sh is not in $HERE." \
-    "Use printfarm-stick from a release, or put the file there yourself, and run it again."
-fi
-
-if [ "$WAY" = simple ]; then
-  step "Checking what was written"
-  if [ -f "$HERE/SHA256SUMS" ] && [ -n "$(listed printfarm-installer.sh)" ]; then
-    [ "$(sha "$HERE/printfarm-installer.sh")" = "$(listed printfarm-installer.sh)" ] \
-      || fail "printfarm-installer.sh on $HERE does not match SHA256SUMS when read back. Use another USB stick."
-    note "printfarm-installer.sh: read back and checked."
+  if [ ! -f "$HERE/$INSTALLER" ] && [ -n "${PRINTFARM_STICK_INSTALLER:-}" ] && [ -f "$PRINTFARM_STICK_INSTALLER" ]; then
+    cp "$PRINTFARM_STICK_INSTALLER" "$HERE/$INSTALLER" || fail "Could not write $INSTALLER to $HERE."
   fi
-  step "Done"
-  note "$HERE has printfarm-installer.sh$([ -f "$HERE/SHA256SUMS" ] && printf ', SHA256SUMS')$([ -f "$HERE/SHA256SUMS.sig" ] && printf ' and SHA256SUMS.sig')."
-  [ "$HERE" = "$TOOLDIR" ] && note "Copy them to the top of a USB stick, not inside a folder."
-  note "Eject the USB stick before you remove it. On the printfarm machine, open Terminal and paste:"
-  note "    sudo sh /media/*/*/printfarm-installer.sh"
-  exit 0
+  [ -f "$HERE/$INSTALLER" ] || fail "$INSTALLER is not in $HERE." \
+    "Use the installer from a release, or put the file there yourself, and run it again."
 fi
 
-[ -f "$HERE/printfarm-installer.sh" ] || fail "printfarm-installer.sh is not in $HERE."
+[ -f "$HERE/$INSTALLER" ] || fail "$INSTALLER is not in $HERE."
 BUNDLE=${THIS_BUNDLE:-}
 # A copy from the repository: the newest folder by version; a reused stick's older ones are named (round 4, L5)
 if [ -z "$BUNDLE" ]; then
@@ -306,7 +370,7 @@ for d in "$HERE"/printfarm-docker-*/; do
 done
 [ -n "$BUNDLE" ] || fail "The folder printfarm-docker-<version> is not in $HERE." \
   "Use printfarm-stick from a release, which fetches it, or unpack printfarm-docker-<version>.tar.gz there."
-note "Found printfarm-installer.sh and $(basename "$BUNDLE")."
+note "Found $INSTALLER and $(basename "$BUNDLE")."
 
 # --- what the printfarm machine is ------------------------------------------------------------------------
 # E2 (operator 2026-12-10): nobody is asked which system or processor the printfarm machine has; few know.
@@ -367,6 +431,23 @@ else
 fi
 [ -n "$SLICER" ] || SLICER=yes
 case "$SLICER" in no|yes) ;; *) fail "PRINTFARM_STICK_SLICER must be no or yes (got: $SLICER)." ;; esac
+
+# The camera add-on: ffmpeg's own archive for each processor, locked in ffmpeg.txt in the Docker folder.
+CAMERA=${PRINTFARM_STICK_CAMERA:-}
+case "$CAMERA" in ''|no|yes) ;; *) fail "PRINTFARM_STICK_CAMERA must be no or yes (got: $CAMERA)." ;; esac
+if [ -f "$BUNDLE/ffmpeg.txt" ]; then
+  WANT=$(awk '$2 == "ffmpeg.txt" || $2 == "*ffmpeg.txt" {print $1; exit}' "$BUNDLE/SHA256SUMS")
+  [ -z "$WANT" ] || [ "$(sha "$BUNDLE/ffmpeg.txt")" = "$WANT" ] \
+    || fail "ffmpeg.txt in $(basename "$BUNDLE") does not match the folder's SHA256SUMS. Unpack the Docker folder again."
+  CAMERA=${CAMERA:-yes}
+  fftxt() { sed -n "s/^FFMPEG_$1=//p" "$BUNDLE/ffmpeg.txt"; }
+  FF_VERSION=$(fftxt VERSION)
+  FF_RELEASE=${PRINTFARM_STICK_FFMPEG_RELEASE:-$(fftxt RELEASE)}
+else
+  [ "$CAMERA" = yes ] && fail "$(basename "$BUNDLE") has no ffmpeg.txt, so the camera add-on cannot be brought." \
+    "Download the Docker folder of 1.0.21 or newer."
+  CAMERA=no
+fi
 
 # --- Docker's package lists, and what to fetch ------------------------------------------------------------
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/printfarm-stick.XXXXXX")
@@ -463,7 +544,7 @@ flat() { tr -d ' \n\r\t' < "$1" | sed 's#\\/#/#g; s/"platform":{\([^}]*\)}/"plat
 field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" | head -n 1; }
 ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 AUTH=
-rget() { if [ -n "$AUTH" ]; then curl -fsSL --retry 2 -H "$AUTH" "$@"; else curl -fsSL --retry 2 "$@"; fi; }
+rget() { if [ -n "$AUTH" ]; then tries curl -fsSL -H "$AUTH" "$@"; else tries curl -fsSL "$@"; fi; }
 
 # img_plan <key> <registry> <repo> <tag> <image name> <file base>: read from the registry what the image for each
 # processor is made of, without Docker (I3a). Writes $WORK/<key>.todo (the processors still to fetch) and
@@ -548,6 +629,7 @@ if [ "$SLICER" = yes ]; then
     fi
     set -- $(sed -n "s/^APPIMAGE_$A=//p" "$BUNDLE/slicer.txt")
     [ $# -eq 3 ] || fail "slicer.txt in $(basename "$BUNDLE") has no OrcaSlicer for $A."
+    pinned "$2" "$3" || fail "slicer.txt names OrcaSlicer for $A oddly (size or checksum)."
     case "$1" in */*|.*|*..*) fail "slicer.txt names OrcaSlicer for $A oddly ($1)." ;; esac
     if [ -f "$TP/$1" ] && [ "$(size "$TP/$1")" = "$2" ] && [ "$(sha "$TP/$1")" = "$3" ]; then
       note "OrcaSlicer $ORCA_VERSION for $A: already here"
@@ -559,6 +641,27 @@ if [ "$SLICER" = yes ]; then
   done
 fi
 
+# The camera add-on
+CAM_KB=0
+CAM_TODO=
+if [ "$CAMERA" = yes ]; then
+  step "The camera add-on: ffmpeg $FF_VERSION"
+  for A in $ARCHS; do
+    # shellcheck disable=SC2046
+    set -- $(fftxt "$A")
+    [ $# -eq 4 ] || fail "ffmpeg.txt in $(basename "$BUNDLE") has no ffmpeg for $A."
+    pinned "$2" "$3" || fail "ffmpeg.txt names ffmpeg for $A oddly (size or checksum)."
+    case "$1" in */*|.*|*..*) fail "ffmpeg.txt names ffmpeg for $A oddly ($1)." ;; esac
+    if [ -f "$TP/ffmpeg/$A/$1" ] && [ "$(sha "$TP/ffmpeg/$A/$1")" = "$3" ]; then
+      note "ffmpeg for $A: already here"
+    else
+      note "ffmpeg for $A: $(($2 / 1048576)) MB"
+      CAM_TODO="$CAM_TODO $A"
+      CAM_KB=$((CAM_KB + $2 / 1024))
+    fi
+  done
+fi
+
 TOTAL_KB=$(awk '{s += $3} END {printf "%d", s / 1024}' "$WORK/plan")
 FREE_KB=$(df -Pk "$HERE" | awk 'NR == 2 {print $4}')
 COUNT=$(wc -l < "$WORK/plan" | tr -d ' ')
@@ -566,10 +669,11 @@ step "What will be fetched"
 note "$COUNT files, $((TOTAL_KB / 1024)) MB in all, to the folder docker in $HERE."
 [ -z "$ORCA_TODO" ] || note "The full OrcaSlicer, $((ORCA_KB / 1024)) MB, to the folder third-party. It needs twice that while it is put together."
 [ "$SLICER_KB" = 0 ] || note "Automatic slicing, $((SLICER_KB / 1024)) MB, to the folders slicer and third-party."
+[ "$CAM_KB" = 0 ] || note "The camera add-on, $((CAM_KB / 1024)) MB, to the folder third-party."
 note "Free space there: $((FREE_KB / 1024)) MB."
-[ "$FREE_KB" -gt $((TOTAL_KB + ORCA_KB * 2 + SLICER_KB * 2 + 10240)) ] || fail "There is too little free space in this folder." \
-  "A smaller stick for one machine needs about 700 MB: see sh printfarm-stick.sh --help."
-note "This is the only step that uses the internet. The printfarm machine needs none."
+[ "$FREE_KB" -gt $((TOTAL_KB + ORCA_KB * 2 + SLICER_KB * 2 + CAM_KB + 10240)) ] || fail "There is too little free space in this folder." \
+  "A smaller stick for one machine needs about 750 MB: see sh printfarm-stick.sh --help."
+note "printfarm's own files are fetched and checked already. Now the rest is fetched; the printfarm machine needs no internet."
 if [ -z "${PRINTFARM_STICK_YES:-}" ]; then
   [ "$TTY" = yes ] || fail "Nobody is at the keyboard, and PRINTFARM_STICK_YES is not set."
   printf '    Press Enter to fetch, or Ctrl+C to stop: '
@@ -584,6 +688,9 @@ FIRST=${SETS%% *}
 fetch "$SOURCE/${FIRST%%-*}/gpg" "$OUT/docker.asc" || fail "Could not fetch Docker's key."
 I=0
 while read -r S A SIZE SUM PATHNAME KIND; do
+  # The size and checksum come from a package list (checked against InRelease, whose signature is checked only by
+  # the installer): plain digits and 64 hex characters before any use in $(( )).
+  pinned "$SIZE" "$SUM" || fail "A package list names a size or checksum oddly ($(basename "$PATHNAME")). Try again."
   I=$((I + 1))
   DIR=$OUT/$S/$A
   FROM=$SOURCE/${S%%-*}
@@ -724,29 +831,64 @@ for A in $APP_TODO; do
   } > "$TP/OrcaSlicer-$A.txt"
 done
 
+# --- the camera add-on ------------------------------------------------------------------------------------------
+for A in $CAM_TODO; do
+  # shellcheck disable=SC2046
+  set -- $(fftxt "$A")
+  step "Fetching ffmpeg $FF_VERSION for $A ($(($2 / 1048576)) MB)"
+  mkdir -p "$TP/ffmpeg/$A"
+  # An older build from an earlier run of this tool: only its own files, by their name.
+  rm -f "$TP/ffmpeg/$A"/ffmpeg-*.tar.xz "$TP/ffmpeg/$A"/ffmpeg-*.tar.xz.part
+  fetch "$FF_RELEASE$1" "$TP/ffmpeg/$A/$1.part" || fail "Could not fetch $1. Run this again, or without it: PRINTFARM_STICK_CAMERA=no."
+  [ "$(sha "$TP/ffmpeg/$A/$1.part")" = "$3" ] || { rm -f "$TP/ffmpeg/$A/$1.part"; fail "$1 does not match the checksum in ffmpeg.txt. Run this again."; }
+  mv "$TP/ffmpeg/$A/$1.part" "$TP/ffmpeg/$A/$1"
+done
+if [ "$CAMERA" = yes ]; then
+  for A in $ARCHS; do
+    # shellcheck disable=SC2046
+    set -- $(fftxt "$A")
+    {
+      echo "ffmpeg $FF_VERSION, fetched by printfarm-stick from $FF_RELEASE"
+      echo "SHA256: $3  $1"
+      echo "Licence: $(fftxt LICENCE). The text is LICENSE.txt, inside the archive and beside this file."
+      echo "Source code: $(fftxt SOURCE)"
+      echo "How it was built: $(fftxt BUILD_SOURCE)"
+      echo "It is their file, fetched by you from its source. printfarm does not distribute it."
+    } > "$TP/ffmpeg/$A/SOURCE-CODE.txt"
+    # The licence text beside it too, where this computer can read the archive (macOS can; Linux needs xz).
+    tar -xOf "$TP/ffmpeg/$A/$1" "${1%.tar.xz}/LICENSE.txt" > "$TP/ffmpeg/$A/LICENSE.txt" 2>/dev/null \
+      || { rm -f "$TP/ffmpeg/$A/LICENSE.txt"; sed 's/, inside the archive and beside this file/, inside the archive/' "$TP/ffmpeg/$A/SOURCE-CODE.txt" > "$WORK/src.txt" && cat "$WORK/src.txt" > "$TP/ffmpeg/$A/SOURCE-CODE.txt"; }
+  done
+fi
+
 step "Checking what was written"
 # Every file read back from where it was written, against its checksum: a stick that loses data is found here.
-[ ! -f "$HERE/SHA256SUMS" ] || [ -z "$(listed printfarm-installer.sh)" ] || [ "$(sha "$HERE/printfarm-installer.sh")" = "$(listed printfarm-installer.sh)" ] \
-  || fail "printfarm-installer.sh does not match SHA256SUMS when read back. Use another USB stick."
+[ ! -f "$HERE/SHA256SUMS" ] || [ -z "$(listed "$INSTALLER")" ] || [ "$(sha "$HERE/$INSTALLER")" = "$(listed "$INSTALLER")" ] \
+  || fail "$INSTALLER does not match SHA256SUMS when read back. Use another USB stick."
 (cd "$BUNDLE" && while read -r SUM F; do F=${F#\*}; [ "$(sha "$F")" = "$SUM" ] || exit 1; done < SHA256SUMS) \
   || fail "$(basename "$BUNDLE") does not match its SHA256SUMS when read back. Use another USB stick."
 for T in "$SL"/printfarm-slicer-*.tar "$TP"/orcaslicer-*.tar; do
   [ -f "$T" ] || continue
   [ "$(sha "$T")" = "$(sed -n 's/^SHA256: \([0-9a-f]*\) .*/\1/p' "${T%.tar}.txt")" ] || fail "$(basename "$T") does not match its checksum when read back."
 done
+if [ "$CAMERA" = yes ]; then
+  for A in $ARCHS; do
+    # shellcheck disable=SC2046
+    set -- $(fftxt "$A")
+    [ "$(sha "$TP/ffmpeg/$A/$1")" = "$3" ] || fail "$1 does not match its checksum when read back. Use another USB stick."
+  done
+fi
 note "Read back and checked."
 step "Done"
-STICK_KB=$(du -sk "$HERE/printfarm-installer.sh" "$BUNDLE" "$OUT" "$TP" "$SL" 2>/dev/null | awk '{s += $1} END {printf "%d", s}')
+STICK_KB=$(du -sk "$HERE/$INSTALLER" "$BUNDLE" "$OUT" "$TP" "$SL" 2>/dev/null | awk '{s += $1} END {printf "%d", s}')
 note "The USB stick needs $((STICK_KB / 1024 + 1)) MB."
 if [ "$HERE" = "$TOOLDIR" ]; then
   note "Copy everything in this folder to the top of a USB stick:"
-  note "    printfarm-installer.sh, $(basename "$BUNDLE"), docker$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
+  note "    $INSTALLER, $(basename "$BUNDLE"), docker$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
 else
   note "Everything is on $HERE. Eject the USB stick before you remove it."
 fi
-if [ "$SLICER" = yes ]; then
-  note "On the printfarm machine, run printfarm-installer.sh as the guide says. Enter alone gives automatic slicing."
-else
-  note "On the printfarm machine, run printfarm-installer.sh as the guide says and choose \"With Docker\"."
-fi
+note "On the printfarm machine, open Terminal and paste:"
+note "    sudo sh /media/*/*/$INSTALLER"
+note "It shows what it found on the machine and asks before it installs anything."
 note "The installer checks Docker's signature, and that the machine has what Docker needs, before it installs."

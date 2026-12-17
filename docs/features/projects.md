@@ -100,8 +100,9 @@ archive keeps one copy of a file; one chosen with **Choose from the archive…**
 parts point to the same files until new ones are uploaded. **Copy project** has three ticks, all on by default:
 **Source files**, **Materials** and **Slicer settings** (the part's print quality, Adjust and its profiles per type). Nothing is
 sliced in the copy until it is asked for. The copy is a new order: its name gets " (2)" when taken, it has no
-reference until you give it one, and it opens on Parts and files. A folder name that is taken also gets " (2)". The archive does not lock
-the files: a file moved out of the folder still works; a file in the trash is no longer pulled.
+reference until you give it one, and it opens on Parts and files. A folder name that is taken also gets " (2)". A file moved out
+of the folder still works. A file that a draft, active or paused project uses, to print or as a part's source, cannot be moved to the trash (feedback
+#45), unless Projects is switched off; a file that was in the trash from before is not pulled.
 
 ## Printers: own printers and shared printers
 

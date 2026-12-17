@@ -286,7 +286,8 @@ class JobService:
         self._reasons: Dict[int, _Reason] = {}  # reasons still collecting codes
         self._tasks: List["asyncio.Task[Any]"] = []
         self._loop_errors: Dict[Tuple[str, str], float] = {}  # (half, error) → when the scheduler last logged it
-        self._upload_retry: Dict[int, Tuple[int, float]] = {}  # job → (attempts, earliest next) in the start queue
+        # job → (failed transfers, earliest next attempt; None while an attempt is running) in the start queue
+        self._upload_retry: Dict[int, Tuple[int, Optional[float]]] = {}
         self._reconciler: Optional["asyncio.Task[None]"] = None
         self.archive = Archive(db, self.cfg.files_dir, max_file_bytes=self.cfg.max_file_bytes, audit=self._audit)
         self.scheduler = StartScheduler(db, manager, rack_of=self._rack_of, circuits=Circuits(db))
@@ -311,6 +312,7 @@ class JobService:
         from app.domain.projects import ProjectService  # noqa: PLC0415  (projects imports jobs' types)
         self.projects = ProjectService(self)  # orders with parts, pulled by ready printers (docs/features/projects.md)
         self.requests.projects = self.projects
+        self.archive.projects_using = self.projects.projects_using  # a file an open project uses stays (feedback #45)
         # While an approved update is waiting (app/updates.py), nothing new is started from the queue. Set by
         # the app.
         self.hold_for_update: Callable[[], bool] = lambda: False
@@ -318,6 +320,8 @@ class JobService:
         self._sched_task: Optional["asyncio.Task[None]"] = None
         self._uploads_active = 0
         self._upload_cond: Optional[asyncio.Condition] = None  # made in the event loop
+        self.archive.hide_emptied()
+        self.projects.drop_lost_files()  # before adopt_jobs, which makes new files
         self.archive.adopt_jobs()  # jobs from before the archive existed
         # marker in the name on the printer → the latest job id, for the job image on the status tiles Only
         # the newest jobs in memory (finding 37). Older ones are looked up in the database when needed.
@@ -1140,9 +1144,10 @@ class JobService:
         self.queue(job_id, user)
         return self._require(job_id)
 
-    def queue(self, job_id: int, user: str) -> None:
+    def queue(self, job_id: int, user: str, *, force_by: Optional[str] = None) -> None:
         """Put the job in the start queue. The plate is confirmed by ``user``; the start is sent when the rules
-        allow it.
+        allow it. ``force_by``: who forced it past the start rules. Without it, a force left from an earlier attempt
+        is cleared, so an ordinary attempt always follows the rules.
         """
         job = self._require(job_id)
         if job["state"] not in QUEUEABLE:
@@ -1160,10 +1165,14 @@ class JobService:
         name = snap.get("job_name")
         # Unknown is stored as NULL, a known empty name as "" (the printer showed no job name).
         self._queued_name[job_id] = (name.value or "") if name.known else None
-        self.db.execute("UPDATE jobs SET queued_at = ?, queued_by = ?, queued_name = ? WHERE id = ?",
-                        (now_iso(), user, self._queued_name[job_id], job_id))
+        self.db.execute("UPDATE jobs SET queued_at = ?, queued_by = ?, queued_name = ?, force_by = ? WHERE id = ?",
+                        (now_iso(), user, self._queued_name[job_id], force_by, job_id))
         self._event(job_id, Msg("job.ev.queued", user=user))
         self._audit(user, "job_queued", str(job_id), job["printer_id"])
+        # A person starts it now: the transfer is tried at once, and earlier failures do not count.
+        self._upload_retry.pop(job_id, None)
+        if job["state"] == UPLOAD_FAILED:
+            self._upload_retry[job_id] = (0, self.manager.clock())
         self._refresh_queue_view()
 
     def force_start(self, job_id: int, user: str) -> Dict[str, Any]:
@@ -1219,8 +1228,8 @@ class JobService:
         for i, j in enumerate(q, start=1):
             w: Optional[Wait] = plan.get(j["id"])
             reason = self._queue_wait.get(j["id"])
-            if j["state"] not in STARTABLE:
-                reason = Msg("sched.wait.transfer")
+            if j["state"] == UPLOADING or (j["state"] not in STARTABLE and reason is None):
+                reason = Msg("sched.wait.transfer")  # a failed transfer says when it is tried again instead
             eta = None if w is None or w.at is None else max(0.0, w.at - now)
             out[j["id"]] = {"position": i, "total": len(q), "eta_s": eta,
                             "reason": reason or (w.reason if w else None), "circuit": w.circuit if w else None}
@@ -1303,25 +1312,31 @@ class JobService:
             self.db.execute("UPDATE jobs SET queued_name = ? WHERE id = ?", (now_name, jid))
         if job["state"] in (VALIDATED, UPLOAD_FAILED):
             # Failed transfer: a new attempt after 1, 5 and 15 min, then the job is taken out of the queue
-            # with a reason (finding 15). Before, it was retried every second without a limit.
-            tries, next_at = self._upload_retry.get(jid, (0, 0.0))
+            # with a reason (finding 15). Before, it was retried every second without a limit. The wait is
+            # counted from when the failure is seen here, so a slow transfer does not use it up.
             if job["state"] == UPLOAD_FAILED:
-                if tries >= len(UPLOAD_BACKOFF_S):
-                    self._upload_retry.pop(jid, None)
-                    self.unqueue(jid, "system", Msg("job.ev.unqueued_upload_failed", n=tries))
-                    return False
+                fails, next_at = self._upload_retry.get(jid, (0, None))
+                if next_at is None:  # a failure not seen before
+                    fails += 1
+                    if fails > len(UPLOAD_BACKOFF_S):
+                        self._upload_retry.pop(jid, None)
+                        self.unqueue(jid, "system", Msg("job.ev.unqueued_upload_failed", n=fails))
+                        return False
+                    next_at = now + UPLOAD_BACKOFF_S[fails - 1]
+                    self._upload_retry[jid] = (fails, next_at)
                 if now < next_at:
-                    self._wait(jid, Msg("queue.st.retry_in", min=max(1, round((next_at - now) / 60)), n=tries))
+                    self._wait(jid, Msg("queue.st.retry_in", min=max(1, round((next_at - now) / 60)), n=fails))
                     return False
             try:
                 self.begin_transfer(jid, job["queued_by"] or "system")
-                if job["state"] == UPLOAD_FAILED:
-                    self._upload_retry[jid] = (tries + 1, now + UPLOAD_BACKOFF_S[min(tries + 1, len(UPLOAD_BACKOFF_S) - 1)])
+                self._upload_attempt_running(jid)
             except JobError as exc:
                 self._wait(jid, exc.messages[0])
             return False
         if job["state"] == UPLOADING:
+            self._upload_attempt_running(jid)  # also one a person began on the job page during the wait
             return False
+        self._upload_retry.pop(jid, None)  # transferred: a later failure is counted from the first again
         if job["state"] not in STARTABLE:
             self.unqueue(jid, "system", Msg("job.ev.unqueued_state"))
             return False
@@ -1363,7 +1378,8 @@ class JobService:
             self._wait(jid, wait.reason)
             return False
         user = job["queued_by"] or "system"
-        self.db.execute("UPDATE jobs SET queued_at = NULL, queued_by = NULL WHERE id = ?", (jid,))
+        # A forced start counts for this one dispatch. If it fails, the next attempt follows the start rules.
+        self.db.execute("UPDATE jobs SET queued_at = NULL, queued_by = NULL, force_by = NULL WHERE id = ?", (jid,))
         self._forget_queue_state(jid, retry=True)
         decided.append((now, pid))
         self.scheduler.decide(pid, now)  # counted now, before its task reaches record() (quality review P1)
@@ -1371,6 +1387,11 @@ class JobService:
         self._tasks.append(task)
         task.add_done_callback(self._task_done)
         return True
+
+    def _upload_attempt_running(self, jid: int) -> None:
+        """The next failure of this job is a new one, and gets a wait of its own."""
+        if jid in self._upload_retry:
+            self._upload_retry[jid] = (self._upload_retry[jid][0], None)
 
     def _task_done(self, task: "asyncio.Task[Any]") -> None:
         try:

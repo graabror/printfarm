@@ -52,7 +52,7 @@ Open the address in a browser. The first visit (after logging in, if you must) o
 
 - Checks that Docker answers and that Docker Compose is new enough.
 - Makes the folder `printfarm` in your home folder, with `compose.yaml`, `printfarm.env` (settings) and `data` (everything printfarm stores).
-- On a new install, asks who must log in, with the same choices and default as the Linux installer: 1) nobody, 2) only from outside the local network (Enter alone), 3) everyone. Unless nobody must log in, it asks for a user name for the first administrator (letters, digits, `.`, `-`, `_` and `@`); Enter alone skips it, and the end says how to make one later.
+- On a new install, asks who must log in, with the same choices as `printfarm-deb-installer.sh` and the default the Linux installers use: 1) nobody, 2) only from outside the local network (Enter alone), 3) everyone. Unless nobody must log in, it asks for a user name for the first administrator (letters, digits, `.`, `-`, `_` and `@`); Enter alone skips it, and the end says how to make one later.
 - Fetches the image `ghcr.io/graabror/printfarm` and starts it. The image is public: there is nothing to log in to.
 - Waits until printfarm answers, makes the administrator (you choose the password, nothing is shown while you type), and prints the address and who must log in.
 

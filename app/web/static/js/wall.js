@@ -59,14 +59,14 @@
   function now() { return Date.now() / 1000 + serverSkew; }
   function hhmm(ts) { var d = new Date(ts * 1000); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
   // K5: end time with the day when it is not today: "tomorrow 00:57", "Fri 09:12" (within a week), otherwise
-  // "28.11. 09:12". Always the 24-hour clock (design test).
-  function when(ts) {
+  // "28.11. 09:12". Always the 24-hour clock (design test). short: tomorrow as its weekday too, for a narrow place.
+  function when(ts, short) {
     var d = new Date(ts * 1000), today = new Date();
     today.setHours(0, 0, 0, 0);
     var day = new Date(d.getTime()); day.setHours(0, 0, 0, 0);
     var diff = Math.round((day - today) / 86400000);
     if (diff <= 0) return hhmm(ts);
-    if (diff === 1) return t("time.tomorrow", { time: hhmm(ts) });
+    if (diff === 1 && !short) return t("time.tomorrow", { time: hhmm(ts) });
     if (diff < 7) return t(["time.day_0", "time.day_1", "time.day_2", "time.day_3", "time.day_4", "time.day_5", "time.day_6"][d.getDay()]) + " " + hhmm(ts);
     return d.getDate() + "." + (d.getMonth() + 1) + ". " + hhmm(ts);
   }
@@ -1172,7 +1172,15 @@
     if (editing) html += shapeButtons(src);
     return html + "</div></div>";
   }
-  // fitH: the height a Full screen panel has for the map; the map is then scaled to fill it (up to 4×).
+  // How large a map of w × h is drawn. fitH: the height a Full screen panel has for it; it is then scaled to fit, up
+  // or down. On Status (room: the height left in the window) a small map grows until it reaches the window's width or
+  // height, and never shrinks for the height (feedback #44): a tall map keeps its size and the page scrolls. While
+  // editing it is at most 1:1.
+  function floorScale(w, h, width, fitH, room, editing) {
+    var scale = Math.min(4, width / w);
+    if (fitH) return Math.min(scale, Math.max(0.1, fitH / h));
+    return Math.min(scale, editing ? 1 : Math.max(1, room / h));
+  }
   function placeFloor(fl, fitH) {
     fl = fl || document.getElementById("floor");
     if (!fl) return;
@@ -1195,9 +1203,9 @@
     fl.style.width = w + "px"; fl.style.height = h + "px";
     var svg = fl.querySelector(".map-draw");
     if (svg) { svg.setAttribute("width", w); svg.setAttribute("height", h); svg.setAttribute("viewBox", "0 0 " + w + " " + h); }
-    var wrap = fl.parentNode, scale = Math.min(fitH ? 4 : 1, wrap.clientWidth / w);
-    if (fitH) scale = Math.min(scale, Math.max(0.1, fitH / h));
-    fl.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+    var wrap = fl.parentNode, room = window.innerHeight - wrap.getBoundingClientRect().top - window.scrollY - 42;  // the page's own margin below
+    var scale = floorScale(w, h, wrap.clientWidth, fitH, room, floorEdit);
+    fl.style.transform = scale !== 1 ? "scale(" + scale + ")" : "";
     wrap.style.height = Math.ceil(h * scale) + "px";
     fl.dataset.scale = String(scale);
     fl.style.setProperty("--inv", String(1 / scale));  // handles keep their size on the screen however small the map
@@ -1784,9 +1792,48 @@
       ' <button type="button" class="btn link" data-act="files-refresh">' + esc(t("printer_files.refresh")) + "</button></h4>" + prog + body + "</section>";
   }
 
+  // The panel's codes (operator 2026-12-11): the text (Bambu's, or the app's marked so), the code, since when the
+  // app has seen it, and how many other printers report it. Notes the app knows are no fault come last, calmly.
+  var since = { id: null, key: "", data: {} };
+  function loadSince(id, codes) {
+    var key = codes.join(",");
+    since = { id: id, key: key, data: {} };
+    fetch("/api/printers/" + encodeURIComponent(id) + "/codes-since?codes=" + codes.map(encodeURIComponent).join(","),
+      { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) { if (since.id !== id || since.key !== key) return; since.data = d || {}; if (openId === id) openDrawer(id); })
+      .catch(function () { /* the panel shows the rest without the time */ });
+  }
+  function pastTime(ts) {
+    var d = new Date(ts * 1000), today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (d >= today) return hhmm(ts);
+    return String(d.getDate()).padStart(2, "0") + "." + String(d.getMonth() + 1).padStart(2, "0") + " " + hhmm(ts);
+  }
+  function othersWith(id, code) {
+    var n = 0;
+    Object.keys(tiles).forEach(function (k) {
+      if (k !== id && (tiles[k].errors || []).concat(tiles[k].notes || []).some(function (e) { return e.code === code; })) n++;
+    });
+    return n;
+  }
+  function codeItem(id, e) {
+    var text = e.text ? esc(e.text)
+      : esc(t("tile.no_text", { code: errCode(e.code) })) + (e.hint ? " " + esc(t("tile.no_text_hint", { hint: e.hint })) : "");
+    var meta = [];
+    if (e.code) meta.push("<code>" + esc(errCode(e.code)) + "</code>");
+    if (e.code && since.id === id && since.data[e.code]) meta.push(esc(t("detail.err_since", { time: pastTime(since.data[e.code]) })));
+    var n = e.code ? othersWith(id, e.code) : 0;
+    if (n) meta.push(esc(n === 1 ? t("detail.err_others_one") : t("detail.err_others", { n: n })));
+    if (e.own) meta.push(esc(t("detail.err_own")));
+    else if (e.code && !e.text) meta.push(esc(t("tile.no_text_own")));
+    return text + (meta.length ? '<span class="pd-meta">' + meta.join(" · ") + "</span>" : "");
+  }
   function openDrawer(id) {
     var p = tiles[id];
     if (!p) return;
+    var coded = (p.errors || []).concat(p.notes || []).filter(function (e) { return e.code; }).map(function (e) { return e.code; });
+    if (coded.length && (since.id !== id || since.key !== coded.join(","))) loadSince(id, coded);
     var fresh = $drawer.hidden || openId !== id;
     if (fresh && $drawer.hidden) {
       var a = document.activeElement;
@@ -1824,15 +1871,20 @@
     if (p.attention) {
       var lines = (p.attention_text || []).map(function (x) { return "<li><b>" + esc(x) + "</b></li>"; });
       if (p.hold_text) lines.push("<li>" + esc(p.hold_text) + "</li>");
-      (p.errors || []).forEach(function (e) { lines.push("<li>" + (e.code ? "<code>" + esc(e.code) + "</code> " : "") + esc(e.text || "") + "</li>"); });
+      (p.errors || []).forEach(function (e) { lines.push("<li>" + codeItem(id, e) + "</li>"); });
       if ((p.cls === "off" || p.cls === "access") && d.connection_detail) lines.push("<li>" + esc(d.connection_detail) + "</li>");
       cause = '<ul class="pd-cause">' + lines.join("") + "</ul>";
     } else if (p.errors && p.errors.length && p.cls !== "off" && p.cls !== "access") {
       // A warning while the printer goes on: the tile has a mark or a short line, the panel the whole text and code
       // (operator 2026-12-11)
       cause = '<ul class="pd-warn">' + p.errors.map(function (e) {
-        return "<li>" + WARN_SVG + "<span>" + esc(e.text || e.code) + (e.text && e.code ? ' <code>' + esc(e.code) + "</code>" : "") + "</span></li>";
+        return "<li>" + WARN_SVG + "<span>" + codeItem(id, e) + "</span></li>";
       }).join("") + "</ul>";
+    }
+    // Notes the app knows are no fault (app/hms.py APP_NOTES): only here, calm, never on the tile
+    if (p.notes && p.notes.length && p.cls !== "off" && p.cls !== "access") {
+      cause += '<ul class="pd-notes" aria-label="' + esc(t("detail.notes")) + '">' +
+        p.notes.map(function (e) { return "<li>" + codeItem(id, e) + "</li>"; }).join("") + "</ul>";
     }
     // What is waiting for the printer and why. Removing it needs operator access (operator 2026-12-07).
     var next = p.next_request ? '<section class="pd-next"><p><b>' + esc(t("detail.next")) + ':</b> <a href="/jobs?tab=waiting#req-' +
@@ -2511,11 +2563,15 @@
     var job = p.cls !== "off" && p.cls !== "access" && d.job && !p.no_job && (p.cls !== "idle" || p.state_code === "FINISHED") ? d.job : "";
     var nums = [];
     if (run && p.progress_value != null) nums.push('<span class="pct">' + esc(d.progress) + "</span>");
-    if (run && p.remaining_known) nums.push('<span class="left">' + esc(d.remaining) + "</span>");
-    if (run && p.cls !== "pause" && p.eta_ts) nums.push('<span class="eta">' + esc(when(p.eta_ts)) + "</span>");
+    // The finish time is always whole; where the line is too short, the time left gives way a unit at a time ("12 h 48 min",
+    // "12 h", nothing): a number and its unit are one word, and a word that does not fit goes to a second, hidden line.
+    if (run && p.remaining_known) nums.push('<span class="left">\u200b' + esc(d.remaining).replace(/ (?=[^\d ])/g, "\u00a0") + "</span>");
+    if (run && p.cls !== "pause" && p.eta_ts) nums.push('<span class="eta">' + esc(when(p.eta_ts, true)) + "</span>");
     var err = p.errors && p.errors.length && p.cls !== "off" && p.cls !== "access"
       ? p.errors.map(function (e) { return errShort(e); }).join("; ") : "";
-    return '<div class="fs-tile c-' + esc(p.cls) + '" role="listitem" data-id="' + esc(p.id) + '"' + (p.attention ? " data-attn" : "") +
+    // Progress and an error together: the error gets one line and the lines stand closer, so every line is whole
+    var tight = err && nums.length ? " tight" : "";
+    return '<div class="fs-tile c-' + esc(p.cls) + tight + '" role="listitem" data-id="' + esc(p.id) + '"' + (p.attention ? " data-attn" : "") +
       ' aria-label="' + esc(tileLabel(p, !!job)) + '"><div class="fs-head"><span class="fs-name">' + esc(label(p)) + "</span>" +
       '<span class="fs-model">' + esc(p.model_short || p.model || "") + "</span></div>" +
       '<div class="fs-state"><i class="dot"></i><span>' + esc(stateLine(p) || stateText(p)) + "</span></div>" +

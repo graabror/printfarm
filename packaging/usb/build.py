@@ -1,4 +1,4 @@
-"""Builds the USB installer: one printfarm-installer.sh with the .deb for amd64 and arm64 inside.
+"""Builds the Linux installers: printfarm-install-linux.sh (Docker) and printfarm-deb-installer.sh (the .deb).
 
     .venv/bin/python packaging/usb/build.py              # uses the .deb for this tree in dist/ (build them first)
     .venv/bin/python packaging/usb/build.py --build-deb  # builds the .deb for both architectures first
@@ -7,7 +7,9 @@ The result goes to ``dist/usb-<version>/``:
 
 | File | What |
 |---|---|
-| ``printfarm-installer.sh`` | the only thing that goes on the USB stick |
+| ``printfarm-install-linux.sh`` | printfarm in Docker on Linux, with the stick maker inside (option 2) |
+| ``printfarm-installer.sh`` | the same file under its old name, for one release (old links and guides) |
+| ``printfarm-deb-installer.sh`` | printfarm without Docker: the .deb for amd64 and arm64 inside |
 | ``Printfarm-guide.pdf`` | the guide, to read or print (made with Google Chrome if it is installed) |
 | ``Printfarm-guide.html`` | the same guide as a web page |
 | ``printfarm-stick.sh`` | the build tool for a stick with Docker's packages, for macOS and Linux |
@@ -38,6 +40,12 @@ import build as deb_build  # noqa: E402
 
 ARCHES = ("amd64", "arm64")
 MARKER = b"__PAYLOAD_BELOW__\n"
+STICK_MARKER = "__STICK_TOOL_BELOW__\n"
+LINUX = "printfarm-install-linux.sh"
+DEB = "printfarm-deb-installer.sh"
+# The old name, kept for one release so that old links ("releases/latest/download/printfarm-installer.sh") and printed
+# guides still work: the same bytes as printfarm-install-linux.sh, which accepts the old options.
+OLD = "printfarm-installer.sh"
 CHROME = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser")
 
 
@@ -81,21 +89,35 @@ def payload(debs: Dict[str, Path]) -> bytes:
     return buf.getvalue()
 
 
-def docker_slicer_txt() -> str:
-    """slicer.txt of the release's Docker folder (packaging/docker/build.py): the slicer this installer belongs to,
-    for --add slicing."""
+def docker_txt(which: str) -> str:
+    """slicer.txt or ffmpeg.txt of the release's Docker folder (packaging/docker/build.py): the slicer and the camera
+    add-on this installer belongs to."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("docker_build", HERE.parent / "docker" / "build.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod.slicer_txt().strip()
+    return getattr(mod, which)().strip()
+
+
+def linux_installer(version: str) -> bytes:
+    """printfarm-install-linux.sh: install-linux.sh filled in, and the stick maker (filled in too) after its marker."""
+    text = (HERE / "install-linux.sh").read_text(encoding="utf-8")
+    subs = {"@VERSION@": version, "@BUILT@": str(deb_build.git_info()[3]), "@RELEASE_TAG@": release_tag(version) or "",
+            "@RELEASE_KEY@": (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8").strip(),
+            "@SLICER_TXT@": docker_txt("slicer_txt"), "@FFMPEG_TXT@": docker_txt("ffmpeg_txt")}
+    for k, v in subs.items():
+        assert k in text, k
+        text = text.replace(k, v)
+    assert "@" not in "".join(line for line in text.splitlines() if line.startswith(("VERSION=", "BUILT=", "RELEASE_TAG=", "RELEASE_KEY=")))
+    assert text.endswith(STICK_MARKER), "install-linux.sh must end with __STICK_TOOL_BELOW__"
+    return (text + stick_tool("printfarm-stick.sh", version)).encode("utf-8")
 
 
 def installer(version: str, debs: Dict[str, Path]) -> bytes:
+    """printfarm-deb-installer.sh: installer.sh filled in, and the two .deb after its marker."""
     text = (HERE / "installer.sh").read_text(encoding="utf-8")
     subs = {"@VERSION@": version, "@BUILT@": str(deb_build.git_info()[3]),
-            "@RELEASE_KEY@": (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8").strip(),
-            "@SLICER_TXT@": docker_slicer_txt()}
+            "@RELEASE_KEY@": (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8").strip()}
     for arch in ARCHES:
         subs[f"@DEB_{arch}@"] = debs[arch].name
         subs[f"@SHA_{arch}@"] = sha256(debs[arch])
@@ -148,7 +170,7 @@ STICK_ZIPS = {
 
 
 # What goes from dist/usb-<version>/ onto the release page (docs/operations/usb.md, "Release"; round 4, M1).
-RELEASE_FILES = ("printfarm-installer.sh", "Printfarm-guide.pdf") + STICK_TOOLS + tuple(STICK_ZIPS)
+RELEASE_FILES = (LINUX, OLD, DEB, "Printfarm-guide.pdf") + STICK_TOOLS + tuple(STICK_ZIPS)
 
 
 def stick_zip(name: str, version: str, out: Path) -> Path:
@@ -187,9 +209,15 @@ def main(argv=None) -> int:
     debs = find_debs(dist, version)
     out = dist / f"usb-{version}"
     out.mkdir(parents=True, exist_ok=True)
-    inst = out / "printfarm-installer.sh"
-    inst.write_bytes(installer(version, debs))
+    inst = out / LINUX
+    inst.write_bytes(linux_installer(version))
     inst.chmod(0o755)
+    old = out / OLD
+    old.write_bytes(inst.read_bytes())
+    old.chmod(0o755)
+    deb = out / DEB
+    deb.write_bytes(installer(version, debs))
+    deb.chmod(0o755)
     html = out / "Printfarm-guide.html"
     html.write_text(guide(version), encoding="utf-8")
     made = pdf(html, out / "Printfarm-guide.pdf")
@@ -199,9 +227,10 @@ def main(argv=None) -> int:
         tools.append(out / name)
     for name in STICK_ZIPS:
         tools.append(stick_zip(name, version, out))
-    files = [inst, html] + ([made] if made else []) + tools
+    files = [inst, old, deb, html] + ([made] if made else []) + tools
     (out / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in files), encoding="utf-8")
-    print(f"{inst} ({inst.stat().st_size // 1048576} MB)")
+    print(f"{inst} ({inst.stat().st_size // 1024} KB)")
+    print(f"{deb} ({deb.stat().st_size // 1048576} MB)")
     print(made or "PDF not made (Google Chrome not found). Print the HTML file instead.")
     return 0
 

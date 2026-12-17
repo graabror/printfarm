@@ -126,6 +126,9 @@ docker compose up -d</code></pre>
   {% endif %}
 </section>
 
+{% if slicer_staged %}<p class="note" role="status">{{ t('slicer.up.staged', file=slicer_staged) }}</p>{% endif %}
+{% if slicer_status and slicer_status.detail %}<p class="muted small">{{ t('slicer.up.last') }}: {{ slicer_status.detail }}</p>{% endif %}
+
 <section class="panel" aria-labelledby="up-add">
   <h3 id="up-add">{{ t('update.add') }}</h3>
   <form method="post" action="/admin/update/upload" enctype="multipart/form-data" class="form">

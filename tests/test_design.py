@@ -406,7 +406,7 @@ def test_full_screen_fits_every_tile_on_its_panel():
     assert "fitPages" not in wall and "wall.fit_page" not in wall and "fitgrid" not in wall and "fitgrid" not in css
     assert "function packedHeight(bs, c, wEm, th)" in fs and "function bestFit(bs, w, h, th)" in fs
     assert "$blocks.scrollHeight <= h + 1 && $blocks.scrollWidth <= w + 1" in fs
-    assert ".fs-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), 13em)" in css
+    assert ".fs-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), var(--fs-tw, 13em))" in css
     assert ".fs-blocks { flex: 1 1 auto; min-height: 0; display: flex; flex-wrap: wrap;" in css
     assert ".fs-tile { width: 13em; height: 8.8em;" in css  # all cards equally large; fullscreen.js counts on it
     assert "var TW = 13, TH = 8.8, G = 0.4" in fs
@@ -705,6 +705,11 @@ def test_dec_changes_only_a_point_between_digits():
     assert 's.replace(/(\\d)\\.(\\d)/g, "$1,$2")' in common
 
 
+def test_the_opened_copy_form_is_no_wider_than_the_page():
+    """Copy project on a phone (2026-12-16): the opened form took two columns, 412 px, on a page of 375 px."""
+    assert "max-width: 100%" in re.search(r"^\.proj-copy \{([^}]*)\}", CSS, re.M).group(1)
+
+
 def test_the_phone_tab_bar_scrolls_instead_of_cutting_pages_off():
     """On a phone with Projects, Stock and Statistics on, seven pages are wider than 375 px: the bar scrolls sideways,
     no page shrinks below its text, and a shadow at the edge shows there is more (on-screen check of 1.0.12, M3)."""
@@ -713,3 +718,18 @@ def test_the_phone_tab_bar_scrolls_instead_of_cutting_pages_off():
     links = [d for sel, d in phone if sel.strip() == ".nav a"]
     assert nav and nav[0].get("overflow-x") == "auto" and "local" in nav[0].get("background", "")
     assert links and links[0].get("flex") == "1 0 auto"
+
+
+def test_a_hidden_heading_in_a_table_does_not_widen_the_page():
+    """Trash on a phone (2026-12-16): .visually-hidden is position: absolute, so the hidden heading of the last column
+    was placed by the page, outside the box the table scrolls in, and the whole page scrolled sideways."""
+    assert "position: absolute" in re.search(r"^\.visually-hidden \{([^}]*)\}", CSS, re.M).group(1)
+    wrap = re.search(r"^\.table-wrap \{([^}]*)\}", CSS, re.M).group(1)
+    assert "overflow-x: auto" in wrap and "position: relative" in wrap
+
+
+def test_no_table_is_hidden_by_itself():
+    """Statistics on a phone (2026-12-16): .visually-hidden sets a width of 1 px, but a table is never narrower than its
+    text, so the hidden table widened the page. Hide a box around it."""
+    for p in sorted((WEB / "templates").glob("*.html")):
+        assert not re.search(r"<table[^>]*visually-hidden", p.read_text(encoding="utf-8")), p.name

@@ -24,6 +24,41 @@
     <dt>{{ t('slicer.queued') }}</dt><dd class="tnum">{{ health.queued }}</dd>
   </dl>{% endif %}
   {% if too_old %}<p class="error" role="alert">{{ t('slicer.too_old', min=slicer_min) }} <a href="/help#files-that-do-not-fit">{{ t('slicer.too_old_how') }}</a></p>{% endif %}
+  {# The slicer after an update (app/slicer_update.py, operator 2026-12-11) #}
+  <h4 id="slicer-version">{{ t('slicer.up.title') }}</h4>
+  <dl class="kv">
+    <dt>{{ t('slicer.up.running') }}</dt><dd><code>{{ sv.running or '–' }}</code></dd>
+    <dt>{{ t('slicer.up.want') }}</dt><dd><code>{{ sv.want or '–' }}</code></dd>
+  </dl>
+  <p class="{{ 'chip ok' if sv.state == 'same' else 'note' }}" role="status">{{ t('slicer.up.cmp.' ~ sv.state) }}</p>
+  {% if sv.status %}<p class="muted small">{{ t('slicer.up.last') }}: <span class="chip {{ 'ok' if sv.status.state == 'ok' else 'busy' if sv.status.state == 'running' else '' if sv.status.state == 'skipped' else 'bad' }}">{{ t('slicer.up.state.' ~ sv.status.state) if sv.status.state in ('ok', 'running', 'rolled_back', 'failed', 'skipped') else sv.status.state }}</span>
+    <span class="tnum">{{ sv.status.at }}</span>{% if sv.status.detail %} · {{ sv.status.detail }}{% endif %}</p>{% endif %}
+  {% if sv.staged and not sv.old_helper %}<p class="note">{{ t('slicer.up.staged', file=sv.staged) }}</p>{% endif %}
+  {% if sv.request %}
+  <p class="note" role="status">{{ t('slicer.up.waiting', action=t('slicer.up.update') if sv.request.action == 'update' else t('slicer.up.back', version=sv.status.from if sv.status and sv.status.from else '…'), by=sv.request.by) }}</p>
+  {% if sv.stale %}<p class="error">{{ t('slicer.up.stale') }}</p>{% endif %}
+  <form method="post" action="/admin/slicer/version/cancel" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">{{ t('slicer.up.cancel') }}</button>
+  </form>
+  {% elif sv.can %}
+  {% if sv.state == 'older' %}
+  <form method="post" action="/admin/slicer/version" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="update">
+    <button type="submit" class="btn primary">{{ t('slicer.up.update') }}</button>
+    <small class="muted">{{ t('slicer.up.update_help') }}</small>
+  </form>
+  {% endif %}
+  {% if sv.status and sv.status.state == 'ok' and sv.status.from %}
+  <form method="post" action="/admin/slicer/version" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="back">
+    <button type="submit" class="btn">{{ t('slicer.up.back', version=sv.status.from) }}</button>
+    <small class="muted">{{ t('slicer.up.back_help') }}</small>
+  </form>
+  {% endif %}
+  {% elif sv.old_helper %}<p class="note">{{ t('slicer.up.old_helper') }}</p>
+  {% elif sv.state == 'older' and sv.pull_mode %}<p class="muted small">{{ t('slicer.up.not_here') }}</p>
+  {% endif %}
 </details>
 {% if rows %}
 <details class="fold-sec sec-group" id="types" data-section open>

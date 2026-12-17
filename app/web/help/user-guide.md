@@ -35,7 +35,7 @@ On a phone the menu is a bar at the bottom of the screen. Projects, Stock and St
 
 ### Who can do what
 
-Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. When nobody logs in, every device on the network is an administrator and can change everything, so choose it only for a closed printer network. An administrator can change it under **Settings › Remote access**; making it less strict asks for your password again. **Nobody** cannot be chosen while access from outside is on, and access from outside cannot be turned on while nobody logs in: together they would let anyone on the internet in. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
+Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. An administrator can change it under **Settings › Remote access**, with two choices. **Let people in from outside**: they always log in; off, they are refused. **Log in on the local network too**: off, every device on the network goes straight in as administrator and can change everything, so leave it off only on a closed printer network. Making it less strict asks for your password again. The devices of a VPN normally count as on the local network, so without login there they go straight in as administrator too. To have them count as outside, write the VPN's address range under **Using a VPN?** on the same page; OrcaSlicer on them can then not send files straight to printfarm. The page shows how your own device counts. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
 
 | Role | Can |
 |---|---|
@@ -55,7 +55,7 @@ sudo printfarm reset-password --username admin
 
 Both ask for the new password, which must have at least 10 characters. With Docker, the same commands are run in the folder with `compose.yaml` as `docker compose exec printfarm printfarm create-admin`.
 
-Or make the first administrator in the browser: while there is none, the login page has **Make the first administrator**. It asks for a setup code, which only the printfarm machine knows; get it there with
+Or make the first administrator in the browser: while there is none, the login page has **Make the first administrator**. On a new farm, with no account at all, a device on the local network makes it without a code: the first person to do it is the administrator, so do it right after the installation. Every other time (from outside the local network, or when the farm has accounts but no active administrator) it asks for a setup code, which only the printfarm machine knows; get it there with
 
 ```bash
 sudo printfarm setup-code
@@ -260,7 +260,7 @@ An Approved record makes the file **Qualified**: Files shows a badge, and **Qual
 
 ## 6. When something needs a person
 
-The menu shows a number next to **Attention** when a printer waits for you. The page groups the printers by reason, and each card says what to do. Under **Projects** each card names the project (or the printer), says in a few words what is wrong, and has the button that fixes it: **Add a file**, **Set verdicts** or **Show the printer**. The list updates by itself. Press a group's heading to fold it; its count stays in view. A large group of printers with no contact starts folded. Each device remembers which groups you folded, and a folded group stays folded when new printers come into it.
+The menu shows a number next to **Attention** when a printer waits for you. The page groups the printers by reason, and each card says what to do. **Open the printer** on a card shows that printer's panel on Status. Under **Projects** each card names the project (or the printer), says in a few words what is wrong, and has the button that fixes it: **Add a file**, **Set verdicts** or **Show the printer**. The list updates by itself. Press a group's heading to fold it; its count stays in view. A large group of printers with no contact starts folded. Each device remembers which groups you folded, and a folded group stays folded when new printers come into it.
 
 ### A printer is held
 
@@ -268,7 +268,7 @@ The app *holds* a printer when it cannot be sure the next print is safe to start
 
 1. Go to the printer. Read the reason on the tile or under Attention.
 2. Clear the plate and fix what was wrong.
-3. Choose **Release**. With the door signal on, opening the door for the plate and closing it again releases a printer held after a failed, cancelled or stopped job, 30 seconds after the door closes. The queue goes on when the printer is ready. **Force start** starts the next waiting job now, past the start rules, but not past a full power circuit: then the button is gone and the page names the circuit. Use it only when you stand by the printer.
+3. Choose **Release**. With the door signal on, opening the door for the plate and closing it again releases a printer held after a failed, cancelled or stopped job, 30 seconds after the door closes. The queue goes on when the printer is ready. **Force start** starts the next waiting job now, past the start rules, but not past a full power circuit: then the button is gone and the page names the circuit. It counts for that one start: if the start fails, the next attempt follows the start rules again. Use it only when you stand by the printer.
 
 ### A file is on the printer but did not start
 
@@ -341,7 +341,7 @@ A page in several sections, such as Slicing, lists its sections under its name i
 | **Notifications** | Messages to a receiver inside the local network when a print finishes or a printer needs attention: your own receiver, and for an administrator the shared one, on one page. Off until it is switched on under Features |
 | **Statistics** | How long statistics are kept (90 days to begin with; older ones are deleted every night after the backup), and **Show what would be deleted**, which says how many prints go before anything is deleted. Only while Statistics is on |
 | **Users** | People and their roles: add, change the role, disable or delete someone, and set a new password for someone who has forgotten theirs |
-| **Remote access** | Whether the app can be used from outside the local network, and who has logged in from there: summed up for 7 days, 30 days or all, refused first, one line per user, and **Download CSV**. **Keep remote sign-ins for** chooses how long that list goes back: 30, 90 (recommended), 365 or 730 days. A warning says when a proxy or CDN hides the visitors' addresses |
+| **Remote access** | Who gets in: whether people are let in from outside, whether everyone logs in on the local network too, and the address range of a VPN. Below it, who has logged in from there: summed up for 7 days, 30 days or all, refused first, one line per user, and **Download CSV**. **Keep remote sign-ins for** chooses how long that list goes back: 30, 90 (recommended), 365 or 730 days. A warning says when a proxy or CDN hides the visitors' addresses |
 | **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
 | **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
 | **Slicing** | The slicer service, and per printer type (model and nozzle) the default print quality, which filament profile slices each material ("PETG → Bambu PETG Basic"; the material itself comes from the print or the loaded filament) and the process profile; **Filament per material** is folded until you open it, and **Save the printer types** saves the cards above it. Also OrcaSlicer in the browser |

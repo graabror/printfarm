@@ -166,6 +166,7 @@
         {% elif p.cls == 'access' and not p.simulated and user.has_role('admin') %}
         <a class="btn primary" href="/admin/printers/{{ p.id | urlencode }}/edit">{{ t('attention.fix_access' if p.conn == 'AUTH_FAILED' else 'attention.fix_printer') }}</a>
         {% endif %}
+        <a class="btn" href="/?printer={{ p.id | urlencode }}">{{ t('project.card.open_printer') }}</a>
         <a class="btn" href="/log?printer={{ p.id | urlencode }}">{{ t('act.show_log') }}</a>
         {% if can_operate %}{% for a in p.control if a == 'stop' %}{{ ctrl_form(p, a) }}{% endfor %}{% endif %}
       </div>

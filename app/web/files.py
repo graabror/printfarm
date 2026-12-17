@@ -29,6 +29,7 @@ from app.web.orca import open_link
 from app.i18n import Msg, Translator
 from app.models import display_model
 
+KEPT_FILES, KEPT_HOLDERS = 10, 3  # files, and jobs or projects per file, named when some could not go in the trash
 RUNNING_LIST = ("PREPARING", "PRINTING", "PAUSED", "BUSY")
 
 
@@ -223,7 +224,8 @@ def register(
         return {"id": cfg.id, "name": cfg.name, "model": cfg.model} if cfg else None
 
     def archive_page(request: Request, s: Any, folder_id: Optional[int], error: Optional[str] = None,
-                     status_code: int = 200, notice: Optional[str] = None) -> HTMLResponse:
+                     status_code: int = 200, notice: Optional[str] = None,
+                     kept: Optional[Dict[str, Any]] = None) -> HTMLResponse:
         lang = lang_of(request)
         qp = request.query_params
         if folder_id is not None and archive.folder(folder_id) is None:
@@ -270,7 +272,7 @@ def register(
                       model_choices=[{"key": k, "name": display_model(k)} for k in facets["models"]],
                       material_choices=facets["materials"], nozzle_choices=facets["nozzles"],
                       files=shown,
-                      error=error, notice=notice, send_to=target)
+                      error=error, notice=notice, kept=kept, send_to=target)
 
     # The projects folder stays "projects" on disk; the app shows it translated and it cannot be renamed (item 7).
     def labelled(rows: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
@@ -328,7 +330,19 @@ def register(
         except ArchiveError as exc:
             return archive_page(request, s, here, error=err_text(exc, lang), status_code=409)
         if skipped:
-            return archive_page(request, s, here, notice=tr.t("files.bulk_result", lang, done=done, skipped=skipped))
+            # Which files stayed and what uses them, with links (feedback #45). The rest are no longer there.
+            stayed: List[Dict[str, Any]] = []
+            kinds: set = set()
+            for fid in dict.fromkeys(ids) if action == "delete" else ():
+                f = archive.get(fid)
+                if f is not None and not f.get("deleted_at"):
+                    by = archive.holders(fid)
+                    kinds |= {h["kind"] for h in by}
+                    stayed.append({"id": fid, "name": f["original_name"], "by": by[:KEPT_HOLDERS], "more": len(by) - KEPT_HOLDERS})
+            if stayed:
+                return archive_page(request, s, here, kept={"done": done, "files": stayed[:KEPT_FILES],
+                                                            "n": len(stayed), "kinds": sorted(kinds), "more": len(stayed) - KEPT_FILES})
+            return archive_page(request, s, here, notice=tr.t("files.bulk_gone", lang, done=done, skipped=skipped))
         if action == "delete":
             return set_flash(back(here), Msg("flash.trashed_n", n=done), undo_restore=ids)
         if action == "restore":
@@ -490,7 +504,7 @@ def register(
         choices = printer_choices(f, lang)
         return dict(f=fv, **slice_view(lang, f),
                     printers=choices, notfit=notfit_groups(choices), no_fit_summary=no_fit_summary(fv, choices, lang),
-                    folders=labelled_paths(archive.all_folders(), lang), crumbs=labelled(archive.path(f["folder_id"]), lang), in_use=archive.in_use(file_id),
+                    folders=labelled_paths(archive.all_folders(), lang), crumbs=labelled(archive.path(f["folder_id"]), lang), holders=archive.holders(file_id),
                     file_jobs=[{**j, "state_label": tr.t(f"job.state.{j['state']}", lang)} for j in jobs_for_file],
                     send_to=send_to(request), **send_targets(f),
                     version_ids=[v["id"] for v in archive.versions(file_id)],

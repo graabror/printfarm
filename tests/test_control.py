@@ -90,6 +90,21 @@ async def test_resume_after_printer_paused_with_error_needs_confirmation(clock, 
         await c.request("p1s", "resume", "ola", confirmed=True)
 
 
+async def test_a_note_the_app_knows_is_no_fault_does_not_need_a_confirmation(clock, tmp_path):
+    """HMS 0070 (LAN-only liveview was off at start-up) is a note: a paused P2S that has only it resumes like any
+    pause, also from the bulk action (operator 2026-12-11, review L1). A real error beside it still asks."""
+    async with Env(clock, tmp_path) as e:
+        c, _ = _control(e)
+        await _printing(e)
+        e.ctl("p1s").push(state=PrintState.PAUSED, errors=[PrinterError("HMS_0500_0600_0002_0070", None, "warning")])
+        await wait_until(lambda: c._state("p1s") == "PAUSED")
+        assert not c.needs_confirm("p1s", "resume")
+        e.ctl("p1s").push(state=PrintState.PAUSED, errors=[PrinterError("HMS_0500_0600_0002_0070", None, "warning"),
+                                                            PrinterError("0300_8003", "Spaghetti", "error")])
+        await wait_until(lambda: len(e.m.snapshot("p1s").get("errors").value or []) == 2)
+        assert c.needs_confirm("p1s", "resume")
+
+
 async def test_rejected_and_unconfirmed_commands(clock, tmp_path):
     async with Env(clock, tmp_path) as e:
         c, ev = _control(e)

@@ -11,12 +11,11 @@ import hashlib
 import json
 import logging
 import secrets
-import shutil
 import ssl
 import struct
-import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from app.ffmpeg import find as find_ffmpeg
 from app.i18n import Msg
 from app.adapters.base import (
     CameraError,
@@ -38,6 +37,7 @@ from app.adapters.base import (
 )
 from app.models import CAMERA_JPEG, CAMERA_RTSPS, camera_kind
 from app.adapters.bambu import ftps, mqtt
+from app.adapters.bambu.rtsp_proxy import RtspProxy
 from app.adapters.bambu.codec import (
     SDCARD_URL_TEMPLATE,
     BambuStatusParser,
@@ -384,6 +384,10 @@ class BambuLanAdapter(PrinterAdapter):
         return struct.pack("<IIII", 0x40, 0x3000, 0, 0) + user.ljust(32, b"\0") + code.ljust(32, b"\0")
 
     async def _camera_jpeg(self) -> bytes:
+        """The P1/A1 picture over port 6000. Like the RTSPS camera, it never stores a fingerprint: with none from MQTT
+        yet it refuses before it connects, so what answers on port 6000 can never change what MQTT trusts."""
+        if self._fingerprints.get() is None:
+            raise CameraError("camera.err.no_certificate")
         host, _ = split_host(self.config.host or "", DEFAULT_PORT)
         try:
             reader, writer = await asyncio.wait_for(
@@ -393,7 +397,7 @@ class BambuLanAdapter(PrinterAdapter):
             raise CameraError("camera.err.unreachable") from exc
         try:
             try:
-                self._check_certificate(writer)  # same fingerprint as MQTT (assumed: one certificate per printer)
+                self._check_certificate(writer, store=False)  # MQTT's fingerprint (assumed: one certificate per printer)
             except (CertificateMismatch, ProtocolError) as exc:
                 raise CameraError("camera.err.certificate") from exc
             writer.write(self.camera_auth_packet())
@@ -413,25 +417,53 @@ class BambuLanAdapter(PrinterAdapter):
             raise CameraError("camera.err.answer")
         return data
 
+    async def _open_camera_rtsps(self) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """The TLS connection to the camera (port 322), with the printer's certificate checked against its stored
+        fingerprint, as for MQTT and port 6000 (assumed: one certificate per printer). Security fix 2026-12-11.
+
+        The camera never stores a fingerprint (review L1): with none stored yet it refuses before it connects, so
+        whatever answers on port 322 can never change what MQTT trusts."""
+        if self._fingerprints.get() is None:
+            raise CameraError("camera.err.no_certificate")
+        host, _ = split_host(self.config.host or "", DEFAULT_PORT)
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(host, self.camera_port_rtsps, ssl=tls_context(), server_hostname=host),
+                self.camera_timeout_s)
+        except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
+            raise CameraError("camera.err.unreachable") from exc
+        try:
+            self._check_certificate(writer, store=False)
+        except (CertificateMismatch, ProtocolError) as exc:
+            writer.close()
+            raise CameraError("camera.err.certificate") from exc
+        return reader, writer
+
     async def _camera_rtsps(self) -> bytes:
-        """One image from the RTSPS stream with ffmpeg. The address contains the access code and is never logged.
+        """One image from the RTSPS stream with ffmpeg, through the app's RTSP proxy (rtsp_proxy.py): the app
+        checks the printer's certificate and adds the access code itself, so ffmpeg never sees the code and it is
+        never in a command line or a log.
         """
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_ffmpeg()
         if not ffmpeg:
             raise CameraError("camera.err.no_ffmpeg")
+        if self._fingerprints.get() is None:  # no ffmpeg started for a camera that would be refused (review L1)
+            raise CameraError("camera.err.no_certificate")
         host, _ = split_host(self.config.host or "", DEFAULT_PORT)
-        url = (f"rtsps://{USERNAME}:{urllib.parse.quote(self._access_code, safe='')}@{host}:"
-               f"{self.camera_port_rtsps}/streaming/live/1")
-        proc = await asyncio.create_subprocess_exec(
-            ffmpeg, "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
-            "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(), self.camera_timeout_s + 4)
-        except asyncio.TimeoutError as exc:
-            proc.kill()
-            await proc.wait()
-            raise CameraError("camera.err.unreachable") from exc
+        proxy = RtspProxy(self._open_camera_rtsps, host, self.camera_port_rtsps, USERNAME, self._access_code)
+        async with proxy as url:
+            proc = await asyncio.create_subprocess_exec(
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
+                "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            try:
+                out, _ = await asyncio.wait_for(proc.communicate(), self.camera_timeout_s + 4)
+            except asyncio.TimeoutError as exc:
+                proc.kill()
+                await proc.wait()
+                raise CameraError("camera.err.unreachable") from exc
+        if isinstance(proxy.error, CameraError):  # the certificate, or the printer did not answer
+            raise proxy.error
         if proc.returncode != 0 or out[:2] != b"\xff\xd8":
             raise CameraError("camera.err.unreachable")
         return out
@@ -450,13 +482,15 @@ class BambuLanAdapter(PrinterAdapter):
         except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
             raise PrinterUnreachable(type(exc).__name__) from exc
 
-    def _check_certificate(self, writer: asyncio.StreamWriter) -> None:
+    def _check_certificate(self, writer: asyncio.StreamWriter, store: bool = True) -> None:
         ssl_obj = writer.get_extra_info("ssl_object")
         der = ssl_obj.getpeercert(binary_form=True) if ssl_obj else None
         if not der:
             raise ProtocolError("Could not get the printer certificate")
         fp = fingerprint(der)
         known = self._fingerprints.get()
+        if known is None and not store:
+            raise CertificateMismatch("No stored fingerprint")
         if known is None:
             self._fingerprints.set(fp)
             log.info("Printer %s: certificate stored on first connection", self.config.id)

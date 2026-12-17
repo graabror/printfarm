@@ -46,7 +46,7 @@
 
   // --- boxes and boards: the same rules as full_screen.clean_box on the server ------------------------------------
   // The same rules as full_screen._clean_opt: a state must be one of the four, any other chosen value a short token.
-  var WIDTHS = [1, 2, 3, 4], HEIGHTS = ["low", "mid", "high"], MAX_BOXES = 24, ID_RE = /^[a-z0-9]{1,16}$/, LIST_MAX = 100;
+  var WIDTHS = [1, 2, 3, 4], HEIGHTS = ["low", "mid", "high"], ROWS = { low: 1, mid: 3, high: 6 }, MAX_BOXES = 24, ID_RE = /^[a-z0-9]{1,16}$/, LIST_MAX = 100;
   var TOKEN_RE = /^[^\x00-\x1f\x7f<>"'`]{1,40}$/, STATES = ["print", "pause", "idle", "off"];
   function rid() { return (Date.now().toString(36) + Math.random().toString(36).slice(2, 8)).replace(/[^a-z0-9]/g, "").slice(-16); }
   function optDefault(o) {
@@ -272,6 +272,27 @@
     }
     return best;
   }
+  // The tiles stretched from that fit until they fill the box (feedback #48): as wide as each line of racks allows and as
+  // tall as all the lines allow, at most STRETCH times their own shape. f: the text size. Gives the tile height and,
+  // for each rack, the tile width (px).
+  var STRETCH = 2;
+  function stretch(bs, c, w, h, th, f) {
+    var lines = [], x = 0;
+    bs.forEach(function (b, i) {
+      var s = blockSize(b.list.length, c, b.title, th), cc = Math.min(c, b.list.length);
+      if (!lines.length || x + BX + s.w > w / f) { lines.push({ ids: [], cols: 0, rows: 0, label: 0 }); x = s.w; } else x += BX + s.w;
+      var l = lines[lines.length - 1];
+      l.ids.push(i); l.cols += cc; l.rows = Math.max(l.rows, Math.ceil(b.list.length / cc)); l.label = Math.max(l.label, b.title ? LBL : 0);
+    });
+    var widths = [], rows = 0, taken = (lines.length - 1) * BY;
+    lines.forEach(function (l) {
+      var free = w - 2 - ((l.cols - l.ids.length) * G + (l.ids.length - 1) * BX) * f;
+      var tw = Math.max(TW * f, Math.min(STRETCH * TW * f, free / l.cols));
+      l.ids.forEach(function (i) { widths[i] = tw; });
+      rows += l.rows; taken += (l.rows - 1) * G + l.label;
+    });
+    return { h: Math.max(th * f, Math.min(STRETCH * th * f, (h - 2 - taken * f) / rows)), w: widths };
+  }
   function printersPanel(o) {
     var el, $head, $blocks, timer = null, idx = 0, units = [], cache = {}, nodes = {}, lastKey = "", later, on = fieldsOn(o), cams = null;
     var one = o.type === "printer", th = TH + 1.25 * on.filter(function (f) { return TEXT_FIELDS.indexOf(f) >= 0; }).length +
@@ -363,8 +384,12 @@
       }
       var b = bestFit(bs, w, h, th), f = Math.max(2, b.f * 0.98);
       $blocks.querySelectorAll(".fs-grid").forEach(function (g) { g.style.setProperty("--cols", Math.min(b.c, +g.getAttribute("data-n"))); });
+      var secs = $blocks.querySelectorAll(".fs-block");
       for (var i = 0; i < 8; i++) {  // the one measurement; fonts and borders round, so step down if it spills over
+        var s = stretch(bs, b.c, w, h, th, f);
         $blocks.style.fontSize = f.toFixed(2) + "px";
+        $blocks.style.setProperty("--fs-th", s.h.toFixed(2) + "px");
+        secs.forEach(function (n, k) { n.style.setProperty("--fs-tw", s.w[k].toFixed(2) + "px"); });
         if ($blocks.scrollHeight <= h + 1 && $blocks.scrollWidth <= w + 1) break;
         f *= 0.95;
       }
@@ -617,6 +642,60 @@
       if (under) b.style.paddingTop = Math.ceil(r.bottom - q.top + 4) + "px";
     });
   }
+  // Where each box goes (feedback #48). The boxes are packed in order into 4 columns, each in the first place with
+  // room; then the places left empty are filled. Boxes that stand side by side with the same height share the row in
+  // proportion to their widths; otherwise a box grows into the empty room beside it, and then under or over it. The
+  // answer is in twelfths of the width, so three boxes can share a row: [{ x, y, w, h }].
+  function packBoard(boxes) {
+    var used = [], out = [], COLS = 12;
+    function free(m, x, y, w, h) {
+      if (x < 0 || y < 0 || x + w > COLS) return false;
+      for (var j = y; j < y + h; j++) for (var i = x; i < x + w; i++) if (m[j] && m[j][i]) return false;
+      return true;
+    }
+    function take(m, p) { for (var j = p.y; j < p.y + p.h; j++) { m[j] = m[j] || []; for (var i = p.x; i < p.x + p.w; i++) m[j][i] = 1; } }
+    boxes.forEach(function (b) {
+      var p = { x: 0, y: 0, w: b.w * 3, h: ROWS[b.h] };
+      while (!free(used, p.x, p.y, p.w, p.h)) { p.x += 3; if (p.x + p.w > COLS) { p.x = 0; p.y++; } }
+      take(used, p); out.push(p);
+    });
+    var end = used.length, from = 0;
+    for (var y = 1; y <= end; y++) {  // a band ends where no box goes on into the next line
+      if (y < end && out.some(function (p) { return p.y < y && p.y + p.h > y; })) continue;
+      var band = out.filter(function (p) { return p.y >= from && p.y < y; });
+      if (band.every(function (p) { return p.h === y - from; })) {
+        var sum = band.reduce(function (n, p) { return n + p.w; }, 0), x = 0;
+        band.sort(function (a, b) { return a.x - b.x; }).forEach(function (p) { p.w = p.w * COLS / sum; p.x = x; x += p.w; });
+      }
+      from = y;
+    }
+    used = [];
+    out.forEach(function (p) { take(used, p); });
+    function grow(side) {
+      var grew = false;
+      out.forEach(function (p) {
+        for (;;) {
+          if (side === "right" && free(used, p.x + p.w, p.y, 1, p.h)) p.w++;
+          else if (side === "left" && free(used, p.x - 1, p.y, 1, p.h)) { p.x--; p.w++; }
+          else if (side === "down" && p.y + p.h < end && free(used, p.x, p.y + p.h, p.w, 1)) p.h++;
+          else if (side === "up" && free(used, p.x, p.y - 1, p.w, 1)) { p.y--; p.h++; }
+          else break;
+          take(used, p); grew = true;
+        }
+      });
+      return grew;
+    }
+    while (["right", "left", "down", "up"].filter(grow).length) { /* until no box finds more room */ }
+    return out;
+  }
+  // The same places on the screen and in the editor: each box's lines in the grid, read by app.css.
+  function layBoard(host) {
+    var ns = host.querySelectorAll("[data-bw]");
+    packBoard(Array.prototype.map.call(ns, function (n) { return { w: +n.dataset.bw, h: n.dataset.bh }; })).forEach(function (p, i) {
+      ns[i].style.setProperty("--gc", (p.x + 1) + " / span " + p.w);
+      ns[i].style.setProperty("--gr", (p.y + 1) + " / span " + p.h);
+    });
+  }
   // What a board's boxes read from the server: one request for all of them, every 30 s.
   function makeFeed(boxes, give) {
     var parts = {}, periods = {};
@@ -646,7 +725,7 @@
     host.innerHTML = wrap ? made.map(function (x) {
       return '<section class="fs-box" data-bw="' + x.o.w + '" data-bh="' + x.o.h + '" aria-label="' + esc(label(x.o.type)) + '"><div class="fs-in"></div></section>';
     }).join("") : "";
-    if (wrap) roomForCorner(host);
+    if (wrap) { layBoard(host); roomForCorner(host); }
     var els = wrap ? host.querySelectorAll(".fs-in") : [host];
     made.forEach(function (x, k) {
       try { x.panel.mount(els[k], x.o, S); live.push(x); } catch (e) { /* a box that fails leaves its place empty */ }
@@ -883,6 +962,9 @@
         ' aria-selected="' + (i === sel) + '" title="' + esc(label(b.type) + " · " + t(W_TEXT[b.w]) + " · " + t(H_TEXT[b.h])) + '">' + icon(b.type) + "<b>" + esc(label(b.type)) + '</b><span class="muted small">' + esc(t(W_TEXT[b.w]) + " · " + t(H_TEXT[b.h])) +
         (off ? " · " + esc(t("fs.ed.off")) : "") + "</span></div>";
     }).join("") : '<p class="fs-empty">' + esc(t("fs.ed.empty")) + "</p>";
+    // The board in the shape of this screen, as Full screen shows it; a phone stands for a wide screen.
+    $grid.style.setProperty("--ratio", (screen.width >= 768 ? screen.width / screen.height : 16 / 9).toFixed(4));
+    layBoard($grid);
     if (focusSel && sel >= 0) { var f = $grid.querySelector('[data-i="' + sel + '"]'); if (f) f.focus(); }
   }
   function seg(name, list, v, legend) {
@@ -970,10 +1052,14 @@
     say(t("fs.ed.moved", { n: to + 1 }));
   });
   // Dragging a box moves it, and the others make room as it goes (the DOM is moved live; the order is kept on drop).
+  // A move lays the board out again, so another box may come under a pointer held still: the next move waits until the
+  // pointer has gone DRAG_STEP px (quality review 2026-12-16, L1: two boxes swapped back and forth).
+  var DRAG_STEP = 8, movedAt = null;
+  function movedEnough(from, x, y) { return !from || Math.abs(x - from.x) >= DRAG_STEP || Math.abs(y - from.y) >= DRAG_STEP; }
   $grid.addEventListener("dragstart", function (e) {
     var b = e.target.closest && e.target.closest(".fs-ed-box");
     if (!b) return;
-    dragBox = b;
+    dragBox = b; movedAt = null;
     b.classList.add("dragging");
     try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", b.dataset.i); } catch (err) { /* old browser */ }
   });
@@ -981,9 +1067,11 @@
     if (!dragBox && !dragNew) return;
     e.preventDefault();
     var over = e.target.closest && e.target.closest(".fs-ed-box");
-    if (!dragBox || !over || over === dragBox) return;
+    if (!dragBox || !over || over === dragBox || !movedEnough(movedAt, e.clientX, e.clientY)) return;
+    movedAt = { x: e.clientX, y: e.clientY };
     var kids = Array.prototype.slice.call($grid.children);
     $grid.insertBefore(dragBox, kids.indexOf(over) < kids.indexOf(dragBox) ? over : over.nextSibling);
+    layBoard($grid);
   });
   $grid.addEventListener("drop", function (e) {
     e.preventDefault();

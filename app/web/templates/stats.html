@@ -70,10 +70,11 @@
     </div>{% endfor %}
   </div>
   <p class="stats-legend muted"><span><i class="sc-now"></i>{{ t('stats.chart.now') }}</span><span><i class="sc-bad"></i>{{ t('stats.chart.failed') }}</span><span><i class="sc-prev"></i>{{ when_before }}</span></p>
-  <table class="visually-hidden" aria-labelledby="statsChartH">
+  {# The box is hidden, not the table: a table keeps the width of its text, and widened the page on a phone #}
+  <div class="visually-hidden"><table aria-labelledby="statsChartH">
     <thead><tr><th>{{ t('stats.chart.col.when') }}</th><th>{{ t('stats.chart.col.prints') }}</th><th>{{ t('stats.chart.col.failed') }}</th><th>{{ when_before }}</th></tr></thead>
     <tbody>{% for b in chart %}<tr><td><time datetime="{{ b.at }}" data-tick="{{ chart_unit }}">{{ b.at }}</time></td><td>{{ '' if b.future else b.n }}</td><td>{{ '' if b.future else b.failed }}</td><td>{{ '' if b.before is none else b.before }}</td></tr>{% endfor %}</tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 

@@ -11,12 +11,29 @@
 # 5. Otherwise: the previous compose.yaml, a restore from the copy the app took before the approval, and the previous image
 # The result is written to data/updates/status.json, which the app shows under Settings › Update.
 #
+# The slicer (since 1.0.21, app/slicer_update.py): after an update, and when an administrator asks under
+# Settings › Slicing (data/updates/approved/slicer.json), the slicer is switched to the one the app's image is pinned
+# to. The image comes from a slicer file uploaded with the update, from the machine, or, only when asked under
+# Settings › Slicing, from ghcr.io. It is switched when no slicing runs (new jobs wait, at most 15 minutes), checked
+# by its image ID, and the previous compose.yaml and slicer stay; if the new one does not start, the old one comes
+# back. The result is written to data/updates/slicer-status.json.
+#
 # This file runs as root and the app does not. Everything under data/ can be written by the app, so nothing
 # there is trusted: the answer from the app is read as plain values, links are refused, and the package that
 # is installed is the copy that was checked, never the file the app can still change.
 set -eu
 DIR="${PRINTFARM_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 cd "$DIR"
+
+# Tells the app what this helper can do (data/updates/helper.json): an app beside an older helper says the slicer
+# cannot be switched from there, instead of promising it (review 2026-12-11, L3). Never through a link.
+mark_helper() {
+  for p in data data/updates; do [ -d "$p" ] && [ ! -L "$p" ] || return 0; done
+  rm -f data/updates/helper.json.part
+  ( set -C; printf '{"slicer": 1}\n' > data/updates/helper.json.part ) 2>/dev/null || return 0
+  mv data/updates/helper.json.part data/updates/helper.json
+}
+
 if [ "${1:-}" = install ]; then
   # One-time setup: systemd watches for approved updates in this folder.
   for u in printfarm-update.path printfarm-update.service; do
@@ -24,18 +41,21 @@ if [ "${1:-}" = install ]; then
   done
   systemctl daemon-reload
   systemctl enable --now printfarm-update.path
+  mark_helper
   echo "printfarm-update: installed for $DIR"
   exit 0
 fi
 UPD=data/updates
 REQ="$UPD/approved/request.json"
-for p in data "$UPD" "$UPD/approved" "$REQ"; do
+SLREQ="$UPD/approved/slicer.json"
+for p in data "$UPD" "$UPD/approved" "$REQ" "$SLREQ" "$UPD/staged" "$UPD/slicer-hold"; do
   if [ -L "$p" ]; then
     echo "printfarm-update: $DIR/$p is a link. Nothing is done." >&2
     exit 1
   fi
 done
-[ -f "$REQ" ] || exit 0
+mark_helper
+[ -f "$REQ" ] || [ -f "$SLREQ" ] || exit 0
 # The lock is on this file, which the app cannot write to.
 exec 9<"$0"
 flock -n 9 || exit 0
@@ -53,10 +73,189 @@ status() {
   mv "$UPD/status.json.part" "$UPD/status.json"
 }
 
+# A request is removed, never moved: a folder the app can write may have become a link (review 2026-12-11, L1)
 done_request() {
-  mkdir -p "$UPD/done"
-  mv "$REQ" "$UPD/done/request-$(date -u +%Y%m%d-%H%M%S).json" 2>/dev/null || rm -f "${REQ:?}"
+  rm -f "${REQ:?}"
 }
+
+# Copies a file the app can write into a folder it cannot, without following a link that may have replaced the
+# file after it was checked (GNU dd opens it with O_NOFOLLOW), and takes nothing over 2 GiB or slower than
+# 10 minutes. The copy is readable only by root and the app's user (uid 10001), which checks it in a container.
+# Review 2026-12-11, M1.
+safe_copy() {
+  rm -f "$2"
+  timeout 600 dd if="$1" of="$2" iflag=nofollow bs=1M count=2049 status=none 2>/dev/null || return 1
+  [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  [ "$(wc -c < "$2")" -le 2147483648 ] || return 1
+  chown 10001:10001 "$2" 2>/dev/null || true
+  chmod 0400 "$2"
+}
+
+private_dir() {  # a new folder under /var/tmp for root and the app's user only
+  d=$(mktemp -d "/var/tmp/$1.XXXXXX") || return 1
+  chown 10001:10001 "$d" 2>/dev/null || true
+  chmod 0700 "$d"
+  printf '%s\n' "$d"
+}
+
+# --- the slicer -------------------------------------------------------------------------------------------
+SIMG=ghcr.io/graabror/printfarm-slicer
+case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) ARCH=unknown ;; esac
+SLNOTE=""
+
+sstatus() {  # state, from, to, detail
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  detail=$(printf '%s' "$4" | tr -d '"\\' | tr '\n' ' ' | cut -c1-400)
+  echo "printfarm-update: slicer $1 $2 -> $3 $4"
+  rm -f "${UPD:?}/slicer-status.json.part"
+  ( set -C
+    printf '{"state": "%s", "from": "%s", "to": "%s", "at": "%s", "detail": "%s"}\n' "$1" "$2" "$3" "$at" "$detail" > "$UPD/slicer-status.json.part"
+  ) 2>/dev/null || return 0
+  mv "$UPD/slicer-status.json.part" "$UPD/slicer-status.json"
+  SLNOTE=" $detail"
+}
+
+hold() {  # on|off: while on, the app sends no new slice jobs to the slicer (app/slicer_update.py)
+  rm -f "${UPD:?}/slicer-hold"
+  if [ "$1" = on ]; then ( set -C; : > "$UPD/slicer-hold" ) 2>/dev/null || true; fi
+}
+
+okversion() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; }
+okid() { case "$1" in sha256:*) okversion "${1#sha256:}" ;; *) return 1 ;; esac; }
+image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true; }
+
+# slicer_step MODE APP_TAG. MODE: auto (after an update: never fetches), update (may pull from ghcr.io) or back.
+# Every way out says what happened in slicer-status.json and leaves the queue free.
+slicer_step() {
+  mode=$1 apptag=$2
+  SOLD=$(sed -n 's|^    image: ghcr.io/graabror/printfarm-slicer:\([A-Za-z0-9._-]*\)$|\1|p' compose.yaml | head -n 1)
+  if [ -z "$SOLD" ]; then
+    [ "$mode" = auto ] || sstatus failed "" "" "compose.yaml names no slicer from ghcr.io. Nothing has been changed."
+    return 0
+  fi
+  if [ -z "$(docker compose ps -q slicer 2>/dev/null || true)" ]; then
+    [ "$mode" = auto ] || sstatus failed "$SOLD" "" "The slicer is not running here. Nothing has been changed."
+    return 0
+  fi
+  if [ "$mode" = back ]; then
+    # Written by this helper at the last switch, beside compose.yaml where the app cannot write
+    SNEW="" PIN=""
+    [ -f slicer.before ] && [ ! -L slicer.before ] && read -r SNEW PIN < slicer.before || true
+    if ! okversion "$SNEW" || ! okid "$PIN" || [ "$(image_id "$SIMG:$SNEW")" != "$PIN" ]; then
+      sstatus failed "$SOLD" "$SNEW" "The slicer from before the last switch is no longer on this machine. Nothing has been changed."
+      return 0
+    fi
+  else
+    # The pin comes from the app's own image, which was checked by its signature, without a network
+    PINOUT=$(docker run --rm --network none --read-only --tmpfs /tmp --entrypoint /usr/local/bin/printfarm \
+             "printfarm:$apptag" slicer-check --arch "$ARCH" 2>&1) || PINOUT=""
+    SNEW=$(printf '%s\n' "$PINOUT" | sed -n 's|^SLICER_VERSION=\([A-Za-z0-9._-]*\)$|\1|p' | head -n 1)
+    PIN=$(printf '%s\n' "$PINOUT" | sed -n 's|^SLICER_IMAGE_ID=\(sha256:[0-9a-f]*\)$|\1|p' | head -n 1)
+    if ! okversion "$SNEW" || ! okid "$PIN"; then
+      [ "$mode" = auto ] || sstatus failed "$SOLD" "" "This printfarm names no slicer for $ARCH. Nothing has been changed."
+      return 0
+    fi
+    if [ "$SNEW" = "$SOLD" ] && [ "$(image_id "$SIMG:$SOLD")" = "$PIN" ]; then
+      [ "$mode" = auto ] || sstatus skipped "$SOLD" "$SNEW" "The slicer is already $SNEW."
+      return 0
+    fi
+  fi
+  if [ "$(image_id "$SIMG:$SNEW")" != "$PIN" ]; then
+    TAR="$UPD/staged/printfarm-slicer-$SNEW-$ARCH.tar"
+    if [ "$mode" != back ] && [ -f "$TAR" ] && [ ! -L "$TAR" ]; then
+      # A copy the app cannot change, checked from the app's image: one image, the pinned one, with no other name
+      if ! SDIR=$(private_dir printfarm-slicer); then
+        sstatus failed "$SOLD" "$SNEW" "Could not make a folder under /var/tmp. Nothing has been changed."
+        hold off
+        return 0
+      fi
+      if ! safe_copy "$TAR" "$SDIR/slicer.tar" || \
+         ! docker run --rm --network none --read-only --tmpfs /tmp -v "$SDIR:/staged:ro" --entrypoint /usr/local/bin/printfarm \
+             "printfarm:$apptag" slicer-check --arch "$ARCH" /staged/slicer.tar >/dev/null 2>&1; then
+        rm -rf "${SDIR:?}"
+        sstatus failed "$SOLD" "$SNEW" "The uploaded slicer file is not slicer $SNEW. Nothing has been changed."
+        return 0
+      fi
+      docker load -i "$SDIR/slicer.tar" >/dev/null 2>&1 || true
+      rm -rf "${SDIR:?}"
+    elif [ "$mode" = update ]; then
+      docker pull --platform "linux/$ARCH" "$SIMG:$SNEW" >/dev/null 2>&1 || true
+    else
+      sstatus skipped "$SOLD" "$SNEW" "The slicer stays on $SOLD: this version belongs with $SNEW. Upload printfarm-slicer-$SNEW-$ARCH.tar with the update, or use Update the slicer under Settings › Slicing."
+      return 0
+    fi
+    if [ "$(image_id "$SIMG:$SNEW")" != "$PIN" ]; then
+      docker rmi "$SIMG:$SNEW" >/dev/null 2>&1 || true
+      sstatus failed "$SOLD" "$SNEW" "Could not get slicer $SNEW with the pinned image ID $PIN (no file, no network, or another image). Nothing has been changed."
+      return 0
+    fi
+  fi
+
+  # Wait until no slicing runs; new jobs wait in the queue meanwhile
+  hold on
+  sstatus running "$SOLD" "$SNEW" "Waiting until no slicing runs, then switching the slicer to $SNEW."
+  i=0
+  until docker compose exec -T printfarm printfarm slicer-busy >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ $i -ge 180 ]; then
+      hold off
+      sstatus failed "$SOLD" "$SNEW" "A slicing still ran after 15 minutes, so the slicer stays on $SOLD. Nothing has been changed."
+      return 0
+    fi
+    sleep 5
+  done
+
+  OLDID=$(image_id "$SIMG:$SOLD")
+  cp compose.yaml compose.yaml.before-slicer
+  sed -e "s|^    image: ghcr.io/graabror/printfarm-slicer:$SOLD\$|    image: ghcr.io/graabror/printfarm-slicer:$SNEW|" \
+      compose.yaml.before-slicer > compose.yaml
+  docker compose up -d slicer || true
+  ok=no
+  i=0
+  while [ $i -lt 180 ]; do
+    sleep 5
+    scid=$(docker compose ps -q slicer || true)
+    if [ -n "$scid" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$scid" 2>/dev/null)" = healthy ] && \
+       [ "$(docker inspect -f '{{.Image}}' "$scid" 2>/dev/null)" = "$PIN" ]; then
+      ok=yes
+      break
+    fi
+    i=$((i + 1))
+  done
+  if [ $ok = yes ]; then
+    if okid "$OLDID"; then printf '%s %s\n' "$SOLD" "$OLDID" > slicer.before; fi
+    rm -f "$UPD/staged/printfarm-slicer-$SNEW-$ARCH.tar"
+    hold off
+    sstatus ok "$SOLD" "$SNEW" "Switched the slicer from $SOLD to $SNEW. Previous compose.yaml: compose.yaml.before-slicer. $SOLD stays on this machine."
+    return 0
+  fi
+  cp compose.yaml.before-slicer compose.yaml
+  docker compose up -d slicer || true
+  hold off
+  sstatus rolled_back "$SOLD" "$SNEW" "Slicer $SNEW did not become healthy in 15 minutes, so $SOLD runs again. See: docker compose logs slicer"
+  return 0
+}
+
+if [ ! -f "$REQ" ]; then
+  # Only the slicer: an administrator asked under Settings › Slicing
+  ACTION=update
+  grep -q '"action": *"back"' "$SLREQ" 2>/dev/null && ACTION=back
+  # A request no helper picked up within the hour (an older helper, then this one installed days later) is not
+  # carried out late: it might fetch from ghcr.io when nobody expects it (review 2026-12-11, L4)
+  OLDREQ=$(find "$SLREQ" -prune -mmin +60 2>/dev/null || true)
+  rm -f "${SLREQ:?}"
+  if [ -n "$OLDREQ" ]; then
+    sstatus skipped "" "" "The request to switch the slicer was more than an hour old, so it was not carried out. Ask again under Settings › Slicing."
+    exit 0
+  fi
+  OLD=$(sed -n 's/^    image: printfarm:\([A-Za-z0-9._-]*\)$/\1/p' compose.yaml | head -n 1)
+  if [ -z "$OLD" ]; then
+    sstatus failed "" "" "Found no printfarm image in compose.yaml. Nothing has been changed."
+    exit 1
+  fi
+  slicer_step "$ACTION" "$OLD"
+  exit 0
+fi
 
 OUT=$(docker compose exec -T printfarm printfarm update-verify --request 2>&1) && RC=0 || RC=$?  # set -e: keep the code, do not stop here
 if [ "$RC" -eq 4 ]; then
@@ -94,10 +293,12 @@ status running "Checking the package"
 done_request
 # A copy the app cannot change, checked by a new container from the installed image. A running app that has
 # been taken over can answer anything above, and can swap the file after it was checked: this cannot.
-STAGE=$(mktemp -d /var/tmp/printfarm-update.XXXXXX)
+if ! STAGE=$(private_dir printfarm-update); then
+  status failed "Could not make a folder under /var/tmp. Nothing has been changed."
+  exit 1
+fi
 trap 'rm -rf "${STAGE:?}"' EXIT
-chmod 0755 "$STAGE"
-if ! cp "data/$FILE" "$STAGE/package.tar" || ! chmod 0644 "$STAGE/package.tar"; then
+if ! safe_copy "data/$FILE" "$STAGE/package.tar"; then
   status failed "Could not copy the package. Nothing has been changed."
   exit 1
 fi
@@ -158,6 +359,10 @@ if [ $healthy = yes ]; then
   if grep -Eq '^    image: printfarm-slicer:' compose.yaml; then
     note=" The slicer in compose.yaml is the old one: move it as Help says under Files that do not fit."
   fi
+  # The slicer this version belongs with, from an uploaded file or the machine only (never fetched here)
+  status running "Switched from $OLD to $TAG. Now the slicer."
+  slicer_step auto "$TAG"
+  note="$note$SLNOTE"
   status ok "Switched from $OLD to $TAG. Previous compose.yaml: compose.yaml.before-update. Older images removed: $gone.$note$portnote"
   exit 0
 fi

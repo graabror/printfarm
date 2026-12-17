@@ -2,7 +2,8 @@
 is, and the line to run on the printfarm machine to add it.
 
 The app never installs anything: it has no root and no Docker socket. The page itself contacts nothing on the
-internet; it asks only the slicer service on the farm's own network whether it answers. Every line per way of
+internet; it asks only the slicer service on the farm's own network whether it answers, and ffmpeg on the machine
+itself for its version. Every line per way of
 installing comes from app/install_track.py.
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ import httpx
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
-from app import install_track
+from app import ffmpeg, install_track
 from app.web.orca import gate_on
 
 
@@ -40,4 +41,5 @@ def register(app: Any, *, jobs: Any, require: Callable, render: Callable, featur
         way = install_track.track()
         return render(request, "admin_addons.html", s, way=way, slicer=await _slicer_state_for(jobs),
                       slicing_on=features.on("slicing"), orca_on=gate_on(),
-                      add_slicing=install_track.add_slicing(way), has_jobs=jobs is not None)
+                      add_slicing=install_track.add_slicing(way), camera=await ffmpeg.state(),
+                      add_camera=install_track.add_camera(way), has_jobs=jobs is not None)

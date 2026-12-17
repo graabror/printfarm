@@ -554,7 +554,8 @@ async def test_rejected_start_holds_and_can_be_forced(clock, tmp_path):
         e.svc.scheduler.rules = StartRules(batch_on=True, batch_n=1, batch_gap_min=60)  # startregel ville ventet
         jid = e.svc.requests.force("p1s", "kari")
         await wait_until(lambda: e.state(jid) == J.START_OBSERVED, msg="tvunget start")
-        assert e.svc.get(jid)["force_by"] == "kari"
+        assert e.svc.get(jid)["force_by"] is None  # the force counted for this one dispatch
+        assert ("kari", "request_forced", str(rid), f"p1s job {jid}") in e.audit  # who forced it is in the log
         e.svc.requests.tick()
         assert e.svc.requests.get(rid)["owed"] == 0 and e.svc.requests.wall_hold("p1s") is None
 

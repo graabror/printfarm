@@ -16,9 +16,14 @@
   </form>
 </section>
 {% if first_admin %}
-{# No active administrator yet: one is made here with the setup code from the printfarm machine (app/setup_code.py). #}
+{# No active administrator yet: one is made here with the setup code from the printfarm machine (app/setup_code.py).
+   no_code: the farm has no account at all and this device is on the local network, so the first account needs no
+   code (operator 2026-12-11, app.py first_account_open). #}
 <section class="panel narrow" aria-labelledby="fa-title">
   <h2 id="fa-title">{{ t('first_admin.title') }}</h2>
+  {% if no_code %}
+  <p class="note">{{ t('first_admin.no_code_help') }}</p>
+  {% else %}
   <p class="note">{{ t('first_admin.help') }}</p>
   {# The line for how this machine was installed first, then the others (app/install_track.py). #}
   {% set first = code_lines[0] %}
@@ -30,12 +35,15 @@
     <pre class="mono">{{ l.line }}</pre>
     {% endfor %}
   </details>
+  {% endif %}
   {% if fa_error %}<p class="error" role="alert">{{ fa_error }}</p>{% endif %}
   <form method="post" action="/login/first-admin" class="form">
     <input type="hidden" name="csrf" value="{{ login_csrf }}">
+    {% if not no_code %}
     <label>{{ t('first_admin.code') }}
       <input name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required maxlength="40">
     </label>
+    {% endif %}
     <label>{{ t('login.username') }}
       <input name="username" autocomplete="username" required value="{{ fa_username or 'admin' }}">
     </label>

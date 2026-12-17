@@ -5,6 +5,7 @@ Description=printfarm: se etter godkjent oppdatering
 
 [Path]
 PathExists=@DIR@/data/updates/approved/request.json
+PathExists=@DIR@/data/updates/approved/slicer.json
 Unit=printfarm-update.service
 
 [Install]

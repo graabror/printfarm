@@ -31,7 +31,8 @@ FORMAT_VERSION = 1
 NOTIFY_PREFIX = "notify."
 # applies to this machine, not the setup. Who must log in is never taken from a file: an import must not make
 # logging in less strict (security review of the login mode).
-SKIP_SETTINGS = ("app.version", "access.login_mode", "remote_access.forced_off")
+# The VPN's ranges belong to the place the machine stands in.
+SKIP_SETTINGS = ("app.version", "access.login_mode", "access.vpn_nets", "remote_access.forced_off")
 # A person's own notification target is stored by user id, and users get other ids on another machine: it
 # would land on whoever has that id there. Each person sets theirs again after a move.
 SKIP_PREFIXES = ("notify.user.", "sessions.reset.")
@@ -331,7 +332,9 @@ def _settings_of(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     2026-12-09, M1). Without this, a fresh installation would switch them all off, and imported notification
     targets would go silent."""
     from app.features import DEFAULTS_KEY, DEFAULTS_VERSION, REGISTRY, key_of
-    rows = [s for s in data.get("settings", []) if not _skip_setting(s.get("key"))]
+    rows = [s for s in data.get("settings", []) if not _skip_setting(s.get("key"))
+            # An import may close access from outside, never open it (farm-46).
+            and not (s.get("key") == "remote_access" and s.get("value") != "off")]
     keys = {s["key"] for s in rows}
     if not rows or (DEFAULTS_KEY in keys and not _older_than(data.get("app_version"), DEFAULTS_VERSION)):
         return rows  # the printers alone, or a file from 1.0.16 on: it says what it had

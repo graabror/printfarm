@@ -1,0 +1,2 @@
+{# The jobs and projects that use a file, as links (files.html, file.html, _file_panel.html) #}
+{% macro held_by(by) %}{% for h in by %}<a href="/{{ 'jobs' if h.kind == 'job' else 'projects' }}/{{ h.id }}">{{ t('job.title', id=h.id) if h.kind == 'job' else t('files.kept_project', name=h.name) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endmacro %}

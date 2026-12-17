@@ -22,7 +22,7 @@ One folder, `printfarm-docker-<version>/`, which can be copied with a USB stick 
 
 ## Install from files
 
-On a new machine that is online, the USB installer can do all of this, and install Docker too: put this folder next to `printfarm-installer.sh` on the stick and choose "With automatic slicing" ("With Docker" when the stick carries no slicer; [usb.md](usb.md), "The Docker way"). It then uses `/opt/printfarm-docker`. By hand:
+The Linux installer, `printfarm-install-linux.sh`, does all of this, and installs Docker too: it takes this folder from beside it (a USB stick made with its option 2) or fetches it from its own release, and asks about the add-ons ([install-linux.md](install-linux.md), [usb.md](usb.md), "What printfarm-install-linux.sh does"). It then uses `/opt/printfarm-docker`. By hand:
 
 1. Check the files in the folder:
 
@@ -87,7 +87,7 @@ The command line runs in the container. Create an administrator:
 docker compose exec printfarm printfarm create-admin
 ```
 
-Or make it in the browser: `docker compose exec printfarm printfarm setup-code` prints a one-time code, and the login page has **Make the first administrator** while there is none.
+Or make it in the browser: the login page has **Make the first administrator** while there is none. On a new farm with no account, a device on the local network makes it without a code, so make it right after the installation; otherwise `docker compose exec printfarm printfarm setup-code` prints the one-time code it asks for.
 
 Take a backup (ends up in `./data/backups`):
 
@@ -165,11 +165,11 @@ Automatic slicing can be added afterwards to printfarm in Docker, with one line 
 
 | How printfarm was installed | The line |
 |---|---|
-| With Docker from the USB stick or the installer (`/opt/printfarm-docker`) | `wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh --add slicing`. Since 1.0.13 the installation keeps the pin of its slicer beside its `compose.yaml` (`slicer.txt`), so the installer of any later release adds the slicer that belongs there. The installer of exactly that slicer's version works too: `https://github.com/graabror/printfarm/releases/download/v<slicer version>/printfarm-installer.sh`. A slicer from before 1.0.13 has no pin, and this line cannot add it ("Enable by hand" below). From a USB stick made by `printfarm-stick` with automatic slicing (`sudo sh /media/*/*/printfarm-installer.sh --add slicing`) nothing is fetched: the image and OrcaSlicer come from the stick. Otherwise the image is fetched from ghcr.io |
+| With `printfarm-install-linux.sh`, from the USB stick or the line (`/opt/printfarm-docker`) | `wget -O printfarm-install-linux.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-install-linux.sh && sudo sh printfarm-install-linux.sh --add slicer` (`--add slicing`, the older word, works too). Since 1.0.13 the installation keeps the pin of its slicer beside its `compose.yaml` (`slicer.txt`), so the installer of any later release adds the slicer that belongs there. The installer of exactly that slicer's version works too: `https://github.com/graabror/printfarm/releases/download/v<slicer version>/printfarm-installer.sh`, as releases before the split named it. A slicer from before 1.0.13 has no pin, and this line cannot add it ("Enable by hand" below). From a USB stick made with automatic slicing (`sudo sh /media/*/*/printfarm-install-linux.sh --add slicer`) nothing is fetched: the image and OrcaSlicer come from the stick. Otherwise the image is fetched from ghcr.io |
 | With the Docker line from ghcr.io (`~/printfarm`) | `curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh \| sh -s -- --add slicing`. In PowerShell, first `$env:PRINTFARM_ADD = "slicing"` on a line of its own, then the usual `irm … \| iex` line |
-| The simple way, without Docker (`.deb`) | Automatic slicing needs Docker. The installer says so, and how to move printfarm to Docker with its printers, jobs, files and users: a USB stick made by `printfarm-stick` with automatic slicing, and the installer run from it |
+| The simple way, without Docker (`.deb`) | Automatic slicing needs Docker. The installer says so, and how to move printfarm to Docker with its printers, jobs, files and users: run `printfarm-install-linux.sh` on the machine and answer `2`, "Move it to Docker" ([usb.md](usb.md), "Moving an installation to Docker") |
 
-The ghcr.io line reads the pin from the tag of the slicer version its `compose.yaml` names, never from `main`; updates never change that line. If that slicer is from before 1.0.13 it says that adding slicing needs a newer printfarm first, which is an update, and names a `PRINTFARM_TAG` hold. printfarm restarts for about a minute; prints in progress carry on at the printers.
+The ghcr.io line reads the pin from the tag of the slicer version its `compose.yaml` names, never from `main`. From 1.0.21 an update can change that line to the slicer it belongs with ("The slicer after an update" below). If that slicer is from before 1.0.13 it says that adding slicing needs a newer printfarm first, which is an update, and names a `PRINTFARM_TAG` hold. printfarm restarts for about a minute; prints in progress carry on at the printers.
 
 Without the stick, OrcaSlicer is fetched by the slicer at its first start, from OrcaSlicer's GitHub release, and checked against the lock inside the pinned image. `--check` with the installer says what it would do and changes nothing.
 
@@ -181,7 +181,7 @@ Without the stick, OrcaSlicer is fetched by the slicer at its first start, from 
    docker compose --profile slicer pull
    ```
 
-   **Without internet:** the release download has no slicer file; the slicer is only on ghcr.io. The easiest way is the USB stick: `printfarm-stick` puts the slicer and OrcaSlicer for the farm's processor on it, and the installer's Docker way adds them ([usb.md](usb.md)). By hand, on a machine that has internet, run `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (pick the farm's architecture, not that machine's: `linux/arm64` for an arm64 farm such as a Raspberry Pi; an image for the wrong one fails on the farm with "exec format error") and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.13`, copy the file, and run `docker load -i printfarm-slicer.tar` on the farm. `docker image ls ghcr.io/graabror/printfarm-slicer` must then list `1.0.13`, the version `compose.yaml` names; otherwise the slicer tries to fetch it from ghcr.io and waits. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches.
+   **Without internet:** the release download has no slicer file; the slicer is only on ghcr.io. The easiest way is the USB stick: `printfarm-stick` puts the slicer and OrcaSlicer for the farm's processor on it, and `printfarm-install-linux.sh` adds them ([usb.md](usb.md)). By hand, on a machine that has internet, run `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (pick the farm's architecture, not that machine's: `linux/arm64` for an arm64 farm such as a Raspberry Pi; an image for the wrong one fails on the farm with "exec format error") and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.13`, copy the file, and run `docker load -i printfarm-slicer.tar` on the farm. `docker image ls ghcr.io/graabror/printfarm-slicer` must then list `1.0.13`, the version `compose.yaml` names; otherwise the slicer tries to fetch it from ghcr.io and waits. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches.
 
 2. Create the data folder. The slicer also runs as uid 10001:
 
@@ -206,7 +206,7 @@ Without a key the slicer refuses to start, and the log says what is missing (`do
 
 ### From 1.0.11 or earlier: move the slicer
 
-A farm set up before 1.0.12 names its own slicer image in `compose.yaml` (`image: printfarm-slicer:<version>` with `pull_policy: never`), loaded from a file that came with the release. Releases no longer have that file, and an update changes only the app's line: the old slicer keeps running. It slices with Standard, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail with "The slicing service is too old", and Settings › Slicing says so. The update helper says it too, in the update's status. Move it once:
+A farm set up before 1.0.12 names its own slicer image in `compose.yaml` (`image: printfarm-slicer:<version>` with `pull_policy: never`), loaded from a file that came with the release. Releases no longer have that file, and an update never changes this old kind of line: the old slicer keeps running. It slices with Standard, but Strong, Fast, Fine detail where it adds thinner layers, and Adjust fail with "The slicing service is too old", and Settings › Slicing says so. The update helper says it too, in the update's status. Move it once:
 
 1. In `compose.yaml`, under `slicer:`, change the image line to `image: ghcr.io/graabror/printfarm-slicer:1.0.13` (the version the `compose.yaml` of the printfarm you run names; 1.0.13 for printfarm 1.0.13) and replace `pull_policy: never` with `pull_policy: missing`.
 2. **With internet:**
@@ -215,7 +215,7 @@ A farm set up before 1.0.12 names its own slicer image in `compose.yaml` (`image
    docker compose --profile slicer pull
    ```
 
-   **Without internet:** the release download has no slicer file; the slicer is only on ghcr.io. The easiest way is the USB stick: `printfarm-stick` puts the slicer and OrcaSlicer for the farm's processor on it, and the installer's Docker way adds them ([usb.md](usb.md)). By hand, on a machine that has internet, run `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (pick the farm's architecture, not that machine's: `linux/arm64` for an arm64 farm such as a Raspberry Pi; an image for the wrong one fails on the farm with "exec format error") and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.13`, copy the file, and run `docker load -i printfarm-slicer.tar` on the farm. `docker image ls ghcr.io/graabror/printfarm-slicer` must then list `1.0.13`, the version `compose.yaml` names; otherwise the slicer tries to fetch it from ghcr.io and waits. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches. The old image had OrcaSlicer inside; the new one takes it from there.
+   **Without internet:** the release download has no slicer file; the slicer is only on ghcr.io. The easiest way is the USB stick: `printfarm-stick` puts the slicer and OrcaSlicer for the farm's processor on it, and `printfarm-install-linux.sh` adds them ([usb.md](usb.md)). By hand, on a machine that has internet, run `docker pull --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13` (pick the farm's architecture, not that machine's: `linux/arm64` for an arm64 farm such as a Raspberry Pi; an image for the wrong one fails on the farm with "exec format error") and `docker save -o printfarm-slicer.tar ghcr.io/graabror/printfarm-slicer:1.0.13`, copy the file, and run `docker load -i printfarm-slicer.tar` on the farm. `docker image ls ghcr.io/graabror/printfarm-slicer` must then list `1.0.13`, the version `compose.yaml` names; otherwise the slicer tries to fetch it from ghcr.io and waits. Then put the OrcaSlicer AppImage named in `slicer.lock` (for amd64 `OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage`) in `./slicer-data/` by hand, before the slicer is started. It is used when its checksum matches. The old image had OrcaSlicer inside; the new one takes it from there.
 3. Start it: `docker compose --profile slicer up -d`. Settings › Slicing then shows the new version and no warning.
 
 The old image can be removed afterwards: `docker image rm printfarm-slicer:<old version>`. A plain `docker compose up -d` without the slicer profile, and the update helper, never fetch the slicer: only `--profile slicer` (or `COMPOSE_PROFILES=slicer`) does.
@@ -234,6 +234,20 @@ See the licences in the image:
 docker compose exec slicer cat /opt/printfarm-slicer/licenses/SOURCE-CODE.txt
 ```
 
+### The slicer after an update
+
+Since 1.0.21 every printfarm knows which slicer version it belongs with (the slicer's own version, pinned by its image ID for each processor), and the update helper brings the slicer along. Nothing is fetched by itself.
+
+- **Settings › Slicing** shows the slicer in use and the one this printfarm belongs with, and says so when a newer one belongs with it. Slicing goes on meanwhile with the slicer in use.
+- **With the update, without internet:** upload the slicer file under Settings › Update, beside the update file. It is the file `docker save` makes, named `printfarm-slicer-<version>-<amd64|arm64>.tar` (how to make it: "Enable by hand" above, step 1). The app keeps it only if it is exactly the pinned image and carries no other name. When the update is installed, the helper switches the slicer by itself.
+- **Update the slicer** (Settings › Slicing, administrators): asks the helper to switch now. It uses an uploaded slicer file, or the image if it is on the machine already, and otherwise fetches it from ghcr.io (needs the network).
+- **How the helper switches:** new slice jobs wait in the queue, and the helper waits until no slicing runs, at most 15 minutes; if one still runs, nothing is changed and it says so. It checks the image ID, keeps the previous file as `compose.yaml.before-slicer`, changes only the slicer's image line, and starts the slicer. If the new slicer has not answered "healthy" with the pinned image within 15 minutes, the previous line comes back and the previous slicer runs again. The previous slicer image is never removed.
+- **Go back to …** (Settings › Slicing, after a switch): switches back to the slicer from before, which is still on the machine. By hand: `cp compose.yaml.before-slicer compose.yaml` and `docker compose up -d slicer`.
+- The result is under Settings › Slicing and in the update's status. A new OrcaSlicer that the new slicer needs is fetched by the slicer at its first start, as when it was added; without internet, put the AppImage named in its `slicer.lock` in `./slicer-data` first, or the new slicer does not become healthy and the helper goes back.
+- **The helper from 1.0.21 is needed**, and it is not replaced by an update: copy `printfarm-update`, `printfarm-update.path` and `printfarm-update.service` from the new Docker folder over the old ones and run `sudo ./printfarm-update install` once. Until then Settings › Slicing says the slicer cannot be switched from there, shows no buttons, and Settings › Update takes no slicer file (the new helper leaves `data/updates/helper.json` to say it can). A request to the helper that is more than an hour old is not carried out late; ask again.
+- **Set up with the Docker line from ghcr.io:** the helper is not used there. Change the slicer's image line in `compose.yaml` to the version Settings › Slicing names, then `docker compose --profile slicer pull` and `docker compose --profile slicer up -d`.
+- A farm from before 1.0.12 (`image: printfarm-slicer:<version>`) is left alone; move it as described above first.
+
 ### Data and display
 
 - `./slicer-data` has uploaded custom profiles (`user-profiles`) and OrcaSlicer's data folder. The slice jobs are kept temporarily in `/tmp` in the container.
@@ -248,6 +262,18 @@ docker image rm ghcr.io/graabror/printfarm-slicer:<version>
 
 Also remove `PRINTFARM_SLICER_URL` from `printfarm.env`, so the app does not try to slice.
 
+## The camera add-on (optional)
+
+Camera pictures from X1, H2 and P2S printers need the program ffmpeg; P1 and A1 do not. printfarm does not ship it. "LAN-only liveview" must also be on at the printer.
+
+**With one line,** on printfarm installed with `printfarm-install-linux.sh`: `sudo sh printfarm-install-linux.sh --add camera`. It takes ffmpeg from a USB stick made with it, or else from its release page on GitHub (about 60 MB), checks it, puts it in `addons/` beside `compose.yaml`, and restarts printfarm. The folder is mounted read-only as `/opt/addons`.
+
+**By hand,** for example with the Docker line from ghcr.io: put an ffmpeg program for the machine's processor in `addons/ffmpeg` beside `compose.yaml` (`chmod 755 addons/ffmpeg`), add the line `- ./addons:/opt/addons:ro` under `volumes:` of the service `printfarm`, and run `docker compose up -d`. Settings › Add-ons then shows its version. `ffmpeg.lock` in `packaging/docker/` names the build printfarm is tested with.
+
+Another file: `PRINTFARM_FFMPEG=<path inside the container>` in `printfarm.env`. When it is set, only that file is used.
+
+**Remove it:** delete `addons/ffmpeg`. The camera box then says what is missing.
+
 ## The full OrcaSlicer in the browser (optional)
 
 The slicer service above has no screen: it runs OrcaSlicer from the command line. The full OrcaSlicer, to fix a model when automatic slicing fails, can run beside printfarm in the same Compose setup. It is the profile `orca-gui` in `compose.yaml`, with two services:
@@ -256,6 +282,8 @@ The slicer service above has no screen: it runs OrcaSlicer from the command line
 |---|---|
 | `orca-gui` | The OrcaSlicer image (`lscr.io/linuxserver/orcaslicer` by default). Not part of printfarm and not in our packages: Docker fetches it from its own source, or you load it from a file. It has no port on the host and sits on a network with no way out |
 | `orca-gate` | A small gate from the printfarm image. It is the only way in, on port 8443 with HTTPS, and it follows printfarm's login |
+
+**Add it with one line,** on printfarm installed with `printfarm-install-linux.sh`: `sudo sh printfarm-install-linux.sh --add orca`. It takes the image from a USB stick made with it (`third-party/orcaslicer-<arch>.tar`, checked against its checksum), or else fetches it from its source (about 1.3 GB), adds the gate's key and the profile, and restarts printfarm. By hand: "Turn it on" below.
 
 **What the login means.** OrcaSlicer has no login of its own, and its web interface has a terminal that is root inside its container. The gate lets in exactly those printfarm lets in as operators:
 

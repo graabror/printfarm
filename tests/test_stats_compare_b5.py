@@ -98,7 +98,7 @@ def test_page_says_what_is_compared_and_draws_the_graph(services):
         assert "Prints per day" in page and page.count('class="sc-col"') == 7
         assert 'class="sc-prev" data-h=' in page and 'class="sc-bad" data-h=' in page
         assert re.search(r'title="2 prints, 0 failed · Week before: 3"', page)
-        assert 'class="visually-hidden" aria-labelledby="statsChartH"' in page  # the numbers for a screen reader
+        assert '<div class="visually-hidden"><table aria-labelledby="statsChartH"' in page  # the numbers for a screen reader
         assert "Prints per hour" in c.get("/stats?p=today").text
         assert "Prints per month" in c.get("/stats?p=year").text
 

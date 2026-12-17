@@ -28,6 +28,8 @@ The app does not start and changes nothing. The log and the console show:
 
 What was done after the update (new jobs, changes to the setup) is not in the backup. Export the setup before rolling back if you have changed it since. Import it after the rollback if that version accepts it.
 
+**If you have set a VPN's address range** under **Using a VPN?** on Settings › Remote access, and go back to 1.0.20 or earlier: those versions do not know it, so the VPN's devices count as local again and go straight in. To keep them counting as outside, put the range in `PRINTFARM_REMOTE_NETS` ([configuration.md](configuration.md#login-and-networks)) before you go back.
+
 ## Export and import of the setup
 
 Under Settings › Backup › "Move the setup to another farm", or from the command line:
@@ -89,7 +91,7 @@ New versions are delivered as one signed file, `printfarm-update-<version>-<dock
 **What is tidied after an update:** the app removes update files that are not newer than the version that runs, and keeps the five newest backups from before an update. With Docker, the helper removes printfarm images older than the previous one; the image that runs and the one before it stay, so you can go back by hand. A server that has the helper from before 1.0.1 gets the new one by copying `printfarm-update` from the new Docker folder over the old file (the systemd units are the same).
 
 **The helper** runs outside the app, because the app does not have the rights to replace itself:
-- **Docker:** `printfarm-update` is in the folder with `compose.yaml`. It is installed once with `sudo ./printfarm-update install`, which sets up `printfarm-update.path` in systemd. It can also be run by hand with `sudo ./printfarm-update`. USB sticks are read from `/media` on the host (mounted as `/usb` in the container, read-only).
+- **Docker:** `printfarm-update` is in the folder with `compose.yaml`. It is installed once with `sudo ./printfarm-update install`, which sets up `printfarm-update.path` in systemd. Since 1.0.21 it also brings the slicer along ([docker.md](docker.md), "The slicer after an update"); a server with an older helper gets that by copying the three helper files from the new Docker folder and running the install line again, since `printfarm-update.path` changed. It can also be run by hand with `sudo ./printfarm-update`. USB sticks are read from `/media` on the host (mounted as `/usb` in the container, read-only).
 - **.deb:** `printfarm-updater.path` comes with the package and is enabled on install. USB sticks are read from the folders in `PRINTFARM_UPDATE_DIRS` in `/etc/printfarm/printfarm.env`, for example `/media`.
 
 The helper first asks the installed version whether the package is in order (`printfarm update-verify --request`). A package that has been changed or is not signed is never installed.
@@ -114,6 +116,6 @@ sha256sum --ignore-missing -c SHA256SUMS
 
 The first says `Signature Verified Successfully`, the second `OK` for each file you have. On a Mac, use `shasum -a 256 --ignore-missing -c SHA256SUMS` for the second.
 
-**The installer also compares itself** with `SHA256SUMS` and `SHA256SUMS.sig` when they lie beside `printfarm-installer.sh`, for example on the USB stick: it checks the signature with OpenSSL 3 and itself against the list, and stops before anything is changed if either does not match. That catches a wrong or damaged download, or a list for another version. It cannot prove that the file is printfarm's, since the key and the check are inside the file being checked: only the manual check above, with the key from the repository, does that. Without the two files, or without OpenSSL 3 on the machine, the installer says so in one line and goes on; its own payload is always checked against the checksums inside it.
+**The installers also compare themselves** with `SHA256SUMS` and `SHA256SUMS.sig` when they lie beside `printfarm-install-linux.sh` or `printfarm-deb-installer.sh`, for example on the USB stick: it checks the signature with OpenSSL 3 and itself against the list, and stops before anything is changed if either does not match. That catches a wrong or damaged download, or a list for another version. It cannot prove that the file is printfarm's, since the key and the check are inside the file being checked: only the manual check above, with the key from the repository, does that. Without the two files, or without OpenSSL 3 on the machine, the installer says so in one line and goes on. `printfarm-deb-installer.sh` always checks its own payload against the checksums inside it, and `printfarm-install-linux.sh` checks printfarm's files against the release's `SHA256SUMS`: the folder's own list on a USB stick, and the signed list when it fetches them from the release.
 
 For whoever makes the release: `python3 packaging/release.py sign-sums upload/SHA256SUMS` writes `SHA256SUMS.sig` with the release key, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` checks the signature and every file it lists.

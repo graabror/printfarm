@@ -155,6 +155,32 @@ def test_cli_request_prints_safe_shell_values(tmp_path, monkeypatch, capsys):
     assert cli.main(["update-verify", "--request"]) == 1
 
 
+GNU_DD = r"""#!PYTHON
+# GNU dd's "iflag=nofollow" for the helper's safe_copy, on machines whose dd lacks it (macOS); Linux uses its own dd
+import os, sys
+a = dict(x.split("=", 1) for x in sys.argv[1:])
+fd = os.open(a["if"], os.O_RDONLY | (os.O_NOFOLLOW if "nofollow" in a.get("iflag", "") else 0))
+left = int(a.get("count", "0")) * (1 << 20)
+with os.fdopen(fd, "rb") as src, open(a["of"], "wb") as dst:
+    while left > 0 and (chunk := src.read(min(left, 1 << 20))):
+        dst.write(chunk)
+        left -= len(chunk)
+"""
+
+
+def add_dd(bin_: Path) -> None:
+    """The helper copies with "dd iflag=nofollow" (GNU); give a stand-in where the system dd lacks it."""
+    import shutil
+    import sys
+    p = subprocess.run(["dd", "if=/dev/null", "of=/dev/null", "iflag=nofollow", "status=none"], capture_output=True)
+    if p.returncode != 0 or not shutil.which("timeout"):
+        (bin_ / "dd").write_text(GNU_DD.replace("PYTHON", sys.executable))
+        (bin_ / "dd").chmod(0o755)
+        if not shutil.which("timeout"):
+            (bin_ / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+            (bin_ / "timeout").chmod(0o755)
+
+
 FAKE_DOCKER = r"""#!/bin/sh
 echo "$*" >> "$LOG"
 case "$1 $2" in
@@ -191,6 +217,7 @@ def test_docker_helper_installs_or_rolls_back(tmp_path, health, state, port):
     for name, body in (("docker", FAKE_DOCKER), ("sleep", "#!/bin/sh\nexit 0\n"), ("flock", "#!/bin/sh\nexit 0\n")):
         (bin_ / name).write_text(body)
         (bin_ / name).chmod(0o755)
+    add_dd(bin_)
     (tmp_path / "verify").write_text(f"FILE=updates/staged/{b.name}\nBACKUP=backups/preupdate-1.zip\nVERSION=0.4.0~beta.2.3+gbbb\n"
                                      "TAG=0.4.0-beta.2.3-gbbb\nKIND=docker\nARCH=amd64\nPAYLOAD=printfarm-x-amd64.tar\n")
     (tmp_path / "health").write_text(health + "\n")
@@ -371,6 +398,7 @@ def _helper_farm(tmp_path, verify: str, docker: str = FAKE_DOCKER):
     for name, body in (("docker", docker), ("sleep", "#!/bin/sh\nexit 0\n"), ("flock", "#!/bin/sh\nexit 0\n")):
         (bin_ / name).write_text(body)
         (bin_ / name).chmod(0o755)
+    add_dd(bin_)
     (tmp_path / "verify").write_text(verify.replace("@FILE@", f"updates/staged/{b.name}"))
     (tmp_path / "health").write_text("healthy\n")
     env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
@@ -561,6 +589,7 @@ def test_docker_helper_writes_not_needed_for_an_old_request(tmp_path):
     for name, body in (("docker", FAKE_DOCKER), ("flock", "#!/bin/sh\nexit 0\n")):
         (bin_ / name).write_text(body)
         (bin_ / name).chmod(0o755)
+    add_dd(bin_)
     (tmp_path / "verify").write_text("Error: 0.4.0~beta.1 is not newer than the running version\n")
     env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
            "VERIFY": str(tmp_path / "verify"), "VERIFY_RC": "4", "PRINTFARM_DIR": str(d)}

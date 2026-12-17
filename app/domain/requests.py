@@ -663,8 +663,8 @@ class PrintRequests:
     def _dispatch(self, r: Dict[str, Any], pid: str, *, by: str, force_by: Optional[str] = None) -> int:
         f, _why = self._file_for(r, pid)
         jid = self.jobs.create_from_file(pid, f["id"] if f else r["file_id"], by, override_by=r.get("override_by"))
-        self.db.execute("UPDATE jobs SET request_id = ?, force_by = ?, slots = ?, timelapse = ?, record = ? WHERE id = ?",
-                        (r["id"], force_by, r.get("slots"), 1 if r.get("timelapse") else 0,
+        self.db.execute("UPDATE jobs SET request_id = ?, slots = ?, timelapse = ?, record = ? WHERE id = ?",
+                        (r["id"], r.get("slots"), 1 if r.get("timelapse") else 0,
                          1 if r.get("record") else 0, jid))  # multi-filament: the mapping chosen when sending
         src = self.jobs.archive.get(r["file_id"]) or {}
         if r.get("material") and (src.get("profile") or {}).get("format") != "source":
@@ -678,7 +678,7 @@ class PrintRequests:
         except Exception as exc:  # noqa: BLE001  JobError: shown on the job; the next round assesses again
             log.info("Request %s: transfer to %s not started (%s)", r["id"], pid, type(exc).__name__)
         try:
-            self.jobs.queue(jid, force_by or by)
+            self.jobs.queue(jid, force_by or by, force_by=force_by)
         except Exception as exc:  # noqa: BLE001  the printer became busy in the meantime: the job is given back
             log.info("Request %s: start on %s not queued (%s)", r["id"], pid, type(exc).__name__)
         return jid

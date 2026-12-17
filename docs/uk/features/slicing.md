@@ -1,4 +1,4 @@
-<!-- translated from docs/features/slicing.md at d14c9deae323 -->
+<!-- translated from docs/features/slicing.md at 81c9de848661 -->
 # Автоматичне нарізання
 
 Адміністратор може ввімкнути чи вимкнути нарізання в Налаштування › Функції ([посібник користувача](../../../app/web/help/user-guide.uk.md#функції-які-можна-вимкнути)). Нове встановлення має його ввімкненим лише тоді, коли є слайсер (служба слайсера або тека чи шлюз повного OrcaSlicer); якщо ввімкнути без нього, сторінка «Функції» й Налаштування › Нарізання пояснюють, як його додати (Налаштування › Доповнення). Встановлення з часу до 1.0.16 зберігає те, що мало.
@@ -84,7 +84,7 @@ browser → printfarm (the app) ──HTTP──▶ printfarm-slicer (separate s
 
 ## Налаштування
 
-- **Налаштування › Доповнення** показує, чи встановлено слайсер і чи він відповідає, і дає рядок, що додає його для способу, яким установлено цей printfarm (`app/install_track.py`): `--add slicing` інсталятора для Docker або як перейти на Docker для простого способу. Сам застосунок нічого не запускає.
+- **Налаштування › Доповнення** показує, чи встановлено слайсер і чи він відповідає, і дає рядок, що додає його для способу, яким установлено цей printfarm (`app/install_track.py`): `printfarm-install-linux.sh --add slicer` для Docker із цього інсталятора, `--add slicing` для рядка Docker з ghcr.io або як перейти на Docker для простого способу. Сам застосунок нічого не запускає.
 
 - Застосунок: `PRINTFARM_SLICER_URL` і `PRINTFARM_SLICER_KEY`.
 - Служба: `PRINTFARM_SLICER_BIN`, `PRINTFARM_SLICER_PROFILES`, `PRINTFARM_SLICER_KEY` і необов'язково `PRINTFARM_SLICER_USER_PROFILES`, `PRINTFARM_SLICER_DATADIR` і `PRINTFARM_SLICER_XVFB=1`.

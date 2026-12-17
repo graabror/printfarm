@@ -1,31 +1,27 @@
 {% extends "settings_base.html" %}
 {% block title %}{{ t('remote.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/access.js') }}" defer></script>{% endblock %}
 {% block settings %}
 <h2>{{ t('remote.title') }}</h2>
 <p class="note">{{ t('remote.help') }}</p>
-
-<section class="panel narrow" aria-labelledby="rm-state">
-  <h3 id="rm-state">{{ t('remote.state') }}</h3>
-  <p><span class="chip {{ 'ok' if remote_on else 'bad' }}">{{ t('remote.on') if remote_on else t('remote.off') }}</span></p>
-  <form method="post" action="/admin/remote" class="inline"{% if remote_on %} data-confirm="{{ t('remote.off_confirm') }}" data-confirm-ok="{{ t('remote.turn_off') }}" data-confirm-danger{% endif %}>
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ 0 if remote_on else 1 }}">
-    <button type="submit" class="btn{{ ' danger' if remote_on else ' primary' }}">{{ t('remote.turn_off') if remote_on else t('remote.turn_on') }}{% if remote_on %}…{% endif %}</button>
-  </form>
-  {% if here_remote %}<p class="error-text">{{ t('remote.you_are_remote') }}</p>{% endif %}
+<div class="access-page">
+{% if acc.forced_off %}<div class="warn-box" role="note"><p>{{ t('access.forced_off') if acc.has_admin else t('access.forced_off_admin') }}</p></div>{% endif %}
+{% if acc.hides_addresses and not acc.now.local %}<div class="warn-box" role="note"><p><b>{{ t('access.hidden_title') }}</b> {{ t('access.hidden_text') }}</p></div>{% endif %}
+<section class="panel">
+  {% with access_next='/admin/remote' %}{% include "_access_form.html" %}{% endwith %}
+</section>
+<p class="small">{{ t('access.your_device') }} <span class="tnum">{{ acc.here_ip }}</span>, <b>{{ t('access.from_outside') if acc.here_remote else t('access.on_local') }}</b></p>
+<details class="panel signins">
+  <summary class="signins-head"><h3>{{ t('access.how') }}</h3></summary>
+  <p class="note">{{ t('access.how_help') }}</p>
   <dl class="kv">
-    <dt>{{ t('remote.login_mode') }}</dt><dd>{{ t('remote.mode.' ~ mode) }}</dd>
     <dt>{{ t('remote.local_nets') }}</dt><dd class="tnum">{{ local_nets | join(', ') }}</dd>
-    <dt>{{ t('remote.remote_nets') }}</dt><dd class="tnum">{{ remote_nets | join(', ') if remote_nets else '–' }}</dd>
+    <dt>{{ t('access.how_vpn_env') }}</dt><dd class="tnum">{{ acc.vpn_env or '–' }}</dd>
     <dt>{{ t('remote.forwarded') }}</dt><dd>{{ t('remote.yes') if trust_forwarded else t('remote.no') }}</dd>
-    <dt>{{ t('remote.your_address') }}</dt><dd class="tnum">{{ here_ip }} ({{ t('remote.from_remote') if here_remote else t('remote.from_local') }})</dd>
+    <dt>{{ t('access.how_login') }}</dt><dd>{{ t('loginmode.where_app') if mode_from_app else t('loginmode.where_env') }}</dd>
   </dl>
-  {% if mode == 'off' %}<p class="error-text">{{ t('remote.mode_off_warning') }}</p>{% endif %}
-</section>
-
-<section class="panel narrow" id="login-mode">
-  {% with login_mode_next='/admin/remote' %}{% include "_login_mode.html" %}{% endwith %}
-  <p class="muted small">{{ t('loginmode.where_app') if mode_from_app else t('loginmode.where_env') }}</p>
-</section>
+</details>
+</div>
 
 {# Remote sign-ins (feedback round 2026-12-09, item 22): folded, the sums first, then one line per user. Every number is an
    aggregate query (app/domain/remote_signins.py), so years of rows stay fast. #}

@@ -19,6 +19,7 @@ services:
     volumes:
       - ./data:/data              # database, file archive, images, backups and secret.key
       - /media:/usb:ro,rslave     # USB sticks with updates (Settings → Update), read only
+      - ./addons:/opt/addons:ro   # the camera add-on (ffmpeg), put there by printfarm-install-linux.sh; may be empty
       - ./orca-exchange:/exchange # shared with the full OrcaSlicer, when that is turned on (see below)
     environment:
       PRINTFARM_UPDATE_DIRS: /usb

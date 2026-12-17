@@ -1,0 +1,47 @@
+{# Who gets in (farm-46): on Settings › Remote access, and in the setup, step 2, without the VPN. Two choices and one
+   Save, posted to admin_remote_set (app/web/app.py). js/access.js shows the password only when it is needed, and asks
+   first when the person would shut themselves out. Needs: acc (access_ctx), access_next, csrf, anonymous. #}
+{% set full = access_next == '/admin/remote' %}
+<form method="post" action="/admin/remote" class="form access-form" id="accessForm" data-vpn="{{ acc.vpn_saved }}"
+  {% if acc.now.local %}data-local{% endif %} {% if acc.here_remote and acc.now.outside %}data-shut-out="{{ t('access.shut_out_ask') }}" data-shut-out-ok="{{ t('access.shut_out_ok') }}"{% endif %}>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ access_next }}">
+  <input type="hidden" name="access" value="1">
+  <ul class="feat-list">
+    <li class="feat{% if acc.now.outside %} on{% endif %}">
+      <label class="check"><input type="checkbox" name="outside" value="1" {% if acc.outside %}checked{% endif %} {% if not acc.has_admin and not acc.now.outside %}disabled{% endif %} aria-describedby="ac-out"> <b>{{ t('access.outside') }}</b></label>
+      <p class="note" id="ac-out">{{ t('access.outside_help') }}</p>
+      {% if acc.here_remote and acc.now.outside %}<p class="warn-note small">{{ t('access.you_are_outside') }}</p>{% endif %}
+    </li>
+    <li class="feat{% if acc.now.local %} on{% endif %}">
+      <label class="check"><input type="checkbox" name="local" value="1" {% if acc.local %}checked{% endif %} {% if not acc.has_admin and not acc.now.local %}disabled{% endif %} aria-describedby="ac-loc"> <b>{{ t('access.local') }}</b></label>
+      <p class="note" id="ac-loc">{{ t('access.local_help') }}</p>
+    </li>
+  </ul>
+  {% if not acc.has_admin %}<p class="note">{{ t('loginmode.needs_admin') }} <a href="/login">{{ t('loginmode.make_admin') }}</a></p>{% endif %}
+  {% if full %}
+  <details class="signins access-vpn" id="vpn"{% if acc.vpn_error or acc.vpn != acc.vpn_saved %} open{% endif %}>
+    <summary class="signins-head"><h3>{{ t('access.vpn') }}</h3>
+      <span class="muted small">{{ t('access.vpn_set', nets=acc.vpn_all) if acc.vpn_all else (t('access.vpn_none_login') if acc.now.local else t('access.vpn_none')) }}</span></summary>
+    <p class="note">{{ t('access.vpn_help') }}</p>
+    <label>{{ t('access.vpn_range') }}
+      <input name="vpn" value="{{ acc.vpn }}" placeholder="10.99.0.0/24" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="vpn-where{% if acc.vpn_error %} vpn-err{% endif %}"{% if acc.vpn_error %} aria-invalid="true"{% endif %}>
+    </label>
+    {% if acc.vpn_error %}<p class="error-text small" id="vpn-err" role="alert">{{ m(acc.vpn_error) }}</p>{% endif %}
+    <p class="muted small" id="vpn-where">{{ t('access.vpn_where') }}</p>
+    {% if feature('slicer_link') %}<p class="muted small">{{ t('access.vpn_slicer') }}</p>{% endif %}
+    {% if acc.vpn_env %}<p class="muted small">{{ t('access.vpn_env', nets=acc.vpn_env) }}</p>{% endif %}
+    {% if acc.vpn_suggest %}<div class="actions"><button type="button" class="btn" id="vpnHere" data-net="{{ acc.vpn_suggest }}" hidden>{{ t('access.vpn_here') }}</button></div>{% endif %}
+  </details>
+  {% else %}<p class="muted small">{{ t('access.vpn_later') }}</p>{% endif %}
+  {% if not anonymous and (acc.now.local or (full and acc.vpn_saved)) %}
+  <div id="accessPw">
+    <label>{{ t('loginmode.password') }}
+      <input name="password" type="password" autocomplete="current-password">
+    </label>
+    <p class="muted small">{{ t('loginmode.password_help') }}</p>
+  </div>
+  {% endif %}
+  {% if acc.error %}<p class="error-text" role="alert">{{ m(acc.error) }}</p>{% endif %}
+  <div class="actions"><button type="submit" class="btn primary">{{ t('act.save') }}</button></div>
+</form>

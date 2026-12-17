@@ -91,50 +91,6 @@ def test_skipping_everything_changes_nothing(tmp_path):
     assert Features(svc.db).all() == before and access.mode == "remote" and not access.mode_from_app
 
 
-def test_who_must_log_in_is_chosen_in_the_app_and_less_strict_needs_the_password(tmp_path):
-    svc = Services(str(tmp_path / "db.sqlite3"))
-    c, access = _client(svc, mode="remote", local=True)
-    with c:
-        login(c)
-        page = c.get("/admin/remote").text
-        assert 'action="/admin/login-mode"' in page and "Now from the installation" in page
-        # "nobody" is refused while access from outside is on (security review, MEDIUM)
-        r = c.post("/admin/login-mode", data={"csrf": _csrf(page), "mode": "off", "password": ADMIN_PW,
-                                              "next": "/setup?step=2"})
-        assert access.mode == "remote"
-        assert "cannot be chosen while access from outside is on" in r.text  # the refusal is shown, not dropped
-        c.post("/admin/remote", data={"csrf": _csrf(page), "on": "0"})
-        r = c.post("/admin/login-mode", data={"csrf": _csrf(page), "mode": "off", "password": "wrong", "next": "/admin/remote"})
-        assert access.mode == "remote" and "log in and type your password" in r.text
-        c.post("/admin/login-mode", data={"csrf": _csrf(page), "mode": "off", "password": ADMIN_PW, "next": "/admin/remote"})
-        assert access.mode == "off" and access.mode_from_app
-        # and access from outside cannot be turned on while nobody logs in
-        r = c.post("/admin/remote", data={"csrf": _csrf(page), "on": "1"})
-        assert "cannot be turned on while nobody logs in" in r.text
-        from app.web.access import remote_access_on
-        assert not remote_access_on(svc.db)
-        r = c.post("/admin/login-mode", data={"csrf": _csrf(page), "mode": "all", "next": "https://evil.example/"},
-                   follow_redirects=False)
-        assert access.mode == "all" and r.headers["location"] == "/admin/remote"  # no stricter password; no open redirect
-    # the choice is kept: a restart with another value in the environment still uses it
-    assert AccessPolicy(svc.auth, mode="off").mode == "all"
-
-
-def test_wrong_passwords_in_the_mode_form_never_lock_the_normal_login(tmp_path):
-    svc = Services(str(tmp_path / "db.sqlite3"))
-    c, access = _client(svc, mode="all", local=True)
-    with c:
-        login(c)
-        page = c.get("/admin/remote").text
-        for _ in range(8):
-            c.post("/admin/login-mode", data={"csrf": _csrf(page), "mode": "remote", "password": "wrong",
-                                              "next": "/admin/remote"})
-        assert access.mode == "all"
-        c.cookies.clear()
-        login(c)  # the normal login still works
-        assert c.get("/admin/users").status_code == 200
-
-
 def test_a_start_with_nobody_logging_in_and_access_from_outside_turns_the_latter_off(tmp_path):
     """Security review, MEDIUM: e.g. PRINTFARM_REQUIRE_LOGIN=off in the environment and Remote access on."""
     from app.web.access import remote_access_on, set_remote_access
@@ -151,7 +107,7 @@ def test_a_start_with_nobody_logging_in_and_access_from_outside_turns_the_latter
     with c:
         page = c.get("/attention").text
         assert "Access from outside was turned off at start-up" in page
-        c.post("/admin/remote", data={"csrf": _csrf(c.get("/admin/remote").text), "on": "0"})
+        c.post("/admin/remote", data={"csrf": _csrf(c.get("/admin/remote").text), "access": "1"})
     c, access = _client(svc, mode="off", local=True)
     with c:
         assert "Access from outside was turned off at start-up" not in c.get("/attention").text
@@ -257,8 +213,9 @@ def test_a_stricter_choice_needs_an_administrator_to_log_in_with(tmp_path):
     with c:
         page = c.get("/setup?step=2").text  # login off: this device is an administrator without logging in
         assert "Make one first" in page
-        c.post("/admin/login-mode", data={"csrf": _csrf(page), "mode": "all", "next": "/setup?step=2"})
-        assert access.mode == "off"
+        for box in ("local", "outside"):
+            r = c.post("/admin/remote", data={"csrf": _csrf(page), "access": "1", box: "1", "next": "/setup?step=2"})
+            assert access.mode == "off" and "Make an administrator first" in r.text
 
 
 def test_getting_started_ticks_itself_off_and_hides_for_the_farm(tmp_path):

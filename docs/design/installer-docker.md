@@ -153,6 +153,38 @@ The operator wants the installer to do this. It is the step with the most to los
 
 Built 2026-12-07 as described in [usb.md](../operations/usb.md). Two things differ from the list above. The backup is taken after the old service is stopped, not before the Docker side is prepared, so that nothing printfarm writes in between is lost. And the data is copied, not shared: the old data folder is the untouched copy to go back to.
 
+## One installer per platform (operator 2026-12-11)
+
+The second design: one file per platform, Docker only. Linux is built first; Mac and Windows follow on their own
+branches. The `.deb` keeps a separate installer.
+
+| | Before | Now (Linux) |
+|---|---|---|
+| Files | `printfarm-installer.sh` (`.deb` or Docker, both `.deb` inside), `install-docker.sh`, the stick tool | `printfarm-install-linux.sh` (Docker, the stick tool inside); `printfarm-deb-installer.sh` (the `.deb` only) |
+| First question | Simple or with Docker | 1) Install on this machine, 2) Make an installer USB stick |
+| Before the questions | Nothing | A scan of the machine on one screen: system, processor, memory, free disk, Docker, printfarm, port, files |
+| Add-ons | Slicing as the way; the full OrcaSlicer only from a stick | One at a time: automatic slicing (yes where it fits), the full OrcaSlicer (no). The camera add-on comes later |
+| printfarm's files | The folder beside the file | The folder beside the file, or the release of the installer's own version, fetched after the yes |
+| Login | Asked; the administrator made in Terminal | Not asked: only from outside the local network (`remote`); the first administrator is made in the browser |
+| No keyboard | The default way | Looks only, like `--check`; `--yes` installs with the defaults and fetches what they need |
+| A `.deb` installation | Enter updates it; 2 moves it | Enter leaves it as it is; 2 moves it |
+
+The decisions (S1–S11, in Norwegian with the operator): the installer is small and fetches its own version only after
+a yes (S1); the `.deb` way is today's installer trimmed (S2); a `.deb` installation is offered the move and Enter
+leaves it (S3); updates stay with the small helper that runs `docker pull` and `up -d` (S4); Docker Desktop is not on
+the stick, as its terms do not allow it to be passed on (S5); the first account is made in the browser and login is
+"only from outside" by default on every platform (S6); a machine that is too small is warned about and nothing is
+changed (S7); Windows keeps the data in a Docker volume (S8); the old file names stay for one release (S9); no code
+signing for now (S10); the order is Linux, Mac, Windows (S11).
+
+The stick keeps the layout the stick tool writes (`printfarm-docker-<version>/`, `docker/`, `slicer/`,
+`third-party/`), so that the checks the installer already makes on it are reused. The stick tool asks which
+machines the stick is for (all by default), and then for the add-ons.
+
+**The questions (operator 2026-12-16).** One question for the add-ons, in the installer and in the stick maker: the
+recommended choices, or one at a time. A yes or no is always `y` or `n`, and numbers only choose between things. A
+taken port gives the next free one as a choice; with nobody to ask, it stops, as an address is never changed unseen.
+
 ## Still open
 
 1. **The size** of the stick, and of "everything": Docker's packages are about 70 MB per system and processor (85 MB for Debian with the system's packages and list), and 650 MB for everything (measured in I3b). Our images come on top.

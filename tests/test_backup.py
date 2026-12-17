@@ -211,6 +211,34 @@ def test_restore_only_unpacks_checked_files_and_paths_point_into_files_dir(tmp_p
     assert Path(row["stored_path"]).exists()
     assert Path(row["thumb_path"]).parent.resolve() == (new / "files").resolve()  # not /etc/passwd
 
+
+def test_a_stop_while_an_earlier_restore_is_cleared_leaves_the_files_in_use(tmp_path, monkeypatch):
+    """Kvalitet, N6: the half-cleared folder was taken for a restore past the swap and put in place of the files."""
+    data, db, b = _setup(tmp_path)
+    z = b.create(live_db=db)
+    b.stage(z, live_db=db)
+    (data / "files" / "new.gcode").write_text("made after the backup")
+    pending, real = data / "restore-pending", shutil.rmtree
+
+    def stopped(path, *a, **kw):
+        if Path(path) == pending:
+            (pending / "printfarm.sqlite3").unlink()
+            (pending / "files" / "abc.gcode.3mf").unlink()
+            raise KeyboardInterrupt
+        return real(path, *a, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "rmtree", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            b.stage(z, live_db=db)
+    db._conn.close()
+    assert apply_pending(data, data / "printfarm.sqlite3", data / "secret.key") is None
+    assert (data / "files" / "new.gcode").exists() and (data / "files" / "abc.gcode.3mf").exists()
+    b.stage(z)  # and the restore can be chosen again
+    assert apply_pending(data, data / "printfarm.sqlite3", data / "secret.key") is not None
+    assert not (data / "files" / "new.gcode").exists() and (data / "files" / "abc.gcode.3mf").exists()
+
+
 # --- nettsiden ------------------------------------------------------------------------------
 def test_backup_page_admin_only_and_check_flow(tmp_path, clock):
     from fastapi.testclient import TestClient

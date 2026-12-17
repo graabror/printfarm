@@ -118,7 +118,7 @@ def test_every_shipped_compose_file_publishes_ipv4_only():
         app_ports = re.search(r"\n  printfarm:\n(.*?)\n  \w", text, re.S).group(1)
         published = re.findall(r'^\s*-\s*"([^"]+:8000)"', app_ports, re.M)
         assert published and all(p.startswith("0.0.0.0:") for p in published), (name, published)
-    usb = (ROOT / "packaging" / "usb" / "installer.sh").read_text(encoding="utf-8")
+    usb = (ROOT / "packaging" / "usb" / "install-linux.sh").read_text(encoding="utf-8")
     assert 'echo "      - \\"0.0.0.0:$P:8000\\""' in usb  # the extra ports of a moved installation
     docs = (ROOT / "docs" / "operations" / "docker.md").read_text(encoding="utf-8")
     assert '"0.0.0.0:8000:8000"' in docs and "Why not IPv6" in docs

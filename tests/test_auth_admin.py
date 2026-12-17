@@ -470,7 +470,7 @@ def test_archive_moves_the_printer_to_its_own_part_and_export_needs_a_tick(setup
 
 def test_language_switch_on_a_page_answering_a_form_goes_back_to_the_form(setup):
     """An error after a POST is shown at the POST address, which cannot be opened again: the switch returns to
-    the page the form was on (the referrer, from this site only), or to the start page."""
+    the page the form was on (the referrer, from this site only), or to the page the form belongs to."""
     svc, _, c = setup
     svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,nb', '2026-12-08')")
     with c:
@@ -482,9 +482,28 @@ def test_language_switch_on_a_page_answering_a_form_goes_back_to_the_form(setup)
         assert r.status_code == 400 and 'href="/lang/nb?next=/admin/printers"' in r.text
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)},
                    headers={"referer": "https://elsewhere.example/admin/printers"})
-        assert 'href="/lang/nb?next=/"' in r.text and "elsewhere" not in r.text
+        assert 'href="/lang/nb?next=/admin/printers"' in r.text and "elsewhere" not in r.text
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)})
-        assert 'href="/lang/nb?next=/"' in r.text
+        assert 'href="/lang/nb?next=/admin/printers"' in r.text
+
+
+def test_language_switch_after_an_error_on_a_printer_works_for_an_operator(setup):
+    """Quality review 2026-12-16: it led to the list of printers, which only administrators may open."""
+    svc, _, c = setup
+    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,nb', '2026-12-08')")
+    svc.auth.create_user("ola", "operator-password", "operator")
+    with c:
+        login(c)
+        c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/admin/printers/new?vendor=bambu").text)})
+        pid = svc.db.one("SELECT id FROM printers")["id"]
+        c.cookies.clear()
+        login(c, "ola", "operator-password")
+        page = c.get(f"/admin/printers/{pid}/edit").text
+        r = c.post(f"/admin/printers/{pid}", data={**BAMBU, "name": "", "access_code": "", "csrf": csrf_of(page)})
+        assert r.status_code == 400
+        to = re.search(r'href="(/lang/nb[^"]*)"', r.text).group(1)
+        assert to == f"/lang/nb?next=/admin/printers/{pid}/edit"
+        assert c.get(to, follow_redirects=True).status_code == 200
 
 
 def _address_rows(svc):

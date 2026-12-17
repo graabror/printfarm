@@ -454,7 +454,7 @@ def test_a_code_without_text_gets_a_hint_from_its_neighbours_on_the_same_model()
         return (f"hms_en_{dev}.json", json.dumps({"ver": 1, "data": {"device_hms": {"en": [
             {"ecode": c, "intro": t} for c, t in rows]}, "device_error": {"en": []}}}).encode())
     hms.import_files([
-        f("22E", [("0500060000020070", ""), ("0500060000020071", "The camera recording on the USB storage stopped."),
+        f("22E", [("0500060000020070", ""), ("0500060000020074", ""), ("0500060000020071", "The camera recording on the USB storage stopped."),
                   ("0500060000020072", "Writing to the USB storage failed."),
                   ("0500060000020073", "The camera and USB storage are busy."),
                   ("0300010000010001", "Heatbed abnormal."), ("0300010000010002", "The nozzle fan is stuck."),
@@ -465,12 +465,15 @@ def test_a_code_without_text_gets_a_hint_from_its_neighbours_on_the_same_model()
     assert hms.families("HMS_0500_0600_0002_0070", "22E") == ("storage", "camera")
     assert hms.families("HMS_0300_0100_0001_0009", "22E") == ()  # heatbed, fan, door: they do not agree
     tr = Translator(db)
-    v = view("PRINTING", errors=[{"code": "HMS_0500_0600_0002_0070", "severity": "warning", "message": None}])
+    # 0070 itself is now a note with the app's own text (tests/test_hms_notes.py); 0074 stands in for a code
+    # without text
+    assert hms.families("HMS_0500_0600_0002_0074", "22E") == ("storage", "camera")
+    v = view("PRINTING", errors=[{"code": "HMS_0500_0600_0002_0074", "severity": "warning", "message": None}])
     item = tile(v, tr, "en", hms=hms, device="22E")["errors"][0]
     assert item["text"] is None and item["hint"] == "USB storage or the camera" and item["severity"] == "warning"
-    tr.set_override("en", "hms.HMS_0500_0600_0002_0070", "The USB stick cannot be read.", "t", "now")
+    tr.set_override("en", "hms.HMS_0500_0600_0002_0074", "The USB stick cannot be read.", "t", "now")
     item = tile(v, tr, "en", hms=hms, device="22E")["errors"][0]
-    assert item["text"] == "The USB stick cannot be read." and item["hint"] is None
+    assert item["text"] == "The USB stick cannot be read." and item["hint"] is None and item["own"] is True
 
 
 def test_the_tile_says_warning_or_error_as_the_printer_does():

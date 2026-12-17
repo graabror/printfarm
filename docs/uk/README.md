@@ -1,9 +1,9 @@
-<!-- translated from README.md at ec7474bcc34c -->
+<!-- translated from README.md at a1af01bd8a8f -->
 # printfarm
 
 Локальний вебзастосунок для ферми принтерів Bambu Lab і Prusa. Він безпосередньо зв'язується з принтерами в локальній мережі: з Bambu Lab — через локальні інтерфейси (Developer Mode), з Prusa — через PrusaLink. Хмарний обліковий запис та інтернет не потрібні: запуск, вхід і все, що завантажує браузер, надходить із комп'ютера самої ферми.
 
-Версія 1.0.20 у розробці; найновіший випуск — 1.0.19. Завантажте його з [Releases](https://github.com/graabror/printfarm/releases). Що ще не перевірено на справжніх пристроях, описано в [docs/release-1.0.md](../release-1.0.md). Типова мова застосунку — англійська; норвезьку й українську можна обрати окремо на кожному пристрої.
+Версія 1.0.21 у розробці; найновіший випуск — 1.0.20. Завантажте його з [Releases](https://github.com/graabror/printfarm/releases). Що ще не перевірено на справжніх пристроях, описано в [docs/release-1.0.md](../release-1.0.md). Типова мова застосунку — англійська; норвезьку й українську можна обрати окремо на кожному пристрої.
 
 > **Безпека.** 3D-принтер, що друкує без нагляду, створює ризик пожежі. printfarm не є засобом безпеки: він показує дані принтерів і може помилятися чи запізнюватися. Дотримуйтеся інструкцій виробника принтера й установіть виявлення диму там, де стоять принтери. Програма надається без жодних гарантій.
 
@@ -24,13 +24,13 @@
 
 ### 1. Комп'ютер printfarm має інтернет
 
-**ПК з Linux або Raspberry Pi 4 чи 5** (Ubuntu 24.04 або 26.04, Debian 12 або 13, Raspberry Pi OS 64-bit). Відкрийте Terminal на комп'ютері й вставте:
+**ПК з Linux або Raspberry Pi 4 чи 5** (Ubuntu 24.04 або 26.04, Debian 12 або 13, Raspberry Pi OS 64-bit). printfarm працює там у Docker, а інсталятор сам установлює Docker, якщо його немає. Відкрийте Terminal на комп'ютері й вставте:
 
 ```bash
-wget -O printfarm-installer.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh && sudo sh printfarm-installer.sh
+wget -O printfarm-install-linux.sh https://github.com/graabror/printfarm/releases/latest/download/printfarm-install-linux.sh && sudo sh printfarm-install-linux.sh
 ```
 
-Покроково й що робити в разі зупинки: [docs/operations/install-linux.md](operations/install-linux.md).
+Натисніть Enter для `1`, «Install printfarm on this machine». Він покаже, що знайшов на комп'ютері, порекомендує доповнення для нього, які приймає натискання Enter (автоматичне нарізання: так; повний OrcaSlicer у браузері: ні; камера для принтерів X1, H2 і P2S: так) і перелічить, що завантажить з інтернету. Доки ви не натиснете там Enter, нічого не завантажується й не змінюється. Покроково й що робити в разі зупинки: [docs/operations/install-linux.md](operations/install-linux.md).
 
 **Mac або ПК з Windows** запускає printfarm у Docker. Коли Docker Desktop установлено й запущено, на Mac у Terminal:
 
@@ -50,29 +50,31 @@ irm https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/i
 
 Для ПК з Linux або Raspberry Pi з тими самими системами, що й вище.
 
-1. На будь-якому іншому комп'ютері з інтернетом завантажте програму для флешки й двічі клацніть її: [для Mac](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip) (відкрийте zip, потім `printfarm-stick.command`) або [для Windows](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip) (відкрийте zip, потім `printfarm-stick.cmd`). На Linux: `sh printfarm-stick.sh` з [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh). Вона завантажує потрібне для флешки зі сторінки випуску printfarm, перевіряє кожен файл і записує все на USB-флешку.
-2. Спершу вона питає одне. Автоматичне нарізання означає, що printfarm сам створює файл для друку з 3D-моделі (STL або 3MF без налаштувань друку); без нього ви надсилаєте файли, які самі нарізали в OrcaSlicer, Bambu Studio чи PrusaSlicer. **Так** (рекомендовано, типово): автоматичному нарізанню потрібен Docker, також без мережі, тому флешка містить printfarm у Docker, Docker і слайсер для кожної системи й процесора, на яких працює printfarm, близько 1,7 ГБ; програма показує розмір, перш ніж завантажувати щось велике. **Ні:** сам printfarm, один файл близько 50 МБ; нарізання можна додати пізніше новою флешкою. Використовуйте флешку з FAT32 або exFAT, як більшість нових флешок.
+1. На будь-якому іншому комп'ютері з інтернетом завантажте програму для флешки й двічі клацніть її: [для Mac](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip) (відкрийте zip, потім `printfarm-stick.command`) або [для Windows](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip) (відкрийте zip, потім `printfarm-stick.cmd`). На Linux: `sh printfarm-install-linux.sh` з [printfarm-install-linux.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-install-linux.sh) і `2`, «Make an installer USB stick for another machine». Вона завантажує потрібне для флешки, перевіряє кожен файл і записує все на USB-флешку.
+2. Вона питає, на які комп'ютери флешка має встановлювати printfarm, а потім які доповнення взяти; саме натискання Enter обидва рази дає рекомендовану відповідь. **Усі** (рекомендовано): флешка підходить для кожної системи й процесора, на яких працює printfarm, тож не треба знати, що має комп'ютер printfarm. Автоматичне нарізання означає, що printfarm сам створює файл для друку з 3D-моделі (STL або 3MF без налаштувань друку); без нього ви надсилаєте файли, які самі нарізали в OrcaSlicer, Bambu Studio чи PrusaSlicer. **Так** (рекомендовано, типово). Повний OrcaSlicer у браузері: ні, якщо ви самі його не виберете. Камера, для знімків із принтерів X1, H2 і P2S: так. Флешка містить printfarm у Docker, сам Docker і доповнення: близько 1,9 ГБ з автоматичним нарізанням; програма показує розмір, перш ніж завантажувати щось велике. Використовуйте флешку щонайменше на 4 ГБ з FAT32 або exFAT, як більшість нових флешок.
 3. Вставте флешку в комп'ютер printfarm, відкрийте там Terminal і вставте рядок. Якщо на цьому комп'ютері є вікна й миша:
 
 ```bash
-sudo sh /media/*/*/printfarm-installer.sh
+sudo sh /media/*/*/printfarm-install-linux.sh
 ```
 
 Лише текст, без вікон: рядок для цього — у кроці 3 в [install-usb.md](operations/install-usb.md#встановлення-з-флешки).
 
-Коли флешка містить автоматичне нарізання, інсталятор питає, чи встановлювати з ним; сама клавіша Enter означає «так». Без програми для флешки, лише для простого способу: самі скопіюйте [printfarm-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-installer.sh) безпосередньо на USB-флешку.
+Натисніть Enter для `1`, «Install printfarm on this machine», і ще раз Enter для рекомендованих доповнень. З інтернету нічого не завантажується.
+
+printfarm без Docker, з пакета `.deb`: самі скопіюйте [printfarm-deb-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-deb-installer.sh) безпосередньо на USB-флешку ([docs/operations/deb.md](../operations/deb.md)). Доповнень він не має: автоматичному нарізанню потрібен Docker, також без мережі.
 
 Покроково, з пам'яткою для друку: [docs/operations/install-usb.md](operations/install-usb.md).
 
 ### Після встановлення
 
-Кожен спосіб наприкінці показує адресу printfarm, наприклад `http://printfarm.local` або `http://192.168.1.50:8000`. Відкрийте її в браузері. Перший візит відкриває майстер налаштування: мова, назва ферми, кому потрібен вхід, перші принтери й які функції використовувати; кожен крок можна пропустити, а принтери можна додати й пізніше в Налаштування › Принтери. Якщо адміністратора не створено, а сторінка входу просить код налаштування, виконайте `sudo printfarm setup-code` на комп'ютері printfarm (у Docker: `docker compose exec printfarm printfarm setup-code` у теці printfarm). Далі допоможе [посібник користувача](../../app/web/help/user-guide.uk.md).
+Кожен спосіб наприкінці показує адресу printfarm, наприклад `http://printfarm.local:8000` або `http://192.168.1.50:8000`. Відкрийте її в браузері й одразу створіть там першого адміністратора: поки адміністратора немає, його може створити перший, хто відкриє printfarm. Перший візит відкриває майстер налаштування: мова, назва ферми, кому потрібен вхід, перші принтери й які функції використовувати; кожен крок можна пропустити, а принтери можна додати й пізніше в Налаштування › Принтери. Якщо сторінка входу просить код налаштування, виконайте `docker compose exec printfarm printfarm setup-code` у теці printfarm на комп'ютері printfarm (`/opt/printfarm-docker`, із `sudo`; з `.deb`: `sudo printfarm setup-code`). Далі допоможе [посібник користувача](../../app/web/help/user-guide.uk.md).
 
 - Оновлення: [docs/operations/update.md](operations/update.md). Зміни за версіями: [CHANGELOG.md](../../CHANGELOG.md).
 - Усі налаштування: [docs/operations/configuration.md](../operations/configuration.md).
 - Щоденна робота, відкат і видалення: [docs/operations/deb.md](../operations/deb.md) без Docker, [docs/operations/docker.md](../operations/docker.md) з Docker. Там само описано ручне встановлення Docker із файлів випуску й пакета `.deb`. Усі файли є на сторінці [Releases](https://github.com/graabror/printfarm/releases).
 
-Кому потрібен вхід, обирають під час встановлення: нікому, лише пристроям поза локальною мережею (типово) або всім. Пізніше це можна змінити в Налаштування › Віддалений доступ. З **Ніхто** кожен пристрій у мережі є адміністратором і може змінити все, тож обирайте це лише для закритої мережі принтерів; це не можна вибрати, поки ввімкнено доступ ззовні. Дії записуються із пристроєм і мережею. Для фахівців: початкове значення задає `PRINTFARM_REQUIRE_LOGIN`, див. [configuration.md](../operations/configuration.md). Пакет `.deb` або Docker Compose, налаштований вручну, а не інсталятором, починає з `PRINTFARM_REQUIRE_LOGIN=off`, де кожен пристрій у мережі є адміністратором: задайте значення або виберіть у Налаштування › Віддалений доступ, перш ніж комп'ютер опиниться в мережі, якій ви не довіряєте.
+Спочатку вхід потрібен лише пристроям поза локальною мережею. Інсталятор для Linux задає це без запитання; рядок Docker для Mac чи Windows і `printfarm-deb-installer.sh` питають, з тим самим типовим вибором (нікому, лише ззовні або всім). Пізніше це можна змінити в Налаштування › Віддалений доступ: впускати людей ззовні чи ні та вимагати вхід і в локальній мережі чи ні. Людям ззовні вхід потрібен завжди. Без входу в локальній мережі кожен пристрій у ній є адміністратором і може змінити все, тож залишайте так лише в закритій мережі принтерів. Пристрої VPN зазвичай вважаються такими, що в локальній мережі, тож без входу в ній вони теж адміністратори; щоб вони вважалися зовнішніми, вкажіть там діапазон адрес VPN. Дії записуються із пристроєм і мережею. Для фахівців: початкове значення задає `PRINTFARM_REQUIRE_LOGIN`, див. [configuration.md](../operations/configuration.md). Пакет `.deb` або Docker Compose, налаштований вручну, а не інсталятором, починає з `PRINTFARM_REQUIRE_LOGIN=off`, де кожен пристрій у мережі є адміністратором: задайте значення або виберіть у Налаштування › Віддалений доступ, перш ніж комп'ютер опиниться в мережі, якій ви не довіряєте.
 
 ## Розробка
 

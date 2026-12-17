@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t('firstrun.title') }} · {{ t('app.title') }}{% endblock %}
+{% block head %}<script src="{{ asset('js/access.js') }}" defer></script>{% endblock %}
 {% block main %}
 {# The setup (app/web/firstrun_web.py). Skip on every step; nothing here is needed for the app to work. #}
 <div class="firstrun">
@@ -39,7 +40,7 @@
   <section class="panel" aria-labelledby="fr-2">
     <h3 id="fr-2">{{ t('firstrun.access') }}</h3>
     <p class="note">{{ t('firstrun.access_help') }}</p>
-    {% include "_login_mode.html" %}
+    {% with access_next="/setup?step=2" %}{% include "_access_form.html" %}{% endwith %}
     <h4>{{ t('firstrun.people') }}</h4>
     <p>{{ t('firstrun.admins', n=admins) }} <a href="/admin/users">{{ t('firstrun.add_people') }}</a></p>
     <div class="actions"><a class="btn primary push-end" href="/setup?step=3">{{ t('firstrun.next') }}</a></div>
@@ -87,7 +88,8 @@
     <h3 id="fr-5">{{ t('firstrun.ready') }}</h3>
     <ul>
       <li>{{ t('firstrun.sum_farm', name=farm_name or t('app.title')) }}</li>
-      <li>{{ t('firstrun.sum_login', mode=t('loginmode.' ~ login_mode)) }}</li>
+      <li>{{ t('firstrun.sum_outside_on') if acc.now.outside else t('firstrun.sum_outside_off') }}</li>
+      <li>{{ t('firstrun.sum_local_on') if acc.now.local else t('firstrun.sum_local_off') }}</li>
       <li>{{ t('firstrun.added', n=printer_count) }}</li>
       {% set on = [] %}{% for q, v in questions %}{% if v %}{% set _ = on.append(t('features.' ~ q)) %}{% endif %}{% endfor %}
       <li>{{ t('firstrun.sum_features', list=on | join(', ') if on else '–') }}</li>

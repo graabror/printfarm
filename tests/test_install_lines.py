@@ -28,17 +28,17 @@ def commands(path: Path) -> list:
 
 def test_the_readme_shows_the_same_lines_as_the_install_pages():
     readme = commands(ROOT / "README.md")
-    for page, wanted in (("install-linux.md", "wget -O printfarm-installer.sh"),
+    for page, wanted in (("install-linux.md", "wget -O printfarm-install-linux.sh"),
                          ("install-docker.md", "install-docker.sh | sh"),
                          ("install-docker.md", "install-docker.ps1 | iex"),
-                         ("install-usb.md", "sudo sh /media/*/*/printfarm-installer.sh")):
+                         ("install-usb.md", "sudo sh /media/*/*/printfarm-install-linux.sh")):
         in_readme = [c for c in readme if wanted in c]
         assert len(in_readme) == 1, (wanted, in_readme)
         assert in_readme[0] in commands(OPS / page), f"{page} does not show the README's line: {in_readme[0]}"
 
 
 def test_every_address_in_an_install_line_points_at_a_file_we_ship():
-    release_files = {"printfarm-installer.sh", "Printfarm-guide.pdf", "printfarm-stick.sh", "printfarm-stick.ps1",
+    release_files = {"printfarm-install-linux.sh", "printfarm-installer.sh", "printfarm-deb-installer.sh", "Printfarm-guide.pdf", "printfarm-stick.sh", "printfarm-stick.ps1",
                      "printfarm-stick-mac.zip", "printfarm-stick-windows.zip"}  # packaging/usb/build.py, fixed names
     for doc in (ROOT / "README.md", OPS / "install-linux.md", OPS / "install-docker.md", OPS / "install-usb.md"):
         text = doc.read_text(encoding="utf-8")
@@ -50,7 +50,7 @@ def test_every_address_in_an_install_line_points_at_a_file_we_ship():
 
 def test_the_usb_line_is_the_one_in_the_printed_guide():
     guide = (ROOT / "packaging" / "usb" / "guide.html").read_text(encoding="utf-8")
-    assert "sudo sh /media/*/*/printfarm-installer.sh" in guide
+    assert "sudo sh /media/*/*/printfarm-install-linux.sh" in guide
 
 
 def _fake(bin_dir: Path, name: str, body: str) -> None:
@@ -286,7 +286,7 @@ def test_every_if_it_stops_table_has_the_fallbacks():
     for page in (usb, linux, guide):
         assert 'su -c "sh ' in page and "sudoers" in page and "On Debian" in page.replace("<b>Debian:</b>", "On Debian")
     for page in (usb, guide):
-        assert "cp /media/*/*/printfarm-installer.sh ~ &" in page and "lsblk" in page and "/dev/sda1" not in page
+        assert "cp /media/*/*/printfarm-install-linux.sh ~ &" in page and "lsblk" in page and "/dev/sda1" not in page
         assert "More than one installer was found" in page
     assert "46 MB" not in usb + linux
 
@@ -314,7 +314,7 @@ def test_the_printfarm_machine_decides_the_way():
     assert "the printfarm machine, the computer that will run printfarm, not the computer you make the USB stick on" in " ".join(guide.split())
     assert "chosen by the printfarm machine" in (ROOT / "app" / "web" / "help" / "user-guide.md").read_text()
     for tool in ("printfarm-stick.sh", "printfarm-stick.ps1"):
-        assert "This is for a printfarm machine (the computer that will run printfarm) with no internet." in (ROOT / "packaging" / "usb" / tool).read_text()
+        assert "The printfarm machine (the computer that will run" in (ROOT / "packaging" / "usb" / tool).read_text()
 
 
 

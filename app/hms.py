@@ -55,6 +55,13 @@ FAMILIES = (
 )
 
 
+# Codes the app knows to be a note, not a fault: shown calmly in the printer panel with the app's own text (en.json
+# ``hms.<code>``), never on the tile or as a warning. HMS_0500_0600_0002_0070: Bambu has no text. Test on the farm
+# 2026-12-11: a P2S on firmware 01.02.00.00 sets it at start-up when LAN-only liveview is off, and it stays until
+# the next restart, also after liveview is turned on (30 of 30 with liveview off had it, 0 of 11 with it on).
+APP_NOTES = {"HMS_0500_0600_0002_0070": "hms.note.liveview_off_at_start"}  # code → the app's text
+
+
 class HmsImportError(Exception):
     pass
 

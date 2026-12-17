@@ -66,17 +66,32 @@ def setup_code_lines(way: str) -> List[Dict[str, str]]:
 
 def add_slicing(way: str) -> Dict[str, object]:
     """How to add automatic slicing on this machine: the line to paste when it is online, the steps without
-    internet, or why it cannot be added here. The installer modes are `--add slicing` in printfarm-installer.sh
-    and install-docker.sh, and PRINTFARM_ADD=slicing in install-docker.ps1."""
+    internet, or why it cannot be added here. The installer modes are `--add slicer` in printfarm-install-linux.sh,
+    `--add slicing` in install-docker.sh, and PRINTFARM_ADD=slicing in install-docker.ps1."""
     if way == "docker":
-        online = (f"wget -O printfarm-installer.sh {REPO}/releases/latest/download/printfarm-installer.sh "
-                  "&& sudo sh printfarm-installer.sh --add slicing")
+        online = (f"wget -O printfarm-install-linux.sh {REPO}/releases/latest/download/printfarm-install-linux.sh "
+                  "&& sudo sh printfarm-install-linux.sh --add slicer")
         return {"online": [online], "online_note": "addons.before_1013", "offline": "addons.offline.stick",
-                "offline_line": "sudo sh /media/*/*/printfarm-installer.sh --add slicing"}
+                "offline_line": "sudo sh /media/*/*/printfarm-install-linux.sh --add slicer"}
     if way == "ghcr":
         return {"online": [f"curl -fsSL {RAW}/install-docker.sh | sh -s -- --add slicing"],
                 "online_win": ["$env:PRINTFARM_ADD = \"slicing\"", f"irm {RAW}/install-docker.ps1 | iex"],
                 "offline": "addons.offline.ghcr"}
     if way == "deb":
         return {"needs_docker": True, "offline": "addons.offline.move"}
+    return {"dev": True}
+
+
+def add_camera(way: str) -> Dict[str, object]:
+    """How to add the camera add-on, ffmpeg (docs/features/camera-addon.md): ``--add camera`` in
+    printfarm-install-linux.sh, Linux's own package beside the .deb, and by hand with the Docker line from ghcr.io."""
+    if way == "docker":
+        online = (f"wget -O printfarm-install-linux.sh {REPO}/releases/latest/download/printfarm-install-linux.sh "
+                  "&& sudo sh printfarm-install-linux.sh --add camera")
+        return {"online": [online], "offline": "addons.camera_offline.stick",
+                "offline_line": "sudo sh /media/*/*/printfarm-install-linux.sh --add camera"}
+    if way == "deb":
+        return {"online": ["sudo apt install ffmpeg"], "offline": "addons.camera_offline.file"}
+    if way == "ghcr":
+        return {"by_hand": True}
     return {"dev": True}

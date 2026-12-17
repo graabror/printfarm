@@ -75,7 +75,9 @@ def test_openssl_checks_the_signature_as_the_docs_say(tmp_path):
     assert subprocess.run(cmd, capture_output=True).returncode != 0
 
 
-def _run_installer(tmp_path: Path, openssl_version: str, openssl_rc: int, list_right: bool) -> subprocess.CompletedProcess:
+def _run_installer(tmp_path: Path, openssl_version: str, openssl_rc: int, list_right: bool,
+                   source: str = "installer.sh", name: str = "printfarm-deb-installer.sh",
+                   listed: str = "") -> subprocess.CompletedProcess:
     """The installer, check only, as root (a stand-in for id), with SHA256SUMS and .sig beside it and a stand-in
     for openssl that says which version it is and whether the signature matched."""
     bin_dir, stick = tmp_path / "bin", tmp_path / "stick"
@@ -87,24 +89,31 @@ def _run_installer(tmp_path: Path, openssl_version: str, openssl_rc: int, list_r
         (bin_dir / "sha256sum").write_text('#!/bin/sh\nshasum -a 256 "$@"\n')
     for f in bin_dir.iterdir():
         f.chmod(0o755)
-    inst = stick / "printfarm-installer.sh"
-    inst.write_text((ROOT / "packaging" / "usb" / "installer.sh").read_text().replace("@VERSION@", "1.0.13"))
+    inst = stick / name
+    inst.write_text((ROOT / "packaging" / "usb" / source).read_text().replace("@VERSION@", "1.0.13"))
     digest = hashlib.sha256(inst.read_bytes()).hexdigest() if list_right else "0" * 64
-    (stick / "SHA256SUMS").write_text(f"{digest}  printfarm-installer.sh\n")
+    (stick / "SHA256SUMS").write_text(f"{digest}  {listed or name}\n")
     (stick / "SHA256SUMS.sig").write_bytes(b"x" * 64)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PRINTFARM_INSTALL_CHILD": "1"}
     return subprocess.run(["sh", str(inst), "--check"], env=env, capture_output=True, text=True, timeout=60)
 
 
-def test_the_installer_checks_the_signed_sums_beside_it(tmp_path):
-    r = _run_installer(tmp_path / "ok", "OpenSSL 3.0.13 30 Jan 2024", 0, True)
+@pytest.mark.parametrize("source,name,listed", [
+    ("installer.sh", "printfarm-deb-installer.sh", ""),
+    ("install-linux.sh", "printfarm-install-linux.sh", ""),
+    # the same file under its old name for one release (S9): the list names it by its new name too
+    ("install-linux.sh", "printfarm-installer.sh", "printfarm-install-linux.sh"),
+])
+def test_the_installer_checks_the_signed_sums_beside_it(tmp_path, source, name, listed):
+    kw = dict(source=source, name=name, listed=listed)
+    r = _run_installer(tmp_path / "ok", "OpenSSL 3.0.13 30 Jan 2024", 0, True, **kw)
     assert "This file matches the signed SHA256SUMS beside it" in r.stdout and "Checking a download" in r.stdout
-    r = _run_installer(tmp_path / "badsig", "OpenSSL 3.0.13 30 Jan 2024", 1, True)
+    r = _run_installer(tmp_path / "badsig", "OpenSSL 3.0.13 30 Jan 2024", 1, True, **kw)
     assert r.returncode != 0 and "does not match printfarm's release key" in r.stdout
     assert "Nothing on the machine has been changed." in r.stdout
-    r = _run_installer(tmp_path / "other", "OpenSSL 3.0.13 30 Jan 2024", 0, False)
-    assert r.returncode != 0 and "is not the printfarm-installer.sh that the signed SHA256SUMS" in r.stdout
-    r = _run_installer(tmp_path / "old", "LibreSSL 3.3.6", 1, True)
+    r = _run_installer(tmp_path / "other", "OpenSSL 3.0.13 30 Jan 2024", 0, False, **kw)
+    assert r.returncode != 0 and "that the signed SHA256SUMS beside it lists" in r.stdout
+    r = _run_installer(tmp_path / "old", "LibreSSL 3.3.6", 1, True, **kw)
     assert "no OpenSSL 3 to check it" in r.stdout and "does not match" not in r.stdout
 
 
@@ -113,7 +122,7 @@ def test_the_installer_says_so_when_the_list_is_not_beside_it(tmp_path):
     r = _run_installer(tmp_path, "OpenSSL 3.0.13 30 Jan 2024", 0, True)
     (tmp_path / "stick" / "SHA256SUMS.sig").unlink()
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "PRINTFARM_INSTALL_CHILD": "1"}
-    r = subprocess.run(["sh", str(tmp_path / "stick" / "printfarm-installer.sh"), "--check"], env=env,
+    r = subprocess.run(["sh", str(tmp_path / "stick" / "printfarm-deb-installer.sh"), "--check"], env=env,
                        capture_output=True, text=True, timeout=60)
     assert "No SHA256SUMS and SHA256SUMS.sig beside the installer" in r.stdout
     doc = (ROOT / "docs" / "operations" / "update.md").read_text()

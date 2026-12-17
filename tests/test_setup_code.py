@@ -60,10 +60,13 @@ def test_a_damaged_file_gives_a_new_code(tmp_path):
     assert code and len(code) == setup_code.LENGTH
 
 
-def _app(tmp_path):
+def _app(tmp_path, client=("testclient", 50000)):
+    """The test client's address is no IP address, so it counts as outside: the setup code is needed. A local
+    address (172.16.x) is a device on the local network."""
     db = Database(str(tmp_path / "db.sqlite3"))  # the data folder is the database's folder
     auth, repo = AuthService(db), PrinterRepo(db, None)
-    return auth, TestClient(create_app(StatusManager([], AdapterFactory(repo)), auth, repo, start_manager=False))
+    return auth, TestClient(create_app(StatusManager([], AdapterFactory(repo)), auth, repo, start_manager=False),
+                            client=client)
 
 
 def _csrf(page: str) -> str:
@@ -189,3 +192,68 @@ def test_the_login_page_shows_the_line_for_how_printfarm_was_installed(tmp_path)
     with c:
         page = c.get("/login").text
         assert "sudo printfarm setup-code" in page and "Installed another way?" in page
+
+
+LOCAL = ("172.16.5.9", 50000)
+
+
+def test_the_first_account_needs_no_code_on_the_local_network_and_only_while_there_is_none(tmp_path):
+    """Operator 2026-12-11 ("uten kode"): the first account is made in the browser without a setup code, as narrow
+    as it can be: only while the farm has no account at all, only from the local network, and it is logged."""
+    auth, c = _app(tmp_path, client=LOCAL)
+    with c:
+        page = c.get("/login").text
+        assert 'name="code"' not in page and "No accounts yet" in page
+        form = {"csrf": _csrf(page), "username": "boss", "password": "a-long-password", "password2": "a-long-password"}
+        r = c.post("/login/first-admin", data=form, follow_redirects=False)
+        assert r.status_code == 303 and auth.active_admins() == 1
+        assert c.get("/admin/users").status_code == 200  # logged in as the new administrator
+        rows = auth.db.all("SELECT detail FROM event_log WHERE detail LIKE '%first_account%'")
+        assert rows and "boss" in rows[0]["detail"] and "172.16.5.9" in rows[0]["detail"]
+        audit = auth.db.all("SELECT * FROM audit_log WHERE action = 'user_created'")
+        assert audit and "first account, no code" in str(dict(audit[0]))
+        # a second try, after the first account exists, is refused
+        c.cookies.clear()
+        page = c.get("/login").text
+        assert 'action="/login/first-admin"' not in page
+        r = c.post("/login/first-admin", data={**form, "csrf": _csrf(page), "username": "second"})
+        assert r.status_code == 403 and auth.active_admins() == 1
+
+
+def test_the_first_account_still_needs_the_code_from_outside_through_a_proxy_or_once_an_account_exists(tmp_path):
+    form = {"username": "boss", "password": "a-long-password", "password2": "a-long-password"}
+    # from outside (the test client's own address)
+    auth, c = _app(tmp_path / "out")
+    with c:
+        page = c.get("/login").text
+        assert 'name="code"' in page and "No accounts yet" not in page
+        r = c.post("/login/first-admin", data={**form, "csrf": _csrf(page)})
+        assert r.status_code == 401 and not auth.has_users()
+    # through a proxy the app does not trust: the sender is unknown, so it counts as outside
+    auth, c = _app(tmp_path / "proxy", client=LOCAL)
+    with c:
+        hdr = {"X-Forwarded-For": "203.0.113.9"}
+        page = c.get("/login", headers=hdr).text
+        assert 'name="code"' in page
+        r = c.post("/login/first-admin", data={**form, "csrf": _csrf(page)}, headers=hdr)
+        assert r.status_code == 401 and not auth.has_users()
+    # an account exists, but no active administrator (it was turned off): the code, as before
+    auth, c = _app(tmp_path / "users", client=LOCAL)
+    auth.create_user("viewer1", "a-long-password", "viewer")
+    with c:
+        page = c.get("/login").text
+        assert 'name="code"' in page
+        r = c.post("/login/first-admin", data={**form, "csrf": _csrf(page)})
+        assert r.status_code == 401 and auth.active_admins() == 0
+
+
+def test_the_first_account_is_checked_again_inside_the_write():
+    """Two browsers at once: the check that the farm has no account is in the same transaction as the insert."""
+    import pytest
+    from app.auth import AuthError
+    db = Database(":memory:")
+    auth = AuthService(db)
+    auth.create_user("viewer1", "a-long-password", "viewer")
+    with pytest.raises(AuthError) as e:
+        auth.create_first_admin("boss", "a-long-password", first_account=True)
+    assert e.value.msg.key == "first_admin.err.not_first"

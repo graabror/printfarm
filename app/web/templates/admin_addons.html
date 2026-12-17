@@ -49,4 +49,30 @@
   </dl>
   {% if not orca_on %}<p class="muted small">{{ t('addons.needs_docker') if way == 'deb' else t('addons.orca_how') }}</p>{% endif %}
 </section>
+
+<section class="panel addon" id="camera" aria-labelledby="ad-cam">
+  <div class="panel-head"><h3 id="ad-cam">{{ t('addons.camera') }}</h3>
+    {% if camera.state == 'ok' %}<span class="chip ok">{{ t('addons.state.installed') }} · ffmpeg {{ camera.version }}</span>
+    {% elif camera.state == 'down' %}<span class="chip bad">{{ t('addons.state.broken') }}</span>
+    {% else %}<span class="chip">{{ t('addons.state.none') }}</span>{% endif %}</div>
+  <p>{{ t('addons.camera_what') }}</p>
+  <dl class="kv">
+    <dt>{{ t('addons.size') }}</dt><dd>{{ t('addons.camera_size') }}</dd>
+    <dt>{{ t('addons.fetched') }}</dt><dd>{{ t('addons.camera_fetched_deb') if way == 'deb' else t('addons.camera_fetched') }}</dd>
+  </dl>
+  {% if camera.state == 'down' %}<p class="note">{{ t('addons.camera_broken', path=camera.path) }}</p>{% endif %}
+  {% if camera.state != 'ok' %}
+  {% set a = add_camera %}
+  {% if a.dev or a.by_hand %}
+  <p class="muted small">{{ t('addons.camera_hand') }}</p>
+  {% else %}
+  <h4>{{ t('addons.online') }}</h4>
+  <p class="muted small">{{ t('addons.online_help') }}</p>
+  {% for line in a.online %}<div class="cmd"><code id="addCam{{ loop.index }}">{{ line }}</code><button type="button" class="btn" data-copy="addCam{{ loop.index }}" data-copied="{{ t('addons.copied') }}" data-selected="{{ t('addons.selected') }}">{{ t('addons.copy') }}</button></div>{% endfor %}
+  <h4>{{ t('addons.offline') }}</h4>
+  <p class="muted small">{{ t(a.offline) }}</p>
+  {% if a.offline_line %}<div class="cmd"><code id="addCamUsb">{{ a.offline_line }}</code><button type="button" class="btn" data-copy="addCamUsb" data-copied="{{ t('addons.copied') }}" data-selected="{{ t('addons.selected') }}">{{ t('addons.copy') }}</button></div>{% endif %}
+  {% endif %}
+  {% endif %}
+</section>
 {% endblock %}

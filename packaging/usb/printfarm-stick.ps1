@@ -1,10 +1,10 @@
 # printfarm-stick: makes a USB stick for a printfarm machine that has no network (scenario B in
 # docs/design/installer-docker.md, step I3b). Run it on a Windows PC that is online, in the folder that
-# holds printfarm-installer.sh and the folder printfarm-docker-<version>:
+# holds printfarm-install-linux.sh and the folder printfarm-docker-<version>:
 #
 #   powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1
 #
-# It asks whether to bring automatic slicing, and fetches, for every system and processor printfarm runs on
+# It asks about the add-ons one at a time (automatic slicing, the full OrcaSlicer, the camera), and fetches, for every system and processor printfarm runs on
 # unless told otherwise (E2, operator 2026-12-10), Docker's own packages from download.docker.com, checks each
 # against the checksum in Docker's package list, and puts them in the folder docker next to the installer.
 # The installer checks Docker's signature on the list before it installs anything.
@@ -12,17 +12,20 @@
 # With automatic slicing (the default) it also fetches printfarm's slicer image from ghcr.io into slicer, and
 # the OrcaSlicer AppImage it uses, locked in slicer.txt, into third-party. The full OrcaSlicer for the browser
 # (lscr.io/linuxserver/orcaslicer) only with -Orca yes. The images need tar, which comes with Windows 10 and
-# later. "-Help" says what it does.
+# later. The camera add-on (ffmpeg, locked in ffmpeg.txt, the default) goes into third-party/ffmpeg/<processor>
+# with its licence and where its source code is. "-Help" says what it does.
 #
 # Written for the PowerShell that comes with Windows (5.1) and for PowerShell 7.
 # Settings: -System (ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all, default all),
-# -Arch (amd64, arm64 or both, default both), -Orca (no or yes, default no), -Slicer (yes or no, default yes) and -Yes.
+# -Arch (amd64, arm64 or both, default both), -Orca (no or yes, default no), -Slicer (yes or no, default yes),
+# -Camera (yes or no, default yes) and -Yes.
 # Keep it in step with printfarm-stick.sh.
 param(
   [string]$System = $env:PRINTFARM_STICK_SYSTEM,
   [string]$Arch = $env:PRINTFARM_STICK_ARCH,
   [string]$Orca = $env:PRINTFARM_STICK_ORCA,
   [string]$Slicer = $env:PRINTFARM_STICK_SLICER,
+  [string]$Camera = $env:PRINTFARM_STICK_CAMERA,
   [string]$Way = $env:PRINTFARM_STICK_WAY,
   [string]$Dest = $env:PRINTFARM_STICK_DEST,
   [switch]$Yes,
@@ -35,26 +38,26 @@ if ($Help) {
     '',
     '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1',
     '',
-    'Run it on a Windows PC that is online, in a folder that holds printfarm-installer.sh and the folder',
-    'printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks one question, whether',
-    'to bring automatic slicing (default yes), and then fetches for every system and processor printfarm runs on',
+    'Run it on a Windows PC that is online, in a folder that holds printfarm-install-linux.sh and the folder',
+    'printfarm-docker-<version> (unpacked from printfarm-docker-<version>.tar.gz). It asks about',
+    'the add-ons one at a time: automatic slicing (default yes), the full OrcaSlicer (default no) and the camera',
+    '(default yes), and then fetches for every system and processor printfarm runs on',
     '(Ubuntu 24.04 and 26.04, Debian 12 and 13, Raspberry Pi OS; PC and ARM), checked against their checksums:',
     '  docker\        Docker''s own packages (and iptables and nftables for Debian)',
     '  slicer\        printfarm''s slicer for automatic slicing, from ghcr.io',
-    '  third-party\   the OrcaSlicer it uses, from GitHub',
-    'That is about 1.7 GB. Making the stick is the only step that uses the internet. It says how large the stick',
-    'must be; copy everything in the folder to it. Without automatic slicing: printfarm-installer.sh alone.',
-    'When the folder printfarm-docker-<version> is already there, it asks nothing and brings automatic slicing;',
-    '-Slicer no leaves the slicer out.',
+    '  third-party\   the OrcaSlicer it uses, and ffmpeg for the cameras of X1, H2 and P2S printers, from GitHub',
+    'That is about 1.9 GB. Making the stick is the only step that uses the internet. It says how large the stick',
+    'must be; copy everything in the folder to it.',
+    'The add-ons without questions: -Slicer yes or no, -Orca yes or no, -Camera yes or no.',
     '',
-    'A smaller stick for one machine (about 700 MB): say which system and processor it has, for example',
+    'A smaller stick for one machine (about 750 MB): say which system and processor it has, for example',
     '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1 -System ubuntu-24.04 -Arch amd64',
     '-System: ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios or all (default all).',
     '-Arch: amd64 (an ordinary PC), arm64 (a Raspberry Pi) or both (default both).',
     '',
     'The full OrcaSlicer for the browser (about 1.3 GB for each processor): -Orca yes.',
     'Docker without the slicer: -Slicer no.',
-    'Without a keyboard: also -Way (docker or simple) and -Yes.'
+    'Without a keyboard: also -Yes.'
   ) | ForEach-Object { Write-Host $_ }
   exit 0
 }
@@ -97,6 +100,17 @@ function Ask([int]$Highest, [int]$Default, [int]$Lowest = 1) {
     $n = 0
     if ([int]::TryParse($a, [ref]$n) -and $n -ge $Lowest -and $n -le $Highest) { return $n }
     Note "Type a number from 1 to $Highest."
+  }
+}
+
+function AskYesNo([string]$Default) {
+  # Returns 'yes' or 'no'. $Default is y or n: what Enter alone gives.
+  while ($true) {
+    $a = Read-Host "    Type y or n and press Enter (Enter alone gives $Default)"
+    if (-not $a) { $a = $Default }
+    if (@('y', 'yes') -contains $a) { return 'yes' }
+    if (@('n', 'no') -contains $a) { return 'no' }
+    Note 'Type y or n.'
   }
 }
 
@@ -178,11 +192,10 @@ $Release = if ($env:PRINTFARM_STICK_RELEASE) { $env:PRINTFARM_STICK_RELEASE } el
 $Tty = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 function FreeMb([string]$Path) { return [int]((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $Path).Path))).AvailableFreeSpace / 1MB) }
 
-Step 'printfarm-stick: a USB stick for a printfarm machine without a network'
-Note 'This tool fetches from the internet, on this computer and only now: printfarm''s files from its release'
-Note 'page on GitHub, and for the Docker way Docker''s packages and the slicer. The printfarm machine needs none.'
-Note 'This is for a printfarm machine (the computer that will run printfarm) with no internet. If it has internet,'
-Note 'install there with one line instead: see Install in printfarm''s README.'
+Step 'Make an installer USB stick'
+Note 'This fetches from the internet, on this computer and only now: printfarm''s files from its release page on'
+Note 'GitHub, Docker''s packages, and the add-ons you choose. The printfarm machine (the computer that will run'
+Note 'printfarm) needs no internet afterwards.'
 
 # --- where to write: a USB stick, or a folder (never a disk that is not removable) ------------------------------
 $SystemDrive = ($env:SystemDrive + '\').ToUpper()
@@ -235,22 +248,43 @@ if ($Chosen -and $Chosen.Fs -and @('FAT32', 'exFAT', 'FAT') -notcontains "$($Cho
   Note 'If it cannot, use a stick formatted FAT32 or exFAT, as most new sticks are.'
 }
 
-# --- the way: one file, or Docker with automatic slicing -------------------------------------------------------
-if (-not $Way -and (Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' -ErrorAction SilentlyContinue)) { $Way = 'docker' }
-if (-not $Way) {
-  if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Way (simple or docker) is not given.' }
-  # E2 (operator 2026-12-10): one question, slicing as the choice; yes is the default and brings everything.
-  Step 'Automatic slicing?'
-  Note 'printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings).'
-  Note '1) Yes (recommended). printfarm, Docker and the slicer, for every system and processor printfarm runs on:'
-  Note '   about 1.7 GB. The machine needs no network.'
-  Note '2) No. printfarm alone, about 50 MB. You send files you sliced yourself'
-  Note '   in OrcaSlicer, Bambu Studio or PrusaSlicer. Slicing can be added later.'
-  $Way = @('docker', 'simple')[(Ask 2 1) - 1]
+# --- printfarm in Docker is the only way on the stick (operator 2026-12-11) ------------------------------------
+# The .deb has its own installer, printfarm-deb-installer.sh, which needs no stick tool.
+if ($Way -and $Way -ne 'docker') { Fail "-Way $Way is gone: the stick is for printfarm in Docker. For the .deb, use printfarm-deb-installer.sh alone." }
+$Way = 'docker'
+# One question for all three add-ons, when none of them is answered already (operator 2026-12-16).
+if (-not $Slicer -and -not $Orca -and -not $Camera -and $Tty) {
+  Step 'Add-ons'
+  Note 'printfarm works without add-ons, and each can be added later. Recommended:'
+  Note '  Automatic slicing: yes. printfarm makes the print file itself from a 3D model.'
+  Note '  The full OrcaSlicer in the browser: no. For those who want to fix a model by hand.'
+  Note '  The camera: yes. Pictures from X1, H2 and P2S printers (P1 and A1 do not need it).'
+  Note '1) Use the recommended choices'
+  Note '2) Let me choose'
+  if ((Ask 2 1) -eq 1) { $Slicer = 'yes'; $Orca = 'no'; $Camera = 'yes' }
 }
-if (@('simple', 'docker') -notcontains $Way) { Fail "-Way must be simple or docker (got: $Way)." }
-# The simple way needs about 50 MB; the Docker way's need is counted and checked before anything big is fetched.
-if ($Way -eq 'simple' -and (FreeMb $Here) -lt 60) { Fail "There is too little free space on $Here (the simple way needs about 60 MB)." }
+if (-not $Slicer -and $Tty) {
+  Step 'Add-on 1 of 3: automatic slicing'
+  Note 'printfarm makes the print file itself from a 3D model (STL, or 3MF without print settings).'
+  Note 'About 400 MB on the stick for each processor. It can be added later, from another stick or from the internet.'
+  Note 'Bring automatic slicing? (Recommended: yes)'
+  $Slicer = AskYesNo 'y'
+}
+if (-not $Orca -and $Tty) {
+  Step 'Add-on 2 of 3: the full OrcaSlicer in the browser'
+  Note 'OrcaSlicer itself, in the web browser, behind printfarm''s login. It is not part of printfarm.'
+  Note 'About 1.3 GB on the stick for each processor.'
+  Note 'Bring the full OrcaSlicer?'
+  $Orca = AskYesNo 'n'
+}
+if (-not $Camera -and $Tty) {
+  Step 'Add-on 3 of 3: the camera'
+  Note 'Needed for the camera pictures from X1, H2 and P2S printers, not for P1 and A1. It is a program that is'
+  Note 'not part of printfarm. About 60 MB on the stick for each processor.'
+  Note 'It can be added later, from another stick or from the internet.'
+  Note 'Bring the camera? (Recommended: yes)'
+  $Camera = AskYesNo 'y'
+}
 
 # --- printfarm's own files, from the release of this tool's version --------------------------------------------
 $Sums = Join-Path $Here 'SHA256SUMS'
@@ -310,7 +344,7 @@ if ($ReleaseTag -and $ReleaseTag -notmatch '@') {  # not a development build or 
     Note 'Removed SHA256SUMS.sig from an earlier release: it does not belong to the new SHA256SUMS.'
   }
   Remove-Item -Path "$tmpSums*" -Force -ErrorAction SilentlyContinue
-  ReleaseFile 'printfarm-installer.sh'
+  ReleaseFile 'printfarm-install-linux.sh'
   if ($Way -eq 'docker') {
     $tgz = ''
     foreach ($l in [IO.File]::ReadAllLines($Sums)) { if ($l -match '\s\*?(printfarm-docker-[A-Za-z0-9.+_-]*\.tar\.gz)$') { $tgz = $Matches[1]; break } }
@@ -339,30 +373,12 @@ if ($ReleaseTag -and $ReleaseTag -notmatch '@') {  # not a development build or 
   }
 } else {
   Note 'This copy of printfarm-stick is not from a release, so it fetches no printfarm files: it uses the ones here.'
-  if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-installer.sh'))) {
-    Fail "printfarm-installer.sh is not in $Here.", 'Use printfarm-stick from a release, or put the file there yourself, and run it again.'
+  if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-install-linux.sh'))) {
+    Fail "printfarm-install-linux.sh is not in $Here.", 'Use printfarm-stick from a release, or put the file there yourself, and run it again.'
   }
 }
 
-if ($Way -eq 'simple') {
-  Step 'Checking what was written'
-  $want = Listed 'printfarm-installer.sh'
-  if ($want) {
-    if ((Sha (Join-Path $Here 'printfarm-installer.sh')) -ne $want) { Fail "printfarm-installer.sh on $Here does not match SHA256SUMS when read back. Use another USB stick." }
-    Note 'printfarm-installer.sh: read back and checked.'
-  }
-  Step 'Done'
-  $parts = 'printfarm-installer.sh and SHA256SUMS'
-  if (Test-Path -LiteralPath (Join-Path $Here 'SHA256SUMS.sig')) { $parts = 'printfarm-installer.sh, SHA256SUMS and SHA256SUMS.sig' }
-  Note "$Here has $parts."
-  if ($Here -eq $ToolDir) { Note 'Copy them to the top of a USB stick, not inside a folder.' }
-  Note 'Eject the USB stick before you remove it (Safely Remove Hardware). On the printfarm machine, open Terminal and paste:'
-  Note '    sudo sh /media/*/*/printfarm-installer.sh'
-  $client.Dispose()
-  exit 0
-}
-
-if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-installer.sh'))) { Fail "printfarm-installer.sh is not in $Here." }
+if (-not (Test-Path -LiteralPath (Join-Path $Here 'printfarm-install-linux.sh'))) { Fail "printfarm-install-linux.sh is not in $Here." }
 # The folder of this release; for a copy from the repository the newest by version (round 4, L5).
 $all = @(Get-ChildItem -LiteralPath $Here -Directory -Filter 'printfarm-docker-*' |
   Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SHA256SUMS') })
@@ -382,7 +398,7 @@ if (-not $Bundle) {
   Fail "The folder printfarm-docker-<version> is not in $Here.",
     'Use printfarm-stick from a release, which fetches it, or unpack printfarm-docker-<version>.tar.gz there.'
 }
-Note "Found printfarm-installer.sh and $($Bundle.Name)."
+Note "Found printfarm-install-linux.sh and $($Bundle.Name)."
 
 # --- what the printfarm machine is ------------------------------------------------------------------------
 # E2 (operator 2026-12-10): nobody is asked which system or processor the printfarm machine has; few know.
@@ -448,6 +464,25 @@ if (Test-Path -LiteralPath $SlicerTxt) {
 }
 if (-not $Slicer) { $Slicer = 'yes' }
 if (@('no', 'yes') -notcontains $Slicer) { Fail "-Slicer must be no or yes (got: $Slicer)." }
+
+# The camera add-on: ffmpeg's own archive for each processor, locked in ffmpeg.txt in the Docker folder.
+if ($Camera -and @('no', 'yes') -notcontains $Camera) { Fail "-Camera must be no or yes (got: $Camera)." }
+$FfTxt = Join-Path $Bundle.FullName 'ffmpeg.txt'
+$Ff = @{}; $FfFiles = @{}
+if (Test-Path -LiteralPath $FfTxt) {
+  $line = [IO.File]::ReadAllLines((Join-Path $Bundle.FullName 'SHA256SUMS')) | Where-Object { $_ -match '\s\*?ffmpeg\.txt$' } | Select-Object -First 1
+  if ($line -and (Sha $FfTxt) -ne ($line -split '\s+')[0]) { Fail "ffmpeg.txt in $($Bundle.Name) does not match the folder's SHA256SUMS. Unpack the Docker folder again." }
+  if (-not $Camera) { $Camera = 'yes' }
+  foreach ($line in [IO.File]::ReadAllLines($FfTxt)) {
+    if ($line -match '^FFMPEG_(VERSION|RELEASE|SOURCE|BUILD_SOURCE|LICENCE)=(.+)$') { $Ff[$Matches[1]] = $Matches[2] }
+    elseif ($line -match '^FFMPEG_(amd64|arm64)=(\S+) (\d{1,12}) ([0-9a-f]{64}) \S+$') {
+      $FfFiles[$Matches[1]] = New-Object PSObject -Property @{ Name = $Matches[2]; Size = [long]$Matches[3]; Sum = $Matches[4] }
+    }
+  }
+} else {
+  if ($Camera -eq 'yes') { Fail "$($Bundle.Name) has no ffmpeg.txt, so the camera add-on cannot be brought.", 'Download the Docker folder of 1.0.21 or newer.' }
+  $Camera = 'no'
+}
 
 $Work = Join-Path ([IO.Path]::GetTempPath()) ('printfarm-stick.' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($Work)
@@ -621,15 +656,36 @@ try {
     }
   }
 
+  # The camera add-on
+  $CamTodo = @()
+  $camMb = 0
+  if ($Camera -eq 'yes') {
+    Step "The camera add-on: ffmpeg $($Ff.VERSION)"
+    foreach ($a in $Archs) {
+      $c = $FfFiles[$a]
+      if (-not $c) { Fail "ffmpeg.txt in $($Bundle.Name) has no ffmpeg for $a." }
+      if ($c.Name -match '[/\\]|^\.|\.\.') { Fail "ffmpeg.txt names ffmpeg for $a oddly ($($c.Name))." }
+      $f = Join-Path (Join-Path (Join-Path $Tp 'ffmpeg') $a) $c.Name
+      if ((Test-Path -LiteralPath $f) -and (Sha $f) -eq $c.Sum) {
+        Note "ffmpeg for ${a}: already here"
+      } else {
+        Note "ffmpeg for ${a}: $([Math]::Floor($c.Size / 1MB)) MB"
+        $CamTodo += $a
+        $camMb += [Math]::Ceiling($c.Size / 1MB)
+      }
+    }
+  }
+
   $totalMb = [int](($Plan | Measure-Object -Property Size -Sum).Sum / 1MB)
   $freeMb = [int]((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Here))).AvailableFreeSpace / 1MB)
   Step 'What will be fetched'
   Note "$($Plan.Count) files, $totalMb MB in all, to the folder docker in $Here."
   if ($OrcaTodo.Count -gt 0) { Note "The full OrcaSlicer, $orcaMb MB, to the folder third-party. It needs twice that while it is put together." }
   if ($slicerMb -gt 0) { Note "Automatic slicing, $slicerMb MB, to the folders slicer and third-party." }
+  if ($camMb -gt 0) { Note "The camera add-on, $camMb MB, to the folder third-party." }
   Note "Free space there: $freeMb MB."
-  if ($freeMb -le $totalMb + $orcaMb * 2 + $slicerMb * 2 + 10) { Fail 'There is too little free space in this folder.', 'A smaller stick for one machine needs about 700 MB: see -Help.' }
-  Note 'This is the only step that uses the internet. The printfarm machine needs none.' 
+  if ($freeMb -le $totalMb + $orcaMb * 2 + $slicerMb * 2 + $camMb + 10) { Fail 'There is too little free space in this folder.', 'A smaller stick for one machine needs about 750 MB: see -Help.' }
+  Note 'printfarm''s own files are fetched and checked already. Now the rest is fetched; the printfarm machine needs no internet.' 
   if (-not $Yes -and -not $env:PRINTFARM_STICK_YES) {
     if (-not $Tty) { Fail 'Nobody is at the keyboard, and -Yes is not given.' }
     [void](Read-Host '    Press Enter to fetch, or Ctrl+C to stop')
@@ -786,10 +842,49 @@ try {
       'It is OrcaSlicer''s own file, fetched by you from its source. printfarm does not distribute it.') -join "`n") + "`n")
   }
 
+  # --- the camera add-on ------------------------------------------------------------------------------------------
+  foreach ($a in $CamTodo) {
+    $c = $FfFiles[$a]
+    Step "Fetching ffmpeg $($Ff.VERSION) for $a ($([Math]::Floor($c.Size / 1MB)) MB)"
+    $dir = Join-Path (Join-Path $Tp 'ffmpeg') $a
+    [void][IO.Directory]::CreateDirectory($dir)
+    # An older build from an earlier run of this tool: only its own files, by their name.
+    Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -like 'ffmpeg-*.tar.xz' -or $_.Name -like 'ffmpeg-*.tar.xz.part' } |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+    $f = Join-Path $dir $c.Name
+    if (-not (Fetch "$($Ff.RELEASE)$($c.Name)" "$f.part")) { Fail "Could not fetch $($c.Name). Run this again, or without it: -Camera no." }
+    if ((Sha "$f.part") -ne $c.Sum) { Remove-Item -LiteralPath "$f.part" -Force; Fail "$($c.Name) does not match the checksum in ffmpeg.txt. Run this again." }
+    Move-Item -LiteralPath "$f.part" -Destination $f -Force
+  }
+  if ($Camera -eq 'yes') {
+    foreach ($a in $Archs) {
+      $c = $FfFiles[$a]
+      $dir = Join-Path (Join-Path $Tp 'ffmpeg') $a
+      # The licence text beside it too, where this computer's tar can read the archive (not every Windows can).
+      $entry = ($c.Name -replace '\.tar\.xz$', '') + '/LICENSE.txt'
+      $lic = Join-Path $dir 'LICENSE.txt'
+      Remove-Item -LiteralPath $lic -Force -ErrorAction SilentlyContinue
+      $un = Join-Path $Work "ffmpeg.$a"
+      [void][IO.Directory]::CreateDirectory($un)
+      try {
+        & tar -xf (Join-Path $dir $c.Name) -C $un $entry 2>$null
+        if ($LASTEXITCODE -eq 0) { Copy-Item -LiteralPath (Join-Path $un $entry) -Destination $lic -Force }
+      } catch { Remove-Item -LiteralPath $lic -Force -ErrorAction SilentlyContinue }
+      $where = if (Test-Path -LiteralPath $lic) { 'inside the archive and beside this file' } else { 'inside the archive' }
+      WriteText (Join-Path $dir 'SOURCE-CODE.txt') ((@(
+        "ffmpeg $($Ff.VERSION), fetched by printfarm-stick from $($Ff.RELEASE)",
+        "SHA256: $($c.Sum)  $($c.Name)",
+        "Licence: $($Ff.LICENCE). The text is LICENSE.txt, $where.",
+        "Source code: $($Ff.SOURCE)",
+        "How it was built: $($Ff.BUILD_SOURCE)",
+        'It is their file, fetched by you from its source. printfarm does not distribute it.') -join "`n") + "`n")
+    }
+  }
+
   Step 'Checking what was written'
   # Every file read back from where it was written, against its checksum: a stick that loses data is found here.
-  $want = Listed 'printfarm-installer.sh'
-  if ($want -and (Sha (Join-Path $Here 'printfarm-installer.sh')) -ne $want) { Fail 'printfarm-installer.sh does not match SHA256SUMS when read back. Use another USB stick.' }
+  $want = Listed 'printfarm-install-linux.sh'
+  if ($want -and (Sha (Join-Path $Here 'printfarm-install-linux.sh')) -ne $want) { Fail 'printfarm-install-linux.sh does not match SHA256SUMS when read back. Use another USB stick.' }
   foreach ($l in [IO.File]::ReadAllLines((Join-Path $Bundle.FullName 'SHA256SUMS'))) {
     $parts = $l -split '\s+', 2
     if ($parts.Count -ne 2) { continue }
@@ -800,24 +895,31 @@ try {
     $line = [IO.File]::ReadAllLines($txt) | Where-Object { $_ -like 'SHA256: *' } | Select-Object -First 1
     if ((Sha $t.FullName) -ne ($line -split ' ')[1]) { Fail "$($t.Name) does not match its checksum when read back." }
   }
+  if ($Camera -eq 'yes') {
+    foreach ($a in $Archs) {
+      $c = $FfFiles[$a]
+      if ((Sha (Join-Path (Join-Path (Join-Path $Tp 'ffmpeg') $a) $c.Name)) -ne $c.Sum) { Fail "$($c.Name) does not match its checksum when read back. Use another USB stick." }
+    }
+  }
   Note 'Read back and checked.'
   Step 'Done'
-  $stickBytes = (Get-Item -LiteralPath (Join-Path $Here 'printfarm-installer.sh')).Length
+  $stickBytes = (Get-Item -LiteralPath (Join-Path $Here 'printfarm-install-linux.sh')).Length
   foreach ($d in @($Bundle.FullName, $Out, $Tp, $Sl)) {
     if (Test-Path -LiteralPath $d) { $stickBytes += (Get-ChildItem -LiteralPath $d -Recurse -File | Measure-Object -Property Length -Sum).Sum }
   }
   Note "The USB stick needs $([Math]::Floor($stickBytes / 1MB) + 1) MB."
   if ($Here -eq $ToolDir) {
     Note 'Copy everything in this folder to the top of a USB stick:'
-    $what = "printfarm-installer.sh, $($Bundle.Name), docker"
+    $what = "printfarm-install-linux.sh, $($Bundle.Name), docker"
     if (Test-Path -LiteralPath $Sl) { $what += ', slicer' }
     if (Test-Path -LiteralPath $Tp) { $what += ', third-party' }
     Note "    $what"
   } else {
     Note "Everything is on $Here. Eject the USB stick before you remove it (Safely Remove Hardware)."
   }
-  if ($Slicer -eq 'yes') { Note 'On the printfarm machine, run printfarm-installer.sh as the guide says. Enter alone gives automatic slicing.' }
-  else { Note 'On the printfarm machine, run printfarm-installer.sh as the guide says and choose "With Docker".' }
+  Note 'On the printfarm machine, open Terminal and paste:'
+  Note '    sudo sh /media/*/*/printfarm-install-linux.sh'
+  Note 'It shows what it found on the machine and asks before it installs anything.'
   Note "The installer checks Docker's signature, and that the machine has what Docker needs, before it installs."
 } finally {
   $client.Dispose()

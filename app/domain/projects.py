@@ -37,7 +37,7 @@ from app.domain.status import PrintState, errors_list
 from app.db import PerWrite
 from app.features import Features
 from app.domain import quality
-from app.domain.archive import PROJECTS_FOLDER
+from app.domain.archive import PROJECTS_FOLDER, PURGED
 from app.i18n import Msg
 from app.models import display_model, file_key
 
@@ -62,6 +62,7 @@ def _job_key(name: Any) -> str:
 ROOT_FOLDER = PROJECTS_FOLDER  # the archive's top folder for project files ("projects", shown translated)
 BLOCK_AFTER = 3  # Rejected in a row on one printer for one part
 MAX_NAME = 80
+REUSED_CHECK = "migr.reused_file_ids_2026_12_16"  # drop_lost_files looked for file ids given out twice
 MAX_NOTE = 1000
 MAX_TARGET = 1_000_000
 MAX_PER_PLATE = 10_000
@@ -986,11 +987,59 @@ class ProjectService:
             self.db.execute("DELETE FROM project_files WHERE id = ?", (project_file_id,))
         self.jobs._audit(user, "project_file_removed", str(project_file_id), None)
 
-    def file_in_use(self, file_id: int) -> bool:
-        """The archive may not trash a file a project that is not finished uses."""
-        return self.db.one("SELECT 1 FROM project_files f JOIN project_parts pt ON pt.id = f.part_id "
-                           "JOIN projects p ON p.id = pt.project_id WHERE f.file_id = ? AND f.state <> 'retired' "
-                           "AND p.state IN ('draft', 'active', 'paused')", (file_id,)) is not None
+    def drop_lost_files(self) -> int:
+        """At start: a project file whose archive file was emptied from the trash is retired, and such a source file is
+        taken off the part.
+
+        1.0.20 and older deleted the row of an emptied file, and the next upload could get its id and with it the
+        approval. So once per database, a project file older than its archive file is retired too, and so is the copy
+        of it in a project copied since. The original's row may be gone (the file, the part or the draft was removed):
+        the audit log then shows the id given out twice, and every copy with it is approved again by a person.
+        Once, because a clock that was set back looks the same. Not seen: a file 1.0.20 brought back from an old job
+        at its start, a source file whose id was given out again, a copy whose original is gone when the audit log's
+        lines are too, and what is done by going back to 1.0.20 after this."""
+        gone = "(a.id IS NULL OR a.sha256 LIKE ?)"
+        like = PURGED + "%"
+        lost = {r["id"]: "archive file gone" for r in self.db.all(
+            f"SELECT f.id FROM project_files f LEFT JOIN files a ON a.id = f.file_id WHERE f.state <> 'retired' AND {gone}",  # noqa: S608
+            (like,))}
+        if not self.db.one("SELECT 1 FROM settings WHERE key = ?", (REUSED_CHECK,)):
+            rows = self.db.all("SELECT f.id, f.file_id, f.state, pt.project_id, p.copied_from, a.created_at > f.added_at AS newer "
+                               "FROM project_files f JOIN files a ON a.id = f.file_id JOIN project_parts pt ON pt.id = f.part_id "
+                               "JOIN projects p ON p.id = pt.project_id ORDER BY pt.project_id")
+            reused = {(r["project_id"], r["file_id"]) for r in rows if r["newer"]}
+            # A copy has a higher id than its original, so a copy of a copy is reached too
+            for p in self.db.all("SELECT id, copied_from FROM projects WHERE copied_from IS NOT NULL ORDER BY id"):
+                reused |= {(p["id"], fid) for pid, fid in reused if pid == p["copied_from"]}
+            # An upload is logged with the file's id only when it made a new row
+            twice = {r["target"] for r in self.db.all("SELECT target FROM audit_log WHERE action = 'file_added' "
+                                                      "GROUP BY target HAVING COUNT(*) > 1")}
+            for r in rows:
+                copied = r["copied_from"] is not None and (
+                    (r["copied_from"], r["file_id"]) in reused or str(r["file_id"]) in twice)
+                if (r["newer"] or copied) and r["state"] != "retired":
+                    lost.setdefault(r["id"], "archive file newer than the approval")
+        with self.db.transaction():
+            for pf, why in lost.items():
+                self.db.execute("UPDATE project_files SET state = 'retired', retired_at = ? WHERE id = ?", (now_iso(), pf))
+                self.jobs._audit("system", "project_file_removed", str(pf), why)
+            self.db.execute("UPDATE project_parts SET source_file_id = NULL WHERE source_file_id IS NOT NULL "
+                            "AND source_file_id NOT IN (SELECT id FROM files WHERE sha256 NOT LIKE ?)", (like,))
+            self.db.execute("INSERT OR IGNORE INTO settings (key, value, updated_at, updated_by) VALUES (?, '1', ?, 'system')",
+                            (REUSED_CHECK, now_iso()))
+        return len(lost)
+
+    def projects_using(self, file_id: int) -> List[Dict[str, Any]]:
+        """The projects that are not finished and use the file, as a file to print or as the source a part is sliced
+        from: the archive may not put it in the trash. None while Projects is switched off: nothing is pulled then,
+        and the projects cannot be opened to let the file go."""
+        if not self.enabled():
+            return []
+        return [dict(r) for r in self.db.all(
+            "SELECT DISTINCT p.id, p.name FROM projects p JOIN project_parts pt ON pt.project_id = p.id "
+            "WHERE p.state IN ('draft', 'active', 'paused') AND (pt.source_file_id = ? OR EXISTS (SELECT 1 FROM "
+            "project_files f WHERE f.part_id = pt.id AND f.file_id = ? AND f.state <> 'retired')) ORDER BY p.id",
+            (file_id, file_id))]
 
     # --- printers ---------------------------------------------------------------------------------------
     def allocations(self, project_id: Optional[int]) -> List[Dict[str, Any]]:

@@ -63,8 +63,10 @@ from app.secretbox import mask_serial
 from app.camera import CameraService
 from app.temp_history import TempHistory
 from app.web.model_icons import model_mark
+from app.web.page_of import page_of
 from app.thumbs import JobThumbs
-from app.web.access import DEVICE_COOKIE, MODES, AccessPolicy, docker_gateway, remote_access_on, set_remote_access
+from app.web.access import (DEVICE_COOKIE, AccessPolicy, VpnNetsError, docker_gateway, docker_hides_addresses, in_nets,
+                            parse_vpn_nets, remote_access_on, set_remote_access, suggest_vpn_net)
 from app.web.flash import COOKIE as FLASH_COOKIE, read_flash, set_flash
 from app import install_track, setup_code
 from app.web import addons_web, attention_web, firstrun_web, notify_web, settings_menu, full_screen
@@ -77,7 +79,7 @@ from app.domain.control import ControlError, PrinterControl
 from app.domain.notify import Event, Notifier
 from app.domain.retention import KINDS as KEEP_KINDS, MAX_DAYS as KEEP_MAX_DAYS, PAGE_KINDS as KEEP_PAGE_KINDS, Retention
 from app import printer_import, setup_io, upgrade
-from app import release_feed, setup_files, updates
+from app import release_feed, setup_files, slicer_update, updates
 from app.domain.feedback import ISSUES_URL, FeedbackStore, clean_client
 from app.domain.maintenance import Maintenance
 from app.power import KINDS as RELAY_KINDS, PowerService, RelayError
@@ -665,14 +667,14 @@ def create_app(
         return attn_cache["n"]
 
     def here_of(request: Request) -> str:
-        """Where the language switch comes back to. A page shown as the answer to a form (an error after a POST)
-        has an address that cannot be opened again, so it goes back to the page the form was on (the referrer,
-        from this site only), or to the start page."""
+        """The page the menu marks and the language switch comes back to. A page shown as the answer to a form (an
+        error after a POST) has an address that cannot be opened again: the page the form was on (the referrer, from
+        this site only), or the page the form's address belongs to (page_of.py), since browsers send no referrer."""
         url = request.url
         if request.method not in ("GET", "HEAD"):
             ref = urlsplit(request.headers.get("referer") or "")
             if ref.netloc != url.netloc or not ref.path.startswith("/"):
-                return "/"
+                return quote(page_of(app.routes, url.path), safe="/")
             url = ref
         return quote(str(url.path) + (("?" + url.query) if url.query else ""), safe="/?=&")
 
@@ -814,9 +816,20 @@ def create_app(
             return RedirectResponse("/", status_code=303)
         token = secrets.token_urlsafe(24)
         resp = render(request, "login.html", None, login_csrf=token, first_admin=first_admin_needed(), error=None,
+                      no_code=first_account_open(request),
                       code_lines=install_track.setup_code_lines(install_track.track()))
         resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
         return resp
+
+    def first_account_open(request: Request) -> bool:
+        """The first account without a setup code (operator 2026-12-11): only while the farm has no account at all,
+        and only for a device on the local network (never from outside, or through a proxy the app does not trust).
+        Such a device is an administrator already when login is "off" or "remote"; whoever makes the first account
+        becomes the administrator. Every other case, and every later administrator, needs the setup code."""
+        if auth.has_users():
+            return False
+        ip = access.client_ip(request)
+        return not (access.is_remote(ip) or access.forwarded_unverified(request))
 
     def first_admin_needed() -> bool:
         """True while the farm has no active administrator. The setup code is then made in the data folder, for
@@ -878,6 +891,21 @@ def create_app(
             error, status = tr.t("auth.err.locked", lang), 429
         elif password != password2:
             error, status = tr.t("first_admin.err.repeat", lang), 400
+        elif first_account_open(request):
+            try:
+                user = auth.create_first_admin(username, password, first_account=True)
+            except AuthError as exc:
+                error = err_text(exc, lang)
+                status = 403 if exc.msg.key in ("first_admin.err.exists", "first_admin.err.not_first") else 400
+            else:
+                auth.audit(user.username, "user_created", user.username, f"admin (first account, no code, {ip})")
+                eventlog.add("warning", "app", Msg("log.ev.first_account", user=user.username, ip=ip))
+                session_token = auth.start_session(user)
+                resp = RedirectResponse("/", status_code=303)
+                resp.set_cookie(SESSION_COOKIE, session_token, httponly=True, samesite="strict",
+                                secure=cookie_secure, max_age=auth.session_ttl_s)
+                resp.delete_cookie(LOGIN_CSRF_COOKIE)
+                return resp
         else:
             # While new tries wait, the code is still checked: the right one goes through, and a wrong one is not
             # counted, so nobody on the network can keep the pause going (security final check, LOW).
@@ -912,6 +940,7 @@ def create_app(
         token = secrets.token_urlsafe(24)
         resp = render(request, "login.html", None, status_code=status, login_csrf=token,
                       first_admin=first_admin_needed(), error=None, fa_error=error, fa_username=username,
+                      no_code=first_account_open(request),
                       code_lines=install_track.setup_code_lines(install_track.track()))
         resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
         return resp
@@ -2136,6 +2165,26 @@ def create_app(
             return JSONResponse({"error": "not found"}, status_code=404)
         return JSONResponse(temp_history.series(pid), headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/printers/{pid}/codes-since")
+    async def printer_codes_since(request: Request, pid: str) -> JSONResponse:
+        """The printer panel: when the app last saw each of the printer's codes appear, ``?codes=a,b`` (at most 20),
+        as Unix time from the event log. A code the log does not have is left out: the log writes a code when it
+        appears, not the codes a printer already has at the app's first reading after a start."""
+        require(request)
+        if pid not in manager.configs:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        codes = [c for c in (request.query_params.get("codes") or "").split(",") if c][:20]
+        out: Dict[str, float] = {}
+        if codes:
+            from app.domain.records import ts_of
+            marks = ",".join("?" * len(codes))
+            for r in db.all(f"SELECT code, MAX(at) AS at FROM event_log WHERE printer_id = ? AND source = 'printer' "
+                            f"AND level IN ('error', 'warning') AND code IN ({marks}) GROUP BY code", (pid, *codes)):
+                ts = ts_of(r["at"])
+                if ts is not None:
+                    out[r["code"]] = ts
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
     TEMPS_BATCH = 100  # printers per request for the XL tiles' graphs
 
     @app.get("/api/temps")
@@ -2173,7 +2222,26 @@ def create_app(
         return Response(snap.data, media_type=snap.mime, headers={"X-Captured-At": at})
 
     # --- remote access -----------------------------------------------------------------------
-    async def remote_page(request: Request, s: Session) -> HTMLResponse:
+    hides_addresses = docker_hides_addresses()  # Docker Desktop: everyone can look local
+
+    def access_ctx(request: Request, typed: Optional[Dict[str, str]] = None, error: Optional[Msg] = None,
+                   vpn_error: Optional[Msg] = None) -> Dict[str, Any]:
+        """What the access form shows (_access_form.html), on Settings › Remote access and in the setup. ``typed``:
+        the form as it was sent, when it was refused, so nothing has to be chosen again."""
+        ident = getattr(request.state, "ident", None)
+        ip = access.client_ip(request)
+        saved = ", ".join(str(n) for n in access.vpn_nets)
+        now = {"outside": remote_state["on"], "local": access.mode == "all"}
+        return {"now": now, "outside": typed.get("outside") == "1" if typed else now["outside"],
+                "local": typed.get("local") == "1" if typed else now["local"],
+                "vpn": typed.get("vpn", saved) if typed else saved, "vpn_saved": saved,
+                "vpn_all": ", ".join(str(n) for n in access.remote_nets),
+                "vpn_env": ", ".join(str(n) for n in access.env_remote_nets), "vpn_suggest": suggest_vpn_net(ip),
+                "has_admin": auth.active_admins() > 0, "here_ip": ip, "here_remote": bool(ident and ident.remote),
+                "forced_off": remote_state["forced_off"] and access.mode == "off", "hides_addresses": hides_addresses,
+                "error": error, "vpn_error": vpn_error}
+
+    async def remote_page(request: Request, s: Session, status_code: int = 200, **form: Any) -> HTMLResponse:
         q = request.query_params
         period = q.get("period", rsi.DEFAULT_PERIOD)
         period = period if period in rsi.PERIODS else rsi.DEFAULT_PERIOD
@@ -2184,13 +2252,10 @@ def create_app(
         signin_ctx.update({"period": period, "periods": rsi.periods(), "user_lines": rsi.USER_LINES,
                            "one_user": one_user, "user_all": rsi.USER_ALL,
                            "open": "period" in q or one_user is not None})
-        ident = getattr(request.state, "ident", None)
-        return render(request, "admin_remote.html", s, remote_on=remote_state["on"], mode=access.mode,
+        return render(request, "admin_remote.html", s, status_code, acc=access_ctx(request, **form),
                       logins_keep=retention.days("remote_logins"), logins_keep_choices=KEEP_KINDS["remote_logins"].choices,
-                      local_nets=[str(n) for n in access.nets], remote_nets=[str(n) for n in access.remote_nets],
-                      trust_forwarded=access.trust_forwarded, si=signin_ctx,
-                      here_remote=bool(ident and ident.remote), here_ip=access.client_ip(request),
-                      has_admin=auth.active_admins() > 0, mode_from_app=access.mode_from_app)
+                      local_nets=[str(n) for n in access.nets], trust_forwarded=access.trust_forwarded, si=signin_ctx,
+                      mode_from_app=access.mode_from_app)
 
     @app.get("/admin/remote", response_class=HTMLResponse)
     async def admin_remote(request: Request) -> HTMLResponse:
@@ -2223,20 +2288,91 @@ def create_app(
         return StreamingResponse(lines(), media_type="text/csv; charset=utf-8", headers={
             "Content-Disposition": f'attachment; filename="remote-sign-ins-{period}.csv"', "Cache-Control": "no-store"})
 
+    ACCESS_NEXT = ("/admin/remote", "/setup?step=2")
+    ACCESS_LIMIT = "\x00login-mode:"  # the limiter's name for password tries in this form
+
     @app.post("/admin/remote")
     async def admin_remote_set(request: Request) -> Response:
+        """Who gets in (farm-46): from outside or not, login on the local network or not, and the VPN's ranges. All of
+        it is checked before any of it is saved. What needs a login needs an administrator who can log in; what makes
+        it less strict needs the person's own password again."""
         s = require(request, "admin")
         f = await form_with_csrf(request, s)
-        on = f.get("on") == "1"
-        if on and access.mode == "off":  # never with "nobody logs in" (see remote_state above)
-            return set_flash(RedirectResponse("/admin/remote", status_code=303), Msg("flash.remote_login_off"))
-        set_remote_access(db, on, s.user.username)
-        set_forced_off(False)  # someone has handled it
-        remote_state["on"] = on
-        audit(request, s, "remote_access", None, "on" if on else "off")
-        eventlog.add("warning" if not on else "info", "app",
-                     Msg("log.ev.remote_on" if on else "log.ev.remote_off", user=s.user.username))
-        return set_flash(RedirectResponse("/admin/remote", status_code=303), Msg("flash.saved"))
+        nxt = f.get("next", "")
+        nxt = nxt if nxt in ACCESS_NEXT else "/admin/remote"
+        back = RedirectResponse(nxt, status_code=303)
+
+        async def refused(msg: Msg, at: str = "error") -> Response:
+            if nxt != "/admin/remote":
+                return set_flash(back, msg)
+            return await remote_page(request, s, 400, typed=f, **{at: msg})
+
+        if f.get("access") != "1":  # a page from before 1.0.21: a box that is not there must not read as "off"
+            return set_flash(back, Msg("flash.access_reload"))
+        ip = access.client_ip(request)
+        ident = getattr(request.state, "ident", None)
+        was_out, was_local, was_mode, was_vpn = remote_state["on"], access.mode == "all", access.mode, access.vpn_nets
+        out, local = f.get("outside") == "1", f.get("local") == "1"
+        vpn = was_vpn
+        if "vpn" in f:  # the setup does not ask
+            try:
+                vpn = parse_vpn_nets(f["vpn"], [gateway["ip"]] if gateway["ip"] else [])
+            except VpnNetsError as exc:
+                return await refused(Msg(exc.key, part=exc.part), "vpn_error")
+        has_admin = auth.active_admins() > 0
+        if not has_admin and ((out and not was_out) or (local and not was_local)):
+            return await refused(Msg("flash.loginmode_no_admin"))
+        # Counting one's own device as outside while nobody from outside gets in (or can log in) shuts oneself out.
+        if not (ident and ident.remote) and in_nets(ip, vpn) and not (out and has_admin):
+            return await refused(Msg("access.vpn_err.self"), "vpn_error")
+        kept = access.env_remote_nets + vpn
+        forgets = any(not any(n.version == k.version and n.subnet_of(k) for k in kept) for n in was_vpn)
+        if (was_local and not local) or forgets:
+            if ident is None or ident.anonymous:
+                return await refused(Msg("flash.loginmode_password"))
+            # Its own counter, so wrong passwords here never lock the person's normal login (security review, nit).
+            key = ACCESS_LIMIT + s.user.username
+            if auth.limiter.blocked(key, ip):
+                return await refused(Msg("flash.loginmode_locked"))
+            if not auth.verify_password(s.user.username, f.get("password", "")):
+                auth.limiter.failure(key, ip)
+                return await refused(Msg("flash.loginmode_password"))
+            auth.limiter.success(key, ip)
+        user = s.user.username
+        # The order: closing first, opening last, so nothing is open in between. "off" (nobody logs in) is never
+        # written: opening from it makes those from outside log in first.
+        if was_out and not out:
+            set_remote_access(db, False, user)
+            remote_state["on"] = False
+            audit(request, s, "remote_access", None, "off")
+            eventlog.add("warning", "app", Msg("log.ev.remote_off", user=user))
+        if vpn != was_vpn:
+            access.save_vpn_nets(vpn, user)
+            nets = ", ".join(str(n) for n in vpn) or "–"
+            audit(request, s, "vpn_nets", None, nets)
+            eventlog.add("warning" if forgets else "info", "app", Msg("log.ev.vpn_nets", user=user, nets=nets))
+        mode = "all" if local else "remote" if was_local or (out and was_mode == "off") else was_mode
+        if mode != was_mode:
+            access.save_mode(mode, user)
+            audit(request, s, "login_mode", None, f"{was_mode} -> {mode}")
+            eventlog.add("warning" if was_local else "info", "app",
+                         Msg("log.ev.login_mode", user=user, old=was_mode, new=mode))
+        if out and not was_out:
+            set_remote_access(db, True, user)
+            remote_state["on"] = True
+            audit(request, s, "remote_access", None, "on")
+            eventlog.add("info", "app", Msg("log.ev.remote_on", user=user))
+        set_forced_off(False)  # someone has looked at it
+        return set_flash(back, Msg("flash.saved"))
+
+    @app.post("/admin/login-mode")
+    async def admin_login_mode_gone(request: Request) -> Response:
+        """The form up to 1.0.20, from a page left open over the update: nothing is saved (Kvalitet, N3)."""
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        nxt = f.get("next", "")
+        return set_flash(RedirectResponse(nxt if nxt in ACCESS_NEXT else "/admin/remote", status_code=303),
+                         Msg("flash.access_reload"))
 
     @app.post("/admin/remote/keep")
     async def admin_remote_keep(request: Request) -> Response:
@@ -2283,50 +2419,6 @@ def create_app(
         if changed:
             audit(request, s, "retention", None, ", ".join(changed))
         return RedirectResponse("/admin/history?saved=1", status_code=303)
-
-    LOGIN_MODE_NEXT = ("/admin/remote", "/setup?step=2")
-    LOGIN_MODE_LIMIT = "\x00login-mode:"  # the limiter's name for password tries in this form
-
-    @app.post("/admin/login-mode")
-    async def admin_login_mode(request: Request) -> Response:
-        """Who must log in, chosen in the app (docs/design/first-run-and-settings.md, 2a). A stricter choice needs an
-        administrator who can log in afterwards; a less strict one needs the person's own password again."""
-        s = require(request, "admin")
-        f = await form_with_csrf(request, s)
-        nxt = str(f.get("next", ""))
-        nxt = nxt if nxt in LOGIN_MODE_NEXT else "/admin/remote"
-        back = RedirectResponse(nxt, status_code=303)
-        new = str(f.get("mode", ""))
-        if new not in MODES:
-            return set_flash(back, Msg("flash.loginmode_choose"))
-        old = access.mode
-        if new == old:
-            return set_flash(back, Msg("flash.saved"))
-        ident = getattr(request.state, "ident", None)
-        if new == "off" and remote_state["on"]:  # never with access from outside (see remote_state above)
-            return set_flash(back, Msg("flash.loginmode_remote_on"))
-        if MODES.index(new) > MODES.index(old):
-            if auth.active_admins() == 0:
-                return set_flash(back, Msg("flash.loginmode_no_admin"))
-        else:
-            if ident is None or ident.anonymous:
-                return set_flash(back, Msg("flash.loginmode_password"))
-            # Its own counter, so wrong passwords here never lock the person's normal login (security review, nit).
-            ip = access.client_ip(request)
-            key = LOGIN_MODE_LIMIT + s.user.username
-            if auth.limiter.blocked(key, ip):
-                return set_flash(back, Msg("flash.loginmode_locked"))
-            if not auth.verify_password(s.user.username, str(f.get("password", ""))):
-                auth.limiter.failure(key, ip)
-                return set_flash(back, Msg("flash.loginmode_password"))
-            auth.limiter.success(key, ip)
-        access.save_mode(new, s.user.username)
-        if new != "off":
-            set_forced_off(False)  # someone chose who logs in: the Attention entry has done its job
-        audit(request, s, "login_mode", None, f"{old} -> {new}")
-        eventlog.add("warning" if MODES.index(new) < MODES.index(old) else "info", "app",
-                     Msg("log.ev.login_mode", user=s.user.username, old=old, new=new))
-        return set_flash(back, Msg("flash.saved"))
 
     @app.post("/api/printers/{pid}/maintenance")
     async def printer_maintenance(request: Request, pid: str) -> JSONResponse:
@@ -2956,6 +3048,12 @@ def create_app(
 
     if jobs is not None:
         jobs.hold_for_update = lambda: update_store.request() is not None  # the queue waits until the new version runs
+    # The slicer after an update (app/slicer_update.py): an uploaded slicer image, the requests to the helper, and
+    # the hold on new slice jobs while it switches
+    slicer_store = slicer_update.SlicerStore(update_store.root)
+    app.state.slicer_store = slicer_store
+    if slicing is not None:
+        slicing.held = slicer_store.held
 
     def update_blockers() -> List[str]:
         """Printers where the app is busy with a transfer or start. Prints in progress continue on
@@ -3009,7 +3107,8 @@ def create_app(
                       blockers=update_blockers(), printing=printing_now(), error=error, notice=notice, found=found,
                       usb=bool(update_store.usb_dirs), pull_mode=pull_mode,
                       old=0 if pull_mode else len(update_store.old()), channel=update_channel(),
-                      channels=release_feed.CHANNELS, feed=fv)
+                      channels=release_feed.CHANNELS, feed=fv, slicer_staged=slicer_store.staged_file(),
+                      slicer_status=slicer_store.status())
 
     # --- update channels (app/release_feed.py): off until an administrator chooses one -----------------
     feed = release_feed.Feed()
@@ -3138,6 +3237,21 @@ def create_app(
             return update_page(request, s, error=tr.t("update.err.no_file", lang_of(request)), status_code=400)
         update_store.root.mkdir(parents=True, exist_ok=True)
         tmp = update_store.root / f"upload-{secrets.token_hex(6)}.tar"
+        if up.filename.startswith("printfarm-slicer"):  # a slicer image (docker save) that goes with the update
+            if not slicer_store.helper_can():  # an older helper would leave it lying there (review L3)
+                return update_page(request, s, error=tr.t("slicer.up.old_helper", lang_of(request)), status_code=400)
+            try:
+                with open(tmp, "wb") as f:
+                    while chunk := await up.read(1 << 20):
+                        f.write(chunk)
+                here = updates.installed()
+                got = await asyncio.to_thread(slicer_store.add, tmp, here["arch"], slicer_update.pin())
+            except slicer_update.SlicerTarError as exc:
+                return update_page(request, s, error=tr.text(exc.msg, lang_of(request)), status_code=400)
+            finally:
+                tmp.unlink(missing_ok=True)
+            audit(request, s, "slicer_uploaded", got["version"])
+            return update_page(request, s, notice=tr.t("slicer.up.added", lang_of(request), version=got["version"]))
         try:
             with open(tmp, "wb") as f:
                 while chunk := await up.read(1 << 20):
@@ -3537,7 +3651,8 @@ def create_app(
     firstrun_web.register(app, db=db, require=require, render=render, features=features, auth=auth, access=access,
                           printers=lambda: sorted(c.name for c in manager.configs.values()),
                           lang_switch=lang_switch, lang_switch_key=LANG_SWITCH_KEY, form_with_csrf=form_with_csrf,
-                          audit=audit, farm=farm, has_jobs=jobs is not None, stats_started=stats.started)
+                          audit=audit, farm=farm, has_jobs=jobs is not None, stats_started=stats.started,
+                          access_ctx=access_ctx)
 
     # --- projects (docs/features/projects.md) ------------------------------------------------------------------
     if jobs is not None:
@@ -4411,7 +4526,7 @@ def create_app(
                              lang_of=lang_of, err_text=err_text)
         from app.web import slicing_admin
         slicing_admin.register(app, jobs=jobs, require=require, render=render, forbidden=Forbidden, tr=tr,
-                               lang_of=lang_of)
+                               lang_of=lang_of, slicer_store=slicer_store, audit=audit, pull_mode=pull_mode)
 
     # The OrcaSlicer gate (docs/design/orca-gui.md): tickets for "Open OrcaSlicer". Off without its key.
     from app.web import orca as orca_routes

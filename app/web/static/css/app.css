@@ -117,11 +117,15 @@ h3 { margin: 0 0 8px; font-size: var(--fs-m); }
 .form input:not([type=checkbox]):not([type=radio]), .form select, .form textarea, .field { padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); min-width: 0; width: 100%; }
 .form small { font-weight: 400; color: var(--muted); }
 .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.files-kept p { margin: 0; }
+.files-kept ul { margin: 4px 0 6px; padding-left: 20px; overflow-wrap: anywhere; }
+.files-kept a { color: inherit; text-decoration: underline; }
 .error { color: var(--error); background: var(--error-bg); padding: 8px 10px; border-radius: var(--r-ctrl); margin: 0 0 10px; }
 .ok-box { color: var(--print); background: var(--print-bg); padding: 8px 10px; border-radius: var(--r-ctrl); margin: 0 0 10px; }
 .note { color: var(--muted); font-size: var(--fs-s); }
 .empty { color: var(--muted); }
-.table-wrap { overflow-x: auto; }
+/* position: a hidden heading (.visually-hidden) in the last column scrolls with the table and does not widen the page */
+.table-wrap { overflow-x: auto; position: relative; }
 .table { width: 100%; border-collapse: collapse; font-size: var(--fs-base); }
 .table th, .table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .table th { color: var(--muted); font-weight: 600; font-size: var(--fs-s); }
@@ -582,6 +586,8 @@ a.pd-gear { display: grid; place-items: center; text-decoration: none; }
 .pd-warn li { display: flex; gap: 8px; align-items: flex-start; }
 .pd-warn .warn-mark { width: 16px; height: 16px; flex: none; margin: 1px 0 0; }
 .pd-warn code { color: var(--muted); font-size: 0.9em; }
+.pd-meta { display: block; color: var(--muted); font-size: 0.9em; }
+.pd-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--fs-s); }
 .pd-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* B4: Cancel print on its own row at the bottom, apart from Pause and Resume */
 .pd-danger { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -1566,7 +1572,7 @@ fieldset.grp[hidden] { display: none; }
 .proj-form label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
 .proj-form label > input[type="checkbox"] { width: auto; }
 .proj-pertype-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 12px; }
-.proj-copy { display: inline-block; }
+.proj-copy { display: inline-block; max-width: 100%; }  /* the opened form wraps on a phone */
 .proj-copy > summary { list-style: none; }
 .proj-copy > summary::-webkit-details-marker { display: none; }
 .proj-copy[open] > .proj-form { min-width: min(320px, 90vw); }
@@ -1834,6 +1840,10 @@ details.fold-sec { scroll-margin-top: 12px; }
 .settings-nav.searching > .settings-sub { display: none; }
 /* A button that saves a section stands apart from the next one, with what it saves in its words (item 20) */
 .section-save { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); align-items: center; }
+.access-page { max-width: 46rem; }
+.access-form .feat-list { margin: 0; }
+.access-form .actions .btn { height: auto; text-align: left; }
+.access-vpn { border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 10px 12px; }
 details.fil-fold { margin-top: 12px; }
 details.fil-fold > summary { font-weight: 600; }
 @media (max-width: 760px) {
@@ -1926,35 +1936,32 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .fs-dot-s.on { background: var(--ink); border-color: var(--ink); }
 .fs-exit { font-size: var(--fs-base); opacity: 0.35; }
 .fs-exit:hover, .fs-exit:focus-visible { opacity: 1; }
-/* A board: 4 columns, boxes packed densely; a box is ¼ to full wide and low (1), medium (3) or high (6) rows tall */
-.fs-stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); grid-auto-flow: row dense; gap: 12px; }
+/* A board: a box is ¼ to full wide and low (1), medium (3) or high (6) rows tall */
+.fs-stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; }
 .fs-box, .fs-ed-box { min-width: 0; min-height: 0; overflow: hidden; }
 .fs-box { display: flex; flex-direction: column; box-sizing: border-box; }
 .fs-in { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
-.fs-stage > [data-bw="1"], .fs-ed-grid > [data-bw="1"] { grid-column: span 1; }
-.fs-stage > [data-bw="2"], .fs-ed-grid > [data-bw="2"] { grid-column: span 2; }
-.fs-stage > [data-bw="3"], .fs-ed-grid > [data-bw="3"] { grid-column: span 3; }
-.fs-stage > [data-bw="4"], .fs-ed-grid > [data-bw="4"] { grid-column: span 4; }
-.fs-stage > [data-bh="low"], .fs-ed-grid > [data-bh="low"] { grid-row: span 1; }
-.fs-stage > [data-bh="mid"], .fs-ed-grid > [data-bh="mid"] { grid-row: span 3; }
-.fs-stage > [data-bh="high"], .fs-ed-grid > [data-bh="high"] { grid-row: span 6; }
+/* The places are worked out by layBoard in fullscreen.js, in twelfths of the width, so the boxes fill the board */
+.fs-stage > [data-bw], .fs-ed-grid > [data-bw] { grid-column: var(--gc, span 12); grid-row: var(--gr, span 1); }
 .fs-figs { height: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0.2em 1.4em; padding: 0 0.3em; font-variant-numeric: tabular-nums; }
 .fs-clockbox { height: 100%; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: center; gap: 0 0.4em; font-variant-numeric: tabular-nums; }
 .fs-clockbox .fs-clock { font-size: 1em; line-height: 1; }
 .fs-clockbox .fs-date { font-size: 0.4em; }
 @media (max-width: 767px) {
   .fs-stage { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(4em, auto); overflow: auto; }
-  .fs-stage > [data-bw] { grid-column: auto; }
+  .fs-stage > [data-bw] { grid-column: auto; grid-row: span 1; }
+  .fs-stage > [data-bh="mid"] { grid-row: span 3; }
+  .fs-stage > [data-bh="high"] { grid-row: span 6; }
 }
-.fs-empty { color: var(--muted); text-align: center; margin: 2em 0; }
+.fs-empty { color: var(--muted); text-align: center; margin: 2em 0; grid-column: 1 / -1; }
 .fs-printers { height: 100%; display: flex; flex-direction: column; }
 .fs-turn { margin: 0 0 0.3em; font-weight: 600; font-size: 0.9em; color: var(--muted); }
-.fs-blocks { flex: 1 1 auto; min-height: 0; display: flex; flex-wrap: wrap; gap: 0.6em 1em; justify-content: center; align-content: flex-start; align-items: flex-start; }
+.fs-blocks { flex: 1 1 auto; min-height: 0; display: flex; flex-wrap: wrap; gap: 0.6em 1em; justify-content: center; align-content: center; align-items: flex-start; }
 .fs-blocks[data-fixed] { display: block; overflow: hidden; }
 .fs-blocks[data-fixed] .fs-block { margin: 0 0 0.6em; }
 .fs-block { min-width: 0; }
 .fs-label { margin: 0 0 0.4em; height: 1.1em; font-weight: 600; font-size: 1em; line-height: 1.1em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fs-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), 13em); gap: 0.4em; }
+.fs-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), var(--fs-tw, 13em)); gap: 0.4em; }
 .fs-blocks[data-fixed] .fs-grid { grid-template-columns: repeat(auto-fill, 13em); }
 .fs-tile { width: 13em; height: 8.8em; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; gap: 0.25em; line-height: 1.2; padding: 0.5em 0.65em;
   border-radius: var(--r-ctrl); background: var(--panel); border: 1px solid var(--line); border-left: 0.35em solid var(--s); }
@@ -1967,11 +1974,16 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .fs-state .dot { width: 0.55em; height: 0.55em; }
 .fs-job { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.9em; }
 .fs-tile .bar { height: 0.35em; flex: none; }
-.fs-tile .fs-time { margin: 0; display: flex; gap: 0.8em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fs-tile .pct { font-weight: 700; }
-.fs-tile .eta { color: var(--print); font-weight: 600; }
+.fs-tile .fs-time { margin: 0; display: flex; gap: 0.55em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fs-tile .pct { flex: none; font-weight: 700; }
+.fs-tile .left { min-width: 0; height: 1.15em; line-height: 1.15; overflow: hidden; white-space: normal; }  /* fsTile in wall.js */
+.fs-tile .eta { flex: none; color: var(--print); font-weight: 600; }
 .fs-err { color: var(--error); font-weight: 600; font-size: 0.9em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .fs-kit { display: flex; align-items: center; gap: 0.35em; margin-top: auto; font-size: 0.85em; color: var(--muted); white-space: nowrap; overflow: hidden; }
+/* A tile that prints and has an error: seven lines in the same height. The printer's panel shows the whole error. */
+.fs-tile > * { flex: none; }
+.fs-tile.tight { gap: 0.1em; padding-block: 0.35em; line-height: 1.15; }
+.fs-tile.tight .fs-err { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .fs-kit .kit-dot { flex: none; width: 0.75em; height: 0.75em; border-radius: 50%; border: 1px solid var(--line); }
 .fs-box .map-wrap { margin-inline: auto; }
 .fs-soon { display: grid; gap: 1em; align-content: start; height: 100%; overflow: hidden; }
@@ -2004,7 +2016,13 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .fs-ed-pal h4, .fs-ed-side h4 { margin: 0 0 6px; }
 .fs-ed-pal ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .fs-ed-main { padding: 12px; overflow: auto; background: var(--bg); }
-.fs-ed-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 36px; grid-auto-flow: row dense; gap: 8px; align-content: start; }
+/* The board in the screen's own shape (--ratio); with many rows it grows taller and the column scrolls */
+.fs-ed-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: minmax(28px, 1fr); gap: 8px; box-sizing: border-box; margin: 0 auto; padding: 8px;
+  aspect-ratio: var(--ratio, 1.7778); border: 1px solid var(--line); border-radius: var(--r-surface); }
+@media (min-width: 901px) {
+  .fs-ed-main { container-type: size; }
+  .fs-ed-grid { width: min(100%, calc(100cqh * var(--ratio, 1.7778))); }
+}
 .fs-ed-box { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 0 8px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl);
   background: var(--panel); cursor: grab; user-select: none; }
 .fs-ed-box[aria-selected="true"] { border-color: var(--accent, var(--print)); box-shadow: 0 0 0 2px var(--accent, var(--print)); }
@@ -2022,6 +2040,7 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .fs-ed-more label:not(.check) { display: grid; gap: 4px; font-weight: 600; }
 .fs-ed-side #edRemove { justify-self: start; }
 @media (max-width: 900px) {
+  .fs-ed-grid { grid-auto-rows: minmax(36px, 1fr); }  /* a finger's target */
   .fs-ed-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; overflow: auto; }
   .fs-ed-pal, .fs-ed-side { border: 0; border-bottom: 1px solid var(--line); }
   .fs-ed-pal ul { display: flex; flex-wrap: wrap; }

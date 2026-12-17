@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_file_held.html' import held_by with context %}
 {% from "_record_badge.html" import record_badge_for with context %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('files.title') }} · {{ t('app.title') }}{% endblock %}
@@ -125,7 +126,7 @@
       {% if view == 'grid' %}<span class="seg file-sizes" role="group" aria-label="{{ t('files.card_size') }}" hidden>
         <button type="button" data-fsize="S">S</button><button type="button" data-fsize="M" aria-pressed="true">M</button><button type="button" data-fsize="L">L</button>
       </span>{% endif %}
-      <span class="files-views"{% if not flt.view %} data-view-auto{% endif %}>
+      <span class="files-views"{% if not flt.view and not (error or notice or kept) %} data-view-auto{% endif %}>
         <a class="btn" href="{{ keep({'view': 'grid'}) }}" data-view="grid" aria-label="{{ t('files.view_grid') }}"{% if view == 'grid' %} aria-current="true"{% endif %}>{{ icon('grid') }}</a>
         <a class="btn" href="{{ keep({'view': 'list'}) }}" data-view="list" aria-label="{{ t('files.view_list') }}"{% if view == 'list' %} aria-current="true"{% endif %}>{{ icon('list') }}</a>
       </span>
@@ -165,10 +166,16 @@
     </div>
     {% endif %}
 
+    {# What stayed when files were moved to the trash, where the selection is (feedback #45) #}
+    {% if kept %}<div class="error files-kept" role="alert">
+      <p>{% if kept.done %}{{ t('files.kept_done', n=kept.done) }} {% endif %}<b>{{ t('files.kept_one') if kept.n == 1 else t('files.kept_many', n=kept.n) }}</b></p>
+      <ul>{% for k in kept.files %}<li>{{ k.name }}: {{ held_by(k.by) }}{% if k.more > 0 %} {{ t('files.kept_more', n=k.more) }}{% endif %}</li>{% endfor %}{% if kept.more > 0 %}<li>{{ t('files.kept_more', n=kept.more) }}</li>{% endif %}</ul>
+      {% for kind in kept.kinds %}<p>{{ t('files.kept_help_job') if kind == 'job' else t('files.kept_help_project') }}</p>{% endfor %}
+    </div>{% endif %}
     {% if not files %}
     <p class="empty files-list">{{ t('files.none_fit_printer', printer=send_to.name) if send_to else (t('files.no_match') if searching else t('files.empty')) }}</p>
     {% else %}
-    <form method="post" action="/files/bulk" id="bulkForm" class="files-list" data-l-ready-n="{{ t('files.ready_n', n='{n}') }}" data-l-ready-none="{{ t('files.ready_none') }}">
+    <form method="post" action="/files/bulk{% if flt.view %}?view={{ flt.view }}{% endif %}" id="bulkForm" class="files-list" data-l-ready-n="{{ t('files.ready_n', n='{n}') }}" data-l-ready-none="{{ t('files.ready_none') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if folder_id is not none %}<input type="hidden" name="here" value="{{ folder_id }}">{% endif %}
       {% if user.has_role('operator') %}

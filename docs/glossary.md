@@ -106,19 +106,20 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | backup | sikkerhetskopi | |
 | history (how long it is kept) | historikk | **Settings › History** (1.0.16): how many days old events, who did what, sends to many printers and stock movements are kept before the nightly clean-up. Not the job history on a printer or a file |
 | setup wizard | oppsettsveiviser | The five skippable steps on a new farm (`/setup`), run again with "Run the setup wizard again" on **Settings › About and setup** (a menu entry until 1.0.16). Called "Setup" until 1.0.13. Not the setup file for a printer (`setupfile.*`), not the setup code, and not "Move the setup to another farm" under Backup, where "the setup" means the farm's settings |
-| setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets a browser make the first administrator |
+| setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets a browser make the first administrator; not needed for the very first account, made from the local network |
 | add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the full OrcaSlicer), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
 | restore | gjenoppretting, ta inn | |
 | passphrase | passordfrase | Protects the key in a backup |
 | access code | tilgangskode | Bambu Lab |
 | update | oppdatering | |
-| installer | installasjonsfil | `printfarm-installer.sh` on the USB stick |
+| installer | installasjonsfil | `printfarm-install-linux.sh` (printfarm in Docker; it also makes the USB stick) or `printfarm-deb-installer.sh` (the `.deb`). `printfarm-installer.sh` is the old name of the first |
 | USB stick | minnepinne | Not "USB drive" |
 | log in; sign-in | logge inn; innlogging | The verb is "log in", never "sign in". One login, counted or listed, is a **sign-in** (**Remote sign-ins** on Settings › Remote access) |
 | no connection | ingen kontakt | The app cannot reach the printer; the tile says «Ingen kontakt» (operator, 2026-12-08). Not "no contact" in English |
 | out of date | utdatert | A status the printer has not renewed in time. Not "stale". The tile says "last seen 14:02" (1.0.14), since "out of date" alone read like outdated firmware |
 | last seen | sist sett | When a connected printer last sent news, on a tile whose status is out of date |
-| remote access | tilgang utenfra | |
+| remote access | tilgang utenfra | **Settings › Remote access**: who gets in |
+| from outside; on the local network | utenfra; på det lokale nettet | Where a device counts as being, judged by its address. A VPN's range set on the page counts as outside |
 | stock | lager | **Stock** in the menu, with the tabs Filament and Parts and supplies (Spare parts until 1.0.16) |
 | parts and supplies | deler og forbruk | The Stock tab for everything that is not filament (1.0.16): printer parts, consumables, tools and equipment, and kinds an operator adds |
 | kind (stock) | type vare | Filament, Printer part, Consumable, Tool or equipment, or one an operator adds |

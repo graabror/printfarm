@@ -139,7 +139,7 @@ add_slicing() {
   cd "$DIR"
   grep -Eq '^[[:space:]]*image:[[:space:]]*"?ghcr\.io/graabror/printfarm:' compose.yaml || fail \
     "printfarm in $DIR was installed from files, not with this line." \
-    "Add slicing with the installer of that installation: sudo sh printfarm-installer.sh --add slicing" "Nothing was changed."
+    "Add slicing with the installer of that installation: sudo sh printfarm-install-linux.sh --add slicer" "Nothing was changed."
   WANT=$(sed -n 's|^ *image: *ghcr\.io/graabror/printfarm-slicer:\([^ #]*\).*|\1|p' compose.yaml | head -n 1)
   [ -n "$WANT" ] || fail "$DIR/compose.yaml has no slicer: it is from an older version." \
     "Move it aside (mv compose.yaml compose.yaml.old), paste the install line again, then this line." "Nothing was changed."

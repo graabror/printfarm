@@ -199,16 +199,19 @@ class AuthService:
             return False
         return row is not None and bool(row["active"])
 
-    def create_first_admin(self, username: str, password: str) -> User:
+    def create_first_admin(self, username: str, password: str, *, first_account: bool = False) -> User:
         """The first administrator, only while there is no active one: the check and the insert are one write
         transaction, so two attempts at the same moment (or `printfarm create-admin` beside the browser) never
-        give two (security review of part 3, nit 2)."""
+        give two (security review of part 3, nit 2). With first_account (no setup code, operator 2026-12-11) only
+        while the farm has no account at all, checked in the same transaction."""
         username = validate_username(username)
         validate_password(password)
         pw_hash = _ph.hash(password)  # slow: before the transaction
         with self.db.transaction(immediate=True):
             if self.db.one("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1")[0]:
                 raise AuthError(Msg("first_admin.err.exists"))
+            if first_account and self.db.one("SELECT COUNT(*) FROM users")[0]:
+                raise AuthError(Msg("first_admin.err.not_first"))
             if self.db.one("SELECT 1 FROM users WHERE username = ?", (username,)):
                 raise AuthError(Msg("auth.err.exists"))
             self.db.execute("INSERT INTO users (username, pw_hash, role, active, created_at) VALUES (?,?,?,1,?)",

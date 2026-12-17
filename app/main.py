@@ -61,6 +61,9 @@ def build_app(settings: Settings = None):
         if restored.get("login_mode"):  # the backup's choice was less strict, and was not used (app/backup.py)
             lm = restored["login_mode"]
             logging.getLogger("app.backup").warning("Who must log in stays %s; the backup had %s", lm["kept"], lm["backup"])
+        if restored.get("access"):
+            logging.getLogger("app.backup").warning("Kept from before the restore, the backup was less strict: %s",
+                                                    restored["access"])
     # Safe updates (step 6): block against downgrades and a copy before migration.
     try:
         upgrade.prepare(settings.data_dir, settings.db_path, settings.key_file, build_id())
@@ -72,6 +75,9 @@ def build_app(settings: Settings = None):
     if restored and restored.get("login_mode"):
         auth.audit("system", "login_mode_kept_on_restore", None,
                    f"kept {restored['login_mode']['kept']}, backup had {restored['login_mode']['backup']}")
+    if restored and restored.get("access"):
+        auth.audit("system", "access_kept_on_restore", None,
+                   ", ".join(f"{k}={v}" for k, v in restored["access"].items()))
     upgrade.record(db, build_id())
     factory = AdapterFactory(repo)
 

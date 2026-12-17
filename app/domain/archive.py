@@ -7,6 +7,9 @@
 - A file used by a job that is not finished cannot be deleted.
 - Deleted files go to the trash and can be restored. Only when the trash is emptied is the file removed from
   disk.
+- The row of a file emptied from the trash stays, marked in ``sha256`` (``PURGED``), and is a file that does not
+  exist for everything else in the app. The history (jobs, sends, slicing) may still point at it, and SQLite gives
+  the id of a deleted row out again: a project that approved the old file would then print the new one.
 """
 from __future__ import annotations
 
@@ -29,6 +32,9 @@ from app.i18n import Msg
 # Jobs in these states are finished and do not hold the file. Others can be transferred or started again.
 FINAL_JOB_STATES = ("CANCELLED", "REJECTED", "START_OBSERVED")
 FOLDER_NAME_MAX = 80
+# In front of "<id>:<sha256>" on the row of an emptied file. The content's own checksum is free again, so the
+# same file can be uploaded as a new one.
+PURGED = "purged:"
 # The top folder the app keeps project files in (app/domain/projects.py). It stays "projects" on disk and in the
 # database; the app shows it translated, and it cannot be renamed (operator 2026-12-09, item 7).
 PROJECTS_FOLDER = "projects"
@@ -104,6 +110,7 @@ class Archive:
         self.files_dir.mkdir(parents=True, exist_ok=True)
         self.max_file_bytes = max_file_bytes
         self._audit = audit or (lambda *a, **k: None)
+        self.projects_using: Callable[[int], List[Dict[str, Any]]] = lambda file_id: []  # set by JobService
         self.rebase_paths()
 
     def rebase_paths(self) -> int:
@@ -189,7 +196,7 @@ class Archive:
 
     def get(self, file_id: int) -> Optional[Dict[str, Any]]:
         r = self.db.one("SELECT * FROM files WHERE id = ?", (file_id,))
-        return self._decode(r) if r else None
+        return self._decode(r) if r and not r["sha256"].startswith(PURGED) else None
 
     def require(self, file_id: int) -> Dict[str, Any]:
         f = self.get(file_id)
@@ -265,7 +272,7 @@ class Archive:
 
     def stats(self) -> Dict[str, Any]:
         r = self.db.one("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS size FROM files WHERE deleted_at IS NULL")
-        t = self.db.one("SELECT COUNT(*) AS n FROM files WHERE deleted_at IS NOT NULL")
+        t = self.db.one("SELECT COUNT(*) AS n FROM files WHERE deleted_at IS NOT NULL AND sha256 NOT LIKE ?", (PURGED + "%",))
         try:
             free = shutil.disk_usage(self.files_dir).free
         except OSError:
@@ -290,6 +297,15 @@ class Archive:
         return self.db.one(f"SELECT 1 FROM jobs WHERE file_id = ? AND state NOT IN ({marks})",
                            (file_id, *FINAL_JOB_STATES)) is not None
 
+    def holders(self, file_id: int) -> List[Dict[str, Any]]:
+        """What keeps the file out of the trash: the jobs that have not finished and the projects that are not
+        finished, each with its number and name, so the page can link to them (feedback #45)."""
+        marks = ",".join("?" * len(FINAL_JOB_STATES))
+        rows = self.db.all(f"SELECT id FROM jobs WHERE file_id = ? AND state NOT IN ({marks}) ORDER BY id",  # noqa: S608
+                           (file_id, *FINAL_JOB_STATES))
+        return [{"kind": "job", "id": r["id"], "name": ""} for r in rows] + \
+               [{"kind": "project", "id": p["id"], "name": p["name"]} for p in self.projects_using(file_id)]
+
     def move(self, file_id: int, folder_id: Optional[int], user: str) -> None:
         self.require(file_id)
         if folder_id is not None:
@@ -306,10 +322,12 @@ class Archive:
         self._audit(user, "file_renamed", str(file_id), name)
 
     def delete(self, file_id: int, user: str) -> None:
-        """Put the file in the trash. Not allowed while a job that is not finished uses it."""
+        """Put the file in the trash. Not allowed while a job or a project that is not finished uses it."""
         f = self.require(file_id)
         if self.in_use(file_id):
             raise ArchiveError(Msg("file.err.in_use"))
+        if self.projects_using(file_id):
+            raise ArchiveError(Msg("file.err.in_project"))
         if not f.get("deleted_at"):
             self.db.execute("UPDATE files SET deleted_at = ? WHERE id = ?", (now_iso(), file_id))
             self._audit(user, "file_trashed", str(file_id), f["original_name"])
@@ -395,7 +413,13 @@ class Archive:
 
     def trash(self) -> List[Dict[str, Any]]:
         return [self._decode(r) for r in self.db.all(
-            "SELECT * FROM files WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")]
+            "SELECT * FROM files WHERE deleted_at IS NOT NULL AND sha256 NOT LIKE ? ORDER BY deleted_at DESC", (PURGED + "%",))]
+
+    def _awaited(self, file_id: int) -> bool:
+        """A send that is not finished, or a slicing in progress, still needs the file."""
+        return self.db.one("SELECT 1 FROM print_requests WHERE file_id = ? AND cancelled_at IS NULL AND closed_at IS NULL "
+                           "UNION ALL SELECT 1 FROM slice_jobs WHERE source_id = ? AND state IN ('queued', 'sent', 'slicing')",
+                           (file_id, file_id)) is not None
 
     def restore(self, file_id: int, user: str) -> None:
         f = self.require(file_id)
@@ -404,7 +428,8 @@ class Archive:
         self._audit(user, "file_restored", str(file_id), f["original_name"])
 
     def purge(self, user: str, older_than_days: Optional[int] = None) -> int:
-        """Empty the trash (everything, or files deleted more than N days ago). Removes the files from disk.
+        """Empty the trash (everything, or files deleted more than N days ago). Removes the files from disk. A file
+        something still waits for stays in the trash.
         """
         n = 0
         limit = None
@@ -413,10 +438,12 @@ class Archive:
         for f in self.trash():
             if limit is not None and f["deleted_at"] > limit:
                 continue
-            if self.in_use(f["id"]):
+            if self.in_use(f["id"]) or self._awaited(f["id"]):
                 continue
-            self.db.execute("UPDATE jobs SET file_id = NULL WHERE file_id = ?", (f["id"],))
-            self.db.execute("DELETE FROM files WHERE id = ?", (f["id"],))
+            with self.db.transaction():  # one file at a time, all or nothing
+                self.db.execute("UPDATE jobs SET file_id = NULL WHERE file_id = ?", (f["id"],))
+                # Never DELETE: see the top of this file
+                self.db.execute("UPDATE files SET sha256 = ? WHERE id = ?", (f"{PURGED}{f['id']}:{f['sha256']}", f["id"]))
             # Finished jobs can point to the same file on disk (history). Delete only when none does.
             if self.db.one("SELECT 1 FROM jobs WHERE stored_path = ?", (f["stored_path"],)) is None:
                 Path(f["stored_path"]).unlink(missing_ok=True)
@@ -519,16 +546,25 @@ class Archive:
         self._audit(user, "folder_deleted", str(folder_id))
 
     # --- migrering -----------------------------------------------------------------
+    def hide_emptied(self) -> None:
+        """At start: an emptied file is always in the trash, where no page shows it. 1.0.20 and older list it there
+        and can restore it, if someone went back to such a version."""
+        self.db.execute("UPDATE files SET deleted_at = ? WHERE deleted_at IS NULL AND sha256 LIKE ?", (now_iso(), PURGED + "%"))
+
     def adopt_jobs(self) -> int:
         """Jobs from before the archive existed get an archive file (the same content is shared). The files stay
         where they are.
         """
         n = 0
+        emptied = {r["sha256"].rsplit(":", 1)[1] for r in self.db.all("SELECT sha256 FROM files WHERE sha256 LIKE ?",
+                                                                      (PURGED + "%",))}
         for r in self.db.all("SELECT id, original_name, stored_path, sha256, size, profile, marker, created_by, "
                              "created_at FROM jobs WHERE file_id IS NULL ORDER BY id"):
             if not Path(r["stored_path"]).exists():
                 continue
             row = self.db.one("SELECT id FROM files WHERE sha256 = ?", (r["sha256"],))
+            if row is None and r["sha256"] in emptied:
+                continue  # someone emptied it from the trash
             if row is None:
                 thumb = self.files_dir / f"{r['marker']}.png"
                 cur = self.db.execute(

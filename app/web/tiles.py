@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.domain import feeders
 from app.domain.activity import clean_name
-from app.hms import HmsCatalog
+from app.hms import APP_NOTES, HmsCatalog
 from app.i18n import Translator
 from app.models import form_family, model_photo, model_short
 
@@ -453,7 +453,13 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
     # errors, with text from Bambu's error codes when imported
     ke, errs = val("errors")
     items: List[Dict[str, Any]] = []
+    notes: List[Dict[str, Any]] = []  # codes the app knows are no fault: the panel only (app/hms.py APP_NOTES)
     for e in (errs or []) if ke else []:
+        own = tr.raw(f"hms.{e['code']}", lang) is not None  # the app's or an administrator's text, not Bambu's
+        if e["code"] in APP_NOTES:
+            notes.append({"code": e["code"], "text": tr.t(APP_NOTES[e["code"]], lang), "severity": "info",
+                          "hint": None, "own": True})
+            continue
         text = e.get("message")
         if not text and hms is not None:
             text = hms.text(e["code"], lang, tr, device=device)  # teksten for skriverens modell (#17)
@@ -461,7 +467,8 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         if not text and hms is not None:
             fam = [t(f"hms.fam.{f}") for f in hms.families(e["code"], device)]
             hint = t("hms.fam_two", a=fam[0], b=fam[1]) if len(fam) == 2 else fam[0] if fam else None
-        items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error"), "hint": hint})
+        items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error"), "hint": hint,
+                      "own": own and not e.get("message")})
     # The printer names another model than the one it is registered as (feedback 2026-12-11): a warning of its own
     # on the tile and in the panel. Shown only; it blocks nothing.
     km, rep = val("reported_model")
@@ -521,6 +528,7 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
             "freshness": t(f"fresh.{view['freshness']}"), "vendor": t(f"vendor.{view['vendor']}"),
         },
         "errors": items,
+        "notes": notes,
         "temps": temps,
         "form": form_family(view["vendor"], view["model"]),
         "photo": model_photo(view["vendor"], view["model"]),

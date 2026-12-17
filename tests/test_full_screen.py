@@ -377,9 +377,9 @@ def test_status_draws_nothing_while_full_screen_is_on():
 
 
 def test_a_board_is_a_grid_that_packs_itself_and_stacks_on_a_phone():
-    assert ".fs-stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));" in CSS
-    assert "grid-auto-flow: row dense; gap: 12px; }" in CSS  # the 12 px gutter
-    assert '.fs-stage > [data-bh="high"], .fs-ed-grid > [data-bh="high"] { grid-row: span 6; }' in CSS
+    assert ".fs-stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));" in CSS
+    assert "grid-auto-rows: minmax(0, 1fr); gap: 12px; }" in CSS  # the 12 px gutter
+    assert ".fs-stage > [data-bw], .fs-ed-grid > [data-bw] { grid-column: var(--gc, span 12); grid-row: var(--gr, span 1); }" in CSS
     phone = CSS[CSS.index("@media (max-width: 767px) {\n  .fs-stage"):]
     assert "grid-template-columns: minmax(0, 1fr);" in phone[:300]
 
@@ -451,7 +451,7 @@ def test_the_camera_box_shows_only_as_many_as_are_readable():
 def test_a_box_under_the_corner_gets_room_for_it():
     room = _fn(FS, "  function roomForCorner(host) {", "  // What a board's boxes read")
     assert 'b.style.paddingTop = Math.ceil(r.bottom - q.top + 4) + "px";' in room
-    assert "if (wrap) roomForCorner(host);" in FS and "roomForCorner($stage); if (cur) cur.resize();" in FS
+    assert "if (wrap) { layBoard(host); roomForCorner(host); }" in FS and "roomForCorner($stage); if (cur) cur.resize();" in FS
     # the box draws into an inner element, so the room is not counted as its own height
     assert '<div class="fs-in"></div></section>' in FS and 'host.querySelectorAll(".fs-in")' in FS
     assert ".fs-in { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden;" in CSS

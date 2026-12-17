@@ -51,10 +51,12 @@ How each rule works, and what counts as heating: [features/queue-and-start.md](.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PRINTFARM_REQUIRE_LOGIN` | `off` | `off`: nobody logs in, and every device on the network is an administrator and can change everything. `remote`: only devices outside the local network log in. `all`: everyone logs in. This is the starting value: once an administrator chooses under Settings › Remote access (or in the setup), that choice is kept in the database and wins over this variable. A restore never makes it less strict, and an import never sets it. With `off`, access from outside is turned off at start-up and cannot be turned on. Locked out: `printfarm create-admin` (or `printfarm setup-code`) on the machine, log in, and choose again |
+| `PRINTFARM_REQUIRE_LOGIN` | `off` | `off`: nobody logs in, and every device on the network is an administrator and can change everything. `remote`: only devices outside the local network log in. `all`: everyone logs in. This is the starting value: once an administrator chooses under Settings › Remote access (or in the setup), that choice is kept in the database and wins over this variable. The page has two choices: **Let people in from outside**, and **Log in on the local network too** (`all`); saving writes `remote` or `all`, never `off`. A restore never makes it less strict and never opens access from outside that was closed; an import never sets who must log in, and can close access from outside but not open it. With `off`, access from outside is turned off at start-up; letting people in from outside on the page makes it `remote`. Locked out: `printfarm create-admin` (or `printfarm setup-code`) on the machine, log in, and choose again |
 | `PRINTFARM_LOCAL_NETS` | the private address ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, the machine itself and `fc00::/7`) | Which networks count as local when login is `remote`. Comma-separated |
-| `PRINTFARM_REMOTE_NETS` | empty | Networks that always count as outside, even when they are inside a local range. Use it for a VPN's address range |
+| `PRINTFARM_REMOTE_NETS` | empty | Networks that always count as outside, even when they are inside a local range. Use it for a VPN whose devices should count as outside. Can also be set in the app, under **Using a VPN?** on Settings › Remote access; both lists apply. Without either, a VPN whose devices get private addresses counts as local: they go straight in with `off` and `remote`, also when access from outside is off. A VPN that gives its devices addresses in `100.64.0.0/10`, as some do, is not in the local networks and counts as outside without being set here |
 | `PRINTFARM_COOKIE_SECURE` | `0` | Set `1` when the app is reached only over HTTPS. The login cookie is then never sent over plain HTTP |
+
+**A VPN's range set in the app.** It takes ranges such as `10.99.0.0/24`, 20 at most, no wider than `/8` (IPv6: `/32`), and never the printfarm machine itself (`127.0.0.0/8`, `::1`, and in Docker on Linux the gateway of the container's network, where the machine's own browser comes from). Removing or narrowing one asks for your password. A restore keeps the ranges from before as well as the backup's; an import of the setup never carries them, so set them again on a new machine. If a wrong range has shut the local network out, open printfarm in a browser on the printfarm machine (`http://localhost:8000`, also through `ssh -L`), log in and correct it. A VPN that hands out the local network's own addresses, or hides its devices behind the router's address, cannot be told from the local network: choose **Log in on the local network too**. With Docker Desktop everyone can look local in the same way, and the page says so.
 
 ### Behind a reverse proxy
 
@@ -96,6 +98,7 @@ How updates work: [update.md](update.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PRINTFARM_FFMPEG` | empty | An ffmpeg program of your own for the camera pictures from X1, H2 and P2S printers. Empty means the camera add-on (`/opt/addons/ffmpeg` in Docker), then `ffmpeg` on the path. When it is set, only that file is used, and Settings › Add-ons says so if it does not run |
 | `PRINTFARM_RECORDS_DIR` | `records` in the data folder | Where quality records are kept, one folder per record ([features/quality-records.md](../features/quality-records.md)). Point it at a bigger disk or a mounted share if you keep many. The app never deletes these folders, and they are not in the backups |
 
 ### Slicing
@@ -104,6 +107,8 @@ How updates work: [update.md](update.md).
 |---|---|---|
 | `PRINTFARM_SLICER_URL` | empty | The address of the slicer service, for example `http://slicer:8091`. Empty means no automatic slicing |
 | `PRINTFARM_SLICER_KEY` | empty | The key the app and the slicer service share. Set the same value on both sides |
+
+Which slicer version this printfarm belongs with is not a setting: it comes with each version (`/opt/printfarm/slicer.version` in the image), and Settings › Slicing compares it with the slicer in use. In Docker the update helper switches the slicer to it, from a slicer file uploaded with the update or, when an administrator asks there, from ghcr.io ([docker.md](docker.md), "The slicer after an update"). The helper keeps its files beside `compose.yaml` (`compose.yaml.before-slicer`, `slicer.before`) and in `data/updates` (`slicer-status.json`, and `slicer-hold` while new slice jobs wait).
 
 ### The full OrcaSlicer in the browser (Docker only)
 
@@ -159,38 +164,57 @@ The app asks the service for its profile lists again after 5 minutes, and at onc
 
 ## Installing without a person at the keyboard
 
-The USB installer asks its questions on the screen. Each question can be answered beforehand with a variable, so that the installation runs by itself:
+The Linux installer, `printfarm-install-linux.sh`, asks its questions on the screen. With nobody at the keyboard and no answers it only looks at the machine, as `--check` does, and fetches nothing. Its options answer the questions instead (`sh printfarm-install-linux.sh --help` lists them all):
 
 ```bash
-sudo PRINTFARM_INSTALL_WAY=docker PRINTFARM_INSTALL_LOGIN=remote PRINTFARM_INSTALL_ADMIN=admin sh printfarm-installer.sh
+sudo sh printfarm-install-linux.sh --this-machine --with slicer --without orca --yes
 ```
+
+| Option | Values | Question it answers |
+|---|---|---|
+| `--this-machine`, `--stick [FOLDER]` | | The first question: install on this machine, or make an installer USB stick |
+| `--with`, `--without` | `slicer`, `orca`, `camera`, or several: `slicer,camera` | The add-ons: automatic slicing, the full OrcaSlicer in the browser, and ffmpeg for the cameras of X1, H2 and P2S printers |
+| `--yes` | | Every question gets its default, and what that needs is fetched |
+| `--offline` | | Never use the internet; stop instead |
+| `--from` | a folder | Where printfarm's files (`printfarm-docker-<version>/`) are. Default: the folder of the installer |
+| `--port` | a port number | printfarm's port on the machine. Default `8000`. When it is taken, a person is offered the next free one; a run with no keyboard stops |
+| `--login` | `off`, `remote`, `all` | Who must log in. Not asked; default `remote` |
+| `--admin` | a user name | Makes this administrator. Not asked: the first administrator is otherwise made in the browser |
+
+The same answers as environment variables, which also older scripts use:
 
 | Variable | Values | Question it answers |
 |---|---|---|
-| `PRINTFARM_INSTALL_WAY` | `simple`, `docker` | How to install. Default `docker` when the stick carries automatic slicing, else `simple` |
-| `PRINTFARM_INSTALL_LOGIN` | `off`, `remote`, `all` | Who must log in. With no keyboard and no value: `remote` |
-| `PRINTFARM_INSTALL_ADMIN` | a user name | The name of the first administrator |
-| `PRINTFARM_ADMIN_PASSWORD` | a password of at least 10 characters | The administrator's password. It is passed on to `printfarm create-admin`; the installer does not store it. Without it, create the administrator afterwards with `sudo printfarm create-admin`. Read it with `read -rs PRINTFARM_ADMIN_PASSWORD && export PRINTFARM_ADMIN_PASSWORD` rather than typing it in front of the line, where it lands in the shell's history |
-| `PRINTFARM_INSTALL_SLICER` | `yes`, `no` | Automatic slicing (Docker). Unset: installed when the USB stick carries it and the machine has room for it; `no` leaves it out |
-| `PRINTFARM_INSTALL_ORCA` | `yes`, `no` | The full OrcaSlicer in the browser (Docker). Asked only when it is on the stick; `yes` fetches it otherwise. Default `no` |
-| `PRINTFARM_INSTALL_ADDUSER_SHA256` | the SHA-256 of `adduser_<version>_all.deb` | Installs adduser from the stick on a system with no package lists to check it against, without a keyboard. With a keyboard the installer shows the checksum and asks |
-| `PRINTFARM_INSTALL_MOVE` | `yes`, `no` | On a machine with printfarm installed the simple way: move it to Docker instead of updating it. Default `no` |
+| `PRINTFARM_INSTALL_SLICER` | `yes`, `no` | Automatic slicing, as `--with slicer` or `--without slicer`. Unset: added when the USB stick carries it and the machine has room for it |
+| `PRINTFARM_INSTALL_ORCA` | `yes`, `no` | The full OrcaSlicer in the browser, as `--with orca` or `--without orca`. Default `no` |
+| `PRINTFARM_INSTALL_CAMERA` | `yes`, `no` | The camera add-on (ffmpeg), as `--with camera` or `--without camera`. Unset: added when the USB stick carries it, or with `--yes` |
+| `PRINTFARM_INSTALL_YES` | `1` | As `--yes` |
+| `PRINTFARM_INSTALL_LOGIN` | `off`, `remote`, `all` | As `--login`. On `printfarm-deb-installer.sh`, the answer to "Who must log in". With no keyboard and no value: `remote` |
+| `PRINTFARM_INSTALL_ADMIN` | a user name | As `--admin`. On `printfarm-deb-installer.sh`, the name of the first administrator |
+| `PRINTFARM_ADMIN_PASSWORD` | a password of at least 10 characters | The administrator's password. It is passed on to `printfarm create-admin`; the installer does not store it. Without it the installer asks, or the administrator is made afterwards. Read it with `read -rs PRINTFARM_ADMIN_PASSWORD && export PRINTFARM_ADMIN_PASSWORD` rather than typing it in front of the line, where it lands in the shell's history |
+| `PRINTFARM_INSTALL_MOVE` | `yes`, `no` | On a machine with printfarm installed from the `.deb`: move it to Docker instead of leaving it as it is. Default `no` |
+| `PRINTFARM_INSTALL_WAY` | `docker` | From before 1.0.22: means `--this-machine` |
+| `PRINTFARM_INSTALL_ADDUSER_SHA256` | the SHA-256 of `adduser_<version>_all.deb` | `printfarm-deb-installer.sh` only: installs adduser from the stick on a system with no package lists to check it against, without a keyboard. With a keyboard the installer shows the checksum and asks |
 
-`PRINTFARM_ADD=slicing` (PowerShell only; the shell line takes `-s -- --add slicing`) makes the Docker line add automatic slicing to an installation it made ([docker.md](docker.md), "Add it with one line").
+`printfarm-deb-installer.sh` (the `.deb`, [deb.md](deb.md)) takes `PRINTFARM_INSTALL_LOGIN`, `PRINTFARM_INSTALL_ADMIN`, `PRINTFARM_ADMIN_PASSWORD` and `PRINTFARM_INSTALL_ADDUSER_SHA256`, and has no add-ons.
+
+`PRINTFARM_ADD=slicing` (PowerShell only; the shell line takes `-s -- --add slicing`) makes the Docker line add automatic slicing to an installation it made ([docker.md](docker.md), "Add it with one line"). On an installation made with `printfarm-install-linux.sh`, that is `--add slicer`, `--add orca` for the full OrcaSlicer, and `--add camera` for ffmpeg.
 
 The Docker install line (`install-docker.sh`, `install-docker.ps1`) takes `PRINTFARM_INSTALL_LOGIN`, `PRINTFARM_INSTALL_ADMIN` and `PRINTFARM_ADMIN_PASSWORD` the same way, on a new install ([install-docker.md](install-docker.md)).
 
-The tool that fills the USB stick with what Docker needs (`printfarm-stick.sh`, `printfarm-stick.ps1`) has the same arrangement:
+The stick maker (`printfarm-install-linux.sh --stick`, `printfarm-stick.sh`, `printfarm-stick.ps1`) has the same arrangement. Through `printfarm-install-linux.sh --stick`, `--with`, `--without` and `--yes` set the same variables:
 
 | Variable | Values | Question it answers |
 |---|---|---|
-| `PRINTFARM_STICK_SYSTEM` | `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all` | A smaller stick for one system (default `all`; not asked) |
-| `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | A smaller stick for one processor (default `both`; not asked) |
-| `PRINTFARM_STICK_WAY` | `simple`, `docker` | One file, or Docker with automatic slicing (the answer to "Automatic slicing?"; default `docker`) |
+| `PRINTFARM_STICK_SYSTEM` | `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all` | "Which machines should the stick install on?", the system (default `all`) |
+| `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | The same question, the processor (default `both`) |
 | `PRINTFARM_STICK_DEST` | a folder | Where to write, instead of asking which USB stick |
-| `PRINTFARM_STICK_SLICER` | `yes`, `no` | Whether to bring automatic slicing (the slicer image and OrcaSlicer). Default `yes` |
-| `PRINTFARM_STICK_ORCA` | `yes`, `no` | Whether to bring the full OrcaSlicer image for the browser. Not asked; default `no` |
+| `PRINTFARM_STICK_SLICER` | `yes`, `no` | "Add-on 1: automatic slicing" (the slicer image and OrcaSlicer). Default `yes` |
+| `PRINTFARM_STICK_ORCA` | `yes`, `no` | "Add-on 2: the full OrcaSlicer in the browser". Default `no` |
+| `PRINTFARM_STICK_CAMERA` | `yes`, `no` | "Add-on 3: the camera" (ffmpeg). Default `yes` |
 | `PRINTFARM_STICK_YES` | `1` | Go ahead without asking for confirmation |
+
+In PowerShell: `-System`, `-Arch`, `-Dest`, `-Slicer yes|no`, `-Orca yes|no` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
 
 The whole USB procedure: [usb.md](usb.md).
 
@@ -199,8 +223,8 @@ The whole USB procedure: [usb.md](usb.md).
 | Variable | Meaning |
 |---|---|
 | `PRINTFARM_CHANNEL` | `release` or `dev`: whether a package is built as a release or as a development build. Without it the Git branch decides (`main` is a release) |
-| `PRINTFARM_STICK_SOURCE`, `PRINTFARM_STICK_SYSTEM_SOURCE`, `PRINTFARM_STICK_REGISTRY`, `PRINTFARM_STICK_SLICER_REGISTRY`, `PRINTFARM_STICK_ORCA_RELEASE`, `PRINTFARM_STICK_RELEASE`, `PRINTFARM_STICK_VOLUMES` | Where the stick tool fetches Docker, system packages, the OrcaSlicer image, the slicer image, the OrcaSlicer AppImage and printfarm's own release, and the removable volumes it may write to. They exist for the tests |
+| `PRINTFARM_STICK_SOURCE`, `PRINTFARM_STICK_SYSTEM_SOURCE`, `PRINTFARM_STICK_REGISTRY`, `PRINTFARM_STICK_SLICER_REGISTRY`, `PRINTFARM_STICK_ORCA_RELEASE`, `PRINTFARM_STICK_FFMPEG_RELEASE`, `PRINTFARM_STICK_RELEASE`, `PRINTFARM_STICK_VOLUMES`, `PRINTFARM_INSTALL_RELEASE` | Where the stick tool fetches Docker, system packages, the OrcaSlicer image, the slicer image, the OrcaSlicer AppImage, ffmpeg and printfarm's own release, the removable volumes it may write to, and the release `printfarm-install-linux.sh` fetches printfarm's files from. They exist for the tests |
 | `PRINTFARM_VM`, `PRINTFARM_VM_KEY`, `PRINTFARM_VM_DIR`, `PRINTFARM_URL` | Defaults for the maintenance scripts in `scripts/` (smoke test, trial installation, fetching feedback) |
 | `PRINTFARM_FEEDBACK_SOURCE` | Which installation `scripts/fetch_feedback.py` fetches from, a short name such as `farm` or `demo` (default `farm`); reports are kept as `farm-38`, `demo-1`, so installations that number from 1 do not collide |
 
-`PRINTFARM_INSTALL_CHILD` and `PRINTFARM_SLICER_REEXEC` are set by the scripts for themselves. Do not set them.
+`PRINTFARM_INSTALL_CHILD`, `PRINTFARM_STICK_INSTALLER` and `PRINTFARM_SLICER_REEXEC` are set by the scripts for themselves. Do not set them.

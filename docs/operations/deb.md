@@ -1,6 +1,6 @@
 # The .deb installation: operation, and installing the package by hand
 
-**To install, use one of the one-line ways:** [on Linux with internet](install-linux.md) or [from a USB stick](install-usb.md). Both install this package. This page is for the machine afterwards: where things are, daily use, rolling back and removing. It also shows how to install the package by hand, for those who want to.
+**This is printfarm without Docker.** The usual way to install on Linux is printfarm in Docker, with the add-ons: [on Linux with internet](install-linux.md) or [from a USB stick](install-usb.md). The `.deb` is for a machine that should not run Docker, or has no systemd. It is installed with `printfarm-deb-installer.sh` (below) or by hand. This page is also for the machine afterwards: where things are, daily use, rolling back and removing.
 
 The package is available for **amd64** (ordinary PCs and servers) and **arm64** (Raspberry Pi 4 and 5 with Pi OS 64-bit). It carries its own Python 3.12 and all dependencies, so the installation fetches nothing from the network. The slicer service is not included, see [slicing.md](../features/slicing.md). The Docker setup is in [docker.md](docker.md).
 
@@ -10,6 +10,36 @@ Made for:
 - Raspberry Pi OS 64-bit (bookworm)
 
 The package needs glibc 2.28 or newer. 32-bit Pi OS is not supported.
+
+## Install with printfarm-deb-installer.sh
+
+`printfarm-deb-installer.sh` is on the release page: a shell script with the `.deb` packages for amd64 and arm64 inside. It installs printfarm, or updates it, and fetches nothing from the network. It has no add-ons: automatic slicing needs printfarm in Docker. For a machine without internet, copy it to the top of a USB stick yourself; the stick maker makes only sticks for printfarm in Docker.
+
+```bash
+sudo sh /media/*/*/printfarm-deb-installer.sh
+```
+
+On a machine with internet, download it from the release page and run `sudo sh printfarm-deb-installer.sh`. `--check` checks the machine and changes nothing; `--help` says the same as this section.
+
+What it does:
+
+1. Asks for sudo if needed, and logs everything to `/var/log/printfarm-install.log`, with a copy as `printfarm-install.txt` next to the file on the USB stick.
+2. Checks the machine: Debian, Ubuntu or Raspberry Pi OS, 64-bit, a new enough libc6, and enough space. 32-bit Pi OS gets its own message.
+3. Unpacks the package for the architecture and checks the checksum.
+4. New install, update or the same version:
+   - **New:** stops if port 8000 is in use, and sets the machine name to `printfarm`, so `http://printfarm.local` works where avahi runs (Pi OS and Ubuntu with a desktop).
+   - **Update:** waits until no printer has a transfer or start from the app in progress (`starting` in `/healthz`, up to 5 minutes). Older versions that do not report this require the operator to press Enter. Prints in progress continue on the printers. The machine name is not changed.
+   - **Newer version installed:** stops. Rolling back is done by hand ("Roll back" below).
+5. **New install only:** asks who must log in, before anything is changed: nobody, only from outside the local network (the default, also when nobody answers the questions), or everyone. With login it asks for the administrator's user name. The choice is written to `PRINTFARM_REQUIRE_LOGIN` in `printfarm.env` after the package is installed, and the administrator is made at the end with `printfarm create-admin`, which asks for the password itself. After a restore the users come from the backup, so none is made. Unattended, the answers come from environment variables: `PRINTFARM_INSTALL_LOGIN`, `PRINTFARM_INSTALL_ADMIN` and `PRINTFARM_ADMIN_PASSWORD`. An update asks nothing and keeps the setting.
+6. `dpkg -i --force-confold` (never fetches anything from the network), so changes in `/etc/printfarm/printfarm.env` are kept. Waits up to 5 minutes if dpkg is locked by automatic updates.
+7. Waits up to 2 minutes for `/healthz`. At the end it asks printfarm on every address of the machine and every port it should answer on, and prints the addresses in two groups. **Confirmed:** printfarm answered there just now, asked from the machine itself. **Not confirmed:** a `.local` name the machine could not look up itself, which other devices find on their own. A port that gave no answer is named, and so is an active firewall (`ufw`). Confirmed says that printfarm answers on the machine; a firewall or a guest network between the machine and another device can still stop it. Addresses of Docker's own networks are left out.
+8. **New install only:** finds backups (`.zip` from Settings › Backup or `sudo printfarm backup`) right next to the file on the USB stick with `printfarm backup-scan`, and shows them newest first in a numbered list with the date, the number of printers and jobs, and whether the key or the file archive is missing. `0` gives an empty printfarm. The chosen backup is copied to `/var/lib/printfarm/backups/from-usb-…`, the service is stopped, and `printfarm restore` checks and restores it (it asks for the passphrase if the backup has the key). If that fails, for example on a wrong passphrase, the list comes back. Without the key, the final message says the access codes must be entered again. On an update, the backups on the stick are never touched (operator 2026-12-06).
+
+`--check` does steps 1 to 4 without changing anything.
+
+**Never beside printfarm in Docker.** If printfarm runs in Docker on the machine, the installer says so and changes nothing: printfarm in Docker is updated under Settings › Update. A `.deb` installation can be moved to Docker with `printfarm-install-linux.sh`, which keeps the printers, jobs, files, users and settings ([usb.md](usb.md), "Moving an installation to Docker").
+
+**"The program adduser is missing":** a trimmed system may lack it. On a machine with internet, download adduser for this system (`apt download adduser`, or from packages.debian.org or packages.ubuntu.com), put `adduser_<version>_all.deb` next to the installer on the stick, and run the installer again: it installs it from there.
 
 ## Install the package by hand
 
@@ -63,7 +93,7 @@ The command line runs as the user `printfarm`. Create an administrator:
 sudo printfarm create-admin
 ```
 
-Or make it in the browser: `sudo printfarm setup-code` prints a one-time code, and the login page has **Make the first administrator** while there is none.
+Or make it in the browser: the login page has **Make the first administrator** while there is none. On a new farm with no account, a device on the local network makes it without a code, so make it right after the installation; otherwise `sudo printfarm setup-code` prints the one-time code it asks for.
 
 Take a backup:
 

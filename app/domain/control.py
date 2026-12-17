@@ -92,7 +92,10 @@ class PrinterControl:
         return jn.value if jn.known and isinstance(jn.value, str) and jn.value else None
 
     def _has_error(self, pid: str) -> bool:
-        return bool(errors_list(self.manager.snapshot(pid).get("errors")))
+        # A note the app knows is no fault (app/hms.py APP_NOTES, such as HMS 0070: liveview was off at start-up)
+        # does not make a resume need a confirmation (operator 2026-12-11, review L1)
+        from app.hms import APP_NOTES
+        return any(e.code not in APP_NOTES for e in errors_list(self.manager.snapshot(pid).get("errors")))
 
     def _ready(self, pid: str) -> bool:
         cfg = self.manager.configs.get(pid)

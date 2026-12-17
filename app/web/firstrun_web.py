@@ -81,7 +81,8 @@ def checklist(db: Any, configs: Any, has_jobs: bool) -> Optional[List[Dict[str, 
 def register(app: Any, *, db: Any, require: Callable, render: Callable, features: Any,
              auth: Any, access: Any, printers: Callable[[], List[str]], lang_switch: Callable[[], List[str]],
              lang_switch_key: str, form_with_csrf: Callable, audit: Callable, farm: Dict[str, str],
-             has_jobs: bool, stats_started: Callable[[str], None] = lambda user: None) -> None:
+             has_jobs: bool, access_ctx: Callable[[Request], Dict[str, Any]],
+             stats_started: Callable[[str], None] = lambda user: None) -> None:
 
     def step_of(raw: str) -> int:
         try:
@@ -98,8 +99,7 @@ def register(app: Any, *, db: Any, require: Callable, render: Callable, features
         return render(request, "firstrun.html", s, step=n, steps=STEPS, step_titles=STEP_TITLES, farm_name=farm.get("name", ""),
                       switch=lang_switch(), langs=LANGS, printers=names[:12], printer_count=len(names),
                       questions=[(q, features.on(q)) for q in QUESTIONS if has_jobs or q not in NEEDS_JOBS],
-                      login_mode=access.mode, login_mode_next="/setup?step=2",
-                      has_admin=auth.active_admins() > 0, admins=auth.active_admins(),
+                      acc=access_ctx(request), admins=auth.active_admins(),
                       anonymous=bool(ident and ident.anonymous), slicing_on=features.on("slicing"),
                       has_jobs=has_jobs, state=setting(db, STATE_KEY))
 

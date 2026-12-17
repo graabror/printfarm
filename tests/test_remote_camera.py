@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.adapters.base import CameraError
-from app.adapters.bambu.adapter import BambuLanAdapter
+from app.adapters.bambu.adapter import BambuLanAdapter, fingerprint
 from app.adapters.bambu.codec import BambuStatusParser
 from app.adapters.registry import AdapterFactory
 from app.camera import CameraService
@@ -46,8 +46,8 @@ def test_remote_switch_blocks_remote_requests_and_logs_sign_ins(tmp_path):
         login(c)
         assert "Innlogging utenfra" in c.get("/log").text or "Remote sign-in" in c.get("/log").text
         page = c.get("/admin/remote").text
-        assert "testclient" in page and 'name="on" value="0"' in page
-        r = c.post("/admin/remote", data={"csrf": csrf_of(page), "on": "0"}, follow_redirects=False)
+        assert "testclient" in page and 'name="outside" value="1" checked' in page
+        r = c.post("/admin/remote", data={"csrf": csrf_of(page), "access": "1"}, follow_redirects=False)
         assert r.status_code == 303
         blocked = c.get("/")
         assert blocked.status_code == 403 and "Content-Security-Policy" in blocked.headers
@@ -111,6 +111,7 @@ def _bambu(model="P1S"):
 
 async def _run_jpeg(monkeypatch, payload):
     a = _bambu()
+    a._fingerprints.set(fingerprint(b"cert-der"))  # stored by MQTT before
     writer = _FakeWriter()
     reader = asyncio.StreamReader()
     reader.feed_data(struct.pack("<IIII", len(payload), 0, 1, 0) + payload)
@@ -137,9 +138,36 @@ async def test_bambu_jpeg_camera_follows_documented_packets(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_jpeg_camera_never_stores_a_certificate(monkeypatch):
+    """Review 2026-12-11: port 6000 shares the fingerprint with MQTT, so the camera only compares. With none stored
+    it refuses before it connects; with another certificate it sends no access code."""
+    a = _bambu()
+    opened = []
+
+    async def fake_open(host, port, **kw):
+        opened.append(port)
+        return asyncio.StreamReader(), _FakeWriter()
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open)
+    with pytest.raises(CameraError, match="no_certificate"):
+        await a.camera_snapshot()
+    assert opened == [] and a._fingerprints.get() is None
+    a._fingerprints.set("AA:" * 31 + "AA")
+    writer = _FakeWriter()
+
+    async def other_open(host, port, **kw):
+        return asyncio.StreamReader(), writer
+
+    monkeypatch.setattr(asyncio, "open_connection", other_open)
+    with pytest.raises(CameraError, match="certificate"):
+        await a.camera_snapshot()
+    assert writer.sent == b"" and a._fingerprints.get() == "AA:" * 31 + "AA"
+
+
+@pytest.mark.anyio
 async def test_rtsps_camera_needs_ffmpeg(monkeypatch):
-    import shutil
-    monkeypatch.setattr(shutil, "which", lambda name: None)
+    from app.adapters.bambu import adapter
+    monkeypatch.setattr(adapter, "find_ffmpeg", lambda: None)
     with pytest.raises(CameraError, match="no_ffmpeg"):
         await _bambu("X1C").camera_snapshot()
 
