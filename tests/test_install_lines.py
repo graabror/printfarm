@@ -89,6 +89,8 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
     if extra_env.get("FAKE_LINUX"):
         _fake(bin_dir, "uname", '[ "$1" = -s ] && echo Linux || /usr/bin/uname "$@"\n')
         _fake(bin_dir, "stat", 'echo 10001\n')
+    else:  # a Mac with Docker Desktop, also when the tests run on Linux (the public CI)
+        _fake(bin_dir, "uname", '[ "$1" = -s ] && echo Darwin || /usr/bin/uname "$@"\n')
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path / "home"),
            "PRINTFARM_INSTALL_SOURCE": (ROOT / "packaging" / "docker").as_uri(),
            "PRINTFARM_ADDONS": "none",  # a test never fetches ffmpeg or OrcaSlicer from the internet

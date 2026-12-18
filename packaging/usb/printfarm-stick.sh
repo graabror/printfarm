@@ -400,11 +400,28 @@ removable() {
       # A partition, or a whole disk formatted without a partition table (round 4, N5)
       lsblk -rpno RM,TYPE,MOUNTPOINT 2>/dev/null | awk '$1 == 1 && ($2 == "part" || $2 == "disk") && $3 != "" {print $3}' |
         while read -r M; do
-          M=$(printf '%b' "$M")
+          M=$(unx "$M")
           case "$M" in /|/boot|/boot/*) continue ;; esac
           echo "$M"
         done ;;
   esac
+}
+# lsblk -r writes a space as \x20 (and other unsafe bytes as \xHH). printf '%b' does not decode \x in dash, the sh of
+# Debian and Ubuntu, so awk does it: the same on every sh (a stick named "MY STICK" was read-only on Linux before).
+# LC_ALL=C: gawk in a UTF-8 locale would write %c of 195 as two bytes. A control character (\x00-\x1f, \x7f) is
+# left escaped, so one value is always one line.
+unx() {
+  printf '%s\n' "$1" | LC_ALL=C awk '{
+    out = ""; s = $0
+    while ((i = index(s, "\\x")) > 0) {
+      h = tolower(substr(s, i + 2, 2))
+      if (h !~ /^[0-9a-f][0-9a-f]$/) { out = out substr(s, 1, i + 1); s = substr(s, i + 2); continue }
+      n = (index("0123456789abcdef", substr(h, 1, 1)) - 1) * 16 + index("0123456789abcdef", substr(h, 2, 1)) - 1
+      out = out substr(s, 1, i - 1) (n < 32 || n == 127 ? substr(s, i, 4) : sprintf("%c", n))
+      s = substr(s, i + 4)
+    }
+    print out s
+  }'
 }
 gb_of() { df -Pk "$1" 2>/dev/null | awk -v c="$2" 'NR == 2 {printf "%d", $c / 1048576 + 0.5}'; }
 vol_line() {  # what a person sees for a volume: its name, its size and the free space
@@ -496,7 +513,7 @@ linux_disk_of() {
   [ -n "$LD_P" ] || return 1
   echo "/dev/${LD_P##*/}"
 }
-lsb() { printf '%b' "$(lsblk -dnro "$1" "$2" 2>/dev/null)" | sed 's/[[:space:]]*$//'; }  # lsb <column> <device>
+lsb() { unx "$(lsblk -dnro "$1" "$2" 2>/dev/null)" | sed 's/[[:space:]]*$//'; }  # lsb <column> <device>
 # linux_safe_disk <disk>: answers 0, with WHOLE_NOFS (yes: nothing on it has a file system Linux knows), WHOLE, WHOLE_SIZE, WHOLE_NAME, WHOLE_VOLS (one line per partition, "<device>
 # <file system> <name>", with tabs between), WHOLE_MOUNTS and DISK_ID (serial or WWN, size and partitions), when the disk may be offered
 # for formatting. Else 1, with MS_WHY. The EFI partition a Mac puts on a stick holds no data of its own.

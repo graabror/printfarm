@@ -584,7 +584,7 @@ def test_the_windows_stick_maker_has_the_same_questions():
 
 
 # --- formatting on Linux (operator 2026-12-18): stand-ins for lsblk, udevadm, findmnt, sudo and udisksctl ------------
-LPICK = PICK + ("linux_disk_of", "lsb", "linux_safe_disk", "linux_unusable", "linux_tool", "linux_offer", "linux_by_hand")
+LPICK = PICK + ("unx", "linux_disk_of", "lsb", "linux_safe_disk", "linux_unusable", "linux_tool", "linux_offer", "linux_by_hand")
 # lsblk answers from files in $BLK: disks (every disk), removable (RM TYPE MOUNTPOINT of mounted volumes), tree.<dev>
 # (a disk and its partitions) and <dev>.<COLUMN>, one value, escaped as lsblk -r does.
 FAKE_LINUX = {
@@ -624,6 +624,33 @@ LDEV = {
     "sda1": {"TYPE": "part", "FSTYPE": "ext4", "MOUNTPOINT": "/"},
 }
 LTREE = {"sdb": ["/dev/sdb", "/dev/sdb1", "/dev/sdb2"], "sda": ["/dev/sda", "/dev/sda1"]}
+
+
+def test_unx_decodes_what_lsblk_escapes_on_every_sh():
+    """lsblk -r writes a space as \\x20. printf '%b' decodes that in bash and on macOS, but not in dash, the sh of
+    Debian and Ubuntu (the public CI found it: a stick named "MY STICK" was taken as read-only there). unx is awk."""
+    fn = _stick_fn(("unx",))
+    for sh in [s for s in ("/bin/sh", "/bin/dash", "/bin/bash") if Path(s).exists()]:
+        script = fn + r"""unx 'MY\x20STICK'; unx 'a\x5cb'; unx 'no\xzz'; unx '\xc3\xa6rlig'; unx '/media/u/MY\x20STICK'"""
+        out = subprocess.run([sh, "-c", script], capture_output=True).stdout.decode()
+        assert out.splitlines() == ["MY STICK", "a\\b", "no\\xzz", "\u00e6rlig", "/media/u/MY STICK"], (sh, out)
+        # a control character stays escaped, so one value is one line (Kvalitet N)
+        out = subprocess.run([sh, "-c", fn + r"unx 'x\x0a/'; unx 'a\x09b\x7fc\x1F'"], capture_output=True).stdout.decode()
+        assert out.splitlines() == ["x\\x0a/", "a\\x09b\\x7fc\\x1F"], (sh, out)
+
+
+def test_unx_writes_one_byte_for_each_escape_under_gawk_in_a_utf8_locale(tmp_path):
+    """gawk in a UTF-8 locale writes %c of 195 as two bytes (Kvalitet L): unx runs awk with LC_ALL=C."""
+    import shutil
+    gawk = shutil.which("gawk")
+    if not gawk:
+        pytest.skip("gawk is not installed here")
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    (bins / "awk").symlink_to(gawk)
+    out = subprocess.run(["sh", "-c", _stick_fn(("unx",)) + r"unx '\xc3\xa6rlig'"], capture_output=True,
+                         env={"PATH": f"{bins}:/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}).stdout
+    assert out == "ærlig\n".encode(), out
 
 
 def lpick(tmp: Path, answers: list[str], *, dev=None, tree=None, mounted="", newid="", no_mkfs=False,
