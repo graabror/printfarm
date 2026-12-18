@@ -27,7 +27,7 @@ These are set in the app, not in this file: **Settings › Start rules** and **S
 | At most N printers heating at once | off, 5 | 1–500 |
 | Transfers at once / attempts before a hold | 4 / 3 | 1–32 / 1–20 |
 | Cancel a send that has waited N minutes | 60 (0 = never) | 0–10080 |
-| Power circuits (Settings › Features) | off | |
+| Power circuits (Settings › Features; not finished, see `PRINTFARM_PREVIEW`) | off | |
 | A circuit's fuse / limit | 16 A / 80 % of the fuse | 10, 16 or 20 A at 230 V / 10–100 % |
 | Heating draw per model | P1S, P1P, X1C 1100 W; H2S 1800 W; H2D 2200 W; CORE One 240 W; any other model 1100 W | 0–10000 W |
 
@@ -51,12 +51,21 @@ How each rule works, and what counts as heating: [features/queue-and-start.md](.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PRINTFARM_REQUIRE_LOGIN` | `off` | `off`: nobody logs in, and every device on the network is an administrator and can change everything. `remote`: only devices outside the local network log in. `all`: everyone logs in. This is the starting value: once an administrator chooses under Settings › Remote access (or in the setup), that choice is kept in the database and wins over this variable. The page has two choices: **Let people in from outside**, and **Log in on the local network too** (`all`); saving writes `remote` or `all`, never `off`. A restore never makes it less strict and never opens access from outside that was closed; an import never sets who must log in, and can close access from outside but not open it. With `off`, access from outside is turned off at start-up; letting people in from outside on the page makes it `remote`. Locked out: `printfarm create-admin` (or `printfarm setup-code`) on the machine, log in, and choose again |
-| `PRINTFARM_LOCAL_NETS` | the private address ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, the machine itself and `fc00::/7`) | Which networks count as local when login is `remote`. Comma-separated |
-| `PRINTFARM_REMOTE_NETS` | empty | Networks that always count as outside, even when they are inside a local range. Use it for a VPN whose devices should count as outside. Can also be set in the app, under **Using a VPN?** on Settings › Remote access; both lists apply. Without either, a VPN whose devices get private addresses counts as local: they go straight in with `off` and `remote`, also when access from outside is off. A VPN that gives its devices addresses in `100.64.0.0/10`, as some do, is not in the local networks and counts as outside without being set here |
+| `PRINTFARM_REQUIRE_LOGIN` | `off` | Who logs in. `off`: nobody, and every device on the network is an administrator and can change everything; use it only on a closed printer network. `remote`: those outside the local network log in, the local network does not (the same as `off` while access from outside is off, as on every new installation). `all`: everyone logs in with their own user. This is the starting value: once an administrator answers under Settings › Remote access (or in the setup), that answer is kept in the database and wins over this variable. A restore never makes it less strict and never opens access from outside that was closed; an import never sets who must log in, and can close access from outside but not open it. Access from outside is never on together with `off`: found so at start-up (a restore, an import, an older database), it is turned off, and the page and Attention say so. Locked out: `printfarm create-admin` (or `printfarm setup-code`) on the machine, log in, and choose again |
+| `PRINTFARM_LOCAL_NETS` | the private address ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, the machine itself and `fc00::/7`) | Which networks are the local network. Comma-separated. Every other address is outside |
+| `PRINTFARM_REMOTE_NETS` | – | No longer used (since the access question of 2026-12-18): a value left in `printfarm.env` is ignored, with one line in the log at start-up. Every private address is the local network, a VPN's too |
 | `PRINTFARM_COOKIE_SECURE` | `0` | Set `1` when the app is reached only over HTTPS. The login cookie is then never sent over plain HTTP |
 
-**A VPN's range set in the app.** It takes ranges such as `10.99.0.0/24`, 20 at most, no wider than `/8` (IPv6: `/32`), and never the printfarm machine itself (`127.0.0.0/8`, `::1`, and in Docker on Linux the gateway of the container's network, where the machine's own browser comes from). Removing or narrowing one asks for your password. A restore keeps the ranges from before as well as the backup's; an import of the setup never carries them, so set them again on a new machine. If a wrong range has shut the local network out, open printfarm in a browser on the printfarm machine (`http://localhost:8000`, also through `ssh -L`), log in and correct it. A VPN that hands out the local network's own addresses, or hides its devices behind the router's address, cannot be told from the local network: choose **Log in on the local network too**. With Docker Desktop everyone can look local in the same way, and the page says so.
+**Who gets in, in the app.** Settings › Remote access (and the setup, step 2) asks two questions, each on its own: **Access from outside the local network** (Off or On; those outside always log in with their own account) and **On the local network** (No login, where every device has full administrator access, or Login required, where access depends on each user's role). A new installation answers Off and No login. Under the questions the page shows what the answers give.
+
+| Access from outside | On the local network | Access from outside saved | Login mode saved |
+|---|---|---|---|
+| Off | No login | off | `off` |
+| Off | Login required | off | `all` |
+| On | No login | on | `remote` |
+| On | Login required | on | `all` |
+
+Inside or outside is decided by the device's address only. A VPN that gives its devices private addresses is the local network; one that gives them addresses in `100.64.0.0/10` is outside. A VPN that hides its devices behind the router's address cannot be told from the local network either. With Docker Desktop everyone can look local in the same way, and the page says so: choose Login required on the local network there. Dropping the login on the local network asks for the person's password. A VPN range set under **Using a VPN?** in 1.0.21 or earlier is deleted at the first start of this version, with a line in the log.
 
 ### Behind a reverse proxy
 
@@ -68,13 +77,13 @@ How each rule works, and what counts as heating: [features/queue-and-start.md](.
 
 The app always answers to IP addresses, to names without a dot (`printfarm`) and to names that end in `.local`, `.localhost`, `.lan`, `.home.arpa`, `.internal` or `.localdomain`. Any other name, for example `printfarm.example.com`, must be listed in `PRINTFARM_ALLOWED_HOSTS`, or the app refuses the request. This protects against a web page on the internet that points its own name at the farm machine.
 
-A tunnel or proxy that sends no forwarding header (a plain TCP tunnel, `ssh -R`, a funnel) makes every visitor from the internet look like the machine itself, so with `PRINTFARM_REQUIRE_LOGIN` `off` or `remote` they get in without logging in, whatever Remote access is set to. Use a proxy that sends `X-Forwarded-For`, with `PRINTFARM_TRUST_FORWARDED=1` and `PRINTFARM_TRUSTED_PROXIES`, or choose that everyone logs in (`all`).
+A tunnel or proxy that sends no forwarding header (a plain TCP tunnel, `ssh -R`, a funnel) makes every visitor from the internet look like the machine itself, so with No login on the local network they get in without logging in, whatever Remote access is set to. Use a proxy that sends `X-Forwarded-For`, with `PRINTFARM_TRUST_FORWARDED=1` and `PRINTFARM_TRUSTED_PROXIES`, or choose Login required on the local network (`all`).
 
 ### Behind a CDN or a second proxy
 
 A CDN (Cloudflare, Fastly, Akamai and the like) or a second proxy in front of the first one is one more hop. The app walks back through `X-Forwarded-For` only past the proxies in `PRINTFARM_TRUSTED_PROXIES`, so when only the proxy on the machine is trusted, the app stops at the CDN and sees the CDN's address for every visitor. The remote sign-ins under Settings › Remote access then list the CDN's addresses, and a lock-out after wrong passwords hits everyone who comes through the same CDN address.
 
-Settings › Remote access warns that this may be so when every successful remote sign-in in the period (at least three) points that way: either a header such as `CF-Connecting-IP`, `True-Client-IP` or `Fastly-Client-IP` named another client than the address the app used, or at least three users signed in from one network (`/16`) that is not a private range, the carriers' shared range `100.64.0.0/10` or a network in `PRINTFARM_REMOTE_NETS`. Refused sign-ins are not counted, since anyone can send such a header with a wrong password. The app fetches nothing to find this out and ships no CDN's address list. The warning is a hint, not proof: check with whoever runs the proxy before changing anything.
+Settings › Remote access warns that this may be so when every successful remote sign-in in the period (at least three) points that way: either a header such as `CF-Connecting-IP`, `True-Client-IP` or `Fastly-Client-IP` named another client than the address the app used, or at least three users signed in from one network (`/16`) that is not a private range or the carriers' shared range `100.64.0.0/10`. Refused sign-ins are not counted, since anyone can send such a header with a wrong password. The app fetches nothing to find this out and ships no CDN's address list. The warning is a hint, not proof: check with whoever runs the proxy before changing anything.
 
 To fix it, keep `PRINTFARM_TRUST_FORWARDED=1` and add the CDN's published address ranges to `PRINTFARM_TRUSTED_PROXIES`, after the proxy on the machine, for example `127.0.0.1,::1,` followed by the CDN's ranges, comma-separated (Cloudflare lists its ranges on its own site, under "IP ranges"). Take the list from the CDN itself, and update it when the CDN changes it: a range left out makes those visitors look like the CDN again. Only trust ranges that the CDN itself publishes, never the addresses in the sign-in list: a trusted address can name any visitor it likes, including one on the local network. When the CDN is trusted, the address in its header and the address the app uses are the same, and the warning goes.
 
@@ -93,6 +102,12 @@ Remote access as a whole is described in [features/camera-and-remote.md](../feat
 | `PRINTFARM_INSTALL_SOURCE` | the project's repository on GitHub | Where the one-line Docker installer fetches `compose.ghcr.yaml` and `printfarm.env`. It exists for the tests |
 
 How updates work: [update.md](update.md).
+
+### Features in preview
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PRINTFARM_PREVIEW` | empty | Features that are not finished, comma-separated: `records`, `firmware`, `power_circuits`. Settings › Features (and the setup wizard) then lists the named ones with a **Preview** mark, so a tester can switch them on. Without it they are listed only on a farm that already has them on. Naming one switches nothing on. Any other name is ignored, with one line in the log at start-up. Restart the app after a change |
 
 ### Quality records
 
@@ -178,7 +193,7 @@ sudo sh printfarm-install-linux.sh --this-machine --with slicer --without orca -
 | `--offline` | | Never use the internet; stop instead |
 | `--from` | a folder | Where printfarm's files (`printfarm-docker-<version>/`) are. Default: the folder of the installer |
 | `--port` | a port number | printfarm's port on the machine. Default `8000`. When it is taken, a person is offered the next free one; a run with no keyboard stops |
-| `--login` | `off`, `remote`, `all` | Who must log in. Not asked; default `remote` |
+| `--login` | `off`, `all` | On the local network: `off` No login, `all` Login required. Not asked; default `off`. Access from outside starts Off and is turned on in the app. `remote` is still taken and works as `off` |
 | `--admin` | a user name | Makes this administrator. Not asked: the first administrator is otherwise made in the browser |
 
 The same answers as environment variables, which also older scripts use:
@@ -189,7 +204,9 @@ The same answers as environment variables, which also older scripts use:
 | `PRINTFARM_INSTALL_ORCA` | `yes`, `no` | The full OrcaSlicer in the browser, as `--with orca` or `--without orca`. Default `no` |
 | `PRINTFARM_INSTALL_CAMERA` | `yes`, `no` | The camera add-on (ffmpeg), as `--with camera` or `--without camera`. Unset: added when the USB stick carries it, or with `--yes` |
 | `PRINTFARM_INSTALL_YES` | `1` | As `--yes` |
-| `PRINTFARM_INSTALL_LOGIN` | `off`, `remote`, `all` | As `--login`. On `printfarm-deb-installer.sh`, the answer to "Who must log in". With no keyboard and no value: `remote` |
+| `PRINTFARM_INSTALL_LOGIN` | `off`, `all` | As `--login`. On `printfarm-deb-installer.sh` and the Docker line, the answer to "Who must log in to printfarm?". With no keyboard and no value: `off`, except under Docker Desktop (a Mac or Windows), where it is `all`. `remote` is still taken and works as `off` |
+| `PRINTFARM_ADDONS` | `none`, or `slicing`, `camera`, `orca` joined by commas | The Docker line (`install-docker.sh` and `.ps1`), a new install from the internet: the add-ons, answered ahead, so nothing is asked. Unset: asked at the keyboard (Enter alone: automatic slicing where it fits, and the camera), and without one the same. |
+| `PRINTFARM_INSTALL_FROM` | a folder | The Docker line (`install-docker.sh` and `.ps1`): install from a USB stick made for a Mac or a Windows PC, with no internet, as `--from <folder>`. The files to double-click on the stick set it |
 | `PRINTFARM_INSTALL_ADMIN` | a user name | As `--admin`. On `printfarm-deb-installer.sh`, the name of the first administrator |
 | `PRINTFARM_ADMIN_PASSWORD` | a password of at least 10 characters | The administrator's password. It is passed on to `printfarm create-admin`; the installer does not store it. Without it the installer asks, or the administrator is made afterwards. Read it with `read -rs PRINTFARM_ADMIN_PASSWORD && export PRINTFARM_ADMIN_PASSWORD` rather than typing it in front of the line, where it lands in the shell's history |
 | `PRINTFARM_INSTALL_MOVE` | `yes`, `no` | On a machine with printfarm installed from the `.deb`: move it to Docker instead of leaving it as it is. Default `no` |
@@ -198,7 +215,7 @@ The same answers as environment variables, which also older scripts use:
 
 `printfarm-deb-installer.sh` (the `.deb`, [deb.md](deb.md)) takes `PRINTFARM_INSTALL_LOGIN`, `PRINTFARM_INSTALL_ADMIN`, `PRINTFARM_ADMIN_PASSWORD` and `PRINTFARM_INSTALL_ADDUSER_SHA256`, and has no add-ons.
 
-`PRINTFARM_ADD=slicing` (PowerShell only; the shell line takes `-s -- --add slicing`) makes the Docker line add automatic slicing to an installation it made ([docker.md](docker.md), "Add it with one line"). On an installation made with `printfarm-install-linux.sh`, that is `--add slicer`, `--add orca` for the full OrcaSlicer, and `--add camera` for ffmpeg.
+`PRINTFARM_ADD=slicing` (PowerShell only; the shell line takes `-s -- --add slicing`) makes the Docker line add automatic slicing to an installation it made ([docker.md](docker.md), "Add it with one line"); `camera` adds the camera add-on (ffmpeg) and `orca` the full OrcaSlicer in the browser, in `compose.override.yaml`. On an installation made with `printfarm-install-linux.sh`, that is `--add slicer`, `--add orca` for the full OrcaSlicer, and `--add camera` for ffmpeg.
 
 The Docker install line (`install-docker.sh`, `install-docker.ps1`) takes `PRINTFARM_INSTALL_LOGIN`, `PRINTFARM_INSTALL_ADMIN` and `PRINTFARM_ADMIN_PASSWORD` the same way, on a new install ([install-docker.md](install-docker.md)).
 
@@ -206,7 +223,8 @@ The stick maker (`printfarm-install-linux.sh --stick`, `printfarm-stick.sh`, `pr
 
 | Variable | Values | Question it answers |
 |---|---|---|
-| `PRINTFARM_STICK_SYSTEM` | `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all` | "Which machines should the stick install on?", the system (default `all`) |
+| `PRINTFARM_STICK_SYSTEM` | `ubuntu`, `debian`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all`, `desktop` | "Which computer will run printfarm?", the system (default `all`). `desktop`: a Mac or a Windows PC with Docker Desktop |
+| `PRINTFARM_STICK_DOCKER_DESKTOP` | `no`, `mac-arm64`, `mac-amd64`, `windows` | With `desktop`: Docker Desktop's own installer on the stick, for that computer. Default `no` |
 | `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | The same question, the processor (default `both`) |
 | `PRINTFARM_STICK_DEST` | a folder | Where to write, instead of asking which USB stick |
 | `PRINTFARM_STICK_SLICER` | `yes`, `no` | "Add-on 1: automatic slicing" (the slicer image and OrcaSlicer). Default `yes` |
@@ -214,7 +232,7 @@ The stick maker (`printfarm-install-linux.sh --stick`, `printfarm-stick.sh`, `pr
 | `PRINTFARM_STICK_CAMERA` | `yes`, `no` | "Add-on 3: the camera" (ffmpeg). Default `yes` |
 | `PRINTFARM_STICK_YES` | `1` | Go ahead without asking for confirmation |
 
-In PowerShell: `-System`, `-Arch`, `-Dest`, `-Slicer yes|no`, `-Orca yes|no` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
+In PowerShell: `-System`, `-Arch`, `-Dest`, `-Slicer yes|no`, `-Orca yes|no`, `-DockerDesktop` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
 
 The whole USB procedure: [usb.md](usb.md).
 
@@ -223,7 +241,7 @@ The whole USB procedure: [usb.md](usb.md).
 | Variable | Meaning |
 |---|---|
 | `PRINTFARM_CHANNEL` | `release` or `dev`: whether a package is built as a release or as a development build. Without it the Git branch decides (`main` is a release) |
-| `PRINTFARM_STICK_SOURCE`, `PRINTFARM_STICK_SYSTEM_SOURCE`, `PRINTFARM_STICK_REGISTRY`, `PRINTFARM_STICK_SLICER_REGISTRY`, `PRINTFARM_STICK_ORCA_RELEASE`, `PRINTFARM_STICK_FFMPEG_RELEASE`, `PRINTFARM_STICK_RELEASE`, `PRINTFARM_STICK_VOLUMES`, `PRINTFARM_INSTALL_RELEASE` | Where the stick tool fetches Docker, system packages, the OrcaSlicer image, the slicer image, the OrcaSlicer AppImage, ffmpeg and printfarm's own release, the removable volumes it may write to, and the release `printfarm-install-linux.sh` fetches printfarm's files from. They exist for the tests |
+| `PRINTFARM_STICK_SOURCE`, `PRINTFARM_STICK_SYSTEM_SOURCE`, `PRINTFARM_STICK_REGISTRY`, `PRINTFARM_STICK_SLICER_REGISTRY`, `PRINTFARM_STICK_ORCA_RELEASE`, `PRINTFARM_STICK_FFMPEG_RELEASE`, `PRINTFARM_STICK_DD_URL`, `PRINTFARM_STICK_RELEASE`, `PRINTFARM_STICK_VOLUMES`, `PRINTFARM_INSTALL_RELEASE` | Where the stick tool fetches Docker, system packages, the OrcaSlicer image, the slicer image, the OrcaSlicer AppImage, ffmpeg, Docker Desktop's installer and printfarm's own release, the removable volumes it may write to, and the release `printfarm-install-linux.sh` fetches printfarm's files from. They exist for the tests |
 | `PRINTFARM_VM`, `PRINTFARM_VM_KEY`, `PRINTFARM_VM_DIR`, `PRINTFARM_URL` | Defaults for the maintenance scripts in `scripts/` (smoke test, trial installation, fetching feedback) |
 | `PRINTFARM_FEEDBACK_SOURCE` | Which installation `scripts/fetch_feedback.py` fetches from, a short name such as `farm` or `demo` (default `farm`); reports are kept as `farm-38`, `demo-1`, so installations that number from 1 do not collide |
 

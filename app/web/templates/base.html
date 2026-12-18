@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ 'nb' if lang == 'nb' else lang }}"{% if farm_palette %} data-palette="{{ farm_palette }}"{% endif %}>
+<html lang="{{ lang }}"{% if farm_palette %} data-palette="{{ farm_palette }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -14,7 +14,7 @@
 <body data-l-pw-show="{{ t('pw.show') }}" data-l-pw-hide="{{ t('pw.hide') }}" data-l-pal-try="{{ t('pal.try_bar') }}" data-l-pal-keep="{{ t('pal.keep') }}" data-l-pal-cancel="{{ t('act.cancel') }}" {% block body_attrs %}{% endblock %}>
   <a class="skip-link" href="#main">{{ t('nav.skip') }}</a>
   <header class="top">
-    <h1 class="brand"><a href="/" data-game="{{ asset('js/snake.js') }}">{{ farm_name or t('app.title') }}</a></h1>
+    <h1 class="brand"><a href="/">{{ farm_name or t('app.title') }}</a></h1>
     <button type="button" class="btn menu-btn" id="menuBtn" aria-expanded="false" aria-controls="topmenu">{{ t('nav.menu') }}</button>
     <div class="topmenu" id="topmenu">
     {% if user %}

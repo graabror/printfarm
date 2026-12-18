@@ -119,24 +119,24 @@ def test_admin_page_upload_and_install(tmp_path, monkeypatch):
     b = _bundle(tmp_path)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/admin/update")
         assert page.status_code == 200 and "0.4.0~beta.1.90+gaaa" in page.text
         tok = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
         r = c.post("/admin/update/upload", data={"csrf": tok}, files={"bundle": (b.name, b.read_bytes(), "application/x-tar")})
-        assert r.status_code == 200 and "klar til installasjon" in r.text and "Signatur kontrollert" in r.text
+        assert r.status_code == 200 and "готова до встановлення" in r.text and "Підпис перевірено" in r.text
         bad = c.post("/admin/update/upload", data={"csrf": tok}, files={"bundle": ("x.tar", b"tull", "application/x-tar")})
-        assert bad.status_code == 400 and "ikke en oppdateringsfil" in bad.text
+        assert bad.status_code == 400 and "Це не файл оновлення printfarm" in bad.text
         name = app.state.updates.candidates()[0]["file"]
         # a real printer that is printing does not block (it continues while the app restarts), but the
         # confirmation mentions it
-        assert "1 skrivere skriver ut" in c.get("/admin/update").text
+        assert "Друк триватиме, як раніше (принтерів: 1)" in c.get("/admin/update").text
         r = c.post("/admin/update/install", data={"csrf": tok, "file": name})
         m.configs["p1s"] = real
-        assert r.status_code == 200 and "Godkjent" in r.text
+        assert r.status_code == 200 and "Схвалено." in r.text
         req = app.state.updates.request()
         assert req["backup"].startswith("backups/preupdate-") and (data / req["backup"]).is_file()
-        assert "Venter på installasjon" in c.get("/admin/update").text
+        assert "Очікує встановлення" in c.get("/admin/update").text
 
 
 def test_cli_request_prints_safe_shell_values(tmp_path, monkeypatch, capsys):
@@ -320,12 +320,12 @@ def test_pull_mode_shows_docker_compose_and_refuses_bundles(tmp_path, monkeypatc
     b = _bundle(tmp_path)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/admin/update")
         assert page.status_code == 200 and "docker compose pull" in page.text and 'name="bundle"' not in page.text
         tok = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
         r = c.post("/admin/update/upload", data={"csrf": tok}, files={"bundle": (b.name, b.read_bytes(), "application/x-tar")})
-        assert r.status_code == 409 and "oppdateres med docker compose pull" in r.text
+        assert r.status_code == 409 and "оновлюється через docker compose pull" in r.text
         staged = data / "updates" / "staged"
         assert not staged.exists() or not list(staged.glob("*.tar"))  # the package was not added
         assert c.post("/admin/update/install", data={"csrf": tok, "file": b.name}).status_code == 409

@@ -268,7 +268,9 @@ Camera pictures from X1, H2 and P2S printers need the program ffmpeg; P1 and A1 
 
 **With one line,** on printfarm installed with `printfarm-install-linux.sh`: `sudo sh printfarm-install-linux.sh --add camera`. It takes ffmpeg from a USB stick made with it, or else from its release page on GitHub (about 60 MB), checks it, puts it in `addons/` beside `compose.yaml`, and restarts printfarm. The folder is mounted read-only as `/opt/addons`.
 
-**By hand,** for example with the Docker line from ghcr.io: put an ffmpeg program for the machine's processor in `addons/ffmpeg` beside `compose.yaml` (`chmod 755 addons/ffmpeg`), add the line `- ./addons:/opt/addons:ro` under `volumes:` of the service `printfarm`, and run `docker compose up -d`. Settings › Add-ons then shows its version. `ffmpeg.lock` in `packaging/docker/` names the build printfarm is tested with.
+**With the Docker line from ghcr.io** (`~/printfarm`, also under Docker Desktop on a Mac or Windows): `curl -fsSL https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.sh | sh -s -- --add camera` (in PowerShell: `$env:PRINTFARM_ADD = "camera"` on a line of its own, then the install line). It fetches ffmpeg from its release page as `ffmpeg.lock` names it, checks the archive and the program in it, unpacks it with the Python in printfarm's own image (so a Mac or Windows needs no `xz`), runs it once in the container, and puts it in `addons/`. The mount goes in `compose.override.yaml`, made from `compose.addons.yaml`, so `compose.yaml` stays as the line gave it; a `compose.override.yaml` of your own is never replaced, and the line says so. Installed from a USB stick for a Mac or a Windows PC, it is added from the stick.
+
+**By hand:** put an ffmpeg program for the machine's processor in `addons/ffmpeg` beside `compose.yaml` (`chmod 755 addons/ffmpeg`), add the line `- ./addons:/opt/addons:ro` under `volumes:` of the service `printfarm`, and run `docker compose up -d`. Settings › Add-ons then shows its version. `ffmpeg.lock` in `packaging/docker/` names the build printfarm is tested with.
 
 Another file: `PRINTFARM_FFMPEG=<path inside the container>` in `printfarm.env`. When it is set, only that file is used.
 
@@ -284,6 +286,8 @@ The slicer service above has no screen: it runs OrcaSlicer from the command line
 | `orca-gate` | A small gate from the printfarm image. It is the only way in, on port 8443 with HTTPS, and it follows printfarm's login |
 
 **Add it with one line,** on printfarm installed with `printfarm-install-linux.sh`: `sudo sh printfarm-install-linux.sh --add orca`. It takes the image from a USB stick made with it (`third-party/orcaslicer-<arch>.tar`, checked against its checksum), or else fetches it from its source (about 1.3 GB), adds the gate's key and the profile, and restarts printfarm. By hand: "Turn it on" below.
+
+**With the Docker line from ghcr.io** (also under Docker Desktop): the same line with `--add orca` (in PowerShell `$env:PRINTFARM_ADD = "orca"`). It puts the two services in `compose.override.yaml` (from `compose.addons.yaml`), fetches the OrcaSlicer image for this computer's processor (arm64 on a Mac with an Apple chip), adds the gate's key and the `orca-gui` profile, and starts it. **It needs about 4 GB of memory in Docker**; under Docker Desktop the line says when Docker has less, and where to give it more (Resources, then Memory, in Docker Desktop's settings). Installed from a USB stick that carries it, it is added from the stick.
 
 **What the login means.** OrcaSlicer has no login of its own, and its web interface has a terminal that is root inside its container. The gate lets in exactly those printfarm lets in as operators:
 
@@ -357,7 +361,7 @@ Without the gate key, an administrator can instead write the address of any Orca
 - The app runs as uid 10001, not root, without extra privileges (`cap_drop: ALL`, `no-new-privileges`).
 - The program is read-only. Only `/data` and a temporary in-memory `/tmp` are writable.
 - The logs are rotated (5 files of 10 MB).
-- printfarm is published on IPv4 only (`"0.0.0.0:8000:8000"`). Docker keeps the source address of browsers on the local network, so login per network (`PRINTFARM_REQUIRE_LOGIN=remote`) works as with .deb.
+- printfarm is published on IPv4 only (`"0.0.0.0:8000:8000"`). Docker keeps the source address of browsers on the local network, so telling the local network from outside (Settings › Remote access) works as with .deb.
 - Why not IPv6: with `"8000:8000"` Docker also answers on the machine's IPv6 address, and when its network has no IPv6 it hands those connections on from its own gateway, a private address. A visitor from the internet then looks like a device on the local network, and with "only from outside" needs no password. `0.0.0.0` closes that path.
 - Pasting the one-line install again (the update for an installation from ghcr.io) changes a port line that is as it was shipped, and says so; a port line you changed yourself is left alone. An installation from files or a USB stick keeps its `compose.yaml` through updates under Settings › Update, and the installer on a USB stick never changes an installation in Docker. Made before 1.0.16, change the line by hand, in the folder with `compose.yaml` (`/opt/printfarm-docker` after a USB stick):
 

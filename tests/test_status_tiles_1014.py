@@ -53,7 +53,7 @@ def test_dot_names_its_state_and_stale_says_when_last_seen():
 
 
 def test_note_under_the_tiles_is_gone_and_its_meaning_is_in_help():
-    for lang in ("en", "nb", "uk"):
+    for lang in ("en", "uk"):
         assert "wall.note_unknown" not in json.loads((WEB / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
     assert "note_unknown" not in (WEB / "templates" / "index.html").read_text(encoding="utf-8")
     guide = (WEB / "help" / "user-guide.md").read_text(encoding="utf-8")

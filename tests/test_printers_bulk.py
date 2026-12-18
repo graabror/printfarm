@@ -91,7 +91,7 @@ def test_archive_and_restore_several(setup):
         assert not svc.repo.get(a)["enabled"] and not svc.repo.get(b)["enabled"]
         assert a not in manager.configs and b not in manager.configs
         page = c.get("/admin/printers").text
-        assert "Archived printers (2)" in page and 'value="restore"' in page
+        assert 'data-state="archived" aria-pressed="false">Archived <b>2</b>' in page and 'value="restore"' in page
         assert f'value="{a}" form="bulkPrinters" class="printer-pick" data-archived="1"' in page
         c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "restore", "pid": [a]})
     assert svc.repo.get(a)["enabled"] and not svc.repo.get(b)["enabled"]
@@ -246,7 +246,8 @@ def test_unknown_action_is_refused(setup):
 
 
 def test_filter_and_sort_data_on_each_row(setup):
-    """The Filter button (brand and model, rack or row, state) and the sort work in the browser on these."""
+    """Option A (2026-12-18): "+ Filter" offers brand and model, rack and "Not in a rack" with how many each would
+    show; the state chips count; the rows carry what printers.js filters and sorts on."""
     svc, _, racks, c = setup
     rid = racks.create("Workshop A")
     with c:
@@ -254,12 +255,20 @@ def test_filter_and_sort_data_on_each_row(setup):
         c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "move", "pid": [a], "rack_id": rid})
         c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "archive", "pid": [b]})
         page = c.get("/admin/printers").text
-    assert 'id="filterPop"' in page and 'id="pSort"' in page and 'id="filterLabel" data-l="Filter"' in page
-    assert '<optgroup label="Bambu Lab">' in page and 'value="v:bambu"' in page and 'value="m:bambu:P1S"' in page
-    assert f'value="r:{rid}"' in page and 'value="-">Not in a rack' in page
-    assert 'value="look">Needs a look' in page and 'value="archived">Archived' in page
+    assert 'id="filterPop"' in page and 'id="pSort"' in page and 'id="filterLabel" data-l="+ Filter"' in page
+    assert 'value="v:bambu" data-label="Bambu Lab"> <span>Bambu Lab</span> <span class="n">1</span>' in page
+    assert 'value="m:bambu:P1S" data-label="P1S"' in page
+    assert f'value="r:{rid}" data-label="Workshop A"> <span>Workshop A</span> <span class="n">1</span>' in page
+    assert 'value="-" data-label="Not in a rack"> <span>Not in a rack</span> <span class="n">0</span>' in page
+    assert 'data-state="" aria-pressed="true">All <b>1</b>' in page
+    assert 'data-state="archived" aria-pressed="false">Archived <b>1</b>' in page
     assert 'data-vendor="bambu" data-model="P1S"' in page and f'data-rack="{rid}"' in page
     assert 'data-state="archived"' in page and 'data-rack-sort="0000.000.' in page
+    assert 'data-rack-name="Workshop A"' in page and 'data-template="Showing § of ¤ printers"' in page
+    # Sorting by the column headings, the name first.
+    assert '<th scope="col" class="pc-name" data-sort="name" aria-sort="ascending">' in page
+    for key in ("model", "place", "conn", "seen"):
+        assert f'data-sort="{key}"><button type="button" class="sort-btn">' in page
 
 
 def test_rows_of_racks_are_offered_when_rows_are_on(setup):
@@ -269,9 +278,12 @@ def test_rows_of_racks_are_offered_when_rows_are_on(setup):
     rid = racks.create("Workshop A")
     svc.db.execute("INSERT INTO rack_row_members (rack_id, row_id, sort) VALUES (?, ?, 0)", (rid, row))
     with c:
-        _two(svc, c)
+        a, _, csrf = _two(svc, c)
+        c.post("/admin/printers/bulk", data={"csrf": csrf, "action": "move", "pid": [a], "rack_id": rid})
         page = c.get("/admin/printers").text
-    assert '<optgroup label="North">' in page and f'value="row:{row}">The whole row North' in page
+    assert f'value="row:{row}" data-label="North"> <span>North</span> <span class="n">1</span>' in page
+    assert f'data-row="{row}"' in page and 'data-row-name="North"' in page
+    assert "north" in re.search(r'<tr class="prow" data-name="alfa[^"]*"', page).group(0)  # the search finds the row
 
 
 def _printing(monkeypatch, manager, pid):

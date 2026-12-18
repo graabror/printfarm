@@ -185,7 +185,7 @@ def test_tile_actions_and_endpoint(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         factory.controls["core"].push(state=PrintState.PRINTING, job_name="noe_fra_skjermen.bgcode", progress_pct=12.0)
         deadline = time.time() + 3
         tile = None
@@ -197,9 +197,9 @@ def test_tile_actions_and_endpoint(web):
         assert tile["control_confirm"] == {"pause": False, "stop": True} and tile["app_job"] is False
         token = csrf_of(c.get("/").text)
         r = c.post("/api/printers/core/control", json={"action": "stop"}, headers={"X-CSRF-Token": token})
-        assert r.status_code == 409 and "bekreftes" in r.json()["message"]
+        assert r.status_code == 409 and "потрібно підтвердити" in r.json()["message"]
         r = c.post("/api/printers/core/control", json={"action": "pause"}, headers={"X-CSRF-Token": token})
-        assert r.status_code == 200 and r.json()["message"] == "Pause sendt til CORE One"
+        assert r.status_code == 200 and r.json()["message"] == "Паузу надіслано на CORE One"
         assert c.post("/api/printers/core/control", json={"action": "pause"}).status_code == 403  # CSRF
         assert r.json()["ok"] is True
 
@@ -272,17 +272,17 @@ def test_card_badges_k2_text_and_unknown():
         fields.update(state=f("IDLE"), **{k: f(v) for k, v in vals.items()})
         view = {"id": "p", "name": "P", "vendor": "bambu", "model": "P1S", "simulated": False, "connection": conn,
                 "freshness": "FRESH", "fields": fields, "last_contact_age_s": 0}
-        return [(b["kind"], b["tone"], b["text"]) for b in tile(view, tr, "nb", maintenance=maintenance)["badges"]]
+        return [(b["kind"], b["tone"], b["text"]) for b in tile(view, tr, "uk", maintenance=maintenance)["badges"]]
 
     # Since 1.0.16 only what the tile's bottom line reads (improvement 8): connection, Wi-Fi, maintenance, hours.
     assert badges(errors=[], firmware="01.09.00.00", wifi_dbm=-52) == [
-        ("conn", "ok", "Tilkoblet"), ("wifi", "ok", "Wi-Fi sterkt")]
+        ("conn", "ok", "Підключено"), ("wifi", "ok", "Wi-Fi сильний")]
     got = badges(wifi_dbm=-78, errors=[{"code": "0300_4000", "message": "Dyse tett", "severity": "error"}],
                  maintenance=True)
-    assert got == [("conn", "ok", "Tilkoblet"), ("wifi", "bad", "Wi-Fi svakt"), ("maint", "warn", "Til vedlikehold")]
+    assert got == [("conn", "ok", "Підключено"), ("wifi", "bad", "Wi-Fi слабкий"), ("maint", "warn", "На обслуговуванні")]
     assert [b[0] for b in badges()] == ["conn", "wifi"]  # unknown errors and firmware: no badge
     off = badges(conn="DISCONNECTED")
-    assert off[0][1] == "bad" and ("wifi", "unknown", "Wi-Fi ukjent") in off
+    assert off[0][1] == "bad" and ("wifi", "unknown", "Wi-Fi невідомо") in off
 
 async def test_leftover_cancel_code_does_not_block_new_start(clock, tmp_path):
     """P2S keeps PRINT_ERROR_0300_400C after a cancel. It does not block a new start; other errors do."""
@@ -343,11 +343,11 @@ def test_maintenance_toggle_endpoint(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         token = re.search(r'data-csrf="([^"]+)"', c.get("/").text).group(1)
         assert c.post("/api/printers/core/maintenance", json={"on": True}).status_code == 403  # CSRF
         r = c.post("/api/printers/core/maintenance", json={"on": True}, headers={"X-CSRF-Token": token})
-        assert r.status_code == 200 and "satt til vedlikehold" in r.json()["message"]
+        assert r.status_code == 200 and "переведено на обслуговування" in r.json()["message"]
         tile = {t["id"]: t for t in c.get("/api/wall").json()["tiles"]}["core"]
         assert tile["maintenance"] is True and tile["cls"] == "maint" and not tile["attention"]
         assert any("maintenance_on" in (row["detail"] or "") for row in c.app.state.eventlog.query(source="printer"))

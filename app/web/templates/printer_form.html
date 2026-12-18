@@ -12,6 +12,14 @@
   </div>
   {% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if editing and facts %}
+  {# What "Details" showed in the list before (2026-12-18): read here for this printer only. #}
+  <dl class="kv small printer-facts">
+    <dt>{{ t('printers.col_status') }}</dt><dd>{% if facts.connection %}{{ facts.connection }} · {{ facts.freshness }}{% else %}{{ t('printers.state_archived') if not printer.enabled else t('ui.unknown') }}{% endif %}</dd>
+    <dt>{{ t('printers.firmware') }}</dt><dd>{{ facts.firmware or t('ui.unknown') }}</dd>
+    <dt>{{ t('printers.secret_bambu') if vendor == 'bambu' else t('printers.secret_prusa') }}</dt><dd>{{ t('printers.secret_stored') if facts.has_secret else t('printers.secret_missing') }}</dd>
+  </dl>
+  {% endif %}
   {% if editing and vendor == 'bambu' %}
   {# The certificate state, and the way to accept a new one, also here where Attention leads (operator 2026-12-09) #}
   <div class="cert-state{% if cert_changed %} warn{% endif %}" id="cert">

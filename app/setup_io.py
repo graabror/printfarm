@@ -25,13 +25,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from cryptography.fernet import Fernet, InvalidToken
 
 from app.backup import SCRYPT, _kdf
+from app.i18n import LANGS
 
 FORMAT = "printfarm-config"
 FORMAT_VERSION = 1
 NOTIFY_PREFIX = "notify."
 # applies to this machine, not the setup. Who must log in is never taken from a file: an import must not make
 # logging in less strict (security review of the login mode).
-# The VPN's ranges belong to the place the machine stands in.
+# access.vpn_nets: a file from 1.0.21 or earlier may hold a VPN's ranges, which are no longer used.
 SKIP_SETTINGS = ("app.version", "access.login_mode", "access.vpn_nets", "remote_access.forced_off")
 # A person's own notification target is stored by user id, and users get other ids on another machine: it
 # would land on whoever has that id there. Each person sets theirs again after a move.
@@ -110,7 +111,8 @@ def export(db: Any, box: Any, *, passphrase: Optional[str] = None, app_version: 
         "rack_rows": _rack_rows(db),
         "settings": settings,
         "users": _rows(db, "SELECT username, role, active FROM users ORDER BY username"),
-        "translations": _rows(db, "SELECT lang, key, text FROM translation_overrides ORDER BY lang, key"),
+        "translations": [t for t in _rows(db, "SELECT lang, key, text FROM translation_overrides ORDER BY lang, key")
+                         if t["lang"] in LANGS],
         "hms_texts": _rows(db, "SELECT code, lang, text FROM hms_texts ORDER BY code, lang"),
         "firmware_approved": _rows(db, "SELECT model, version, by_user, at FROM firmware_approved ORDER BY model"),
         "power_relays": relays,
@@ -269,7 +271,7 @@ def preview(db: Any, data: Dict[str, Any], passphrase: Optional[str] = None) -> 
     old_t = {(r["lang"], r["key"]): r["text"] for r in db.all("SELECT lang, key, text FROM translation_overrides")}
     section("translations", [(f'{t["lang"]}:{t["key"]}', "new" if (t["lang"], t["key"]) not in old_t else
                                ("same" if old_t[(t["lang"], t["key"])] == t["text"] else "changed"))
-                              for t in data.get("translations", [])])
+                              for t in data.get("translations", []) if t.get("lang") in LANGS])
     old_h = {(r["code"], r["lang"]): r["text"] for r in db.all("SELECT code, lang, text FROM hms_texts")}
     section("hms_texts", [(f'{h["code"]}:{h["lang"]}', "new" if (h["code"], h["lang"]) not in old_h else
                            ("same" if old_h[(h["code"], h["lang"])] == h["text"] else "changed"))
@@ -336,6 +338,7 @@ def _settings_of(data: Dict[str, Any]) -> List[Dict[str, Any]]:
             # An import may close access from outside, never open it (farm-46).
             and not (s.get("key") == "remote_access" and s.get("value") != "off")]
     keys = {s["key"] for s in rows}
+    rows = _quiet_receivers(rows, keys, data.get("app_version"))
     if not rows or (DEFAULTS_KEY in keys and not _older_than(data.get("app_version"), DEFAULTS_VERSION)):
         return rows  # the printers alone, or a file from 1.0.16 on: it says what it had
     for f in REGISTRY:
@@ -343,6 +346,32 @@ def _settings_of(data: Dict[str, Any]) -> List[Dict[str, Any]]:
         if key not in keys:
             rows.append({"key": key, "value": on if f.before else off})
     return rows
+
+
+def _quiet_receivers(rows: List[Dict[str, Any]], keys: Any, version: Any) -> List[Dict[str, Any]]:
+    """A file from a farm that had Notifications off, from when it was a feature, switches its receivers off, as
+    ``retire_notify_feature`` does at the start of an upgraded farm: they are stored with ``enabled`` false, so an
+    import never starts sending (quality review 2026-12-18, Low 2). Off is a ``feature.notify`` of "0", or none in a
+    file from 1.0.16 on; a file made after the change (``features.notify_retired``) says itself what is on."""
+    from app.domain.notify import NOT_A_FEATURE_KEY
+    from app.features import DEFAULTS_KEY, DEFAULTS_VERSION
+    if NOT_A_FEATURE_KEY in keys:
+        return rows
+    flag = next((s.get("value") for s in rows if s.get("key") == "feature.notify"), None)
+    was_off = flag == "0" if flag is not None else (DEFAULTS_KEY in keys and not _older_than(version, DEFAULTS_VERSION))
+    if not was_off:
+        return rows
+    out = []
+    for s in rows:
+        if str(s.get("key", "")).startswith(NOTIFY_PREFIX):
+            try:
+                d = json.loads(s["value"])
+            except (ValueError, TypeError):
+                d = None
+            if isinstance(d, dict) and d.get("enabled", True):
+                s = {**s, "value": json.dumps({**d, "enabled": False})}
+        out.append(s)
+    return out
 
 
 def _setting_value(s: Dict[str, Any], old: Optional[str]) -> str:
@@ -455,6 +484,8 @@ def apply(db: Any, box: Any, data: Dict[str, Any], *, passphrase: Optional[str] 
                 db.execute("INSERT INTO users (username, pw_hash, role, active, created_at) VALUES (?,?,?,?,?)",
                            (name, ph.hash(secrets.token_urlsafe(32)), u["role"], 1 if u.get("active", 1) else 0, now))
             for t in data.get("translations", []):
+                if t.get("lang") not in LANGS:  # e.g. Norwegian, dropped 2026-12-18
+                    continue
                 db.execute("INSERT INTO translation_overrides (lang, key, text, updated_at, updated_by) VALUES (?,?,?,?,?) "
                            "ON CONFLICT(lang, key) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at, "
                            "updated_by = excluded.updated_by", (t["lang"], t["key"], t["text"], now, user))

@@ -1,41 +1,71 @@
 # Install from a USB stick: the printfarm machine has no internet
 
 **For:** a printfarm machine that is not online, or someone who would rather carry the files than type an address.
-**Systems:** Ubuntu 24.04 or 26.04, Debian 12 or 13, Raspberry Pi OS 64-bit, on a PC or a Raspberry Pi 4 or 5.
-**You need:** a USB stick of at least 4 GB (8 GB with the full OrcaSlicer for the browser), and any computer that is online to make it. Use a stick formatted as FAT32 or exFAT, as most new sticks are; other formats may not open on the printfarm machine.
+**Systems:** Ubuntu 24.04 or 26.04, Debian 12 or 13, Raspberry Pi OS 64-bit, on a PC or a Raspberry Pi 4 or 5. Or a Mac or a Windows PC with Docker Desktop installed.
+**You need:** a USB stick of at least 4 GB (8 GB with the full OrcaSlicer for the browser), and any computer that is online to make it. Use a stick formatted as FAT32 or exFAT, as most new sticks are.
 
-This is way 2 of two: the printfarm machine has no internet. Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick. If it has: [way 1](install-linux.md) (and [Docker on a Mac or Windows](install-docker.md)).
+**Which guide?** Choose by the printfarm machine, the computer that will run printfarm: does it have internet? Not the computer you read this on, or the one that makes the USB stick.
+
+- The printfarm machine has no internet: this guide.
+- Docker is already there and the machine is online (a Mac or a Windows PC with Docker Desktop, or Linux with Docker): [install with Docker](install-docker.md).
+- Linux without Docker, with internet: [install on Linux](install-linux.md).
+
+Two computers take part. **The computer making the stick** is any computer that is online: a Mac, a Windows PC or a Linux PC. **The printfarm machine** runs printfarm afterwards and needs no internet.
 
 A guide to print, with pictures of each step: [Printfarm-guide.pdf](https://github.com/graabror/printfarm/releases/latest/download/Printfarm-guide.pdf).
 
 ## What goes on the stick
 
-printfarm runs in Docker, and the stick carries all of it: printfarm, Docker itself, and the add-ons you choose. The printfarm machine then needs no internet.
+printfarm runs in Docker, and the stick carries all of it: printfarm, Docker itself, and the add-ons you choose. The printfarm machine then needs no internet. On a Mac or a Windows PC, printfarm runs in Docker Desktop, which must be installed there first: see [Install from the stick on a Mac or Windows PC](#install-from-the-stick-on-a-mac-or-windows-pc).
 
-The stick maker asks two questions, and Enter alone always gives the recommended answer:
+The stick maker first asks about the printfarm machine and the add-ons. Check each prompt before pressing Enter.
 
-- **Which machines should the stick install on?** `1` All of them (recommended): every system and processor printfarm runs on, so you need not know what the printfarm machine has. `2` Let me choose: then it asks for the system and the processor, and the stick gets smaller (about 700 MB for one machine).
-- **Add-ons.** `1` Use the recommended choices, as listed below. `2` Let me choose: then it asks about each, and you type `y` or `n`.
-  - **Automatic slicing: yes.** printfarm makes the print file itself from a 3D model (an STL, or a 3MF without print settings). Without it, you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer.
-  - **The full OrcaSlicer in the browser: no.** OrcaSlicer itself, opened from printfarm, to fix a model when automatic slicing fails. It is not part of printfarm, and adds about 1.3 GB for each processor.
-  - **The camera: yes.** ffmpeg, for pictures from X1, H2 and P2S printers; P1 and A1 do not need it. It is not part of printfarm, and adds about 60 MB for each processor.
+**Which computer will run printfarm?**
 
-With the answers Enter gives, the stick holds about 1.9 GB. With the full OrcaSlicer too, about 4.5 GB.
+- `1` Linux: include Ubuntu, Debian and Raspberry Pi OS (recommended), so you need not know which. Press Enter for this.
+- `2` Choose one Linux system to save space (the files take about 750 MB). It then asks which: `1` a PC with Ubuntu, `2` a PC with Debian, `3` a Raspberry Pi 4 or 5 with Raspberry Pi OS, `4` a Raspberry Pi 4 or 5 with Ubuntu or Debian. Press Enter to go back.
+- `3` A Mac or a Windows PC with Docker Desktop.
+
+**Add-ons.** It lists what the stick will bring, `yes` or `no` for each. `1` Yes, as listed (press Enter for this). `2` Change the list: then it asks about each, and you type `y` or `n`.
+
+- **Automatic slicing: yes.** printfarm makes the print file itself from a 3D model (an STL, or a 3MF without print settings). Without it, you send files you sliced yourself in OrcaSlicer, Bambu Studio or PrusaSlicer.
+- **OrcaSlicer in the browser: no.** OrcaSlicer itself, opened from printfarm, to fix a model when automatic slicing fails. It is not part of printfarm, and adds about 1.3 GB for each processor.
+- **Camera add-on: yes.** ffmpeg, for pictures from X1, H2 and P2S printers; P1 and A1 do not need it. It is not part of printfarm, and adds about 60 MB for each processor.
+
+The recommended choices use about 1.9 GB on the stick. With the full OrcaSlicer too, about 4.5 GB.
 
 ## Make the stick
 
-1. **On any computer that is online,** download the stick maker:
-   - Mac: [printfarm-stick-mac.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip). Open it, then double-click `printfarm-stick.command`. The first time macOS says it cannot be opened because it is from an unidentified developer. Then open the Mac's System Settings, under Privacy & Security, and choose **Open Anyway** at the bottom; on macOS 14 and older, right-clicking the file and choosing **Open** also works.
-   - Windows: [printfarm-stick-windows.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip). Right-click it, choose **Extract All**, then double-click `printfarm-stick.cmd` in the folder that opens (double-clicking it inside the zip does not work, and it says so). The first time Windows may say it protected your PC: choose **More info**, then **Run anyway**. On a PC whose PowerShell is locked by the organisation (Group Policy), the tool cannot run there: use another computer.
-   - Linux: [printfarm-install-linux.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-install-linux.sh), then `sh printfarm-install-linux.sh` and `2`, "Make an installer USB stick for another machine". Or [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh) and `sh printfarm-stick.sh` (on Windows in a terminal: [printfarm-stick.ps1](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.ps1) and `powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1`).
+1. **On the computer making the stick, choose the download for its operating system:**
+   - Mac: [printfarm-stick-mac.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-mac.zip). Open it, then double-click `printfarm-stick.command`. The first time macOS says it cannot be opened because it is from an unidentified developer. Check that the name it gives is `printfarm-stick.command`, then open the Mac's System Settings, under Privacy & Security, and choose **Open Anyway** at the bottom; on macOS 14 and older, right-clicking the file and choosing **Open** also works.
+   - Windows: [printfarm-stick-windows.zip](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick-windows.zip). Right-click it, choose **Extract All**, then double-click `printfarm-stick.cmd` in the folder that opens (double-clicking it inside the zip does not work, and it says so). The first time Windows may say it protected your PC: check that the app named is `printfarm-stick.cmd`, then choose **More info**, then **Run anyway**. On a PC whose PowerShell is locked by the organisation (Group Policy), the tool cannot run there: use another computer.
+   - Linux: [printfarm-install-linux.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-install-linux.sh), then `sh printfarm-install-linux.sh` and `2`, "Make an installer USB stick for another machine". Or [printfarm-stick.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.sh) and `sh printfarm-stick.sh`.
 
-2. **Put a USB stick in that computer, and answer the questions** above. Then the tool lists the USB sticks and other external disks it finds, with their names and sizes, and you choose; with more than one there is no default. It never lists the computer's own disk, never formats, and never deletes anything. On a Mac it stops before writing to a stick formatted for Macs only (APFS or Mac OS Extended), which Linux cannot read, and says how to erase it as ExFAT in Disk Utility; on Windows it says so when a stick has another format than FAT32 or exFAT; a stick that cannot be written to is named and not used. Without a stick it writes to its own folder, and you copy that to a stick afterwards.
+   For someone who runs scripts in a terminal on Windows: [printfarm-stick.ps1](https://github.com/graabror/printfarm/releases/latest/download/printfarm-stick.ps1) with `powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1`. The bypass applies to this one run of this one file; it is not a way past a policy your organisation has set.
 
-3. **It fetches and checks.** It shows what it will fetch and the free space, and fetches when you press Enter. printfarm's files come from printfarm's release page for the tool's own version, Docker's packages from Docker, the slicer from printfarm's image registry, and the full OrcaSlicer from its own publisher. Every file is checked against its checksum, and printfarm's against the release's `SHA256SUMS`, whose signature is checked where the computer can (with OpenSSL 3; it says so when it cannot). This is the only step that uses the internet. At the end it reads the stick back, checks it, and says to eject it.
+2. **Answer the questions** above.
+
+3. **Put a USB stick in that computer, and choose it.** The tool lists the USB sticks it finds, with their names, sizes and free space; with more than one there is no default. It never lists the computer's own disk. Selecting a stick does not erase it. Formatting it does.
+
+   With no stick in, it waits: put one in and press Enter, or type `0` to put the files in a folder and copy them to a stick later. A stick that cannot be written to is named and not used. An NTFS stick is used, with a note.
+
+4. **If it offers to format the stick.** A stick the Linux computer cannot read is offered for formatting: on a Mac one formatted for Macs only (APFS or Mac OS Extended), on Windows one formatted as ReFS, on Linux one formatted for Macs only or with no file system. It asks whether to erase the stick and format it as exFAT named PRINTFARM, and names the stick with its size. Check the name and size before typing `y`. Formatting erases the whole stick on Mac and Linux, or the selected drive on Windows. Press Enter to decline.
+
+   With `y`: right after your yes it looks at the stick again, and formats nothing if it changed. On Windows, Windows asks for permission first. On Linux it names every partition on the stick, and sudo asks for your password. When you decline, it shows how to do it yourself (Disk Utility on a Mac, File Explorer on Windows, Disks on Linux) and waits. Without a keyboard it never formats.
+
+   It is offered only for a USB stick the tool found, and never touches the computer's own disk. It is not offered for a disk with more than one volume or partition holding data, a Time Machine disk, a USB disk over 256 GB that is not marked removable, or, on Linux, a disk with any part in use by the computer, or holding anything but a file system for Macs (an encrypted container, LVM, RAID, swap, or a file system Linux reads); the log says why. On Linux it needs the program `mkfs.exfat` (the package `exfatprogs`), and says so when it is missing, downloading nothing.
+
+5. **Ready to make the stick.** It shows what you chose, the stick, and how much it will download. Press Enter to start the download. One progress line shows how far it has come, and about how long is left. Leave the stick plugged in until the files have been checked. If the internet goes away, or a download stalls for a minute, it waits: files already downloaded are kept, and Enter goes on from the file it stopped at. A file that fails its check is downloaded again. This is the only step that uses the internet.
+
+6. **The end.** It reads back the files written to the stick, checks them, and says what to do next. **What it did, file by file,** is in `printfarm-stick.txt` on the stick: what was downloaded and from where, each check, and any error in full. The screen keeps to what you need.
+
+**What is checked, and where.** printfarm's files come from printfarm's release page for the tool's own version, Docker's packages from Docker, the slicer from printfarm's image registry, and OrcaSlicer from its own publisher. Every file is checked against its checksum before it is kept, and printfarm's against the release's `SHA256SUMS`. The signature on `SHA256SUMS` is checked where the computer making the stick can (with OpenSSL 3, or else with `ssh-keygen`, which comes with macOS and Windows); where it cannot, it says so, and the installer checks the signature again on the printfarm machine before anything is installed. Docker Desktop's installer is the exception: Docker gives no checksum for it, so only its size is checked, and macOS and Windows check Docker's own signature when you run it.
 
 **printfarm without Docker** (the `.deb`, with no add-ons): copy [printfarm-deb-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-deb-installer.sh) to the top of a USB stick yourself, and run it with `sudo sh /media/*/*/printfarm-deb-installer.sh` ([deb.md](deb.md)).
 
-## Install from the stick
+## Install from the stick on Linux
+
+Before you install on a machine that already runs a printfarm, or move printfarm to a new system: take a backup under Settings › Backup and keep the `.zip` somewhere other than that machine.
 
 1. **Insert the stick in the printfarm machine** and wait about five seconds. Close the window that appears.
 
@@ -43,63 +73,86 @@ With the answers Enter gives, the stick holds about 1.9 GB. With the full OrcaSl
 
 3. **Paste or type the line for your machine and press Enter.** Type it exactly, with the spaces and the stars.
 
-   **Do you see windows and a mouse on the printfarm machine?** Use line A:
+   **Do you see a desktop with windows on the printfarm machine?** Use line A:
 
    ```bash
    sudo sh /media/*/*/printfarm-install-linux.sh
    ```
 
-   **Only text, with no windows?** The machine does not open the stick by itself. Use line B, which finds the stick (the first removable partition), opens it, runs the installer and closes the stick again:
+   **Only text, with no windows?** The machine does not open the stick by itself. Use line B, which opens the stick, runs the installer and closes the stick again. Line B uses the first removable partition it finds. If other removable disks are connected, unplug them, or use the line below with the stick's partition name.
 
    ```bash
    sudo mount "$(lsblk -rpno NAME,RM,TYPE | awk '$2==1 && $3=="part" {print $1; exit}')" /mnt && sudo sh /mnt/printfarm-install-linux.sh; sudo umount /mnt
    ```
 
-   If line B says "mount: … can't find" or opens the wrong disk, list the disks with `lsblk -o NAME,SIZE,RM,LABEL`, find the line with the stick's size (often `RM` 1), and use its name, for example `sudo mount /dev/sdb1 /mnt && sudo sh /mnt/printfarm-install-linux.sh; sudo umount /mnt`.
+   If line B says "mount: … can't find" or opens the wrong disk, list the disks with `lsblk -o NAME,SIZE,RM,LABEL`. Match the stick by size and label. Use its partition name. The command below is an example: replace `/dev/sdb1` with the name you found.
 
-4. **Type your password if you are asked.** It is the password you log in to the machine with. Nothing is shown while you type; that is normal. Press Enter.
+   ```bash
+   sudo mount /dev/sdb1 /mnt && sudo sh /mnt/printfarm-install-linux.sh; sudo umount /mnt
+   ```
+
+4. **Type your password if you are asked.** It is the password you log in to the machine with. Your password will not appear as you type. Press Enter when finished.
 
 5. **Press Enter for `1`, "Install printfarm on this machine".** It then shows what it found under "This machine", and where printfarm's files come from: the folder `printfarm-docker-<version>` on the stick.
 
-6. **Press Enter for the recommended add-ons.** It lists what it recommends for this machine: automatic slicing (no on a machine with too little room for it, and it says why) and the camera, but not the full OrcaSlicer in the browser. Type `2`, "Let me choose", to answer each with `y` or `n`: do that if you made the stick with the full OrcaSlicer and want it here. Nothing is fetched for what the stick carries.
+6. **Press Enter for the recommended add-ons.** It lists what it recommends for this machine: automatic slicing (no on a machine with too little room for it, and it says why) and the camera add-on, but not the full OrcaSlicer in the browser. Type `2`, "Let me choose", to answer each with `y` or `n`: do that if you made the stick with the full OrcaSlicer and want it here. The installer uses the copies on the stick.
 
-7. **Check "Ready to install", and press Enter.** It lists what will be done; with a stick made for this machine it says "Nothing is fetched from the internet." Type `n` and press Enter to stop instead. Nothing is changed before this.
+7. **Review "Ready to install".** It lists what will be done; with a stick made for this machine it says "Nothing is fetched from the internet." Press Enter only if the choices match. Type `n` and press Enter to stop instead. Nothing is changed before this.
 
-## When it is done
+### When it is done
 
-The installer prints the addresses where printfarm answers, for example `http://printfarm.local:8000` and `http://192.168.1.50:8000`. Open one of them in a browser on a device on the same network.
+The installer prints the addresses where printfarm answers, for example `http://printfarm.local:8000` and `http://192.168.1.50:8000`. On a device on the same network, open an address shown by your installer.
 
-Make the first administrator there at once: until an administrator exists, the first person to open printfarm can make one. If the page asks for a setup code, run `cd /opt/printfarm-docker && sudo docker compose exec printfarm printfarm setup-code` on the printfarm machine and type the code it shows. Login is needed only from outside the local network to begin with; that is changed under Settings › Remote access.
+Create the first administrator account now. Until an administrator exists, the first person to open printfarm can make one. If the page asks for a setup code, run `cd /opt/printfarm-docker && sudo docker compose exec printfarm printfarm setup-code` on the printfarm machine and type the code it shows.
 
-The first visit opens the setup wizard: the language, a name for the farm, who must log in, the first printers and which features to use. Every step can be skipped, and printers can also be added later under Settings › Printers. The [user guide](../../app/web/help/user-guide.md) takes it from there.
+Login is a separate choice: to begin with, it is needed only from outside the local network, and access from outside is off until you turn it on under Settings › Remote access.
 
-A machine where printfarm already runs in Docker is not changed by the stick: update printfarm under Settings › Update, with the signed update file on a USB stick ([update.md](update.md)).
+The first visit opens the setup wizard: the language, a name for the farm, who must log in, the first printers and which features to use. You can skip any step in the setup wizard, and printers can also be added later under Settings › Printers. The [user guide](../../app/web/help/user-guide.md) takes it from there.
+
+A machine where printfarm already runs in Docker is not changed by the stick: update printfarm under Settings › Update, with the signed update file on a USB stick ([update.md](update.md)). A machine with printfarm installed from the `.deb` is asked whether to leave it as it is (press Enter for this) or move it to Docker, with its printers, jobs, files, users and settings ([usb.md](usb.md), "Moving an installation to Docker").
+
+## Install from the stick on a Mac or Windows PC
+
+Make the stick with `3` at "Which computer will run printfarm?". The stick then holds printfarm for both kinds of processor, the add-ons as for Linux (press Enter for automatic slicing and the camera add-on, not OrcaSlicer in the browser), and two files to double-click at the top: `printfarm-install-mac.command` and `printfarm-install-windows.cmd`. It brings no Docker packages: **Docker Desktop must be installed and running on that computer.**
+
+The stick maker then asks whether to put **Docker Desktop's own installer** on the stick too, for a computer with no internet (about 600 MB; press Enter for no), and "Which computer will run Docker Desktop?": a Mac with an Apple chip, a Mac with an Intel processor, or a Windows PC. Docker Desktop is Docker's, not printfarm's: [Docker's own terms](https://www.docker.com/legal/docker-subscription-service-agreement/) say who may use it for free and who needs a paid subscription. It is downloaded over HTTPS from desktop.docker.com, into `third-party/docker-desktop/`, with a note of where it came from.
+
+To install:
+
+1. Insert the stick in the printfarm machine. If needed, install Docker Desktop first, from `third-party/docker-desktop/` on the stick or from Docker.
+2. Start Docker Desktop, wait until it is running, then double-click `printfarm-install-mac.command` (on a Mac; the first time, check that the name given is `printfarm-install-mac.command` and choose **Open Anyway** under Privacy & Security in the Mac's System Settings) or `printfarm-install-windows.cmd` (on Windows; the first time, check that the app named is `printfarm-install-windows.cmd`, then choose **More info**, then **Run anyway**).
+3. It asks who must log in. **Login required is the default there** (press Enter for it), since under Docker Desktop even a device outside the local network may appear local to printfarm. With login required it asks for the first administrator's username; press Enter to create the account later in the browser.
+4. It adds what the stick carries (automatic slicing, the camera add-on, OrcaSlicer in the browser, each for this computer's processor). A problem with an add-on never stops the installation: the end says what was not added.
+
+It is the one-line installer of [install-docker.md](install-docker.md), with the stick as its source: it needs no internet, and checks every file against the stick's `SHA256SUMS` before it is used. When it is done, open the address it shows and create the first administrator account now, if you did not make one in step 3: until one exists, anyone who can open the address can make one. printfarm goes in the folder `printfarm` in your home folder, and a later run of the line from [install-docker.md](install-docker.md) updates it. OrcaSlicer in the browser needs about 4 GB of memory for Docker Desktop (Resources, then Memory, in its settings).
 
 ## If it does not work
 
 | What you see | Do this |
 |---|---|
-| "No such file or directory" | The machine did not open the stick by itself, which is normal on a machine without a desktop. Use line B in step 3 of "Install from the stick". |
+| "No such file or directory" | The machine did not open the stick by itself, which is normal on a machine without a desktop. Use line B in step 3 of "Install from the stick on Linux". |
 | "is not in the sudoers file", or "may not run sudo" | The installer then prints the lines below with the file's real path. Debian installed with a root password gives your user no `sudo`. Copy the file to your home folder, and type the root password: `cp /media/*/*/printfarm-install-linux.sh ~ && su -c "sh $HOME/printfarm-install-linux.sh --this-machine"` |
 | "Permission denied", or anything else that stops it before it starts | Copy the file to your home folder first and run it from there: `cp /media/*/*/printfarm-install-linux.sh ~ && sudo sh ~/printfarm-install-linux.sh` (Debian without `sudo`: the line in the row above). |
 | "The clock on this machine says …" | The machine has the wrong time (a Raspberry Pi with no network). printfarm works, but times are wrong: set the clock as the note says. See [deb.md](deb.md), "The clock". |
 | "More than one installer was found" | Two sticks, or two copies, are in the machine. The installer names the one it uses and its version. Remove the other stick, or use the copy line above. |
-| "This machine is not connected to a network" | printfarm is installed. Connect the machine to the network, then type `hostname -I` on it to see its address. Addresses that begin with 172.17, 172.18 or 172.19 are usually Docker's own; do not use those. |
+| "This machine is not connected to a network" | printfarm is installed. Connect the machine to the network, then type `hostname -I` on it to see its address. Choose the machine's local network address. Addresses starting with 172.17, 172.18 or 172.19 often belong to Docker. |
 | "Port 8000 is in use" | Press Enter to use the port it offers, for example 8001. The address of printfarm then ends with that number. |
-| "Port 8000 is already used by another program" | Stop that program first, or choose another port with `--port`. |
-| "Docker needs programs that are not on this machine" | The stick was made for another system. Make it again, with "All of them" or with the system the text names. |
+| "Port 8000 is already used by another program" | Choose another port with `--port`, or stop the other program if you know it can be interrupted. |
+| "Docker needs programs that are not on this machine" | The stick was made for another system. Make it again, with `1` (every Linux system) or with the system the text names. |
+| "apt did not finish within … minutes" | Another installation or update is running: wait for it, and run the installer again. If the text names a DVD or CD (a line with `cdrom:`), put the disc in, or put `#` in front of that line in `/etc/apt/sources.list`. |
 | The system is not supported | The installer names the system it found. 32-bit Raspberry Pi OS cannot be used: install the 64-bit version. |
+| The address does not open from another device | Check that the device is on the same network. If the installer said "ufw is on", allow only the port it showed: `sudo ufw allow 8000/tcp` (with your port). |
 
 With line B, `umount` closes the stick, with the installer's log on it, so it can be removed.
 
 The installer writes what it did to `/var/log/printfarm-install.log`, with a copy as `printfarm-install.txt` on the stick.
 
-With `SHA256SUMS` and `SHA256SUMS.sig` from the release page beside it, the installer compares itself with the signed list, which catches a wrong or damaged download. To check that the file is the one printfarm released, use the manual check with the key from the repository: [update.md](update.md), "Checking a download".
+With `SHA256SUMS` and `SHA256SUMS.sig` from the release page beside it, the installer checks itself against the signed list when it starts. To check that the file is the one printfarm released before you run it, use the manual check with the key from the repository: [update.md](update.md), "Checking a download".
 
-## More about the stick
+## Good to know
 
 - **A backup to restore:** keep the `.zip` from Settings › Backup on the old printfarm, and restore it in the new one under Settings › Backup.
-- **printfarm installed from the `.deb` already:** the installer asks whether to leave it as it is (Enter alone) or move it to Docker, with its printers, jobs, files, users and settings ([usb.md](usb.md), "Moving an installation to Docker").
+- **A Mac or a Windows PC** has only been tried against a stand-in for Docker so far, not on a real Mac or Windows PC.
 - What the installer does step by step, and what the stick holds: [usb.md](usb.md).
 
 ## Afterwards

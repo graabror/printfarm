@@ -98,12 +98,12 @@ def check_translations() -> Tuple[bool, str]:
 
 
 def check_texts_in_every_language() -> Tuple[bool, str]:
-    """Every English text of the app is also in Norwegian and Ukrainian. While a version is being made only English is
+    """Every English text of the app is also in Ukrainian. While a version is being made only English is
     required (the app falls back to English); the translation round fills in the rest before a release."""
     i18n = ROOT / "app" / "web" / "i18n"
     en = json.loads((i18n / "en.json").read_text(encoding="utf-8"))
     missing = []
-    for lang in ("nb", "uk"):
+    for lang in ("uk",):
         data = json.loads((i18n / f"{lang}.json").read_text(encoding="utf-8"))
         gone = sorted(k for k in en if k not in data)
         if gone:

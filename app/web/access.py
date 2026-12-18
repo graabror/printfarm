@@ -5,12 +5,17 @@ Settings › Remote access (or in the setup), that choice is kept in the databas
 
 - ``off`` (default): no login on the closed network. All requests get an anonymous user with
   full access. Actions are logged with the device ID and network instead of the user name.
-- ``remote``: login is required only for requests that do not come from local networks (VPN, internet).
+- ``remote``: login is required only for requests that do not come from local networks. With access from outside
+  off it is the same as ``off``.
 - ``all``: login is required for everyone, as in milestone 2.
 
-On Settings › Remote access this is two choices (farm-46): "Let people in from outside" (``remote_access`` below) and
-"Log in on the local network too" (mode ``all``). Saving there writes ``remote`` or ``all``, never ``off``; ``off`` is
-the environment's value or one saved before, and is the same as ``remote`` with access from outside off.
+On Settings › Remote access this is two questions (operator 2026-12-18), each on its own: "Access from outside the
+local network" (Off or On: ``remote_access`` below) and "On the local network" (No login or Login required). Saved:
+Off + No login = ``off``; Off + Login required = ``all``; On + No login = ``remote``; On + Login required = ``all``.
+Access from outside on is never saved together with ``off``.
+
+Inside or outside is decided by the client's address only: every private address (``DEFAULT_LOCAL_NETS``, or
+``PRINTFARM_LOCAL_NETS``) is inside, a VPN's too.
 
 Users, roles and the login page are kept in all modes. If someone is logged in, that session is always used
 (also in ``off``), so that named accounts can be used where wanted.
@@ -20,7 +25,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-import re
 import secrets
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence
@@ -31,7 +35,7 @@ DEVICE_COOKIE = "pf_device"
 ANON_ID = 0
 MODES = ("off", "remote", "all")  # from the least to the most strict
 LOGIN_MODE_KEY = "access.login_mode"  # the administrator's choice in the app; wins over PRINTFARM_REQUIRE_LOGIN
-VPN_NETS_KEY = "access.vpn_nets"  # VPN ranges set in the app; they come in addition to PRINTFARM_REMOTE_NETS
+VPN_NETS_KEY = "access.vpn_nets"  # up to 1.0.21: VPN ranges set in the app; deleted at start (forget_vpn_nets)
 
 # Local networks: private address space, loopback and IPv6 ULA/loopback. Can be overridden with
 # PRINTFARM_LOCAL_NETS.
@@ -92,64 +96,17 @@ def parse_nets(spec: Optional[str]) -> List[ipaddress._BaseNetwork]:
     return [ipaddress.ip_network(x, strict=False) for x in items]
 
 
-class VpnNetsError(ValueError):
-    """``key`` is the text that says what is wrong; ``part`` is the piece it is about."""
-
-    def __init__(self, key: str, part: str = "") -> None:
-        super().__init__(key)
-        self.key, self.part = key, part
-
-
-VPN_NETS_MAX = 20
-VPN_TEXT_MAX = 1000  # as the field; read on the event loop, so never more than this (Kvalitet, L1)
-VPN_WIDEST = {4: 8, 6: 32}  # a wider range than this is a typing mistake, not a VPN
-
-
-def parse_vpn_nets(text: str, machine: Sequence[str] = ()) -> List[ipaddress._BaseNetwork]:
-    """The VPN ranges as typed on Settings › Remote access. The machine itself is never in one: a browser on the
-    printfarm machine is the way back in when a range was wrong. ``machine``: more addresses such a browser can come
-    from (in Docker on Linux, the gateway of the container's network)."""
-    if len(text) > VPN_TEXT_MAX:
-        raise VpnNetsError("access.vpn_err.many")
-    out: List[ipaddress._BaseNetwork] = []
-    for part in re.split(r"[\s,;]+", text.strip()):
-        if not part:
-            continue
-        try:
-            net = ipaddress.ip_network(part, strict=False)
-        except ValueError:
-            raise VpnNetsError("access.vpn_err.bad", part[:60]) from None
-        if net.prefixlen < VPN_WIDEST[net.version]:
-            raise VpnNetsError("access.vpn_err.wide", part[:60])
-        # An IPv4 address written as IPv6 counts as the IPv4 one, so such a range would never match anything.
-        if "%" in part or (net.version == 6 and net.overlaps(_MAPPED)):
-            raise VpnNetsError("access.vpn_err.bad", part[:60])
-        if net.is_loopback or any(net.version == m.version and net.overlaps(m) for m in _MACHINE) or any(in_nets(ip, [net]) for ip in machine):
-            raise VpnNetsError("access.vpn_err.machine", part[:60])
-        if net not in out:
-            out.append(net)
-        if len(out) > VPN_NETS_MAX:
-            raise VpnNetsError("access.vpn_err.many")
-    return out
-
-
-_MAPPED = ipaddress.ip_network("::ffff:0:0/96")
-_MACHINE = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"))
-
-
-def _saved_vpn_nets(db) -> List[ipaddress._BaseNetwork]:
-    """What is saved, one by one: a damaged piece never takes the others away (that would let their devices in)."""
+def forget_vpn_nets(db) -> bool:
+    """Deletes the VPN ranges saved by 1.0.21 and earlier: since 2026-12-18 every private address is inside, a VPN's
+    too. True if there were any."""
     try:
         row = db.one("SELECT value FROM settings WHERE key = ?", (VPN_NETS_KEY,))
     except Exception:  # a database without the settings table (old tests)
-        return []
-    out: List[ipaddress._BaseNetwork] = []
-    for part in (row["value"] if row else "").split(","):
-        try:
-            out += parse_vpn_nets(part)
-        except VpnNetsError:
-            continue
-    return out
+        return False
+    if row is None:
+        return False
+    db.execute("DELETE FROM settings WHERE key = ?", (VPN_NETS_KEY,))
+    return bool(row["value"])
 
 
 def in_nets(ip: str, nets: Iterable[ipaddress._BaseNetwork]) -> bool:
@@ -160,19 +117,6 @@ def in_nets(ip: str, nets: Iterable[ipaddress._BaseNetwork]) -> bool:
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
         addr = addr.ipv4_mapped
     return any(addr in n for n in nets)
-
-
-def suggest_vpn_net(ip: str) -> str:
-    """The usual size of network around an address, for "I am on the VPN now": /24, or /64 with IPv6."""
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
-        return ""
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
-        addr = addr.ipv4_mapped
-    if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
-        return ""
-    return str(ipaddress.ip_network(f"{addr}/{24 if addr.version == 4 else 64}", strict=False))
 
 
 @dataclass(frozen=True)
@@ -193,7 +137,7 @@ class Identity:
 class AccessPolicy:
     def __init__(self, auth: AuthService, *, mode: str = "off", local_nets: Optional[Sequence[str]] = None,
                  csrf_secret: Optional[bytes] = None, trust_forwarded: bool = False,
-                 remote_nets: Optional[Sequence[str]] = None, trusted_proxies: Optional[Sequence[str]] = None,
+                 trusted_proxies: Optional[Sequence[str]] = None,
                  allowed_hosts: Optional[Sequence[str]] = None) -> None:
         self.auth = auth
         self.mode = mode  # the value from the environment; a choice saved in the app wins (below)
@@ -204,10 +148,6 @@ class AccessPolicy:
         except Exception:  # a database without the settings table (old tests) or a damaged value
             self._saved = None
         self.nets = parse_nets(",".join(local_nets) if local_nets else None)
-        # VPN addresses are often in private address space (for example 10.99.0.0/24 for WireGuard). Networks
-        # here count as outside even if they are also local (PRINTFARM_REMOTE_NETS).
-        self.env_remote_nets = [ipaddress.ip_network(x.strip(), strict=False) for x in (remote_nets or ()) if x.strip()]
-        self.vpn_nets = _saved_vpn_nets(auth.db)  # set in the app, always in addition to the environment's
         self._csrf_secret = csrf_secret or secrets.token_bytes(32)
         # Behind a reverse proxy X-Forwarded-For can be used, but only when that is decided explicitly, and
         # only from proxies we trust (default: this machine). Review 2026-11-25, finding 12.
@@ -271,8 +211,6 @@ class AccessPolicy:
             return True  # an unknown address counts as outside
         if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
             addr = addr.ipv4_mapped
-        if any(addr in n for n in self.env_remote_nets) or any(addr in n for n in self.vpn_nets):
-            return True
         return not any(addr in n for n in self.nets)
 
     FORWARD_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip")
@@ -314,18 +252,6 @@ class AccessPolicy:
             "updated_by = excluded.updated_by", (LOGIN_MODE_KEY, mode, now_iso(), user))
         self._saved = mode
 
-    @property
-    def remote_nets(self) -> List[ipaddress._BaseNetwork]:
-        return self.env_remote_nets + [n for n in self.vpn_nets if n not in self.env_remote_nets]
-
-    def save_vpn_nets(self, nets: Sequence[ipaddress._BaseNetwork], user: str) -> None:
-        from app.auth import now_iso
-        self.auth.db.execute(
-            "INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, "
-            "updated_by = excluded.updated_by", (VPN_NETS_KEY, ",".join(str(n) for n in nets), now_iso(), user))
-        self.vpn_nets = list(nets)
-
     def new_device_id(self) -> str:
         return secrets.token_urlsafe(9)
 
@@ -355,8 +281,16 @@ class AccessPolicy:
 REMOTE_KEY = "remote_access"
 
 
+def login_mode_for(outside: bool, local_login: bool) -> str:
+    """The login mode the two answers on Settings › Remote access are saved as (operator 2026-12-18). Access from
+    outside on is never ``off``: those outside always log in."""
+    if local_login:
+        return "all"
+    return "remote" if outside else "off"
+
+
 def remote_access_on(db) -> bool:
-    """On by default. Off: all requests from outside are rejected before login (the local network is not
+    """On when nothing is saved, as on every farm before 2026-12-18; a new database saves it off at start. Off: all requests from outside are rejected before login (the local network is not
     affected).
     """
     row = db.one("SELECT value FROM settings WHERE key = ?", (REMOTE_KEY,))

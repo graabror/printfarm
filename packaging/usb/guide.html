@@ -66,16 +66,21 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
     time, Windows says it protected your PC. That is expected: choose "More info", then "Run anyway".</li>
   <li><b class="t">Press Enter for each question</b>
     Each question has a recommended answer, and Enter alone gives it.<br>
-    <b>Which machines should the stick install on?</b> Enter gives "All of them". Then you need not know what the printfarm machine has.<br>
-    <b>Add-ons.</b> Enter gives the recommended choices: automatic slicing (printfarm makes the print file itself from a 3D
-    model) and the camera (pictures from X1, H2 and P2S printers).<br>
-    To bring the full OrcaSlicer in the browser too, type <code>2</code>, "Let me choose", and answer each with <code>y</code>
+    <b>Which computer will run printfarm?</b> Pressing Enter gives "Linux: include Ubuntu, Debian and Raspberry Pi OS". Then you need not know what the printfarm machine has.
+    For a Mac or a Windows PC with Docker Desktop, type <code>3</code>: then you double-click
+    <code>printfarm-install-mac.command</code> or <code>printfarm-install-windows.cmd</code> on the stick, and this guide's
+    Linux steps are not needed.<br>
+    <b>Add-ons.</b> It lists what the stick will bring, and Enter gives "Yes, as listed": automatic slicing (printfarm makes
+    the print file itself from a 3D model) and camera pictures (from X1, H2 and P2S printers).<br>
+    To bring OrcaSlicer in the browser too, type <code>2</code>, "Change the list", and answer each with <code>y</code>
     or <code>n</code>. It needs a USB stick of at least 8 GB. The page "The add-ons" further down says more.</li>
-  <li><b class="t">Choose the USB stick, and press Enter to fetch</b>
-    It shows the USB sticks it finds, with their names and sizes: type the number of yours, and press Enter. Then it shows how
-    much it will fetch (about 1.9 GB): press Enter. It fetches the files from printfarm's release page and from the publishers
-    of the programs printfarm uses, checks them, writes them to the USB stick and checks them again. That takes a while.
-    The window says when it is done. It never formats the stick and never deletes anything on it.
+  <li><b class="t">Choose the USB stick, and press Enter to start</b>
+    It shows the USB sticks it finds, with their names and sizes: type the number of yours, and press Enter. Then "Ready to
+    make the stick" shows how much it will download (about 1.9 GB): press Enter. It fetches the files from printfarm's release
+    page and from the publishers of the programs printfarm uses, checks them, writes them to the USB stick and checks them
+    again. One line shows how far it has come, and about how long is left. If the internet goes away, press Enter to go on.
+    The window says when it is done, and what to do next. It never deletes anything on the stick. A stick the printfarm
+    machine cannot read is formatted only if you type <code>y</code>.
     <figure>
       <svg viewBox="0 0 520 150" role="img" aria-label="The USB stick when it is done: the installer file and four folders">
         <rect x="2" y="2" width="516" height="146" rx="8" fill="#f2f6fb" stroke="#5b616b"/>
@@ -119,7 +124,7 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
     <div class="cmd">sudo sh /media/*/*/printfarm-install-linux.sh</div>
   </li>
   <li><b class="t">Type your password if you are asked</b>
-    It is the password you log in to the machine with. <b>Nothing is shown while you type.</b> That is normal. Press Enter.</li>
+    It is the password you log in to the machine with. <b>Your password will not appear as you type.</b> Press Enter when finished.</li>
   <li><b class="t">Press Enter to install on this machine</b>
     It asks what you want to do. Enter alone gives <code>1</code>, "Install printfarm on this machine".
     Then it shows what it found under "This machine". Nothing has been changed yet.</li>
@@ -131,8 +136,8 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
   <li><b class="t">Press Enter to install</b>
     "Ready to install" lists what will be done. With this USB stick it says "Nothing is fetched from the internet."
     Press Enter to install. (Type <code>n</code> and press Enter to stop without changing anything.)</li>
-  <li><b class="t">Wait until it says "Done!"</b>
-    It takes several minutes, longer on a Raspberry Pi. Under "Done!" is the address of printfarm, and under it a list: the addresses marked <b>Confirmed</b> have been tried by the installer and answer. Write the first one down here:
+  <li><b class="t">Wait until it says "printfarm … is running"</b>
+    It takes several minutes, longer on a Raspberry Pi. Under that line is the address of printfarm, and under it a list: the addresses under <b>"printfarm answered at these addresses"</b> have been tried by the installer and answer. Write the first one down here:
     <span class="write"></span>
     You can remove the USB stick now. printfarm starts by itself every time the machine is switched on.</li>
 </ol>
@@ -143,7 +148,7 @@ machine has internet, one line in its Terminal is enough: see "Install" on print
     Type the address at the top of the browser:
     <div class="cmd">http://printfarm.local:8000</div>
     Did you use another port than 8000, for example 8001? Then type that number instead of 8000, or the address you wrote down.<br>
-    If that does not work (for example on Android), type the address with numbers that was shown under "Done!", for example <code>http://192.168.1.50:8000</code>.</li>
+    If that does not work (for example on Android), type the address with numbers that was shown under "printfarm … is running", for example <code>http://192.168.1.50:8000</code>.</li>
   <li><b class="t">Make the administrator at once</b>
     The first time, printfarm asks you to make an administrator: type a user name, and a password of at least 10 characters.
     Do it right away: until it is done, the first person to open printfarm can do it. Write the user name and password down somewhere safe.<br>
@@ -177,7 +182,7 @@ time, because the connection is locked with a certificate the machine made itsel
 <h3>Already running printfarm on this machine without Docker?</h3>
 <p>You can move it to Docker on the same machine, with the printers, jobs, files and users as they are. Make the stick as
 above and run the installer as in Part 2. It asks whether to leave printfarm as it is or move it to Docker: type <code>2</code> to move.
-printfarm is away for a few minutes while it happens, and prints in progress go on at the printers. The installation you had
+printfarm will be unavailable for a few minutes while it happens. Current prints will continue. The installation you had
 is stopped and kept, and a backup is put on the USB stick. If something goes wrong, the installer starts printfarm again as it
 was. The address is the same afterwards. Press Enter instead, and printfarm is left as it is.</p>
 <div class="note">Installed with Docker before version 1.0.16? Change one line so printfarm is not reached over IPv6
@@ -205,16 +210,17 @@ This file does not change an installation in Docker.</div>
       <td>Raspberry Pi OS must be installed again in the 64-bit edition. See "Does the machine have no operating system?" below.</td></tr>
   <tr><td>"This machine is not connected to a network"</td>
       <td>printfarm is installed. Connect the machine to the network, and type <code>hostname -I</code> on it to see its
-      address. Addresses that begin with 172.17, 172.18 or 172.19 are usually Docker's own: do not use those.</td></tr>
+      address. Choose the machine's local network address. Addresses starting with 172.17, 172.18 or 172.19 often belong to Docker.</td></tr>
   <tr><td>"Port 8000 is in use"</td>
       <td>Something else on the machine uses that port. Press Enter to use the one it offers, for example 8001. The address
-      of printfarm then ends with that number: use the address shown under "Done!".</td></tr>
+      of printfarm then ends with that number: use the address shown under "printfarm … is running".</td></tr>
   <tr><td>"is damaged" or "does not match its checksum"</td>
       <td>A file on the USB stick was not copied right. Make the USB stick again, and remember to eject it before you remove it.</td></tr>
   <tr><td>The password is not accepted</td>
       <td>You are typing blind. Type slowly and press Enter. Check that Caps Lock is off.</td></tr>
   <tr><td><code>printfarm.local</code> does not work</td>
-      <td>Use the address with numbers. Android and some older Windows computers do not understand <code>.local</code> addresses.</td></tr>
+      <td>Use the address with numbers. Android and some older Windows computers do not understand <code>.local</code> addresses.
+      With two printfarm machines on the network, the second is <code>printfarm-2.local</code>: use the name shown under "printfarm … is running".</td></tr>
   <tr><td>"STOP: Docker needs programs that are not on this machine"</td>
       <td>The stick was made for another system. Make it again, and press Enter for "All of them".</td></tr>
   <tr><td>"The full OrcaSlicer could not be added"</td>
@@ -233,7 +239,7 @@ a screen, keyboard and mouse, follow the setup, and connect it to the network. T
   <code>printfarm-install-linux.sh</code> installs printfarm in Docker: Docker's own packages (from the stick, checked against Docker's
   signing key, or from download.docker.com), the images from the folder <code>printfarm-docker-…</code>, and Compose in
   <code>/opt/printfarm-docker</code>, on port 8000. It sets the machine name to <code>printfarm</code> (mDNS via avahi). Nothing is
-  changed or fetched before "Ready to install". The login starts as "only from outside the local network", and the first
+  changed or fetched before "Ready to install". Only the local network gets in, straight in without logging in, and the first
   administrator is made in the browser. A backup is restored under Settings › Backup afterwards.
   Log: <code>/var/log/printfarm-install.log</code>. Check only, without changes: <code>sudo sh printfarm-install-linux.sh --check</code>.
   Every option: <code>sh printfarm-install-linux.sh --help</code>. On a Linux PC, the same file makes the USB stick: option 2.<br>

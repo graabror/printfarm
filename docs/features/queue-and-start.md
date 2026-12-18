@@ -50,7 +50,7 @@ The rest of the page is unchanged in meaning and numbers: **Transfers** (at most
 
 ### Power circuits
 
-A feature under **Settings › Features** ("Power circuits"), off by default, also on an installation that is updated. When it is on, **Settings › Power circuits** sets them up:
+A feature under **Settings › Features** ("Power circuits", in the Printers and power group), off by default, also on an installation that is updated. It is not finished yet (operator 2026-12-18): the Features page lists it only on a farm that already has it on, or with `power_circuits` in `PRINTFARM_PREVIEW` ([configuration.md](../operations/configuration.md)). While it is not listed, Settings › Start rules has no Power circuits panel, so nothing points to it. When it is on, **Settings › Power circuits** sets them up:
 
 - **A circuit** is a name, a fuse of 10, 16 or 20 A at 230 V, and the racks on it. A rack is on one circuit at most; putting it on another moves it. A printer that is in no rack, or in a rack on no circuit, is not counted.
 - **The limit** is 80 % of the fuse by default (10 A: 1840 W, 16 A: 2944 W, 20 A: 3680 W), and the administrator can set 10–100 % per circuit.

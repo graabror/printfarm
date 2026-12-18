@@ -434,16 +434,15 @@ def _keep_login_mode(db_path: Path, before: Optional[str], env_mode: Optional[st
 
 
 REMOTE_KEY = "remote_access"  # app/web/access.py; no row means on
-VPN_NETS_KEY = "access.vpn_nets"
 
 
 def _access_rows(db_path: Path) -> Dict[str, str]:
-    """Access from outside and the VPN's ranges, as they stand in a database; empty when it cannot be read."""
+    """Access from outside, as it stands in a database; empty when it cannot be read."""
     try:
         con = sqlite3.connect(str(db_path))
         try:
-            return {k: str(v) for k, v in con.execute("SELECT key, value FROM settings WHERE key IN (?, ?)",
-                                                      (REMOTE_KEY, VPN_NETS_KEY))}
+            return {k: str(v) for k, v in con.execute("SELECT key, value FROM settings WHERE key = ?",
+                                                      (REMOTE_KEY,))}
         finally:
             con.close()
     except sqlite3.Error:
@@ -451,16 +450,12 @@ def _access_rows(db_path: Path) -> Dict[str, str]:
 
 
 def _keep_access(db_path: Path, before: Dict[str, str], write: bool = True) -> Dict[str, str]:
-    """A restore never opens access from outside that was closed, and never forgets a VPN's range: its devices would
-    go straight in (farm-46). Returns what was kept against the backup, for the log; ``write=False`` only works
+    """A restore never opens access from outside that was closed (farm-46). Returns what was kept against the backup, for the log; ``write=False`` only works
     that out."""
     after = _access_rows(db_path)
     keep: Dict[str, str] = {}
     if before.get(REMOTE_KEY) == "off" and after.get(REMOTE_KEY) != "off":
         keep[REMOTE_KEY] = "off"
-    mine, theirs = ([n for n in rows.get(VPN_NETS_KEY, "").split(",") if n] for rows in (before, after))
-    if set(mine) - set(theirs):
-        keep[VPN_NETS_KEY] = ",".join(dict.fromkeys(theirs + mine))
     if keep and write:
         _write_settings(db_path, keep)
     return keep

@@ -61,7 +61,7 @@ The button is a script (`common.js`) and not a form: the page's content policy l
 
 ## Local network only
 
-Both directions answer `403` to a client that is not on the local network, also when remote access is on. A key is weaker than a login from outside, and OrcaSlicer on a PC is on the farm's network. A PC on a VPN whose address range is set on Settings › Remote access (or in `PRINTFARM_REMOTE_NETS`) counts as outside, so it cannot use the slicer link; upload the file in the browser instead.
+Both directions answer `403` to a client that is not on the local network, also when remote access is on. A key is weaker than a login from outside, and OrcaSlicer on a PC is on the farm's network. A PC on a VPN with a private address is on the local network and can use it; one with a public address, or in `100.64.0.0/10`, counts as outside and cannot: upload the file in the browser instead.
 
 ## In the log
 

@@ -29,7 +29,7 @@ class Settings:
     require_login: str = "off"  # off | remote | all (se app/web/access.py)
     local_nets: Optional[str] = None  # comma-separated CIDR; the default is the private address ranges
     trust_forwarded: bool = False
-    remote_nets: Optional[str] = None  # comma-separated CIDR that always count as outside (VPN)
+    remote_nets: Optional[str] = None  # PRINTFARM_REMOTE_NETS: ignored since 2026-12-18, read only to say so in the log
     trusted_proxies: Optional[str] = None  # comma-separated IP/CIDR for a reverse proxy (default: only this machine)
     allowed_hosts: Optional[str] = None  # comma-separated host names with a dot that the app answers to (see host_allowed)
 

@@ -21,14 +21,14 @@ def test_the_answer_to_a_file_action_marks_files(web):  # noqa: F811
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        jobs.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,nb', '2026-12-16')")
+        jobs.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,uk', '2026-12-16')")
         a = jobs.archive.add(files.bgcode(tmp / "a.bgcode"), "a.bgcode", "ola")
         page = c.get("/files").text
         assert _marked(page) == ["/files"]
         jobs.archive.delete(a, "ola")  # gone meanwhile: the answer is a message on the page
         r = c.post("/files/bulk", data={"csrf": csrf_of(page), "ids": [str(a)], "action": "delete"})
         assert r.status_code == 200 and _marked(r.text) == ["/files"]
-        assert 'href="/lang/nb?next=/files"' in r.text
+        assert 'href="/lang/uk?next=/files"' in r.text
         assert c.get("/files").status_code == 200
 
 

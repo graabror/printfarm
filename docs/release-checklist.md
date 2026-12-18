@@ -37,6 +37,7 @@ Done in the same commit as the change, not afterwards.
 | A status tile's layout or style (`tileHTML` in `wall.js`, the tile rules in `app.css`) | `docs/features/tiles-and-control.md`; on the status wall of the simulator, run `scripts/tile_fit.js` (paste it into the browser's console, then `await tileFit.sweep()`) in light and in dark: it must report `ok: true` (every size, mouse and touch, widths 1000–360 px, no line cut) |
 | A new term | `glossary.md`, and the same word in the app, the guides and the code |
 | A new page under Settings | The table in `app/web/help/user-guide.md`, section 9 |
+| Who gets in (Settings › Remote access, the setup wizard's step 2, the installers' login question or default) | `operations/configuration.md` (Login and networks); `features/camera-and-remote.md`; the user guide, "Who can do what"; the README; the installers' last screen and `operations/usb.md`, `operations/deb.md`, `packaging/usb/guide.html` |
 | A document that has a translation (`docs/uk/…`, `user-guide.uk.md`) | Nothing at once: the translation is behind until the next translation round. A heading added, removed or moved in `user-guide.md` makes Help show the English guide on a Ukrainian device until the translation has the same headings |
 | The version number | `app/__init__.py`, `pyproject.toml`, the version line in `README.md`, a new section in `CHANGELOG.md` |
 
@@ -107,7 +108,7 @@ linked from the English one.
 ## By a person, before every merge to main
 
 - [ ] Read the diff of `dev` against `main` once more with the table "When this changes, update that" next to it
-- [ ] Every new or changed text in the app: plain English, no direct translation, the glossary's words, and present in Norwegian and Ukrainian
+- [ ] Every new or changed text in the app: plain English, no direct translation, the glossary's words, and present in Ukrainian
 - [ ] Every new function works with its default, without a setting having to be changed first
 - [ ] Every new setting has a place in the app or in `configuration.md` that says what it does and what the default is
 - [ ] The changelog section says what a user will notice, in the user's words, with simulated and physically verified on separate lines
@@ -124,8 +125,8 @@ Everything above, and:
 - [ ] Walk through every page in the simulator with the user guide next to it, on a PC and on a phone (the design test)
 - [ ] Install from the built packages the way the guides say: `printfarm-install-linux.sh` online and from a USB stick it made (option 2), `printfarm-deb-installer.sh`, and `docker compose` from the image file. The stick without a network
 - [ ] Update from the previous public version with the signed package, and restore a backup from it
-- [ ] The release page has the 19 files: `printfarm-install-linux.sh`, `printfarm-installer.sh` (the same file under its old name, for one release), `printfarm-deb-installer.sh`, `Printfarm-guide.pdf`, `printfarm-stick.sh`, `printfarm-stick.ps1`, `printfarm-stick-mac.zip`, `printfarm-stick-windows.zip`, `SHA256SUMS`, `SHA256SUMS.sig`, the four `printfarm-update-…` files, the two `.deb` with their `.sha256`, and `printfarm-docker-<version>.tar.gz` (the README and the guide link to the stick zips)
-- [ ] `SHA256SUMS` on the release page is signed: `python3 packaging/release.py sign-sums upload/SHA256SUMS` made `SHA256SUMS.sig`, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` says OK for every file
+- [ ] The release page has the 20 files: `printfarm-install-linux.sh`, `printfarm-installer.sh` (the same file under its old name, for one release), `printfarm-deb-installer.sh`, `Printfarm-guide.pdf`, `printfarm-stick.sh`, `printfarm-stick.ps1`, `printfarm-stick-mac.zip`, `printfarm-stick-windows.zip`, `SHA256SUMS`, `SHA256SUMS.sig`, `SHA256SUMS.sshsig`, the four `printfarm-update-…` files, the two `.deb` with their `.sha256`, and `printfarm-docker-<version>.tar.gz` (the README and the guide link to the stick zips)
+- [ ] `SHA256SUMS` on the release page is signed: `python3 packaging/release.py sign-sums upload/SHA256SUMS` made `SHA256SUMS.sig` and `SHA256SUMS.sshsig`, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` says OK for every file
 - [ ] `compat-matrix.md` and `release-1.0.md` say what is tested on real printers, what is assumed and what is read-only
 - [ ] `THIRD_PARTY.md` matches the locked dependencies and the images; no third-party image is inside our packages
 - [ ] No connection data, addresses of the operator's network or usage data in the repository, the packages or the examples

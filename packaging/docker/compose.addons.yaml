@@ -1,0 +1,69 @@
+# The add-ons for printfarm installed with the one-line Docker installer (docs/operations/install-docker.md): the
+# camera add-on (ffmpeg) and the full OrcaSlicer in the browser. install-docker.sh and install-docker.ps1 put this file
+# beside compose.yaml as compose.override.yaml when one of them is added; Docker Compose reads the two together.
+# A compose.override.yaml of your own is never replaced: add these lines to it yourself.
+services:
+  printfarm:
+    volumes:
+      - ./addons:/opt/addons:ro   # the camera add-on (ffmpeg), put there by the installer
+      - ./orca-exchange:/exchange # shared with the full OrcaSlicer, when that is turned on
+
+  # The full OrcaSlicer in the browser, behind a gate that follows printfarm's login
+  # (docs/operations/docker.md, "The full OrcaSlicer in the browser"). Started only with the orca-gui profile, which
+  # the installer puts in .env (COMPOSE_PROFILES) with PRINTFARM_ORCA_GATE_KEY in printfarm.env. The OrcaSlicer image
+  # is not part of printfarm: Docker fetches it from its own source, for this computer's processor (arm64 on a Mac
+  # with an Apple chip), or the installer loads it from a USB stick. It needs about 4 GB of memory in Docker.
+  # OrcaSlicer has no login of its own and gives a root terminal inside its container. So it has no port on the
+  # host and sits on a network of its own with no way out: only the gate reaches it.
+  orca-gui:
+    profiles: [orca-gui]
+    image: ${ORCA_GUI_IMAGE:-lscr.io/linuxserver/orcaslicer:latest}
+    restart: unless-stopped
+    environment:
+      PUID: "10001"               # the same user as printfarm, so both can use the exchange folder
+      PGID: "10001"
+      RESTART_APP: "true"         # the image starts OrcaSlicer again when someone closes its window
+      TZ: ${TZ:-Etc/UTC}
+    expose:
+      - "3000"
+    shm_size: 1gb
+    volumes:
+      - ./orca-gui-data:/config
+      - ./orca-exchange:/config/printfarm   # the only folder it can write to that printfarm reads
+      - ./data/files:/printfarm-store:ro    # the archive's files, read only: what printfarm > archive points to
+    networks: [orca]
+    logging:
+      driver: local
+
+  orca-gate:
+    profiles: [orca-gui]
+    image: ghcr.io/graabror/printfarm:${PRINTFARM_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/opt/printfarm/bin/orca-gate"]
+    env_file:                     # reads PRINTFARM_ORCA_GATE_KEY
+      - path: printfarm.env
+        required: false
+    ports:
+      - "0.0.0.0:8443:8443"       # HTTPS with a certificate the gate makes itself; the browser warns the first time
+    volumes:
+      - ./orca-gate-data:/data    # the certificate
+    networks: [default, orca]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/opt/printfarm/bin/orca-gate", "--check"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: local
+
+networks:
+  orca:
+    internal: true                # no route out: not to the internet, the printers or the app

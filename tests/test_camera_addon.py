@@ -205,7 +205,7 @@ def test_the_stick_maker_brings_ffmpeg_checked_and_with_its_licence(tmp_path):
     # A failed download is told as one (macOS 27's curl --retry hides it)
     (release / NAME).unlink()
     r = _run_stick(folder, source, **env)
-    assert r.returncode == 1 and f"Could not fetch {NAME}" in r.stderr
+    assert r.returncode == 1 and "Stopped: the download stopped" in r.stderr and NAME in r.log and "curl" not in r.stderr
 
 
 def test_compose_is_whole_or_untouched(tmp_path):

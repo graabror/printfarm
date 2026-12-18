@@ -14,7 +14,7 @@
     <label>{{ t('record.settings.report_lang') }}
       <select name="report_lang">
         <option value="" {% if not st.report_lang %}selected{% endif %}>{{ t('record.settings.lang_default') }}</option>
-        {% for code, name in (('en', 'English'), ('nb', 'Norsk'), ('uk', 'Українська')) %}<option value="{{ code }}" {% if st.report_lang == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
+        {% for code, name in (('en', 'English'), ('uk', 'Українська')) %}<option value="{{ code }}" {% if st.report_lang == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
       </select></label>
     <label>{{ t('record.settings.site_name') }} <input name="site_name" maxlength="80" value="{{ st.site_name }}"></label>
     <label class="check"><input type="checkbox" name="serial_full" value="1" {% if st.serial_full %}checked{% endif %}> {{ t('record.settings.serial_full') }}</label>

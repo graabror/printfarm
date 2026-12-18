@@ -299,7 +299,7 @@ def test_motion_respects_reduced_motion():
 
 
 def test_i18n_files_are_valid_and_aligned():
-    """Every key is in English; Norwegian and Ukrainian hold no key English lacks. A key only in English is shown in
+    """Every key is in English; Ukrainian holds no key English lacks. A key only in English is shown in
     English until the translation round (the release check refuses a release while one is missing)."""
     keys = {p.name: set(json.loads(p.read_text(encoding="utf-8"))) for p in I18N}
     base = keys["en.json"]
@@ -318,10 +318,9 @@ def test_clock_is_always_24_hours():
 
 
 def test_help_texts_are_short():
-    """Short, action-oriented help texts (UI assessment item 13): at most 140 characters in English and
-    Norwegian.
+    """Short, action-oriented help texts (UI assessment item 13): at most 140 characters in English.
     """
-    for name in ("en.json", "nb.json"):
+    for name in ("en.json",):
         d = json.loads((WEB / "i18n" / name).read_text(encoding="utf-8"))
         long = [k for k, v in d.items() if (k.endswith("help") or k.endswith("_help")) and len(v) > 140]
         assert not long, (name, long)
@@ -571,8 +570,11 @@ BROWSER_ONLY = [
     ("static/js/wall.js", 'esc(row[0].unit_name || t("tile.spool.unit", { n: u + 1 }))',
      "the XL tile names an AMS HT's row \"AMS HT 1\", not \"AMS 129\""),
     ("static/js/snake.js", "e.stopPropagation();", "the hidden game keeps the keys to itself only while it is open"),
-    ("static/js/common.js", "list.length >= CLICKS", "seven quick clicks on the farm name open the game; fewer work as before"),
-    ("static/js/common.js", "WINDOW_MS = 7000", "the seven clicks may take seven seconds, for a slow device with many tiles (Kvalitet N2)"),
+    ("static/js/common.js", "if (taps.length >= CLICKS) { taps = []; open(); }", "seven quick clicks on the version on About open the game; fewer do nothing"),
+    ("static/js/common.js", "WINDOW_MS = 7000", "the seven clicks may take seven seconds"),
+    ("static/js/common.js", 'el.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")', "the key code is not watched while typing in a field"),
+    ("static/js/common.js", "return !!(window.pfStatus || document.getElementById(\"fs\") || document.fullscreenElement);", "the key code never opens the game on the status wall (a TV) or in full screen"),
+    ("static/js/common.js", "if (at === CODE.length) { at = 0; e.preventDefault(); open(); }", "the arrow keys keep their own work; only the code's last key is taken"),
     ("static/js/snake.js", "board.setPointerCapture(e.pointerId)", "a swipe that ends outside the board still turns the snake (Kvalitet L2)"),
     ("static/js/snake.js", "calm && calm.matches ? START_SPEED", "less motion asked for: the snake keeps its start speed (Kvalitet L1)"),
     ("static/css/app.css", "@media (prefers-reduced-motion: reduce) { .snake-hint-calm { display: block; } }",
@@ -671,7 +673,7 @@ def test_promises_that_only_a_browser_can_show():
     assert not gone, gone
 
 
-# A decimal a person reads goes through dec(), so Norwegian and Ukrainian show "0,4 mm" and "1,2 kg" (final review
+# A decimal a person reads goes through dec(), so Ukrainian shows "0,4 mm" and "1,2 kg" (final review
 # of 1.0.12, L2). A format that can give a decimal ('%g', '%.1f', round(1)) inside {{ … }} must have dec( before it
 # in the same expression. The exceptions are places where a point is right, each with its reason.
 DECIMAL = re.compile(r"""'%[-+ 0-9]*(?:\.[1-9])?g[^']*'|'%[-+ 0-9]*\.[1-9]f[^']*'|\bround\([1-9]""")

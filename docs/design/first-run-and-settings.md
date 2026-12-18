@@ -204,7 +204,7 @@ carries both images. Documents: install-usb, install-linux, docker, configuratio
 | — | General (*this device and my account*, as today) |
 | Printers and racks | Printers (with Connect a new printer, Import from file), Racks, Bambu error codes, Firmware, Power |
 | Printing | Start rules (*moved from Farm*), Slicing, Slicer link |
-| People and access | Users, Remote access (with who must log in, *2a*), Notifications |
+| People and access | Users, Remote access (with who must log in, *2a*), Notifications (*decided 2026-12-18: a normal setting under Administration*) |
 | Add-ons and features | Features (*moved from System*), Add-ons (*new, 2c*) |
 | Running the farm | Setup (*new, 2a*), Update, Backup, Texts, Log, Feedback, About |
 

@@ -41,18 +41,48 @@ def test_every_page_has_a_text_and_a_group_and_no_address_twice():
             assert any(settings_menu._belongs(k, p.words) for k in EN), f"{p.key}: no text matches its words"
 
 
-def test_the_groups_are_the_six_by_task():
+def test_the_groups_are_by_task_and_a_features_page_stands_with_its_task():
     names = [EN[g] if g else "General" for g, _ in settings_menu.GROUPS]
-    assert names == ["General", "Printers and racks", "Printing", "People and access", "Features",
-                     "Running the farm"]
+    assert names == ["General", "Printers and power", "Production", "People and access", "Administration"]
     where = {p.key: EN[g] if g else "" for g, pages in settings_menu.GROUPS for p in pages}
-    assert where["start_rules"] == "Printing" and where["features"] == "Features"
-    assert where["log"] == "Running the farm" and where["addons"] == "Running the farm"
-    # Layout B (operator 2026-12-09): each feature's own page stands under Features, the overview first
-    features = [p.key for g, pages in settings_menu.GROUPS if g == "settings.group.features" for p in pages]
-    assert features[0] == "features" and {"stats", "slicing", "slicer_link", "notify", "texts", "firmware",
-                                          "power"} <= set(features)
+    # operator 2026-12-18: a feature's own page stands in the group of its task, not under a Features heading
+    assert {k: where[k] for k in ("power", "power_circuits", "firmware")} == dict.fromkeys(
+        ("power", "power_circuits", "firmware"), "Printers and power")
+    assert {k: where[k] for k in ("start_rules", "slicing", "slicer_link", "stock", "records")} == dict.fromkeys(
+        ("start_rules", "slicing", "slicer_link", "stock", "records"), "Production")
+    assert {k: where[k] for k in ("features", "addons", "notify", "texts", "stats", "log", "about")} == dict.fromkeys(
+        ("features", "addons", "notify", "texts", "stats", "log", "about"), "Administration")
+    admin = [p.key for g, pages in settings_menu.GROUPS if g == "features.group.admin" for p in pages]
+    assert admin[0] == "features"  # the switches first
+    production = [p.key for g, pages in settings_menu.GROUPS if g == "features.group.production" for p in pages]
+    assert production.index("slicer_link") == production.index("slicing") + 1
+    # every feature with a page has exactly one place
+    from app.features import REGISTRY
+    placed = [p.key for _, pages in settings_menu.GROUPS for p in pages if p.feature]
+    assert sorted(placed) == sorted(f.name for f in REGISTRY if f.page is not None)
+    # under the heading it has on the Features page; Status and display (only Statistics) goes under Administration
+    group_of = {p.key: g for g, pages in settings_menu.GROUPS for p in pages}
+    for f in REGISTRY:
+        if f.page is not None:
+            assert group_of[f.name] == ("features.group.admin" if f.group == "display" else f"features.group.{f.group}")
     assert "setup" not in where  # the setup wizard is a button on About and setup
+
+
+def test_slicer_link_stands_under_slicing_only_when_slicing_is_there():
+    def production(who, feature):
+        return [g for g in settings_menu.menu(Who(who), feature, True) if g["title"] == "features.group.production"][0]
+    sub = {p["key"]: p["sub"] for p in production("admin", on)["pages"]}
+    assert sub["slicer_link"] is True and sub["slicing"] is False and sub["stock"] is False
+    # an operator does not see Slicing, and with Slicing off nobody does: then Slicer link is an ordinary entry
+    assert {p["key"]: p["sub"] for p in production("operator", on)["pages"]} == {"slicer_link": False, "stock": False}
+    assert {p["key"]: p["sub"] for p in production("admin", lambda n: n != "slicing")["pages"]}["slicer_link"] is False
+
+
+def test_an_operator_sees_the_features_pages_in_their_groups():
+    groups = {g["title"]: [p["key"] for p in g["pages"]] for g in settings_menu.menu(Who("operator"), on, True)}
+    assert groups == {None: ["general"], "features.group.printers": ["firmware"],
+                      "features.group.production": ["stock", "slicer_link"],
+                      "features.group.admin": ["notify", "log", "feedback", "about"]}
 
 
 def test_a_viewer_sees_only_what_a_viewer_may_open_and_switched_off_features_are_gone():
@@ -62,8 +92,8 @@ def test_a_viewer_sees_only_what_a_viewer_may_open_and_switched_off_features_are
     assert [p for g in viewer for p in g["pages"] if p["current"]][0]["key"] == "log"
     admin = settings_menu.menu(Who("admin"), lambda n: n != "power", False, "/admin/printers/12/edit")
     keys = [p["key"] for g in admin for p in g["pages"]]
-    assert "power" not in keys and "start_rules" not in keys and "slicer" not in keys  # no job system: no Printing
-    assert "settings.group.printing" not in [g["title"] for g in admin]
+    assert "power" not in keys and "start_rules" not in keys and "slicer" not in keys  # no job system
+    assert [p["key"] for g in admin if g["title"] == "features.group.production" for p in g["pages"]] == ["stock"]
     assert [p["key"] for g in admin for p in g["pages"] if p["current"]] == ["printers"]
 
 
@@ -91,9 +121,9 @@ def test_the_search_answers_in_the_persons_language_and_the_menu_renders(tmp_pat
         assert '<a href="/admin/users" aria-current="page">' in page
         r = c.get("/settings/search?q=backup").json()
         assert r["hits"][0]["href"] == "/admin/backup"
-        c.cookies.set("pf_lang", "nb")
-        nb = c.get("/settings/search?q=sikkerhetskopi").json()["hits"]
-        assert nb and nb[0]["href"] == "/admin/backup"
+        c.cookies.set("pf_lang", "uk")
+        uk = c.get("/settings/search?q=резервна").json()["hits"]
+        assert uk and uk[0]["href"] == "/admin/backup"
         c.post("/logout", data={"csrf": ""})
         c.cookies.clear()
         login(c, "leser", VIEWER_PW)
@@ -131,3 +161,15 @@ def test_the_index_holds_only_the_pages_texts():
     index = settings_menu.build_index(EN)
     assert sum(len(v) for v in index.values()) < len(EN) / 2
     assert ("log.help" in EN) and len(index["log"]) == 2
+
+
+def test_notifications_stand_after_add_ons_for_operators_and_administrators():
+    """A normal setting since 2026-12-18 (operator): a fixed page, not a feature's, after Add-ons."""
+    for role in ("operator", "admin"):
+        groups = settings_menu.menu(Who(role), lambda n: False, True, "/settings/notify")
+        where = {p["key"]: g["title"] for g in groups for p in g["pages"]}
+        assert where["notify"] == "features.group.admin", role
+        assert [p["key"] for g in groups for p in g["pages"] if p["current"]] == ["notify"]
+    admin = [p["key"] for g in settings_menu.menu(Who("admin"), on, True, "/") for p in g["pages"]]
+    assert admin[admin.index("addons") + 1] == "notify"
+    assert "notify" not in [p["key"] for g in settings_menu.menu(Who("viewer"), on, True, "/") for p in g["pages"]]

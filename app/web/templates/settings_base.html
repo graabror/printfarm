@@ -17,7 +17,7 @@
     {# Grouped by what one comes to do (operator 2026-12-09). A heading shows only when a page under it does. #}
     {% for g in settings_menu(user, path) %}
     {% if g.title %}<p class="settings-group">{{ t(g.title) }}</p>{% endif %}
-    {% for p in g.pages %}<a href="{{ p.href }}" {% if p.current %}aria-current="page"{% endif %}>{{ t(p.title) }}{% if p.key == 'feedback' and feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>
+    {% for p in g.pages %}<a href="{{ p.href }}" {% if p.sub %}class="settings-child" {% endif %}{% if p.current %}aria-current="page"{% endif %}>{{ t(p.title) }}{% if p.key == 'feedback' and feedback_new %} <span class="badge">{{ feedback_new }}</span>{% endif %}</a>
     {% endfor %}{% endfor %}
   </nav>
   <div class="settings-main">

@@ -118,7 +118,7 @@ def test_printer_follows_from_panel_to_file_and_named_start(web):  # noqa: F811
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         _wait_nozzle(c)
         r = _upload(c, tmp, printer="core")
         assert r.status_code == 303 and r.headers["location"].endswith("?printer=core")
@@ -126,11 +126,11 @@ def test_printer_follows_from_panel_to_file_and_named_start(web):  # noqa: F811
         _upload(c, tmp, name="feil.bgcode", model="MK4S")  # does not fit the CORE One
 
         archive = c.get("/files?printer=core").text
-        assert "Sender til CORE One" in archive and "brikke.bgcode" in archive and "feil.bgcode" not in archive
+        assert "Надсилання на CORE One" in archive and "brikke.bgcode" in archive and "feil.bgcode" not in archive
         assert f'href="/files/{fid}?printer=core"' in archive
 
         detail = c.get(f"/files/{fid}?printer=core").text
-        assert "Sender til CORE One" in detail
+        assert "Надсилання на CORE One" in detail
         assert f'data-print-files="{fid}" data-print-printer="core"' in detail  # the printer is chosen in the dialog
 
         r = c.post(f"/files/{fid}/operations", data={"csrf": csrf_of(detail), "printer_ids": "core",
@@ -141,8 +141,8 @@ def test_printer_follows_from_panel_to_file_and_named_start(web):  # noqa: F811
         while time.time() < end and "Start på CORE One" not in c.get(op_url).text:
             time.sleep(0.05)
         page = c.get(op_url).text
-        assert "Start brikke.bgcode på CORE One" in page  # the heading names the file and the printer
-        assert "Start på CORE One" in page and "Flerstart" not in page and "forskjøvet" not in page
+        assert "Запуск brikke.bgcode на CORE One" in page  # the heading names the file and the printer
+        assert "Запустити на CORE One" in page and 'name="batch_n"' not in page
         assert 'data-confirm="' not in page.split('action="/operations/')[1].split("</form>")[0]  # no extra dialog
 
 
@@ -154,7 +154,7 @@ def test_send_refuses_busy_printers_and_warns_for_finished_ones(web):  # noqa: F
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         _wait_nozzle(c)
         fid = int(_upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         factory.controls["core"].push(state=PrintState.PRINTING, job_name="noe annet")
@@ -173,8 +173,8 @@ def test_send_refuses_busy_printers_and_warns_for_finished_ones(web):  # noqa: F
             time.sleep(0.05)
         warn = c.post("/requests", data={"csrf": csrf_of(detail), "file_id": str(fid), "mode": "printers",
                                          "printer_ids": "core"}, follow_redirects=False)
-        assert warn.status_code == 200 and "Er du sikker på at skriveren er klar?" in warn.text
-        assert "Forrige utskrift (noe annet) er ferdig" in warn.text and jobs.requests.open() == []
+        assert warn.status_code == 200 and "Ви впевнені, що принтер готовий?" in warn.text
+        assert "Попередній друк (noe annet) завершено" in warn.text and jobs.requests.open() == []
         old_yes = c.post("/requests", data={"csrf": csrf_of(warn.text), "file_id": str(fid), "mode": "printers",
                                             "printer_ids": "core", "confirm": "1"}, follow_redirects=False)
         assert old_yes.status_code == 200 and jobs.requests.open() == []  # a general yes does not count (item 5)
@@ -195,7 +195,7 @@ def test_idle_printer_starts_right_away_without_questions(web):  # noqa: F811
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         _wait_nozzle(c)
         fid = int(_upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         detail = c.get(f"/files/{fid}").text
@@ -216,7 +216,7 @@ def test_idle_card_offers_print_k13(web):  # noqa: F811
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         _wait_nozzle(c)
         end = time.time() + 3
         while time.time() < end and c.get("/api/wall").json()["tiles"][0]["cls"] != "idle":
@@ -242,7 +242,7 @@ def test_activity_api_and_popup_markup(web):  # noqa: F811
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         assert 'id="actStack"' in c.get("/files").text and 'id="actToggle"' in c.get("/settings").text
         first = c.get("/api/activity").json()
         assert first["events"] == [] and first["batches"] == []
@@ -256,7 +256,7 @@ def test_activity_api_and_popup_markup(web):  # noqa: F811
             time.sleep(0.05)
         d = c.get(f"/api/activity?after={first['seq']}").json()
         texts = [e["text"] for e in d["events"]]
-        assert any(t.startswith("CORE One: start sendt") for t in texts), texts
+        assert any(t.startswith("CORE One: запуск надіслано") for t in texts), texts
         assert all(e["level"] == "info" for e in d["events"]) and d["seq"] > first["seq"]
         assert c.get("/api/activity?after=999999").json()["events"] == []  # after a restart: from the newest
 
@@ -268,7 +268,7 @@ def test_print_options_list_printers_alternatives_and_hide_address(web):  # noqa
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         _wait_nozzle(c)
         fid = int(_upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         d = c.get(f"/api/print-options?files={fid}").json()
@@ -291,7 +291,7 @@ def test_send_anyway_only_confirms_the_warning_that_was_shown(web):  # noqa: F81
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         _wait_nozzle(c)
         fid = int(_upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         csrf = c.get(f"/api/print-options?files={fid}").json()["csrf"]
@@ -345,7 +345,7 @@ def test_form_send_anyway_with_a_blocked_printer_sends_on_first_click(tmp_path):
     c = TestClient(create_app(manager, svc.auth, svc.repo, jobs=jobs))
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         end = time.time() + 3
         # Wait for everything the warning is built from: nozzle and state for both printers. Waiting for the
         # nozzle alone let the state arrive between the warning and the click now and then, which changed the key.

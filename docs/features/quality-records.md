@@ -15,7 +15,10 @@ Code: `app/domain/records.py` (`RecordService`), `app/domain/record_report.py` (
 
 ## Turning it on
 
-- **Settings › Features › Quality records** (admin). Off by default, on new and on old installations. Off means
+- **Not finished yet** (operator 2026-12-18): Settings › Features lists it only on a farm that already has it on,
+  or with `records` in `PRINTFARM_PREVIEW` ([configuration.md](../operations/configuration.md)), with a Preview mark.
+- **Settings › Features**, in the Production group, switches it on; its settings are then
+  **Settings › Quality records**, under Production in the menu (admin). Off by default, on new and on old installations. Off means
   hidden: `/records`, `/api/records`, `/files/qualified` and `/settings/records` answer 404, the menu has no
   **Records**, Files has no badges, and the print dialog has no check box.
 - **While it is off, nothing runs.** The record loop makes no new record, and once no recording is left it reads

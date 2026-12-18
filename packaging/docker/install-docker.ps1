@@ -14,10 +14,33 @@
 # $env:PRINTFARM_INSTALL_LOGIN (off, remote or all), $env:PRINTFARM_INSTALL_ADMIN and $env:PRINTFARM_ADMIN_PASSWORD.
 #
 # Added later: automatic slicing. On a line of its own first: $env:PRINTFARM_ADD = "slicing" (docs/operations/docker.md).
+# The camera add-on (ffmpeg): $env:PRINTFARM_ADD = "camera"; the full OrcaSlicer in the browser: "orca". Those two go
+# in compose.override.yaml (compose.addons.yaml), so compose.yaml stays as the line gives it.
+#
+# Without internet, from a USB stick made by printfarm-stick for a Mac or a Windows PC: $env:PRINTFARM_INSTALL_FROM
+# set to the stick's folder (printfarm-install-windows.cmd on the stick does that). The image is loaded from the stick
+# (docker load) instead of fetched, and automatic slicing, the camera add-on and the full OrcaSlicer are added from the
+# stick when they are there. It installs the
+# same way as the line, so a later run of the line updates it.
+#
+# Under Docker Desktop every device may look like part of the local network to printfarm, so the default here is
+# Login required (operator 2026-12-18). The first administrator is made as on every new farm: by whoever opens
+# printfarm first, in the setup.
 # Keep it in step with install-docker.sh.
 $ErrorActionPreference = 'Stop'
 
 function Step($t) { Write-Host ""; Write-Host "==> $t" }
+# Docker's own program, with what it writes to stderr thrown away. With 'Stop' above, Windows PowerShell 5.1 turns a
+# native command's redirected stderr into an error that stops the script, so the redirect happens here only, under
+# 'Continue' (Kvalitet L). Dk answers docker's output; Dk-Quiet nothing. $LASTEXITCODE is docker's either way.
+function Dk {
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & docker @args 2>$null } finally { $ErrorActionPreference = $eap }
+}
+function Dk-Quiet {
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & docker @args *> $null } finally { $ErrorActionPreference = $eap }
+}
 function Note($t) { Write-Host "    $t" }
 function Fail($lines) {
   Write-Host ""
@@ -37,7 +60,7 @@ function Ask-AdminName {
   $admin = if ($env:PRINTFARM_INSTALL_ADMIN) { $env:PRINTFARM_INSTALL_ADMIN } else { '' }
   if ($admin -or -not $script:HaveKeyboard) { return $admin }
   while ($true) {
-    $admin = Read-Host '    User name for the first administrator (Enter alone: none now, make one later)'
+    $admin = Read-Host '    First administrator''s username (press Enter to create the account later)'
     if (-not $admin) { return '' }
     if ($admin -match '^[A-Za-z0-9._@-]{2,64}$') { return $admin }
     Note 'Use 2 to 64 letters, digits, dot, dash, underscore or @, without spaces.'
@@ -48,26 +71,29 @@ function Ask-Login {
   Step 'Who must log in to printfarm?'
   $login = if ($env:PRINTFARM_INSTALL_LOGIN) { $env:PRINTFARM_INSTALL_LOGIN } else { '' }
   if ($login -and $login -notin @('off', 'remote', 'all')) { Fail @("PRINTFARM_INSTALL_LOGIN must be off, remote or all (got: $login).") }
-  Note 'On Docker Desktop every device may look like part of the local network. If printfarm can be'
-  Note 'reached from outside your network, choose 3.'
+  # Two questions, as under Settings > Remote access: from outside (Off here, always), and on the local network.
+  # Docker Desktop: Login required by default, since every device may look local there (operator 2026-12-18).
   if (-not $login -and $script:HaveKeyboard) {
-    Note '1) Nobody. Every device on the network is an administrator. Only for a closed printer network.'
-    Note '2) Only from outside. The local network needs no password, everything else must log in.'
-    Note '3) Everyone must log in.'
+    Note 'Access from outside the local network: Off. Only devices on the local network can connect.'
+    Note 'To allow access from outside, open Settings > Remote access. Each remote user must log in.'
+    Note 'On the local network:'
+    Note '1) No login. Every device treated as local has full administrator access.'
+    Note '2) Login required. Each user''s role controls access. Recommended with Docker Desktop, where even a device'
+    Note '   outside the local network may appear local.'
     while (-not $login) {
-      $choice = Read-Host '    Type the number and press Enter (Enter alone gives 2)'
-      switch ($choice) { '1' { $login = 'off' } '' { $login = 'remote' } '2' { $login = 'remote' } '3' { $login = 'all' } default { Note 'Type 1, 2 or 3.' } }
+      $choice = Read-Host '    Type a number and press Enter, or press Enter for 2'
+      switch ($choice) { '' { $login = 'all' } '1' { $login = 'off' } '2' { $login = 'all' } default { Note 'Type 1 or 2.' } }
     }
   } elseif (-not $login) {
-    $login = 'remote'
-    Note 'Cannot ask (no keyboard). Using: only from outside.'
+    $login = 'all'
+    Note 'Cannot ask (no keyboard). Using: Login required on the local network.'
   }
   $admin = ''
   if ($login -ne 'off') { $admin = Ask-AdminName }
   switch ($login) {
-    'off' { Note 'Chosen: nobody logs in. Every device on the network is an administrator and can change everything.' }
-    'remote' { Note 'Chosen: login only from outside the local network.' }
-    'all' { Note 'Chosen: everyone logs in.' }
+    'off' { Note 'Chosen: No login. Every device treated as local has full administrator access.' }
+    'remote' { Note 'Chosen: No login. Every device treated as local has full administrator access.' }
+    'all' { Note 'Chosen: Login required. Each user''s role controls access.' }
   }
   if ($admin) { Note "The administrator `"$admin`" is made at the end." }
   $script:Login = $login; $script:Admin = $admin
@@ -76,21 +102,25 @@ function Ask-Login {
 function Login-Result($dir) {
   $cmd = "cd `"$dir`"; docker compose exec printfarm printfarm create-admin"
   switch ($script:Login) {
-    'off' { Note 'Login: nobody logs in. Every device on the network can use printfarm.' }
-    'remote' { Note 'Login: only from outside the local network.' }
-    'all' { Note 'Login: everyone logs in.' }
+    'off' { Note 'On the local network: No login, full access. Outside: Blocked.' }
+    'remote' { Note 'On the local network: No login, full access. Outside: Blocked.' }
+    'all' { Note 'On the local network: Login required. Outside: Blocked.' }
     default { return }
   }
   if ($script:AdminOk) { Note "Administrator: $($script:Admin) (with the password you chose)." }
   elseif ($script:HasAdmin -eq 'yes') { }
-  elseif ($script:Login -eq 'all') { Note "NOTE: no administrator was made, so nobody can log in yet. Make one: $cmd" }
-  elseif ($script:Login -eq 'remote') { Note "No administrator was made. To log in from outside, make one: $cmd" }
+  elseif ($script:Login -eq 'all') {
+    # The first account is made in the browser (operator 2026-12-11, and for Docker Desktop 2026-12-18)
+    Note 'Open the address above in a browser and create the first administrator now.'
+    Note 'Anyone who can open the address can do this until an account exists.'
+    Note "In PowerShell instead: $cmd"
+  }
   else { Note "No administrator was made. Settings for the whole farm need one: $cmd" }
-  # Or in the browser, with the one-time setup code (app/setup_code.py).
-  if (-not $script:AdminOk -and $script:HasAdmin -ne 'yes') {
+  # Or in the browser, with the one-time setup code (app/setup_code.py), where printfarm asks for it.
+  if (-not $script:AdminOk -and $script:HasAdmin -ne 'yes' -and $script:Login -ne 'all') {
     Note "Or in a browser: Log in, then `"Make the first administrator`" with the code from: $($cmd -replace 'create-admin$', 'setup-code')"
   }
-  Note "To change who must log in: PRINTFARM_REQUIRE_LOGIN in $(Join-Path $dir 'printfarm.env'), then: docker compose up -d"
+  Note 'To turn on access from outside, or change this: Settings > Remote access in printfarm.'
 }
 
 # PRINTFARM_ADD=slicing: automatic slicing added to printfarm installed with this line. The folder's data,
@@ -128,7 +158,7 @@ function Add-Slicing($source, $dir) {
     }
     Fail @("Could not fetch slicer.version for slicer $want.", "Is this machine online? Tried: $tagSource/slicer.version", 'Nothing was changed.')
   } }
-  $arch = switch ((docker info --format '{{.Architecture}}' 2>$null)) { 'x86_64' { 'amd64' } 'amd64' { 'amd64' } 'aarch64' { 'arm64' } 'arm64' { 'arm64' } default { '' } }
+  $arch = switch ((Dk info --format '{{.Architecture}}')) { 'x86_64' { 'amd64' } 'amd64' { 'amd64' } 'aarch64' { 'arm64' } 'arm64' { 'arm64' } default { '' } }
   if (-not $arch) { Fail @('Docker runs on a processor printfarm''s slicer is not made for.', 'Nothing was changed.') }
   $pin = $sv.images.$arch
   if (-not $pin) { Fail @("slicer.version pins no slicer image for $arch.", 'Nothing was changed.') }
@@ -137,17 +167,17 @@ function Add-Slicing($source, $dir) {
   $profiles = ''
   if (Test-Path '.env') { $line = Get-Content '.env' | Where-Object { $_ -match '^COMPOSE_PROFILES=' } | Select-Object -Last 1; if ($line) { $profiles = ($line -split '=', 2)[1] } }
   $onProfile = (",$profiles," -like '*,slicer,*')
-  $have = (docker image inspect --format '{{.Id}}' $img 2>$null)
+  $have = (Dk image inspect --format '{{.Id}}' $img)
   $hasUrl = Select-String -Path 'printfarm.env' -Pattern '^PRINTFARM_SLICER_URL=' -Quiet
   if ($have -eq $pin -and $onProfile -and $hasUrl) { Note "Automatic slicing is added already (slicer $($sv.version)). Nothing was changed."; return }
-  Note 'Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers.'
+  if (-not $script:InInstall) { Note 'Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers.' }
   if ($have -ne $pin) {
     Note "Fetching the slicer image $img (about 230 MB)"
     docker compose --profile slicer pull slicer
     if ($LASTEXITCODE -ne 0) { Fail @("Could not fetch the slicer image $img from ghcr.io.", 'Either this machine is not online, or this slicer is not published yet (just after a new version is made, it can take a while): try again later.', 'Nothing was changed.') }
-    if ((docker image inspect --format '{{.Id}}' $img 2>$null) -ne $pin) {
-      docker image rm $img *> $null
-      Fail @("The slicer image fetched is not the one pinned ($pin), so it was removed again.", 'Nothing else was changed.')
+    if ((Dk image inspect --format '{{.Id}}' $img) -ne $pin) {
+      Dk-Quiet image rm $img
+      Fail @("The downloaded slicer image did not match the expected image ($pin). The installer removed the download.", 'Nothing else was changed.')
     }
   }
   New-Item -ItemType Directory -Force -Path 'slicer-data' | Out-Null
@@ -168,15 +198,397 @@ function Add-Slicing($source, $dir) {
     if (Test-Path '.env') { $lines = @(Get-Content '.env' | Where-Object { $_ -notmatch '^COMPOSE_PROFILES=' }) }
     [IO.File]::WriteAllText((Join-Path $dir '.env'), ((@($lines) + "COMPOSE_PROFILES=$new") -join "`n") + "`n", $utf8)
   }
-  Note 'Starting the slicer, and restarting printfarm so that it uses it'
+  Note 'Starting the slicer, and restarting printfarm to use it'
   docker compose up -d
   if ($LASTEXITCODE -ne 0) { Fail @('Docker Compose could not start the slicer.', "See: cd `"$dir`"; docker compose logs slicer") }
   Step 'Automatic slicing is added'
   Note "Slicer $($sv.version) in $dir, with its data in $(Join-Path $dir 'slicer-data')."
-  Note 'Added: the slicer''s address and key in printfarm.env, and the slicer profile in .env.'
-  Note 'Nothing else was changed: your printers, jobs, files, users and settings are as they were.'
+  if (-not $script:InInstall) {
+    Note 'Added: the slicer''s address and key in printfarm.env, and the slicer profile in .env.'
+    Note 'Nothing else was changed: your printers, jobs, files, users and settings are as they were.'
+  }
   Note 'The first start of the slicer fetches OrcaSlicer from GitHub (about 200 MB), which takes a few minutes.'
-  Note 'Settings > Slicing shows when it is ready.'
+  Note 'Settings > Slicing shows when the slicer is ready.'
+}
+
+# --- from a USB stick (PRINTFARM_INSTALL_FROM): the files and images printfarm-stick put there, checked ------------
+function Listed($sums, $name) {
+  foreach ($l in [IO.File]::ReadAllLines($sums)) {
+    $p = $l -split '\s+', 2
+    if ($p.Count -eq 2 -and ($p[1] -eq $name -or $p[1] -eq "*$name")) { return $p[0] }
+  }
+  return ''
+}
+function Checked($file, $sums) {
+  $want = Listed $sums (Split-Path -Leaf $file)
+  if (-not $want -or -not (Test-Path -LiteralPath $file) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() -ne $want) {
+    Fail @("$(Split-Path -Leaf $file) on the USB stick is missing or damaged.", 'Make the stick again with printfarm-stick, or use another USB stick. Nothing was installed.')
+  }
+}
+function Stick-Files($from, $port) {
+  Step "Installing from the USB stick: $from"
+  if (-not (Test-Path -LiteralPath $from -PathType Container)) { Fail @("There is no folder $from.", 'Nothing was installed.') }
+  $bundle = Get-ChildItem -LiteralPath $from -Directory -Filter 'printfarm-docker-*' | Where-Object { Test-Path (Join-Path $_.FullName 'SHA256SUMS') } |
+    Sort-Object { $v = [regex]::Match($_.Name, '\d+(\.\d+)+').Value; if ($v) { [version]$v } else { [version]'0.0' } } | Select-Object -Last 1
+  if (-not $bundle) { Fail @("There are no printfarm files on the USB stick ($from).", 'Make the stick with printfarm-stick, for a Mac or a Windows PC. Nothing was installed.') }
+  $b = $bundle.FullName
+  $sums = Join-Path $b 'SHA256SUMS'
+  $arch = switch ((Dk info --format '{{.Architecture}}')) { 'x86_64' { 'amd64' } 'amd64' { 'amd64' } 'aarch64' { 'arm64' } 'arm64' { 'arm64' } default { '' } }
+  if (-not $arch) { Fail @('Docker runs on a processor printfarm is not made for.', 'Nothing was installed.') }
+  $tag = ''
+  foreach ($l in Get-Content (Join-Path $b 'compose.yaml')) { if ($l -match '^\s*image: printfarm:(\S+)\s*$') { $tag = $Matches[1]; break } }
+  $itar = Join-Path $b "printfarm-$tag-$arch.tar"
+  if (-not $tag -or -not (Test-Path -LiteralPath $itar)) { Fail @("The USB stick has no printfarm for this computer's processor ($arch).", 'Make the stick again with printfarm-stick, for a Mac or a Windows PC. Nothing was installed.') }
+  foreach ($f in 'compose.ghcr.yaml', 'printfarm.env', 'slicer.txt') { Checked (Join-Path $b $f) $sums }
+  Note "printfarm $tag, for $arch"
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  $fetched = $false
+  if (Test-Path 'compose.yaml') { Note 'compose.yaml is here already and is left as it is.' }
+  else { Copy-Item -LiteralPath (Join-Path $b 'compose.ghcr.yaml') -Destination 'compose.yaml'; $fetched = $true; Note 'compose.yaml from the USB stick.' }
+  if (Test-Path 'printfarm.env') { Note 'printfarm.env is here already and is left as it is.' }
+  else {
+    Copy-Item -LiteralPath (Join-Path $b 'printfarm.env') -Destination 'printfarm.env'
+    if ($script:Login) {
+      $envLines = @(Get-Content 'printfarm.env' | Where-Object { $_ -notmatch '^PRINTFARM_REQUIRE_LOGIN=' }) + "PRINTFARM_REQUIRE_LOGIN=$($script:Login)"
+      [IO.File]::WriteAllText((Join-Path (Get-Location) 'printfarm.env'), (($envLines -join "`n") + "`n"), $utf8)
+    }
+    Note 'printfarm.env from the USB stick.'
+  }
+  # slicer.version, as the line fetches it, made from slicer.txt: adding slicing later reads it
+  $st = @{}
+  foreach ($l in Get-Content (Join-Path $b 'slicer.txt')) { if ($l -match '^([A-Z_a-z0-9]+)=(.*)$') { $st[$Matches[1]] = $Matches[2] } }
+  $sv = ($st['SLICER_IMAGE'] -split ':')[-1]
+  if ($fetched -and $sv) {
+    $json = "{`n `"version`": `"$sv`",`n `"images`": {`n  `"amd64`": `"$($st['SLICER_IMAGE_ID_amd64'])`",`n  `"arm64`": `"$($st['SLICER_IMAGE_ID_arm64'])`"`n }`n}`n"
+    [IO.File]::WriteAllText((Join-Path (Get-Location) 'slicer.version'), $json, $utf8)
+  }
+  # The version on the stick, so that compose.yaml names the image loaded from it
+  $lines = @("PRINTFARM_TAG=$tag")
+  if ($port -ne '8000') { $lines += "PRINTFARM_HOST_PORT=$port" }
+  if (Test-Path '.env') { $lines += Get-Content '.env' | Where-Object { $_ -notmatch '^(PRINTFARM_HOST_PORT|PRINTFARM_TAG)=' } }
+  [IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), (($lines -join "`n") + "`n"), $utf8)
+  return @{ Bundle = $b; Sums = $sums; Arch = $arch; Tag = $tag; Tar = $itar; Slicer = $st; SV = $sv; From = $from }
+}
+function Stick-Images($s) {
+  Step 'Loading printfarm from the USB stick'
+  Checked $s.Tar $s.Sums
+  docker load -i $s.Tar | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail @('Could not load printfarm into Docker from the USB stick.', 'Nothing was started.') }
+  docker tag "printfarm:$($s.Tag)" "ghcr.io/graabror/printfarm:$($s.Tag)"
+  if ($LASTEXITCODE -ne 0) { Fail @("Could not name the image printfarm $($s.Tag) in Docker.") }
+  Note "printfarm $($s.Tag) is loaded."
+  # Automatic slicing, when the stick carries it: the image pinned by its ID in slicer.txt, and OrcaSlicer
+  $a = $s.Arch
+  $star = Join-Path (Join-Path $s.From 'slicer') "printfarm-slicer-$($s.SV)-$a.tar"
+  $spin = $s.Slicer["SLICER_IMAGE_ID_$a"]
+  $app = "$($s.Slicer["APPIMAGE_$a"])" -split ' '
+  $appName = $app[0]; $appSum = if ($app.Count -ge 3) { $app[2] } else { '' }
+  if ($appName -match '[/\\]|^\.|\.\.') { $appName = '' }
+  $appFile = if ($appName) { Join-Path (Join-Path $s.From 'third-party') $appName } else { '' }
+  if (-not (Test-Path -LiteralPath $star) -or -not $spin -or -not $appName -or -not (Test-Path -LiteralPath $appFile)) {
+    Note "The stick has no slicer for $a. To add automatic slicing later, rerun the installer with PRINTFARM_ADD = `"slicing`"."
+    return $false
+  }
+  $ssum = ''
+  $stxt = [IO.Path]::ChangeExtension($star, '.txt')
+  if (Test-Path -LiteralPath $stxt) { foreach ($l in Get-Content -LiteralPath $stxt) { if ($l -match '^SHA256: ([0-9a-f]+) ') { $ssum = $Matches[1] } } }
+  if (-not $ssum -or (Get-FileHash -Algorithm SHA256 -LiteralPath $star).Hash.ToLower() -ne $ssum -or (Get-FileHash -Algorithm SHA256 -LiteralPath $appFile).Hash.ToLower() -ne $appSum) {
+    Note 'Automatic slicing on the USB stick is damaged, so it was not added. printfarm is installed without it.'
+    return $false
+  }
+  docker load -i $star | Out-Null
+  if ($LASTEXITCODE -ne 0) { Note 'Could not load the slicer. printfarm is installed without it.'; return $false }
+  $img = $s.Slicer['SLICER_IMAGE']
+  if ((Dk image inspect --format '{{.Id}}' $img) -ne $spin) {
+    Dk-Quiet image rm $img
+    Note 'The slicer on the USB stick does not match this printfarm version. Automatic slicing was skipped.'
+    return $false
+  }
+  New-Item -ItemType Directory -Force -Path 'slicer-data' | Out-Null
+  Copy-Item -LiteralPath $appFile -Destination (Join-Path 'slicer-data' $appName) -Force
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  $bytes = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  $lines = @(Get-Content 'printfarm.env' | Where-Object { $_ -notmatch '^PRINTFARM_SLICER_(URL|KEY)=' }) + 'PRINTFARM_SLICER_URL=http://slicer:8091' +
+    ('PRINTFARM_SLICER_KEY=' + (-join ($bytes | ForEach-Object { $_.ToString('x2') })))
+  [IO.File]::WriteAllText((Join-Path (Get-Location) 'printfarm.env'), (($lines -join "`n") + "`n"), $utf8)
+  $profiles = ''
+  if (Test-Path '.env') { $line = Get-Content '.env' | Where-Object { $_ -match '^COMPOSE_PROFILES=' } | Select-Object -Last 1; if ($line) { $profiles = ($line -split '=', 2)[1] } }
+  if (",$profiles," -notlike '*,slicer,*') {
+    $new = if ($profiles) { "$profiles,slicer" } else { 'slicer' }
+    $lines = @(Get-Content '.env' | Where-Object { $_ -notmatch '^COMPOSE_PROFILES=' }) + "COMPOSE_PROFILES=$new"
+    [IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), (($lines -join "`n") + "`n"), $utf8)
+  }
+  Note "Automatic slicing is added from the USB stick (slicer $($s.SV))."
+  return $true
+}
+
+# --- the camera add-on and the full OrcaSlicer in the browser (operator 2026-12-18) -----------------------------------
+# Their place is compose.override.yaml, made from compose.addons.yaml. Each comes from a USB stick or from its source
+# (PRINTFARM_ADD). A problem with either never stops an installation from a stick. Each helper answers $null when it
+# worked, or why not.
+$OverrideMark = '# The add-ons for printfarm installed with the one-line Docker installer'
+$OrcaMemGb = 4
+function SumOk($stick, $file) {
+  $want = Listed $stick.Sums (Split-Path -Leaf $file)
+  return ($want -and (Test-Path -LiteralPath $file) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() -eq $want)
+}
+function Put-Override($source, $stick) {
+  if ((Test-Path 'compose.override.yaml') -and -not (Select-String -Path 'compose.override.yaml' -SimpleMatch $OverrideMark -Quiet)) {
+    return "compose.override.yaml here is your own, so it was left as it is. Add the lines of compose.addons.yaml to it: $source/compose.addons.yaml"
+  }
+  if ($stick) {
+    $f = Join-Path $stick.Bundle 'compose.addons.yaml'
+    if (-not (SumOk $stick $f)) { return 'compose.addons.yaml on the USB stick is missing or damaged' }
+    Copy-Item -LiteralPath $f -Destination 'compose.override.yaml' -Force
+  } else {
+    try { Invoke-WebRequest -UseBasicParsing -Uri "$source/compose.addons.yaml" -OutFile 'compose.override.yaml.part' }
+    catch { return 'compose.addons.yaml could not be fetched (is this machine online?)' }
+    Move-Item -Force 'compose.override.yaml.part' 'compose.override.yaml'
+  }
+  New-Item -ItemType Directory -Force -Path 'addons', 'orca-exchange' | Out-Null
+  return $null
+}
+function Img-Tag {
+  $t = ''
+  if (Test-Path '.env') { $l = Get-Content '.env' | Where-Object { $_ -match '^PRINTFARM_TAG=' } | Select-Object -Last 1; if ($l) { $t = ($l -split '=', 2)[1] } }
+  if (-not $t) { $t = 'latest' }
+  return "ghcr.io/graabror/printfarm:$t"
+}
+# ffmpeg's lock: ffmpeg.txt from the stick, or ffmpeg.lock fetched beside the line. A table, or $null.
+function FF-Lock($source, $stick) {
+  $ff = @{}
+  if ($stick) {
+    $f = Join-Path $stick.Bundle 'ffmpeg.txt'
+    if (-not (SumOk $stick $f)) { return $null }
+    foreach ($l in Get-Content -LiteralPath $f) { if ($l -match '^FFMPEG_([A-Za-z0-9_]+)=(.*)$') { $ff[$Matches[1]] = $Matches[2] } }
+    return $ff
+  }
+  try { $j = (Invoke-WebRequest -UseBasicParsing -Uri "$source/ffmpeg.lock").Content | ConvertFrom-Json } catch { return $null }
+  $ff['VERSION'] = $j.version; $ff['RELEASE'] = $j.release; $ff['SOURCE'] = $j.source
+  $ff['BUILD_SOURCE'] = $j.build_source; $ff['LICENCE'] = $j.licence
+  foreach ($a in 'amd64', 'arm64') { $x = $j.archive.$a; $ff[$a] = "$($x.name) $($x.size) $($x.sha256) $($x.ffmpeg_sha256)" }
+  return $ff
+}
+# Add-Camera: ffmpeg in addons\, which printfarm sees as /opt/addons/ffmpeg. Checked against the lock: the archive,
+# then the program in it, unpacked with the Python in printfarm's own image (Windows may lack xz), and run once in the
+# container before it is put in use.
+function Add-Camera($source, $stick, $arch, $archive) {
+  $ff = FF-Lock $source $stick
+  if (-not $ff) { return "ffmpeg's lock could not be read (on the USB stick: ffmpeg.txt damaged; else: is this machine online?)" }
+  $p = "$($ff[$arch])" -split ' '
+  if ($p.Count -ne 4 -or $p[0] -match '[/\\]|^\.|\.\.') { return "ffmpeg's lock names nothing for this computer's processor ($arch)" }
+  $name, $size, $sum, $bin = $p
+  $tmp = Join-Path (Get-Location) '.ffmpeg'
+  New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+  try {
+    if (-not $archive) {
+      Note "Fetching ffmpeg $($ff['VERSION']) ($([Math]::Floor([long]$size / 1MB)) MB) from its release page on GitHub"
+      $archive = Join-Path $tmp $name
+      try { Invoke-WebRequest -UseBasicParsing -Uri "$($ff['RELEASE'])$name" -OutFile $archive } catch { return 'ffmpeg could not be fetched from GitHub (is this machine online?)' }
+    }
+    if (-not (Test-Path -LiteralPath $archive) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLower() -ne $sum) { return "$name does not match its checksum, so it is not used" }
+    $in = Split-Path -Parent (Resolve-Path -LiteralPath $archive).Path
+    # Python with single quotes only, passed as base64: Windows PowerShell 5.1 does not escape double quotes in an
+    # argument to a native program, so the script reaches python3 as one plain word (Kvalitet M2).
+    $py = (@(
+      'import shutil, sys, tarfile',
+      'want = {''bin/ffmpeg'': ''/out/ffmpeg.part'', ''LICENSE.txt'': ''/out/LICENSE.part''}',
+      'with tarfile.open(sys.argv[1], mode=''r|xz'') as t:',
+      '    for m in t:',
+      '        k = m.name.split(''/'', 1)[-1]',
+      '        if m.isfile() and k in want:',
+      '            with open(want.pop(k), ''wb'') as o: shutil.copyfileobj(t.extractfile(m), o)',
+      'sys.exit(1 if want else 0)') -join "`n")
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($py))
+    Dk-Quiet run --rm --network none --read-only --cap-drop ALL -v "${in}:/in:ro" -v "${tmp}:/out" --entrypoint /opt/printfarm/python/bin/python3 (Img-Tag) -I -c "exec(__import__('base64').b64decode('$b64'))" "/in/$(Split-Path -Leaf $archive)"
+    $part = Join-Path $tmp 'ffmpeg.part'
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $part)) { return "$name could not be unpacked" }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash.ToLower() -ne $bin) { return "the program in $name does not match its checksum" }
+    Dk-Quiet run --rm --network none --read-only --cap-drop ALL -v "${tmp}:/opt/addons:ro" --entrypoint /opt/addons/ffmpeg.part (Img-Tag) -hide_banner -version
+    if ($LASTEXITCODE -ne 0) { return "ffmpeg does not run in printfarm's container" }
+    New-Item -ItemType Directory -Force -Path 'addons' | Out-Null
+    Move-Item -Force -LiteralPath $part -Destination (Join-Path 'addons' 'ffmpeg')
+    Move-Item -Force -LiteralPath (Join-Path $tmp 'LICENSE.part') -Destination (Join-Path 'addons' 'ffmpeg-LICENSE.txt')
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [IO.File]::WriteAllText((Join-Path (Get-Location) 'addons\ffmpeg-SOURCE-CODE.txt'), ((@(
+      "ffmpeg $($ff['VERSION']) ($name), not part of printfarm", "Licence: $($ff['LICENCE']), in ffmpeg-LICENSE.txt",
+      "Source code: $($ff['SOURCE'])", "How it was built: $($ff['BUILD_SOURCE'])") -join "`n") + "`n"), $utf8)
+    $script:CamVer = $ff['VERSION']
+    return $null
+  } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+# Add-Orca: the full OrcaSlicer for this computer's processor, its gate's key in printfarm.env and the orca-gui
+# profile. It needs about 4 GB of memory in Docker.
+function Add-Orca($archive) {
+  $mem = Dk info --format '{{.MemTotal}}'
+  if ("$mem" -match '^[0-9]+$' -and [long]$mem -lt ($OrcaMemGb * 1000000000 - 300000000)) {
+    Note "Note: the full OrcaSlicer needs about $OrcaMemGb GB of memory in Docker, and Docker has $([Math]::Floor([long]$mem / 1000000000)) GB."
+    Note 'Give Docker Desktop more under Settings > Resources > Memory, or it may be slow or stop.'
+  }
+  if ($archive) {
+    $want = ''
+    $txt = [IO.Path]::ChangeExtension($archive, '.txt')
+    if (Test-Path -LiteralPath $txt) { foreach ($l in Get-Content -LiteralPath $txt) { if ($l -match '^SHA256: ([0-9a-f]{64}) ') { $want = $Matches[1] } } }
+    if (-not $want -or (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLower() -ne $want) { return "$(Split-Path -Leaf $archive) on the USB stick does not match its checksum" }
+    Note 'Loading the full OrcaSlicer from the USB stick (several minutes)'
+    docker load -i $archive | Out-Null
+    if ($LASTEXITCODE -ne 0) { return "Docker could not load $(Split-Path -Leaf $archive)" }
+  } else {
+    Note 'Fetching the full OrcaSlicer from lscr.io (about 1.3 GB)'
+    docker compose --profile orca-gui pull orca-gui | Out-Host  # never into the answer of this function
+    if ($LASTEXITCODE -ne 0) { return 'the full OrcaSlicer could not be fetched (is this machine online?)' }
+  }
+  New-Item -ItemType Directory -Force -Path 'orca-gui-data', 'orca-gate-data', 'orca-exchange' | Out-Null
+  $lines = @(Get-Content 'printfarm.env' | Where-Object { $_ -notmatch '^PRINTFARM_ORCA_GATE_PORT=' -and $_ -notmatch '^PRINTFARM_ORCA_EXCHANGE=' })
+  if (-not ($lines | Where-Object { $_ -match '^PRINTFARM_ORCA_GATE_KEY=..' })) {
+    # The key between the app and the gate is made here and never shown.
+    $bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $lines = @($lines | Where-Object { $_ -notmatch '^#*PRINTFARM_ORCA_GATE_KEY=' }) + ('PRINTFARM_ORCA_GATE_KEY=' + (-join ($bytes | ForEach-Object { $_.ToString('x2') })))
+  }
+  $lines += 'PRINTFARM_ORCA_GATE_PORT=8443', 'PRINTFARM_ORCA_EXCHANGE=/exchange'
+  [IO.File]::WriteAllText((Join-Path (Get-Location) 'printfarm.env'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+  Add-Profile 'orca-gui'
+  return $null
+}
+function Add-Profile($name) {
+  $profiles = ''
+  if (Test-Path '.env') { $l = Get-Content '.env' | Where-Object { $_ -match '^COMPOSE_PROFILES=' } | Select-Object -Last 1; if ($l) { $profiles = ($l -split '=', 2)[1] } }
+  if (",$profiles," -like "*,$name,*") { return }
+  $new = if ($profiles) { "$profiles,$name" } else { $name }
+  $lines = @(if (Test-Path '.env') { Get-Content '.env' | Where-Object { $_ -notmatch '^COMPOSE_PROFILES=' } }) + "COMPOSE_PROFILES=$new"
+  [IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+}
+function Docker-Arch {
+  switch ((Dk info --format '{{.Architecture}}')) { 'x86_64' { 'amd64' } 'amd64' { 'amd64' } 'aarch64' { 'arm64' } 'arm64' { 'arm64' } default { '' } }
+}
+# PRINTFARM_ADD = camera or orca: to printfarm installed with this line. Checks first; a stop says nothing was changed.
+function Add-Later($source, $dir, $add) {
+  $what = if ($add -eq 'camera') { 'the camera add-on' } else { 'the full OrcaSlicer in the browser' }
+  Step "Adding $what to printfarm in $dir"
+  if (-not (Test-Path (Join-Path $dir 'compose.yaml'))) { Fail @("printfarm is not installed in $dir.", 'Install it first with the same line without PRINTFARM_ADD, or set PRINTFARM_DIR to its folder.', 'Nothing was changed.') }
+  Set-Location $dir
+  if (-not (Select-String -Path 'compose.yaml' -Pattern '^\s*image:\s*"?ghcr\.io/graabror/printfarm:' -Quiet)) { Fail @("printfarm in $dir was installed from files, not with this line.", 'Nothing was changed.') }
+  $arch = Docker-Arch
+  if (-not $arch) { Fail @('Docker runs on a processor printfarm is not made for.', 'Nothing was changed.') }
+  $why = Put-Override $source $null
+  if ($why) { Fail @($why, 'Nothing was changed.') }
+  $why = if ($add -eq 'camera') { Add-Camera $source $null $arch '' } else { Add-Orca '' }
+  if ($why) { Fail @($why, 'printfarm is as it was, with compose.override.yaml beside it for the add-ons.') }
+  Note 'Restarting printfarm to use the add-on'
+  docker compose up -d
+  if ($LASTEXITCODE -ne 0) { Fail @("Docker Compose could not start it. See: cd `"$dir`"; docker compose logs") }
+  Step "Added: $what"
+  if ($add -eq 'camera') { Note "ffmpeg $($script:CamVer) in $dir\addons. Pictures from X1, H2 and P2S cameras now work." }
+  else { Note 'OrcaSlicer opens from printfarm, behind its login, at https://<this computer''s address>:8443. The browser warns about its certificate the first time: expected for that address and port 8443.' }
+  Note 'Nothing else was changed: your printers, jobs, files, users and settings are as they were.'
+}
+# From a USB stick: the camera add-on and the full OrcaSlicer, when the stick carries them for this processor
+function Stick-Extras($source, $s) {
+  $a = $s.Arch
+  $ffName = ''
+  $fft = Join-Path $s.Bundle 'ffmpeg.txt'
+  if (Test-Path -LiteralPath $fft) { foreach ($l in Get-Content -LiteralPath $fft) { if ($l -match "^FFMPEG_$a=(\S+) ") { $ffName = $Matches[1] } } }
+  $cam = if ($ffName) { Join-Path (Join-Path (Join-Path (Join-Path $s.From 'third-party') 'ffmpeg') $a) $ffName } else { '' }
+  if ($cam -and -not (Test-Path -LiteralPath $cam)) { $cam = '' }
+  $otar = Join-Path (Join-Path $s.From 'third-party') "orcaslicer-$a.tar"
+  if (-not (Test-Path -LiteralPath $otar)) { $otar = '' }
+  if (-not $cam -and -not $otar) { return $false }
+  $why = Put-Override $source $s
+  if ($why) { Note $why; Note 'The camera add-on and the full OrcaSlicer were not added.'; return $false }
+  if ($cam) {
+    Step 'Adding the camera add-on from the USB stick'
+    $why = Add-Camera $source $s $a $cam
+    if ($why) { Note "The camera add-on was not added: $why. printfarm is installed without it." } else { Note "ffmpeg $($script:CamVer) is in the folder addons." }
+  }
+  $orca = $false
+  if ($otar) {
+    Step 'Adding the full OrcaSlicer in the browser from the USB stick'
+    $why = Add-Orca $otar
+    if ($why) { Note "The full OrcaSlicer was not added: $why. printfarm is installed without it." } else { $orca = $true }
+  }
+  return $orca
+}
+
+# A new install with the line asks for the camera add-on and the full OrcaSlicer, with the Linux installer's texts and
+# defaults: the camera yes, the full OrcaSlicer no; Enter alone gives the recommended. Without a keyboard the
+# recommended choices apply. PRINTFARM_ADDONS (none, camera, orca, camera,orca) answers ahead (operator 2026-12-18).
+function YN($def, $q) {
+  while ($true) {
+    $a = Read-Host "    $q Type y or n and press Enter, or press Enter for $(if ($def -eq 'y') { 'yes' } else { 'no' })"
+    switch ($a) { '' { return ($def -eq 'y') } { $_ -in 'y', 'yes' } { return $true } { $_ -in 'n', 'no' } { return $false } default { Note 'Type y or n.' } }
+  }
+}
+function Ask-Addons($dir) {
+  # Automatic slicing is the default only where it fits, as on Linux: 2 GB of memory in Docker and 2.5 GB free
+  $slWhy = ''
+  $mem = Dk info --format '{{.MemTotal}}'
+  $free = $null
+  try { $free = (Get-PSDrive -Name (Split-Path -Qualifier (Resolve-Path $dir).Path).TrimEnd(':') -ErrorAction Stop).Free } catch { }
+  if ($free -and $free -lt 2560000000) { $slWhy = "it needs about 2.5 GB free, and this computer has $([Math]::Round($free / 1GB, 1)) GB." }
+  elseif ("$mem" -match '^[0-9]+$' -and [long]$mem -lt 1800000000) { $slWhy = "it needs at least 2 GB of memory in Docker, and Docker has $([Math]::Round([long]$mem / 1000000000, 1)) GB." }
+  $slDef = -not $slWhy
+  $script:WantSlicing = $slDef; $script:WantCam = $true; $script:WantOrca = $false
+  if ($null -ne $env:PRINTFARM_ADDONS) {
+    $script:WantSlicing = $false; $script:WantCam = $false
+    foreach ($a in ($env:PRINTFARM_ADDONS -split ',')) {
+      switch ($a.Trim()) { 'slicing' { $script:WantSlicing = $true } 'camera' { $script:WantCam = $true } 'orca' { $script:WantOrca = $true } 'none' { } '' { }
+        default { Fail @("PRINTFARM_ADDONS knows: none, slicing, camera, orca (got: $a).", 'Nothing was installed.') } }
+    }
+    return
+  }
+  if (-not $script:HaveKeyboard) {
+    if ($slDef) { Note 'Add-ons: automatic slicing and the camera, as recommended (nobody is at the keyboard, so nothing is asked).' }
+    else { Note "Add-ons: the camera, as recommended (nobody is at the keyboard, so nothing is asked). Not automatic slicing: $slWhy" }
+    return
+  }
+  Step 'Add-ons'
+  Note 'printfarm works without add-ons, and each can be added later with this line and PRINTFARM_ADD. Recommended:'
+  Note "  Automatic slicing: $(if ($slDef) { 'yes' } else { 'no' }). printfarm makes the print file itself from a 3D model."
+  if ($slWhy) { Note "    Why not: $slWhy" }
+  Note '  The camera: yes. Pictures from X1, H2 and P2S printers (P1 and A1 do not need it).'
+  Note '  The full OrcaSlicer in the browser: no. For those who want to fix a model by hand.'
+  Note "    It needs about $OrcaMemGb GB of memory in Docker."
+  Note '1) Use the recommended choices'
+  Note '2) Let me choose'
+  while ($true) {
+    $choice = Read-Host '    Type a number and press Enter, or press Enter for 1'
+    if ($choice -eq '' -or $choice -eq '1') { return }
+    if ($choice -eq '2') { break }
+    Note 'Type 1 or 2.'
+  }
+  $script:WantSlicing = YN $(if ($slDef) { 'y' } else { 'n' }) 'Add automatic slicing (about 230 MB, and OrcaSlicer about 200 MB at its first start)?'
+  $script:WantCam = YN 'y' 'Add the camera (ffmpeg, about 60 MB)?'
+  $script:WantOrca = YN 'n' "Add the full OrcaSlicer in the browser (about 1.3 GB, and about $OrcaMemGb GB of memory)?"
+}
+# After the image is fetched: what Ask-Addons chose. A problem with an add-on never stops the installation.
+function Net-Extras($source, $dir) {
+  if ($script:WantSlicing) {
+    # Add-Slicing is the PRINTFARM_ADD = slicing of a printfarm already installed: a stop of its own (it says what went
+    # wrong) never ends this installation
+    $script:InInstall = $true
+    try { Add-Slicing $source $dir } catch { Note 'Automatic slicing was not added. printfarm is installed without it. Later: PRINTFARM_ADD = slicing' }
+    finally { $script:InInstall = $false; Set-Location $dir }
+  }
+  if (-not $script:WantCam -and -not $script:WantOrca) { return $false }
+  $arch = Docker-Arch
+  if (-not $arch) { Note 'Docker runs on a processor the add-ons are not made for, so none was added.'; return $false }
+  $why = Put-Override $source $null
+  if ($why) { Note $why; Note 'The add-ons were not added.'; return $false }
+  if ($script:WantCam) {
+    Step 'Adding the camera add-on'
+    $why = Add-Camera $source $null $arch ''
+    if ($why) { Note "The camera add-on was not added: $why. printfarm is installed without it. Later: PRINTFARM_ADD = camera" }
+    else { Note "ffmpeg $($script:CamVer) is in the folder addons." }
+  }
+  if ($script:WantOrca) {
+    Step 'Adding the full OrcaSlicer in the browser'
+    $why = Add-Orca ''
+    if ($why) { Note "The full OrcaSlicer was not added: $why. printfarm is installed without it. Later: PRINTFARM_ADD = orca" }
+    else { return $true }
+  }
+  return $false
 }
 
 function Install-Printfarm {
@@ -189,11 +601,11 @@ function Install-Printfarm {
   if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Fail @('Docker is not installed on this machine.', 'Install Docker Desktop first: https://docs.docker.com/get-started/get-docker/', 'Then paste the same line again.')
   }
-  docker info *> $null
+  Dk-Quiet info
   if ($LASTEXITCODE -ne 0) {
     Fail @('Docker is installed, but it does not answer.', 'Start Docker Desktop and wait until it says it is running. Then paste the same line again.')
   }
-  $version = (docker compose version --short 2>$null) -replace '^v', ''
+  $version = (Dk compose version --short) -replace '^v', ''
   if (-not $version) { Fail @('Docker Compose is missing.', 'Update Docker Desktop and paste the same line again.') }
   $parts = $version.Split('.')
   if ([int]$parts[0] -lt 2 -or ([int]$parts[0] -eq 2 -and [int]$parts[1] -lt 24)) {
@@ -203,8 +615,8 @@ function Install-Printfarm {
   if ($env:PRINTFARM_ADD) {
     $add = $env:PRINTFARM_ADD
     Remove-Item Env:PRINTFARM_ADD  # read once: a later run of the install line in this window installs, as usual
-    if ($add -ne 'slicing') { Fail @("PRINTFARM_ADD knows one add-on: slicing (got: $add).") }
-    Add-Slicing $source $dir
+    if (@('slicing', 'camera', 'orca') -notcontains $add) { Fail @("PRINTFARM_ADD knows these add-ons: slicing, camera, orca (got: $add).") }
+    if ($add -eq 'slicing') { Add-Slicing $source $dir } else { Add-Later $source $dir $add }
     return
   }
 
@@ -216,15 +628,21 @@ function Install-Printfarm {
     Fail @("There is a printfarm in $dir already, installed from files.", 'It is updated under Settings > Update in the app, not with this line.', 'To install a second one beside it, choose another folder and port with PRINTFARM_DIR and PRINTFARM_HOST_PORT.')
   }
   $project = if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'printfarm' }
-  $elsewhere = docker ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>$null | Select-Object -First 1
+  $elsewhere = Dk ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Labels}}' |
+    ForEach-Object { if ($_ -match '(?:^|,)com\.docker\.compose\.project\.working_dir=([^,]*)') { $Matches[1] } } | Select-Object -First 1
   if ($elsewhere -and ((Resolve-Path $elsewhere -ErrorAction SilentlyContinue).Path -ne (Get-Location).Path)) {
     Fail @("Docker already runs a printfarm from another folder: $elsewhere", 'This line would replace it, so nothing was done.', 'To update that one, set $env:PRINTFARM_DIR to that folder first, or use Settings > Update in the app if it was installed from files.')
   }
   New-Item -ItemType Directory -Force -Path 'data' | Out-Null
   # A new install is one without printfarm.env: only then is the login asked, before anything is fetched.
-  if (-not (Test-Path 'printfarm.env')) { Ask-Login }
+  $from = $env:PRINTFARM_INSTALL_FROM
+  $script:WantSlicing = $false; $script:WantCam = $false; $script:WantOrca = $false; $script:InInstall = $false
+  if (-not (Test-Path 'printfarm.env')) { Ask-Login; if (-not $from) { Ask-Addons $dir } }
+  $stick = $null
+  if ($from) { $stick = Stick-Files $from $port }
   $fetchedCompose = $false
   foreach ($f in 'compose.yaml', 'printfarm.env', 'slicer.version') {
+    if ($stick) { break }
     # slicer.version: the pin of the slicer this compose.yaml names, for adding slicing later. It goes with
     # compose.yaml: fetched, and replaced if there, only when compose.yaml is fetched new, so it is never stale.
     if ($f -eq 'slicer.version' -and -not $fetchedCompose) { continue }
@@ -250,7 +668,7 @@ function Install-Printfarm {
     [IO.File]::WriteAllLines((Join-Path (Get-Location) 'compose.yaml'), [string[]]$composeLines, (New-Object Text.UTF8Encoding $false))
     Note "compose.yaml: the port is now published on IPv4 only (0.0.0.0), as since 1.0.16."
   }
-  if ($port -ne '8000' -or $env:PRINTFARM_TAG) {
+  if (-not $stick -and ($port -ne '8000' -or $env:PRINTFARM_TAG)) {
     $lines = @()
     if ($port -ne '8000') { $lines += "PRINTFARM_HOST_PORT=$port" }
     if ($env:PRINTFARM_TAG) { $lines += "PRINTFARM_TAG=$($env:PRINTFARM_TAG)" }
@@ -258,11 +676,27 @@ function Install-Printfarm {
     Set-Content -Path '.env' -Value $lines -Encoding ascii
   }
 
-  Step 'Fetching printfarm'
-  docker compose pull printfarm
-  if ($LASTEXITCODE -ne 0) { Fail @('Could not fetch the image from ghcr.io.', 'Is this machine online?') }
+  $slicerAdded = $false
+  $orcaAdded = $false
+  if ($stick) {
+    $slicerAdded = Stick-Images $stick
+    $orcaAdded = Stick-Extras $source $stick
+  } else {
+    Step 'Fetching printfarm'
+    docker compose pull printfarm
+    if ($LASTEXITCODE -ne 0) { Fail @('Could not fetch the image from ghcr.io.', 'Is this machine online?') }
+    $orcaAdded = Net-Extras $source $dir
+  }
 
   Step 'Starting printfarm'
+  if ($slicerAdded) {
+    docker compose up -d slicer
+    if ($LASTEXITCODE -ne 0) { Note "The slicer did not start. See: cd `"$dir`"; docker compose logs slicer" }
+  }
+  if ($orcaAdded) {
+    docker compose up -d orca-gui orca-gate
+    if ($LASTEXITCODE -ne 0) { Note "The full OrcaSlicer did not start. See: cd `"$dir`"; docker compose logs orca-gui" }
+  }
   docker compose up -d printfarm
   if ($LASTEXITCODE -ne 0) {
     Fail @('printfarm did not start.', 'If the message above says the port is in use, choose another first, for example:', '$env:PRINTFARM_HOST_PORT = "8080"', 'and paste the line again.')
@@ -284,7 +718,7 @@ function Install-Printfarm {
     if ($line) { $script:Login = ($line -split '=', 2)[1] }
   }
   if ($script:Login -and $script:Login -ne 'off') {
-    docker compose exec -T printfarm printfarm has-admin *> $null
+    Dk-Quiet compose exec -T printfarm printfarm has-admin
     if ($LASTEXITCODE -eq 0) { $script:HasAdmin = 'yes' }
     elseif ($LASTEXITCODE -eq 1) {
       $script:HasAdmin = 'no'
@@ -315,7 +749,7 @@ function Install-Printfarm {
   Note "On this machine:         http://localhost:$port"
   if ($addr) { Note "From other devices:      http://${addr}:$port" }
   Login-Result $dir
-  Note 'Next: open the address and add printers under Settings > Printers.'
+  Note 'Open the address above. Go to Settings > Printers to add printers.'
   Note "Everything is in $dir. Your data is in $(Join-Path $dir 'data'): keep it."
 }
 

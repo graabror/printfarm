@@ -23,5 +23,5 @@ def test_every_page_starts_with_a_link_that_skips_to_the_content(tmp_path):
             first = re.search(r"<(a|button|input|select|textarea)\b[^>]*>", body[body.index(">") + 1:])
             assert first and 'class="skip-link" href="#main"' in first.group(0)
             assert '<main class="wrap" id="main" tabindex="-1">' in page
-        c.get("/lang/nb?next=/")
-        assert ">Hopp til innholdet</a>" in c.get("/").text
+        c.get("/lang/uk?next=/")
+        assert ">Перейти до вмісту</a>" in c.get("/").text

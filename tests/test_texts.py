@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 I18N = {lang: json.loads((ROOT / "app/web/i18n" / f"{lang}.json").read_text(encoding="utf-8"))
-        for lang in ("en", "nb", "uk")}
+        for lang in ("en", "uk")}
 
 
 def _words(v: str) -> str:
@@ -45,36 +45,16 @@ def _web(tmp_path):
     return TestClient(create_app(manager, svc.auth, svc.repo, jobs=jobs)), jobs
 
 
-def test_norwegian_says_skriver_not_printer():
-    """H2: the glossary says «skriver/skrivertype», never «printer»."""
-    bad = [k for k, v in I18N["nb"].items() if re.search(r"\b[Pp]rinter", _words(v))]
-    assert not bad, bad
-
-
-def test_norwegian_verdict_is_godtatt_and_file_approval_is_godkjent():
-    """H1: «Godtatt» for the verdict on a plate, «Godkjent» only for approving a file (operator 2026-12-08)."""
-    nb = I18N["nb"]
-    for k in ("project.verdict.accepted", "project.tile.accepted", "project.plates.f.accepted"):
-        assert nb[k] == "Godtatt", k
-    for k in ("project.files.st.approved", "project.cov.st.approved"):
-        assert nb[k] == "Godkjent", k
-    verdicts = [k for k in nb if I18N["en"].get(k, "").find("Accepted") >= 0]
-    assert verdicts and not [k for k in verdicts if "Godkjent" in nb[k] or "godkjent" in nb[k]]
-
-
 def test_the_door_uses_the_words_for_clearing():
-    """M1: the door clears the plate in the same words as the tap («rydd/ryddet», «прибрати»)."""
+    """M1: the door clears the plate in the same words as the tap («прибрати»)."""
     for k in ("tile.door_cleared", "door.undone", "rules.door_title", "job.ev.door_cleared"):
-        assert "rydd" in I18N["nb"][k].lower() and "tøm" not in I18N["nb"][k].lower(), k
         assert "прибра" in I18N["uk"][k].lower() and "звільн" not in I18N["uk"][k].lower(), k
-    assert "Tilsyn" in I18N["nb"]["door.undo_late"]
 
 
 def test_out_of_date_and_no_ready_repeated():
-    """M9: «out of date / utdatert», and a reason after «ready, but cannot start» does not say «Ready» again."""
+    """M9: «out of date», and a reason after «ready, but cannot start» does not say «Ready» again."""
     assert I18N["en"]["job.block.stale"] == "The status is out of date."
-    assert I18N["nb"]["job.block.stale"] == "Statusen er utdatert."
-    for lang, word in (("en", "Ready"), ("nb", "Klar"), ("uk", "Готов")):
+    for lang, word in (("en", "Ready"), ("uk", "Готов")):
         for k in ("project.st.all_done", "project.st.no_file", "project.st.no_part"):
             assert not I18N[lang][k].startswith(word), (lang, k)
 
@@ -100,15 +80,15 @@ def test_decimals_follow_the_language():
 
 # --- from test_final_1011.py: Three low findings from the final on-screen design check of 1.0.11 (2026-12-08).
 def test_file_sizes_and_nozzles_use_the_languages_decimal_sign(web):  # noqa: F811
-    """2: "2,6 KB" and "0,4 mm" in Norwegian, "2.6 KB" and "0.4 mm" in English; values and units unchanged."""
+    """2: "2,6 KB" and "0,4 mm" in Ukrainian, "2.6 KB" and "0.4 mm" in English; values and units unchanged."""
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
         upload(c, tmp)
-        c.get("/lang/nb")
-        nb = c.get("/files").text
-        free = re.search(r'files-free">[^<]*<b>([^<]+)</b>', nb).group(1)  # the disk's free space, "579,4 GB"
-        assert re.fullmatch(r"\d+,\d [KMGT]B", free) and "0,4 mm" in nb and "0.4 mm" not in nb
+        c.get("/lang/uk")
+        uk = c.get("/files").text
+        free = re.search(r'files-free">[^<]*<b>([^<]+)</b>', uk).group(1)  # the disk's free space, "579,4 GB"
+        assert re.fullmatch(r"\d+,\d [KMGT]B", free) and "0,4 mm" in uk and "0.4 mm" not in uk
         c.get("/lang/en")
         en = c.get("/files").text
         free = re.search(r'files-free">[^<]*<b>([^<]+)</b>', en).group(1)
@@ -116,21 +96,9 @@ def test_file_sizes_and_nozzles_use_the_languages_decimal_sign(web):  # noqa: F8
 
 
 def test_no_types_follows_the_glossary():
-    """3: "no connection" / "ingen kontakt"."""
+    """3: "no connection", never "no contact"."""
     en = json.loads((ROOT / "app/web/i18n/en.json").read_text(encoding="utf-8"))
-    nb = json.loads((ROOT / "app/web/i18n/nb.json").read_text(encoding="utf-8"))
     assert "no connection" in en["project.cov.no_types"] and "no contact" not in en["project.cov.no_types"]
-    assert "ingen kontakt" in nb["project.cov.no_types"] and "uten kontakt" not in nb["project.cov.no_types"]
-
-
-# --- from test_onscreen_check_fixes.py: Six low findings from the on-screen check of the design fixes (2026-12-08).
-
-
-def test_import_says_rows_and_has_singulars():
-    """1 skipped rows are said as rows, 2 Norwegian singulars for one printer."""
-    assert I18N["nb"]["pimport.skipped_one"].startswith("Rad {rows}")
-    assert I18N["nb"]["pimport.save_one"] == "Lagre 1 skriver"
-    assert not I18N["nb"]["pimport.summary"].startswith("{new} nye")
 
 
 # --- the same promises, read from the pages the app serves (2026-12-08, in place of searching the templates)

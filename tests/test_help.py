@@ -55,15 +55,16 @@ def test_help_is_in_the_top_bar_of_every_page_and_opens_where_you_came_from(tmp_
         assert 'class="settings-nav"' not in r.text
         menu = c.get("/settings").text
         menu = menu[menu.index('class="settings-nav"'):menu.index("</nav>", menu.index('class="settings-nav"'))]
-        # the test app has no job system, so Printing (start rules, slicing) is not there
-        groups = ["Printers and racks", "People and access", "Features", "Running the farm"]
+        # the test app has no job system, so Production (start rules, slicing) is not there
+        groups = ["Printers and power", "People and access", "Administration"]
         assert [h for h in groups if f'<p class="settings-group">{h}</p>' in menu] == groups
         assert menu.index('href="/admin/printers"') < menu.index('href="/admin/users"') < menu.index('href="/admin/features"') < menu.index('href="/about"')
         # on a phone the menu folds to one line: the button is there, hidden until the script has named it
         assert 'id="settingsToggle" aria-expanded="false"' in menu and " hidden>" in menu
         printers = c.get("/admin/printers").text
         head = printers[printers.index('<div class="actions">'):printers.index("</div>", printers.index('<div class="actions">'))]
-        assert "/admin/printers/setup" not in head and 'btn link' not in head   # the guide is a line of help below
+        assert "/admin/printers/setup" not in head and 'btn link' not in head
+        # The line "Printer not on the network yet?" is shown only on an empty list (operator 2026-12-18).
         assert 'Printer not on the network yet? <a href="/admin/printers/setup">' in printers
         assert menu.rstrip().endswith("</a>") and menu.rindex("<a ") == menu.index('<a href="/about"')
         assert 'data-start="keeping-printfarm-running"' in c.get("/help", headers={"referer": "http://testserver/admin/backup"}).text

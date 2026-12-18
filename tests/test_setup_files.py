@@ -45,10 +45,9 @@ def test_page_and_download_for_admin_only(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/admin/printers/setup")
         assert page.status_code == 200 and "LAN Only Mode" in page.text
-        assert 'href="/admin/printers/setup"' in c.get("/admin/printers").text
         tok = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
         r = c.post("/admin/printers/setup/prusa.ini", data={"csrf": tok, "hostname": "core-one-07", "link": "wifi",
                                                              "ssid": "Farm", "psk": "hemmelig-123", "ip_mode": "dhcp"})

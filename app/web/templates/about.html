@@ -40,7 +40,7 @@
    offered the source code. #}
 <section class="panel narrow spaced">
   <dl class="kv">
-    <dt>{{ t('about.version') }}</dt><dd class="mono">{{ app_version }}</dd>
+    <dt>{{ t('about.version') }}</dt><dd class="mono"><span data-game-tap tabindex="0">{{ app_version }}</span></dd>
     <dt>{{ t('about.licence_name') }}</dt><dd>{{ t('about.licence') }}</dd>
     <dt>{{ t('about.source') }}</dt><dd><a href="{{ source_url }}" target="_blank" rel="noopener noreferrer">{{ source_url.split('//')[1] }}</a></dd>
     <dt>{{ t('about.third_party') }}</dt><dd><a href="{{ source_url }}/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">THIRD_PARTY.md</a></dd>

@@ -17,7 +17,7 @@ from app.adapters.registry import AdapterFactory, load_fleet
 from app.hms import HmsCatalog
 from app.i18n import Translator
 from app.racks import RackRepo
-from app.web.access import AccessPolicy
+from app.web.access import AccessPolicy, set_remote_access
 from app.adapters.sim.demo_files import seed_archive
 from app.adapters.sim.scenarios import SCENARIOS
 from app.auth import AuthService
@@ -51,6 +51,17 @@ def csrf_secret(settings: Settings) -> bytes:
     return hashlib.sha256(b"printfarm-csrf:" + load_or_create_key(settings.key_file)).digest()
 
 
+def access_at_start(settings: Settings, db) -> None:
+    """Who gets in, settled before the app starts (2026-12-18). A database made now belongs to a new installation:
+    only the local network gets in, so access from outside is saved off (a farm from before keeps what it had: on,
+    when nothing was saved). PRINTFARM_REMOTE_NETS is no longer read: every private address is inside, a VPN's too."""
+    if getattr(db, "created", False):
+        set_remote_access(db, False, "system")
+    if settings.remote_nets:
+        logging.getLogger("app.access").warning(
+            "PRINTFARM_REMOTE_NETS is no longer used and is ignored: every private address counts as the local network")
+
+
 def build_app(settings: Settings = None):
     settings = settings or load_settings()
     # A restore that has been checked and unpacked is swapped in before the database is opened
@@ -79,6 +90,7 @@ def build_app(settings: Settings = None):
         auth.audit("system", "access_kept_on_restore", None,
                    ", ".join(f"{k}={v}" for k, v in restored["access"].items()))
     upgrade.record(db, build_id())
+    access_at_start(settings, db)
     factory = AdapterFactory(repo)
 
     printers = repo.enabled_configs()
@@ -106,12 +118,12 @@ def build_app(settings: Settings = None):
     access = AccessPolicy(auth, mode=settings.require_login,
                           local_nets=settings.local_nets.split(",") if settings.local_nets else None,
                           csrf_secret=csrf_secret(settings), trust_forwarded=settings.trust_forwarded,
-                          remote_nets=settings.remote_nets.split(",") if settings.remote_nets else None,
                           trusted_proxies=settings.trusted_proxies.split(",") if settings.trusted_proxies else None,
                           allowed_hosts=settings.allowed_hosts.split(",") if settings.allowed_hosts else None)
     return create_app(manager, auth, repo, cookie_secure=settings.cookie_secure, background=background, jobs=jobs,
                       access=access, translator=Translator(db), racks=RackRepo(db), hms=HmsCatalog(db),
-                      backups=Backups(settings.data_dir, settings.db_path, settings.key_file, build_id()))
+                      backups=Backups(settings.data_dir, settings.db_path, settings.key_file, build_id()),
+                      freeze_gc=True)
 
 
 app = build_app()

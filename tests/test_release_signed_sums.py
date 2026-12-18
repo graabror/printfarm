@@ -107,7 +107,7 @@ def _run_installer(tmp_path: Path, openssl_version: str, openssl_rc: int, list_r
 def test_the_installer_checks_the_signed_sums_beside_it(tmp_path, source, name, listed):
     kw = dict(source=source, name=name, listed=listed)
     r = _run_installer(tmp_path / "ok", "OpenSSL 3.0.13 30 Jan 2024", 0, True, **kw)
-    assert "This file matches the signed SHA256SUMS beside it" in r.stdout and "Checking a download" in r.stdout
+    assert "This installer matches its entry in the signed SHA256SUMS beside it" in r.stdout and "Checking a download" in r.stdout
     r = _run_installer(tmp_path / "badsig", "OpenSSL 3.0.13 30 Jan 2024", 1, True, **kw)
     assert r.returncode != 0 and "does not match printfarm's release key" in r.stdout
     assert "Nothing on the machine has been changed." in r.stdout
@@ -124,7 +124,7 @@ def test_the_installer_says_so_when_the_list_is_not_beside_it(tmp_path):
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "PRINTFARM_INSTALL_CHILD": "1"}
     r = subprocess.run(["sh", str(tmp_path / "stick" / "printfarm-deb-installer.sh"), "--check"], env=env,
                        capture_output=True, text=True, timeout=60)
-    assert "No SHA256SUMS and SHA256SUMS.sig beside the installer" in r.stdout
+    assert "Cannot check this download against the signed release list." in r.stdout
     doc = (ROOT / "docs" / "operations" / "update.md").read_text()
     assert "It cannot prove that the file is printfarm's" in doc and "says so in one line" in doc
 
@@ -148,3 +148,53 @@ def test_verify_sums_reads_what_sha256sum_writes_and_fails_on_nothing(tmp_path):
     (tmp_path / "a").unlink()
     with pytest.raises(SystemExit, match="none of the files"):
         release.verify_sums(sums, pub)
+
+
+def test_sign_sums_also_writes_an_ssh_signature(tmp_path):
+    """Operator 2026-12-18: SHA256SUMS.sshsig, the same key's signature in ssh-keygen's format, for a Mac or a
+    Windows PC without OpenSSL 3 (the stick maker checks it there)."""
+    key, pub = _key()
+    sums = _sums(tmp_path, {"printfarm-install-linux.sh": b"installer"})
+    release.sign_sums(sums, key)
+    ssh = (tmp_path / "SHA256SUMS.sshsig").read_text()
+    assert ssh.startswith("-----BEGIN SSH SIGNATURE-----\n") and ssh.rstrip().endswith("-----END SSH SIGNATURE-----")
+    assert all(len(line) <= 70 for line in ssh.splitlines())
+    assert release.sshsig_ok(sums.read_bytes(), ssh, pub)
+    assert not release.sshsig_ok(sums.read_bytes() + b"x", ssh, pub)
+    assert not release.sshsig_ok(sums.read_bytes(), ssh, _key()[1])
+    assert not release.sshsig_ok(sums.read_bytes(), "not a signature", pub)
+    # verify_sums refuses a .sshsig that does not match, also when the .sig does
+    other, _ = _key()
+    (tmp_path / "SHA256SUMS.sshsig").write_text(release.sshsig(sums.read_bytes(), other))
+    with pytest.raises(SystemExit, match="SSH signature does not match"):
+        release.verify_sums(sums, pub)
+
+
+def _ssh_keygen_verifies() -> bool:
+    exe = shutil.which("ssh-keygen")
+    if not exe:
+        return False
+    r = subprocess.run([exe, "-Y", "verify"], capture_output=True, text=True)
+    return "illegal option" not in r.stderr and "unknown option" not in r.stderr
+
+
+@pytest.mark.skipif(not _ssh_keygen_verifies(), reason="needs ssh-keygen with -Y verify (OpenSSH 8.1 or newer)")
+def test_ssh_keygen_checks_the_signature_as_the_docs_say(tmp_path):
+    key, pub = _key()
+    sums = _sums(tmp_path, {"a": b"a"})
+    release.sign_sums(sums, key)
+    (tmp_path / "allowed_signers").write_text(f"printfarm {release.public_ssh(pub)}\n")
+    cmd = ["ssh-keygen", "-Y", "verify", "-f", str(tmp_path / "allowed_signers"), "-I", "printfarm",
+           "-n", "printfarm-release", "-s", str(tmp_path / "SHA256SUMS.sshsig")]
+    r = subprocess.run(cmd, input=sums.read_bytes(), capture_output=True)
+    assert r.returncode == 0 and r.stdout.startswith(b"Good"), r.stderr
+    r = subprocess.run(cmd, input=sums.read_bytes() + b"changed", capture_output=True)
+    assert r.returncode != 0
+
+
+def test_the_stick_makers_ssh_key_is_the_release_key():
+    from tests.test_usb import usb_build as build  # packaging/usb/build.py, by its path (another "build" may be loaded)
+    assert build.release_ssh_key() == release.public_ssh(PUBLIC_KEY)
+    out = subprocess.run([sys.executable, str(ROOT / "packaging" / "release.py"), "public-ssh"], capture_output=True,
+                         text=True, check=True).stdout.strip()
+    assert out == release.public_ssh(PUBLIC_KEY)

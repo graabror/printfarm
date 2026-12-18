@@ -107,17 +107,17 @@ def test_print_again_makes_new_job_from_same_file(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         r = upload(c, tmp)
         job_id = int(r.headers["location"].rsplit("/", 1)[1])
         page = c.get(f"/jobs/{job_id}").text
-        assert "Skriv ut igjen" not in page  # not finished yet
+        assert "Друкувати знову" not in page  # not finished yet
         r = c.post(f"/jobs/{job_id}/again", data={"csrf": csrf_of(page)}, follow_redirects=False)
         assert r.headers["location"] == f"/jobs/{job_id}"
-        assert "ikke avsluttet" in c.get(f"/jobs/{job_id}").text
+        assert "Завдання ще не завершено." in c.get(f"/jobs/{job_id}").text
         svc.db.execute("UPDATE jobs SET outcome = 'FINISHED' WHERE id = ?", (job_id,))
         page = c.get(f"/jobs/{job_id}").text
-        assert "Skriv ut igjen" in page
+        assert "Друкувати знову" in page
         r = c.post(f"/jobs/{job_id}/again", data={"csrf": csrf_of(page)}, follow_redirects=False)
         # The background queue: "Print again" becomes a request with the same file and printer
         # (docs/features/queue-and-start.md).

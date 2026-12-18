@@ -106,21 +106,21 @@ def test_log_page_filters_and_is_accessible(clock, services):
     ev.observe()
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         r = c.get("/log")
         assert r.status_code == 200
-        assert "Heater fault" in r.text and "Tilstand:" in r.text
+        assert "Heater fault" in r.text and "Стан:" in r.text
         assert '<th scope="col">' in r.text and 'aria-labelledby="log-title"' in r.text
-        assert "Feil</span>" in r.text  # the level is shown as text, not only as colour
+        assert "Помилка</span>" in r.text  # the level is shown as text, not only as colour
         # The code is shown once, next to the text. Counted in the table only: the page's form token is random and
         # holds "E9" now and then, which made this fail by chance.
         table = r.text[r.text.index("<table"):r.text.index("</table>")]
         assert table.count("E9") == 1
-        app.state.translator.set_override("nb", "hms.E9", "Varmeelementet svikter", "test", "2026-11-24T12:00:00+00:00")
-        assert "Varmeelementet svikter" in c.get("/log").text  # the same error code text as on the wall
+        app.state.translator.set_override("uk", "hms.E9", "The heater element fails (override)", "test", "2026-11-24T12:00:00+00:00")
+        assert "The heater element fails (override)" in c.get("/log").text  # the same error code text as on the wall
         only = c.get("/log?level=error&source=printer&printer=p1s").text
-        assert "Varmeelementet svikter" in only and 'aria-current="true">Bare feil' in only
-        assert "Ingenting i loggen passer filteret." in c.get("/log?printer=core").text
+        assert "The heater element fails (override)" in only and 'aria-current="true">Лише помилки' in only
+        assert "Нічого в журналі не відповідає фільтру." in c.get("/log?printer=core").text
         assert c.get("/log?level=<x>&source=evil&printer=nope&page=-3").status_code == 200
 
 

@@ -183,7 +183,10 @@ def _farm():
     db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('start_rules', '{\"x\": 1}', 't')")
     db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('notify.shared', ?, 't')",
                (json.dumps({"fmt": "ntfy", "events": ["alarm"], "url": "http://10.0.0.1/x", "token": "hemmelig"}),))
-    db.execute("INSERT INTO translation_overrides (lang, key, text, updated_at) VALUES ('nb', 'wall.title', 'Hallen', 't')")
+    # An override the export carries
+    db.execute("INSERT INTO translation_overrides (lang, key, text, updated_at) VALUES ('uk', 'wall.title', 'Hallen', 't')")
+    # an override in Norwegian, dropped 2026-12-18, is left out of the export
+    db.execute("INSERT INTO translation_overrides (lang, key, text, updated_at) VALUES ('nb', 'nav.status', 'Status', 't')")
     return svc
 
 
@@ -209,7 +212,9 @@ def test_import_on_a_new_machine_with_phrase():
     assert setup_io.preview(new.db, data, "feil-frase-123")["secrets"] == "wrong"
     with pytest.raises(setup_io.SetupError):
         setup_io.apply(new.db, new.box, data, passphrase="feil-frase-123")
+    data["translations"].append({"lang": "nb", "key": "nav.jobs", "text": "Jobber"})  # a file from before 1.0.22
     pv = setup_io.preview(new.db, data, "lang-frase-123")
+    assert not [k for st in pv["sections"]["translations"].values() for k in st if k.startswith("nb:")]
     assert pv["secrets"] == "ok" and pv["printers_without_secret"] == ["CORE One test"]  # Prusa without a key here
     assert sorted(pv["sections"]["printers"]["new"]) == ["CORE One test", "P1S test 1"]
     res = setup_io.apply(new.db, new.box, data, passphrase="lang-frase-123", user="admin")
@@ -222,6 +227,7 @@ def test_import_on_a_new_machine_with_phrase():
     nf = json.loads(new.db.one("SELECT value FROM settings WHERE key = 'notify.shared'")["value"])
     assert nf == {"fmt": "ntfy", "events": ["alarm"]}
     assert new.db.one("SELECT text FROM translation_overrides WHERE key = 'wall.title'")["text"] == "Hallen"
+    assert not new.db.all("SELECT * FROM translation_overrides WHERE lang = 'nb'")
     # Existing users untouched, nobody knows the password of the new ones
     assert new.auth.authenticate("leser", VIEWER_PW, "127.0.0.1") is not None
     # The second time: everything is the same, nothing changes
@@ -267,9 +273,9 @@ def test_setup_export_check_and_import_in_the_app(tmp_path):
     c = TestClient(create_app(manager, svc.auth, svc.repo, backups=backups, start_manager=False))
     with c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/admin/backup").text
-        assert "Flytt oppsettet til en annen farm" in page and page.count('id="setup-title"') == 1
+        assert "Перенести налаштування на іншу ферму" in page and page.count('id="setup-title"') == 1
         assert "<section" not in re.search(r"<title>(.*?)</title>", page, re.S).group(1)
         tok = csrf_of(page)
         r = c.post("/admin/setup/export", data={"csrf": tok, "passphrase": "", "passphrase2": ""})
@@ -277,10 +283,10 @@ def test_setup_export_check_and_import_in_the_app(tmp_path):
         assert json.loads(r.content)["format"] == "printfarm-config"
         r = c.post("/admin/setup/check", data={"csrf": tok, "passphrase": "lang-frase-123"},
                    files={"file": ("oppsett.json", exported, "application/json")})
-        assert r.status_code == 200 and "Dette skjer ved import" in r.text and "P1S test 1" in r.text
+        assert r.status_code == 200 and "Що зробить імпорт" in r.text and "P1S test 1" in r.text
         token = re.search(r'name="token" value="([0-9a-f]+)"', r.text).group(1)
         r = c.post("/admin/setup/import", data={"csrf": tok, "token": token, "passphrase": "lang-frase-123"})
-        assert r.status_code == 200 and "Oppsett importert: 2 skrivere" in r.text
+        assert r.status_code == 200 and "принтерів — 2," in r.text and "Налаштування імпортовано." in r.text
         assert svc.repo.secret("bambu-test0001") == {"access_code": "12345678"}
         assert "bambu-test0001" in manager.configs  # connected without a restart
         assert any(p.name.startswith("preimport-") for p in (tmp_path / "backups").glob("*.zip"))

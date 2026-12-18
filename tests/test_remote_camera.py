@@ -1,4 +1,4 @@
-"""Phase 5: access from outside (switch, VPN networks, login log) and camera images."""
+"""Phase 5: access from outside (switch, login log) and camera images."""
 from __future__ import annotations
 
 import asyncio
@@ -22,9 +22,11 @@ from tests.conftest import CORE, FAST, P1S, Services, csrf_of, login
 
 
 # --- tilgang utenfra --------------------------------------------------------------------------
-def test_vpn_net_counts_as_remote_even_inside_private_range():
-    a = AccessPolicy(Services().auth, mode="remote", remote_nets=["10.99.0.0/24"])
-    assert a.is_remote("10.99.0.7") and not a.is_remote("10.20.1.5") and a.is_remote("203.0.113.9")
+def test_every_private_address_is_inside_a_vpns_too():
+    """Operator 2026-12-18: inside or outside by the client's address only."""
+    a = AccessPolicy(Services().auth, mode="remote")
+    assert not a.is_remote("10.99.0.7") and not a.is_remote("10.20.1.5") and a.is_remote("203.0.113.9")
+    assert not a.is_remote("fd00::7") and a.is_remote("100.64.0.9")
 
 
 def _app(tmp_path, ro=False):
@@ -47,7 +49,8 @@ def test_remote_switch_blocks_remote_requests_and_logs_sign_ins(tmp_path):
         assert "Innlogging utenfra" in c.get("/log").text or "Remote sign-in" in c.get("/log").text
         page = c.get("/admin/remote").text
         assert "testclient" in page and 'name="outside" value="1" checked' in page
-        r = c.post("/admin/remote", data={"csrf": csrf_of(page), "access": "1"}, follow_redirects=False)
+        r = c.post("/admin/remote", data={"csrf": csrf_of(page), "access": "2", "outside": "0", "local": "login"},
+                   follow_redirects=False)
         assert r.status_code == 303
         blocked = c.get("/")
         assert blocked.status_code == 403 and "Content-Security-Policy" in blocked.headers

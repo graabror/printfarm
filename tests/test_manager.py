@@ -13,8 +13,8 @@ from app.web.tiles import tile
 TR = Translator(None)
 
 
-def display(view, lang="nb"):
-    """The display texts from the tile model (Norwegian, as before milestone A)."""
+def display(view, lang="uk"):
+    """The display texts from the tile model (in Ukrainian, a language other than the default)."""
     return {**tile(view, TR, lang)["d"]}
 from tests.conftest import make_manager, wait_until
 
@@ -36,9 +36,9 @@ async def test_missing_data_is_shown_as_unknown(clock):
         assert v["fields"]["progress_pct"] == {"known": False, "value": None}
         d = display(v)
         for key in ("progress", "remaining", "job", "firmware", "filament"):
-            assert d[key] == "ukjent", key
-        assert tile(v, TR, "nb")["temps"][0]["value"] == "ukjent"  # the nozzle (in "temps" since 1.0.16)
-        assert d["state"] == "Skriver ut"
+            assert d[key] == "невідомо", key
+        assert tile(v, TR, "uk")["temps"][0]["value"] == "невідомо"  # the nozzle (in "temps" since 1.0.16)
+        assert d["state"] == "Друкує"
     finally:
         await m.stop()
 
@@ -50,7 +50,7 @@ async def test_unknown_raw_state_is_visible(clock):
         await wait_until(lambda: conn(m, "core") == "CONNECTED")
         f.controls["core"].push(state=PrintState.UNKNOWN, raw_state="SOMETHING_NEW")
         await wait_until(lambda: m.view("core")["fields"]["raw_state"]["known"])
-        assert display(m.view("core"))["state"] == "Ukjent tilstand (SOMETHING_NEW)"
+        assert display(m.view("core"))["state"] == "Невідомий стан (SOMETHING_NEW)"
     finally:
         await m.stop()
 
@@ -68,7 +68,7 @@ async def test_auth_failure_is_reported_and_isolated(clock):
         v = m.view("p1s")
         assert v["connection_detail"] == DETAIL_AUTH
         assert v["freshness"] == "NO_DATA"
-        assert display(v)["connection"] == "Pålogging avvist"
+        assert display(v)["connection"] == "Вхід відхилено"
         # A rejected login is retried (the operator may have corrected the code), but with a longer backoff.
         attempts = f.controls["p1s"].connect_attempts
         await wait_until(lambda: f.controls["p1s"].connect_attempts > attempts, msg="retry")

@@ -10,16 +10,16 @@ from fastapi.testclient import TestClient
 
 from app.db import Database
 from app.features import BY_NAME, DEFAULTS_KEY, DEFAULTS_VERSION, FEATURES, REGISTRY, Feature, Features, SettingsPage
-from tests.conftest import csrf_of, login
+from tests.conftest import csrf_of, features_on, login
 from tests.test_web import build
 from tests.test_web_jobs import web  # noqa: F401  (fixture)
 
 # A new installation (operator 2026-12-09): camera on the tiles on, Slicing only with a slicer, the rest off
 ON_IN_A_NEW_INSTALL = {"camera_tiles"}
 # What an installation from before 1.0.16 showed with nothing saved: it keeps all of it
-ON_BEFORE = {"stock", "stats", "slicing", "feedback", "notify", "texts", "floor_map", "camera_tiles"}
+ON_BEFORE = {"stock", "stats", "slicing", "feedback", "texts", "floor_map", "camera_tiles"}
 PAGES = {"stock": "/stock", "stats": "/stats", "firmware": "/firmware", "power": "/admin/power",
-         "texts": "/admin/translations", "notify": "/settings/notify", "floor_map": "/api/floor"}
+         "texts": "/admin/translations", "floor_map": "/api/floor"}
 
 
 def _save(c, **on):
@@ -85,8 +85,8 @@ def test_a_feature_that_is_off_is_out_of_the_menus_and_answers_not_found(clock, 
         assert 'href="/stock"' not in home and 'href="/stats"' not in home and 'id="feedbackBtn"' not in home
         for path in PAGES.values():
             assert c.get(path).status_code == 404, path
-        _save(c, stock=True, stats=True, feedback=True, firmware=True, power=True, texts=True, notify=True,
-              floor_map=True)
+        features_on(services.db, "firmware")  # hidden (HIDDEN): only a farm that has it on gets it listed
+        _save(c, stock=True, stats=True, feedback=True, firmware=True, power=True, texts=True, floor_map=True)
         home = c.get("/").text
         assert 'href="/stock"' in home and 'href="/stats"' in home and 'id="feedbackBtn"' in home
         for path in PAGES.values():
@@ -100,20 +100,20 @@ def test_a_feature_that_is_off_is_out_of_the_menus_and_answers_not_found(clock, 
         assert c.post("/stock/add", data={}).status_code == 404  # not only the page: every address of the feature
         assert c.get("/stockholm").status_code == 404 and c.get("/").status_code == 200  # no other address is touched
         log = [r["action"] + ":" + (r["target"] or "") for r in services.db.all("SELECT action, target FROM audit_log")]
-        assert "feature_changed:stock" in log and "feature_changed:firmware" in log
+        assert "feature_changed:stock" in log and "feature_changed:power" in log
 
 
-def test_layout_b_a_feature_that_is_on_gets_its_page_under_features(clock, services):
+def test_layout_b_a_feature_that_is_on_gets_its_page_in_the_group_of_its_task(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
         menu = _menu(c)
-        assert "Features</p>" in menu and 'href="/admin/features"' in menu
+        assert "Administration</p>" in menu and 'href="/admin/features"' in menu
         assert 'href="/settings/statistics"' not in menu and 'href="/admin/translations"' not in menu
         assert 'href="/setup"' not in menu  # the setup wizard is a button on About and setup (item 25)
-        _save(c, stats=True, texts=True, notify=True)
+        _save(c, stats=True, texts=True)
         menu = _menu(c)
-        group = menu[menu.index("Features</p>"):menu.index("Running the farm")]
+        group = menu[menu.index("Administration</p>"):]
         for href in ("/admin/features", "/settings/statistics", "/settings/notify", "/admin/translations"):
             assert f'href="{href}"' in group, href
         page = c.get("/admin/features").text
@@ -124,14 +124,14 @@ def test_layout_b_a_feature_that_is_on_gets_its_page_under_features(clock, servi
 def test_adding_a_feature_is_one_entry(clock, services, monkeypatch):
     """The Start rules thread adds Power circuits this way; the menu, the gate and the page follow by themselves."""
     import app.web.settings_menu as sm
-    extra = Feature("demo_feature", new=True, before=False, paths=("/admin/demo-feature",),
+    extra = Feature("demo_feature", "admin", new=True, before=False, paths=("/admin/demo-feature",),
                     page=SettingsPage("/admin/demo-feature", "features.title"))
     monkeypatch.setattr("app.features.REGISTRY", REGISTRY + [extra])
     monkeypatch.setattr("app.web.settings_menu.REGISTRY", REGISTRY + [extra])
     monkeypatch.setitem(BY_NAME, "demo_feature", extra)
     f = Features(services.db)
     assert f.on("demo_feature") and f.for_path("/admin/demo-feature/x") == "demo_feature"
-    pages = [p.href for p in sm._feature_pages()]
+    pages = [p.href for p in sm._features("features.group.admin")]  # its group on the Features page
     assert "/admin/demo-feature" in pages
 
 
@@ -202,12 +202,13 @@ def test_off_means_hidden_says_statistics_is_the_exception():
     import json
     from pathlib import Path
     en = json.loads((Path(__file__).parent.parent / "app" / "web" / "i18n" / "en.json").read_text("utf-8"))
-    assert "Statistics is the exception" in en["features.help"]
+    assert "keeps its data" in en["features.intro"]
     assert "deletes" in en["features.stats_help"]
+    assert "add-on" in en["features.slicing_help"]
 
 
 def test_every_feature_has_its_texts():
-    """In English; Norwegian and Ukrainian come in the translation round (scripts/release_check.py checks them)."""
+    """In English; Ukrainian comes in the translation round (scripts/release_check.py checks it)."""
     import json
     from pathlib import Path
     d = json.loads((Path(__file__).parent.parent / "app" / "web" / "i18n" / "en.json").read_text("utf-8"))
@@ -230,19 +231,18 @@ def test_a_setup_file_from_1015_keeps_what_was_on_in_a_new_installation():
     from tests.conftest import Services
     new = Services()
     Features(new.db).keep_what_was_on(new_install=True)
-    assert Features(new.db).on("notify") is False  # a new installation: off
     target = {"key": "notify.shared", "value": json.dumps({"kind": "ntfy", "events": ["done"]})}
     data = _setup_file([target, {"key": "feature.projects", "value": "1"}, {"key": "feedback.enabled", "value": "off"}],
                        "1.0.15+abc123")
     preview = setup_io.preview(new.db, data)
-    assert "feature.notify" in preview["sections"]["settings"]["new"]
+    assert "feature.stats" in preview["sections"]["settings"]["new"]
     setup_io.apply(new.db, new.box, data, user="admin")
     got = Features(new.db).all()
     # The old defaults for what the file says nothing about, and what it says for the rest
     for f in REGISTRY:
         if f.name not in ("projects", "feedback"):
             assert got[f.name] is f.before, f.name
-    assert got["notify"] and got["stats"] and got["stock"] and got["texts"]
+    assert got["stats"] and got["stock"] and got["texts"]
     assert got["projects"] is True and got["feedback"] is False
 
 
@@ -255,7 +255,7 @@ def test_a_setup_file_from_1016_is_taken_as_it_is():
                        "1.0.16+def456")
     setup_io.apply(new.db, new.box, data, user="admin")
     got = Features(new.db).all()
-    assert got["stats"] is True and got["notify"] is False and got["stock"] is False
+    assert got["stats"] is True and got["texts"] is False and got["stock"] is False
     # A file with the printers alone changes no feature
     setup_io.apply(new.db, new.box, _setup_file([], "1.0.14"), user="admin")
     assert Features(new.db).all() == got
@@ -276,3 +276,161 @@ def test_slicing_and_rows_addresses_answer_not_found_while_off(web):
         assert c.get("/slicing/resolve?t=x").status_code == 200
         assert c.post("/admin/rows", data={"csrf": csrf, "do": "create", "name": "A"},
                       follow_redirects=False).status_code == 303
+
+
+# --- groups and hidden, unfinished features (operator 2026-12-18) ----------------------------------------
+from app.features import GROUPS, HIDDEN, preview_from_env  # noqa: E402
+
+
+def _listed(page):
+    return re.findall(r'<input type="checkbox" name="([a-z_]+)"', page)
+
+
+def _groups(page):
+    return re.findall(r'<h3 id="fg-([a-z]+)">', page)
+
+
+def test_the_features_page_shows_four_groups_in_order():
+    assert GROUPS == ("production", "display", "printers", "admin")
+    by_group = {g: [f.name for f in REGISTRY if f.group == g] for g in GROUPS}
+    assert by_group == {"production": ["stock", "slicing", "projects", "slicer_link", "records"],
+                        "display": ["camera_tiles", "floor_map", "rows", "stats"],
+                        "printers": ["power", "power_circuits", "firmware"],
+                        "admin": ["texts", "feedback"]}
+    # The registry is in group order, so the Settings menu (which follows it) never mixes groups
+    assert [f.group for f in REGISTRY] == sorted((f.group for f in REGISTRY), key=GROUPS.index)
+    import json
+    from pathlib import Path
+    en = json.loads((Path(__file__).parent.parent / "app" / "web" / "i18n" / "en.json").read_text("utf-8"))
+    assert all(en.get(f"features.group.{g}") for g in GROUPS) and en.get("features.preview")
+    assert set(HIDDEN) == {"records", "firmware", "power_circuits"}
+
+
+def test_the_page_lists_the_groups_with_their_features(web):
+    svc, factory, jobs, c, tmp = web
+    with c:
+        login(c)
+        page = c.get("/admin/features").text
+        assert _groups(page) == list(GROUPS)
+        assert _listed(page) == ["stock", "slicing", "projects", "slicer_link", "camera_tiles", "floor_map", "rows",
+                                 "stats", "power", "texts", "feedback"]
+        assert "Preview" not in page
+
+
+def test_a_hidden_feature_that_is_off_is_not_offered_and_answers_not_found(web):
+    svc, factory, jobs, c, tmp = web
+    with c:
+        login(c)
+        page = c.get("/admin/features").text
+        for name in HIDDEN:
+            assert f'name="{name}"' not in page, name
+        # A save that names them anyway changes nothing: only what the page lists is read
+        r = c.post("/admin/features", data={"csrf": csrf_of(page), "records": "1", "firmware": "1",
+                                            "power_circuits": "1"}, follow_redirects=False)
+        assert r.status_code == 303
+        assert not any(Features(svc.db).on(n) for n in HIDDEN)
+        for path in ("/records", "/firmware", "/admin/power-circuits", "/settings/records"):
+            assert c.get(path).status_code == 404, path
+        menu = _menu(c)
+        assert 'href="/firmware"' not in menu and 'href="/admin/power-circuits"' not in menu
+        wizard = c.get("/setup?step=4").text
+        assert 'name="firmware"' not in wizard
+
+
+def test_a_hidden_feature_saved_on_keeps_working_until_it_is_switched_off(web):
+    svc, factory, jobs, c, tmp = web
+    with c:
+        login(c)
+        features_on(svc.db, "firmware", "records")
+        page = c.get("/admin/features").text
+        assert 'name="firmware"' in page and 'name="records"' in page and 'name="power_circuits"' not in page
+        assert "Preview" not in page  # on already: no mark
+        assert c.get("/firmware").status_code == 200 and c.get("/records").status_code == 200
+        assert 'href="/firmware"' in _menu(c)
+        assert 'name="firmware"' in c.get("/setup?step=4").text
+        # Switched off on the page (records left ticked): saved off, and then it is gone from the page
+        r = c.post("/admin/features", data={"csrf": csrf_of(page), "records": "1"}, follow_redirects=False)
+        assert r.status_code == 303
+        f = Features(svc.db)
+        assert not f.on("firmware") and f.on("records")
+        assert c.get("/firmware").status_code == 404
+        page = c.get("/admin/features").text
+        assert 'name="firmware"' not in page and 'name="records"' in page
+
+
+def test_printfarm_preview_shows_a_hidden_feature_with_a_mark(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRINTFARM_PREVIEW", " Firmware, power_circuits ,")
+    svc, factory, jobs, c, tmp = _web(tmp_path)  # made after the variable is set: the app reads it at start
+    with c:
+        login(c)
+        page = c.get("/admin/features").text
+        assert 'name="firmware"' in page and 'name="power_circuits"' in page and 'name="records"' not in page
+        assert page.count('class="chip feat-preview"') == 2
+        assert c.get("/firmware").status_code == 404  # shown, but still off until it is switched on
+        assert c.post("/admin/features", data={"csrf": csrf_of(page), "firmware": "1"},
+                      follow_redirects=False).status_code == 303
+        assert c.get("/firmware").status_code == 200
+
+
+def _web(tmp_path):
+    """The `web` fixture of tests/test_web_jobs.py, made here so an environment variable is set before it."""
+    import tests.test_web_jobs as wj
+    svc = wj.Services(str(tmp_path / "db.sqlite3"))
+    factory = wj.AdapterFactory()
+    manager = wj.StatusManager([wj.PRUSA], factory, backoff=wj.FAST, watchdog_interval_s=0.05)
+    jobs = wj.JobService(svc.db, manager, wj.JobServiceConfig(files_dir=tmp_path / "files", reconcile_interval_s=0.05),
+                         audit=svc.auth.audit)
+    return svc, factory, jobs, TestClient(wj.create_app(manager, svc.auth, svc.repo, jobs=jobs)), tmp_path
+
+
+def test_unknown_preview_names_are_ignored_with_one_log_line(caplog):
+    import logging
+    with caplog.at_level(logging.WARNING, logger="app.features"):
+        assert preview_from_env("records,stock,nonsense, ") == frozenset({"records"})
+    lines = [r for r in caplog.records if "PRINTFARM_PREVIEW" in r.getMessage()]
+    assert len(lines) == 1 and "stock, nonsense" in lines[0].getMessage()
+    caplog.clear()
+    assert preview_from_env("") == frozenset() and not caplog.records
+
+
+def test_start_rules_points_to_power_circuits_only_when_the_features_page_offers_them(web):
+    """Quality review 2026-12-18 (Low): the hint "Switch them on under Features" was a dead end while the
+    feature is hidden."""
+    svc, factory, jobs, c, tmp = web
+    with c:
+        login(c)
+        page = c.get("/admin/start-rules").text
+        assert "Power circuits are switched off" not in page and 'href="/admin/power-circuits"' not in page
+        c.app.state.features.preview = frozenset({"power_circuits"})  # as with PRINTFARM_PREVIEW=power_circuits
+        page = c.get("/admin/start-rules").text
+        assert "Power circuits are switched off" in page and 'href="/admin/features"' in page
+        c.app.state.features.preview = frozenset()
+        features_on(svc.db, "power_circuits")  # a farm that has them on keeps the panel and its link
+        page = c.get("/admin/start-rules").text
+        assert "Power circuits are switched off" not in page and 'href="/admin/power-circuits"' in page
+
+
+def test_an_import_from_a_farm_that_had_notifications_off_switches_no_receiver_on():
+    """Quality review 2026-12-18, Low 2: with Notifications no longer a feature, an import of a file from a farm
+    that had it off would store its receivers as on, and the receiver this farm already has (address kept) would
+    start sending. The file's receivers are stored off, as the upgrade rule does."""
+    from app import setup_io
+    from app.domain.notify import NOT_A_FEATURE_KEY, SHARED, Notifier, Target
+    from app.i18n import Translator
+    from tests.conftest import Services
+    shared = {"key": "notify.shared", "value": json.dumps({"fmt": "json", "events": ["done"], "enabled": True})}
+    defaults = {"key": DEFAULTS_KEY, "value": DEFAULTS_VERSION}
+    cases = (([shared, defaults, {"key": "feature.notify", "value": "0"}], "1.0.17", False),
+             ([shared, defaults], "1.0.17", False),  # from 1.0.16 on, nothing saved meant off
+             ([shared, defaults, {"key": "feature.notify", "value": "1"}], "1.0.17", True),
+             ([shared], "1.0.15", True),  # before 1.0.16 it was on
+             ([shared, defaults, {"key": "feature.notify", "value": "0"}, {"key": NOT_A_FEATURE_KEY, "value": "1"}],
+              "1.0.23", True))  # made after the change: the file says itself what is on
+    for settings, version, on in cases:
+        farm = Services()
+        n = Notifier(farm.db, Translator(farm.db), box=farm.box)
+        n.save(SHARED, Target(url="http://10.1.1.1/hook", enabled=False), "admin")
+        setup_io.apply(farm.db, farm.box, _setup_file(settings, version), user="admin")
+        n._decoded.clear()
+        got = n.load(SHARED)
+        assert got.url == "http://10.1.1.1/hook" and got.enabled is on, (settings, version)

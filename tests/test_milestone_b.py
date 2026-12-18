@@ -322,16 +322,16 @@ def test_job_page_shows_stop_note_with_codes(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         jid = int(upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         jobs._set_note(jid, Msg("job.note.stopped", state=Msg("state.ATTENTION").to_json(), codes="E1 E2"))
         page = c.get(f"/jobs/{jid}").text
-        assert "Startet, men skriveren stoppet (Krever tilsyn): feil E1." in page
+        assert "Запущено, але принтер зупинився (Потребує уваги): помилка E1." in page
         assert "<code>E1</code>" in page and "<code>E2</code>" in page
-        assert "Stoppet" in c.get("/jobs").text
+        assert "Зупинено" in c.get("/jobs").text
         jobs._set_note(jid, Msg("job.note.stopped", state=Msg("state.PAUSED").to_json(), codes="", earlier="E3"))
         page = c.get(f"/jobs/{jid}").text
-        assert "Meldt allerede før start" in page and "<code>E3</code>" in page
+        assert "Повідомлено ще до запуску" in page and "<code>E3</code>" in page
 
 
 def test_waiting_job_page_watches_feeder_and_blockers(web):

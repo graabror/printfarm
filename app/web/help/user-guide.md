@@ -35,7 +35,7 @@ On a phone the menu is a bar at the bottom of the screen. Projects, Stock and St
 
 ### Who can do what
 
-Whoever installed printfarm chose who must log in: nobody, only people outside the local network, or everybody. An administrator can change it under **Settings › Remote access**, with two choices. **Let people in from outside**: they always log in; off, they are refused. **Log in on the local network too**: off, every device on the network goes straight in as administrator and can change everything, so leave it off only on a closed printer network. Making it less strict asks for your password again. The devices of a VPN normally count as on the local network, so without login there they go straight in as administrator too. To have them count as outside, write the VPN's address range under **Using a VPN?** on the same page; OrcaSlicer on them can then not send files straight to printfarm. The page shows how your own device counts. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
+A new farm lets in only the local network, and devices there need no login. An administrator can change it under **Settings › Remote access** (and in the setup wizard), with two questions. **Access from outside the local network**: **Off**, only devices on the local network can connect, and those outside are refused, also when logged in; **On**, users outside log in with their own account. **On the local network**: **No login**, every device has full administrator access and can change everything, so use it only on a closed printer network; **Login required**, access depends on each user's role. With **Login required**, a TV or wall screen needs a user of its own too, for example a viewer. Under the questions the page shows what your answers give. Dropping the login on the local network asks for your password again. Inside or outside goes by the device's address: a VPN that gives its devices private addresses is the local network. The page shows how your own device counts. If you lock yourself out, make an administrator on the printfarm machine (`sudo printfarm create-admin`, or the setup code when there is none), log in with it and choose again.
 
 | Role | Can |
 |---|---|
@@ -55,7 +55,7 @@ sudo printfarm reset-password --username admin
 
 Both ask for the new password, which must have at least 10 characters. With Docker, the same commands are run in the folder with `compose.yaml` as `docker compose exec printfarm printfarm create-admin`.
 
-Or make the first administrator in the browser: while there is none, the login page has **Make the first administrator**. On a new farm, with no account at all, a device on the local network makes it without a code: the first person to do it is the administrator, so do it right after the installation. Every other time (from outside the local network, or when the farm has accounts but no active administrator) it asks for a setup code, which only the printfarm machine knows; get it there with
+Or make the first administrator in the browser: while there is none, the login page has **Make the first administrator**. On a new farm, a device on the local network opens **Make the first administrator** before anything else, whether or not the local network needs a login: the language is chosen at its top, it has no Skip, and the setup wizard follows. On a new farm, with no account at all, a device on the local network makes it without a code: the first person to do it is the administrator, so do it right after the installation. Every other time (from outside the local network, or when the farm has accounts but no active administrator) it asks for a setup code, which only the printfarm machine knows; get it there with
 
 ```bash
 sudo printfarm setup-code
@@ -65,7 +65,7 @@ sudo printfarm setup-code
 
 ### Language and theme
 
-**Settings › General** has the language (English, Norwegian or Ukrainian) and a light or dark theme. Both are saved on the device you are using, so the TV on the wall and your phone can differ.
+**Settings › General** has the language (English or Ukrainian) and a light or dark theme. Both are saved on the device you are using, so the TV on the wall and your phone can differ.
 
 **Custom** beside System, Light and Dark gives the app your own colours. Pick a ready palette or choose four colours: background, surroundings (panels and menus), tile surface and accent. **Advanced** also lets you choose the rack plane, edges, muted text and the colour of each state. The app works out the rest, so every text stays readable. If a chosen colour has to be made a little lighter or darker for that, it says so under the pickers. It also says when two state colours look alike, for everyone or for people with a colour vision deficiency. The tiles always say the state in words as well. **Try on the wall** shows the colours on Status first, with **Keep** and **Cancel** at the top. **Use on this device** keeps them. **Reset to standard** goes back to the app's own colours. An administrator can also choose **Use for the whole farm**: every screen that never chose a theme, such as a TV, then gets those colours.
 
@@ -77,7 +77,7 @@ Where people read different languages, an administrator can put a language switc
 
 You do this once per printer, as an administrator, under **Settings › Printers**.
 
-1. **Get the printer onto the network.** "See how to connect a new printer" on the same page shows how for each make. For Prusa printers it also makes the settings file you put on the printer's USB drive.
+1. **Get the printer onto the network.** **Connect a new printer** in the first setup shows how for each make. Later, while Settings › Printers is still empty, the line "Printer not on the network yet? See how to connect a new printer" there opens the same page; once you have printers it is at the address `/admin/printers/setup`. For Prusa printers it also makes the settings file you put on the printer's USB drive.
 2. **Register it.** Press **+ Add printer**, choose the make at the top of the form and fill it in:
    - a name, and a short name that fits on a small tile, for example `1-01`
    - the model
@@ -92,11 +92,20 @@ Access codes and passwords are stored encrypted and are never shown again. Only 
 
 **Many printers at once:** press **Import from file** on the same page. Download the template (Excel or CSV), fill in one printer per row and upload it. Every row is shown as New, Update, Unchanged or Error before anything is saved; **Save** saves the rows without errors. A printer that is already here is updated, and an empty cell keeps what it has, except the code of a printer whose address changes: give it in the row, or it is removed and the check says so. The link **Printers already in printfarm (.xlsx)** (or CSV) gives the template filled with your printers, for changing many at once. Delete the file when you are done: it holds the access codes.
 
-**Working with several printers:** tick them in the list (**Select all** takes the printers the search and filters show), and choose what to do in the bar above the list: **Archive**, **Move** to a rack, **Export chosen** or **Delete**. On a phone the bar sits at the bottom of the screen while something is ticked, with the rest behind **Actions**. Search by name; **Filter** narrows the list by brand and model, rack or row (or "Not in a rack") and state (connected, not connected, needs a look because of a changed certificate or a wrong access code, archived), and shows how many filters are on. **Sort** orders the list by name, rack and position, model or last contact. **Details** on a row shows the address, the masked serial number, whether the access code is stored, the certificate and the firmware; **Edit** changes the printer.
+**Finding printers:** the list has one line per printer: name, model, place, connection and last contact. Above it:
 
-**A printer you no longer use:** tick it and press **Archive**. The app stops connecting to it and it leaves Status, but its jobs and statistics are kept. Archived printers are in their own part at the bottom of the page; tick one there and press **Restore** to bring it back. **Delete** removes printers for good, with their access codes: it first shows how many and which, and deletes only when you confirm. A printer that is printing is marked: its print goes on, but printfarm no longer follows it. Past jobs stay in the job history.
+- **All**, **Needs a look** (a changed certificate or a wrong access code), **Not connected** and **Archived**, each with how many printers it holds. One click shows only those.
+- The search box finds a name, short name, model, brand, rack or row. It never searches addresses or serial numbers.
+- **+ Filter** narrows the list by brand and model, by row, and by rack or "Not in a rack", with how many printers each choice would show. Choose as many as you like: within one kind any of them counts (rack A or rack B), and the kinds together must all fit (rack A and a Bambu Lab printer). Each filter is then shown as a chip; × removes it and **Clear all** removes them all.
+- "Showing 37 of 1000 printers" says how many the search and filters leave.
 
-**Moving printers to another farm:** tick them on the same page, press **Export chosen**, give a passphrase and press **Export chosen** again. The file has their addresses and access codes. On the other farm, import it under **Settings › Backup**. Until you archive them here, both farms connect to them and can send them jobs: archive them as soon as they have moved.
+Click a column heading to sort by it, and again for the other direction: name (3B-9 comes before 3B-10), model, place, connection or last contact. Sorted by place, a thin line names each rack where it begins. On a phone the sort is a menu above the list. The search, the filters and the sort are kept in the page's address, so **Back** and a bookmark keep the view. A printer's connection, firmware and whether its access code is stored are at the top of its **Edit** page, above the address and serial number.
+
+**Working with several printers:** tick them in the list (the box in the heading ticks the printers the search and filters show), and choose what to do in the bar above the list, which stays at the top while you scroll: **Archive**, **Move** to a rack, **Export…** or **Delete**. On a phone the bar sits at the bottom of the screen while something is ticked, with the rest behind **Actions**.
+
+**A printer you no longer use:** tick it and press **Archive**. The app stops connecting to it and it leaves Status, but its jobs and statistics are kept. Click **Archived** above the list to see them; tick one and press **Restore** to bring it back. **Delete** removes printers for good, with their access codes: it first shows how many and which, and deletes only when you confirm. A printer that is printing is marked: its print goes on, but printfarm no longer follows it. Past jobs stay in the job history.
+
+**Moving printers to another farm:** tick them on the same page, press **Export…**, give a passphrase and press **Export chosen**. The file has their addresses and access codes. On the other farm, import it under **Settings › Backup**. Until you archive them here, both farms connect to them and can send them jobs: archive them as soon as they have moved.
 
 Tick **Read-only** for a printer the app should watch but never send anything to. Some models are always read-only until they have been tested; the page lists them, and [compat-matrix.md](../../../docs/compat-matrix.md) has the details.
 
@@ -250,7 +259,7 @@ A send can wait for an ordinary reason. The line says which: the printer is stil
 
 To stop a print, open the printer and choose **Cancel print**. A cancelled print cannot be resumed.
 
-**Quality records.** When an administrator has switched on **Quality records** (Settings › Features), the print dialog has a check box **Quality record (qualify this file)**. It is empty each time the dialog opens. Under it the dialog says whether the file is qualified for each printer type that fits.
+**Quality records.** Not finished yet (see [Features you can switch off](#features-you-can-switch-off)). When an administrator has switched on **Quality records** (Settings › Features), the print dialog has a check box **Quality record (qualify this file)**. It is empty each time the dialog opens. Under it the dialog says whether the file is qualified for each printer type that fits.
 
 Tick it for a new or changed file. The printer is then sampled every 10 seconds for the whole print, the camera takes a picture at the end where the printer has one, and an exact copy of the file goes into a folder of its own. The printer's tile says **Quality record** on its bottom line while it records (the larger tile sizes).
 
@@ -324,7 +333,7 @@ The ⋯ button holds **History**, **Print labels** (a sheet with a QR code per i
 
 ## 9. Keeping printfarm running
 
-Most of these are for the administrator. Each is one page under Settings, where the pages stand in groups by what you come to do: **Printers and racks** (printers, racks, error codes), **Printing** (start rules), **People and access** (users, remote access), **Features** (the switches, then one page for each feature that is on and has settings of its own: statistics, stock, slicing, slicer link, notifications, texts, firmware, power, power circuits) and **Running the farm** (add-ons, update, backup, history, log, feedback, about and setup). **General**, at the top, is for the device you are using. To find a setting by name, type a word in **Search settings** above the menu: it lists the pages that have it.
+Most of these are for the administrator. Each is one page under Settings, where the pages stand in groups by what you come to do: **Printers and power** (printers, racks, error codes, power, power circuits, firmware), **Production** (start rules, stock settings, slicing with slicer link under it, quality records), **People and access** (users, remote access) and **Administration** (features, add-ons, statistics, notifications, texts, history, backup, update, log, feedback, about and setup). A page that belongs to a feature is there only while the feature is on, in the same group as on the Features page; Statistics stands under Administration. **General**, at the top, is for the device you are using. To find a setting by name, type a word in **Search settings** above the menu: it lists the pages that have it.
 
 A page in several sections, such as Slicing, lists its sections under its name in the menu: a click jumps to one, and the one you are reading is marked. Each section folds with the arrow before its heading.
 
@@ -333,19 +342,19 @@ A page in several sections, such as Slicing, lists its sections under its name i
 | **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails. **Delete** beside a backup asks first, and says so when it is the newest one or has the key; **Delete older backups** takes a number of days or a date, shows which would go and how much space that frees, and keeps the newest backup, and those with the key unless you tick them too. Each deletion is written to the log |
 | **History** | How many days the app keeps old history: the events of ended jobs (365), who did what (730; 90, 365, 730 days or for ever), sends to many printers (365) and stock movements (730); 0 keeps it for ever. Older entries are deleted every night at 03:30, after the backup. Jobs themselves are always kept |
 | **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. See [operations/update.md](../../../docs/operations/update.md) |
-| **Features** | Parts of the app you can switch on or off, listed below. A feature that is on and has settings gets its own page in the menu, under Features |
+| **Features** | Parts of the app you can switch on or off, listed below. A feature that is on and has settings gets its own page in the menu, in the group where its task belongs |
 | **Stock settings** | Locations and shelves (grouped in areas), the kinds, types, units and suppliers offered in the stock form (rename, merge or remove them), the label format, import and export, the low-stock warning in Attention and Notifications, and counting mode (off). Operators and administrators |
 | **Add-ons** | What can be installed beside printfarm (automatic slicing, the full OrcaSlicer in the browser): what it gives, its size, what is fetched and from where, and whether it is installed. To add one, it gives the line to paste in a terminal on the printfarm machine, or the way with a USB stick; the app itself installs nothing |
-| **Start rules** | How printers start, in plain words: "Start at most 3 printers, then wait 2 minutes", with a sentence that reads the numbers back for your farm ("30 printers take about 18 minutes to get going"). Each rack can have its own, stricter limit, simulated racks too, and you can limit how many printers heat at once. With **Power circuits** on, a bar shows the load on each fuse now. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
-| **Power circuits** | The fuses the racks are on (10, 16 or 20 A) and how much each printer model draws while it heats up. A start waits when the printers heating on its fuse, plus the new one, would go over 80 % of the fuse; the tile and Attention say so, and name any printer without contact, which counts as heating until it answers. A printer in maintenance counts as nothing. Off until you switch it on under Features |
-| **Notifications** | Messages to a receiver inside the local network when a print finishes or a printer needs attention: your own receiver, and for an administrator the shared one, on one page. Off until it is switched on under Features |
+| **Start rules** | How printers start, in plain words: "Start at most 3 printers, then wait 2 minutes", with a sentence that reads the numbers back for your farm ("30 printers take about 18 minutes to get going"). Each rack can have its own, stricter limit, simulated racks too, and you can limit how many printers heat at once. With **Power circuits** on (not finished yet), a bar shows the load on each fuse now; while the Features page does not offer them, Start rules does not mention them. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
+| **Power circuits** | The fuses the racks are on (10, 16 or 20 A) and how much each printer model draws while it heats up. A start waits when the printers heating on its fuse, plus the new one, would go over 80 % of the fuse; the tile and Attention say so, and name any printer without contact, which counts as heating until it answers. A printer in maintenance counts as nothing. Not finished: only while it is on under Features (see Features you can switch off) |
+| **Notifications** | Messages to a receiver inside the local network when a print finishes or a printer needs attention: your own receiver, and for an administrator the shared one, on one page. Nothing is sent until a receiver is filled in. Operators and administrators |
 | **Statistics** | How long statistics are kept (90 days to begin with; older ones are deleted every night after the backup), and **Show what would be deleted**, which says how many prints go before anything is deleted. Only while Statistics is on |
 | **Users** | People and their roles: add, change the role, disable or delete someone, and set a new password for someone who has forgotten theirs |
-| **Remote access** | Who gets in: whether people are let in from outside, whether everyone logs in on the local network too, and the address range of a VPN. Below it, who has logged in from there: summed up for 7 days, 30 days or all, refused first, one line per user, and **Download CSV**. **Keep remote sign-ins for** chooses how long that list goes back: 30, 90 (recommended), 365 or 730 days. A warning says when a proxy or CDN hides the visitors' addresses |
-| **Firmware** | Which firmware the printers run and which version you have approved. Off until you switch it on under Features |
+| **Remote access** | Who gets in: access from outside the local network, on or off, and whether the local network needs a login. Below it, who has logged in from there: summed up for 7 days, 30 days or all, refused first, one line per user, and **Download CSV**. **Keep remote sign-ins for** chooses how long that list goes back: 30, 90 (recommended), 365 or 730 days. A warning says when a proxy or CDN hides the visitors' addresses |
+| **Firmware** | Which firmware the printers run and which version you have approved. Not finished: only while it is on under Features (see Features you can switch off) |
 | **Power** | Relays that switch the power to a printer or a rack. Off until you switch it on under Features |
 | **Slicing** | The slicer service, and per printer type (model and nozzle) the default print quality, which filament profile slices each material ("PETG → Bambu PETG Basic"; the material itself comes from the print or the loaded filament) and the process profile; **Filament per material** is folded until you open it, and **Save the printer types** saves the cards above it. Also OrcaSlicer in the browser |
-| **Quality records** | How often a record samples the printer, how long it waits before the end photo, the temperature band, the report language, the site name on the report, whether the full serial number is stored, and what is ticked when a report is exported. Off until it is switched on under Features |
+| **Quality records** | How often a record samples the printer, how long it waits before the end photo, the temperature band, the report language, the site name on the report, whether the full serial number is stored, and what is ticked when a report is exported. Not finished: only while it is on under Features (see Features you can switch off) |
 | **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
 | **Texts** | Change any text in the app, per language. Each row shows the English text, with its key below it. Your changes survive updates. Off until it is switched on under Features |
 | **Log** | What the app and the users have done |
@@ -354,27 +363,31 @@ A page in several sections, such as Slicing, lists its sections under its name i
 
 ### Features you can switch off
 
-**Settings › Features** lists the parts of the app that not every farm needs. Tick the ones you use and press **Save the features**. A part that is off is hidden: it is out of the menus, and its pages cannot be opened. Nothing it has stored is deleted, so it is all there again when you tick the box. **Statistics is the exception:** switching it off deletes every statistic, so the app asks first and says how many prints go; while it is off nothing is collected.
+**Settings › Features** lists the parts of the app that not every farm needs, in four groups: **Production**, **Status and display**, **Printers and power** and **Administration**. Tick the ones you use and press **Save the features**. A part that is off is hidden: it is out of the menus, and its pages cannot be opened. Nothing it has stored is deleted, so it is all there again when you tick the box. **Statistics is the exception:** switching it off deletes every statistic, so the app asks first and says how many prints go; while it is off nothing is collected.
 
 A new installation starts with only the camera on the tiles, and Slicing when the installation has a slicer. An installation updated from an earlier version keeps what it had on.
 
-| Feature | When it is off | To begin with |
-|---|---|---|
-| **Rows of racks** | Racks are shown one by one, and nothing mentions rows | Off |
-| **Projects** | The Projects page is out of the menu, and printers pull no plates. Projects that were active are kept as they are | Off |
-| **Stock** | The Stock page is out of the menu | Off |
-| **Statistics** | The Statistics page and its settings are gone, nothing is collected, and the statistics are deleted when you switch it off (after a question). Switched on again, it counts from then | Off |
-| **Slicing** | The Slicing page, the slicing part of a file's page and the link to OrcaSlicer are gone. Files that are already sliced print as before; a file that must be sliced for a printer cannot be sent to it. Switched on without a slicer, the page says how to add one (Settings › Add-ons) | On when there is a slicer |
-| **Slicer link** | OrcaSlicer on a PC cannot send files to the app, and "Open in OrcaSlicer" is gone. Keys that are made are kept | Off |
-| **Firmware** | The Firmware page is out of Settings | Off |
-| **Power relays** | The Power page is out of Settings. A relay that is set up keeps its settings | Off |
-| **Notifications** | Settings › Notifications is gone, and no message is sent to a receiver. Receivers that are set up are kept. Notifications in the browser (Settings › General) are not part of it | Off |
-| **Texts** | Settings › Texts is gone. Your changes to texts stay in use | Off |
-| **Floor map** | The Map view on Status is gone. The map that was drawn is kept | Off |
-| **Camera on the tiles** | The camera button on the tiles is gone; the camera is still in the printer's panel | On |
-| **Power circuits** | Starts are not held back by fuses, and the Power circuits page is out of Settings. Circuits that are set up are kept | Off |
-| **Feedback button** | The Feedback button at the top of every page is gone. The list of reports under Settings stays | Off |
-| **Quality records** | The check box in the print dialog, the Quality records page and Qualified files are gone, and nothing is recorded. A record that is running finishes. Records that exist are kept | Off |
+| Group | Feature | When it is off | To begin with |
+|---|---|---|---|
+| Production | **Stock** | The Stock page is out of the menu | Off |
+| Production | **Slicing** | The Slicing page, the slicing part of a file's page and the link to OrcaSlicer are gone. Files that are already sliced print as before; a file that must be sliced for a printer cannot be sent to it. Needs the slicer add-on: switched on without one, the page says how to add it (Settings › Add-ons) | On when there is a slicer |
+| Production | **Projects** | The Projects page is out of the menu, and printers pull no plates. Projects that were active are kept as they are | Off |
+| Production | **Slicer link** | OrcaSlicer on a PC cannot send files to the app, and "Open in OrcaSlicer" is gone. Keys that are made are kept | Off |
+| Status and display | **Camera on the tiles** | The camera button on the tiles is gone; the camera is still in the printer's panel | On |
+| Status and display | **Floor map** | The Map view on Status is gone. The map that was drawn is kept | Off |
+| Status and display | **Rows of racks** | Racks are shown one by one, and nothing mentions rows | Off |
+| Status and display | **Statistics** | The Statistics page and its settings are gone, nothing is collected, and the statistics are deleted when you switch it off (after a question). Switched on again, it counts from then | Off |
+| Printers and power | **Power relays** | The Power page is out of Settings. A relay that is set up keeps its settings | Off |
+| Administration | **Texts** | Settings › Texts is gone. Your changes to texts stay in use | Off |
+| Administration | **Feedback button** | The Feedback button at the top of every page is gone. The list of reports under Settings stays | Off |
+
+**Not finished yet:** Quality records (Production), Power circuits and Firmware (Printers and power). The page and the setup wizard offer them only on a farm that already has them on, so they can be switched off; once off, they are no longer listed. A tester can list them with `PRINTFARM_PREVIEW` in `printfarm.env` ([configuration.md](../../../docs/operations/configuration.md)); they then carry a **Preview** mark.
+
+| Group | Feature | When it is off | To begin with |
+|---|---|---|---|
+| Production | **Quality records** | The check box in the print dialog, the Quality records page and Qualified files are gone, and nothing is recorded. A record that is running finishes. Records that exist are kept | Off |
+| Printers and power | **Power circuits** | Starts are not held back by fuses, and the Power circuits page is out of Settings. Circuits that are set up are kept | Off |
+| Printers and power | **Firmware** | The Firmware page is out of Settings | Off |
 
 Sign-in, roles, the log, backup, update, remote access, the start rules and the questions the app asks before a start are not features, and cannot be switched off.
 

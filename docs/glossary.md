@@ -1,6 +1,6 @@
 # Glossary
 
-The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term from `nb.json`. Docs, the installer, the command line and log messages use the same words. If a term is missing here, use the one in `en.json`, and add it.
+The English terms the app uses (`app/web/i18n/en.json`), with the Norwegian term the maintainer uses (the app itself has no Norwegian since 2026-12-18). Docs, the installer, the command line and log messages use the same words. If a term is missing here, use the one in `en.json`, and add it.
 
 **Buttons and "…":** a button or menu item ends in "…" only when it opens a dialog that asks for more before
 anything happens (**Choose printers…**, **Custom…**). A button that acts at once, opens another page or folds a part
@@ -17,7 +17,7 @@ of the page open has no "…" (**+ New project**, **Choose on Status**). The sam
 | model key | modellnøkkel | The key in a sliced file that names the printer model (`C12`, `COREONE`, `XLP2T` …) |
 | rack | reol | Racks group the printers on the status wall |
 | row (of racks) | rad | Racks that stand next to each other, in order. Optional. Not the same as a level, which is a shelf inside one rack |
-| feature | funksjon | A part of the app an administrator can switch on or off under Settings › Features. Off means hidden, never deleted, except Statistics, which is deleted after a question. A feature that is on and has settings has its own page under Features in the Settings menu |
+| feature | funksjon | A part of the app an administrator can switch on or off under Settings › Features. Turning Statistics off deletes its data, after a question; turning any other feature off only hides it, and deletes nothing. A feature that is on and has settings has its own page in the Settings menu, in the group of its task (Slicing under Production, Power under Printers and power) |
 | status wall, wall | statusvegg, vegg | **Status** in the menu |
 | wall (on the map) | vegg (på kartet) | A line drawn on the floor map with **+ Wall** in Edit map, for a wall of the room. Only in the map editor; elsewhere "wall" is the status wall |
 | pathway | gangvei | An area drawn on the floor map with **+ Pathway**, for a walkway or aisle between the racks |
@@ -56,10 +56,10 @@ of the page open has no "…" (**+ New project**, **Choose on Status**). The sam
 | file check | filkontroll | Model, nozzle and material checked against the printer |
 | job | jobb | **Jobs** in the menu |
 | transfer, transferred | overføring, overført | Copying the file to the printer. A confirmed transfer is not a confirmed start |
-| start, started | start, startet | |
+| start, started | start, startet | The printer begins to heat and print. A start cannot be undone, only stopped |
 | unresolved start (in the app: "Start unclear") | uavklart start | Stop and reconcile against the printer's status |
-| plate confirmation | platebekreftelse | The operator confirms a start by hand. Asked when a job that did not start is started from its own page or from "Start" on the tile, not on a send from the print dialog |
-| send | sending | One file to one printer from the print dialog. To send is to start: it starts when the printer is ready |
+| plate confirmation | platebekreftelse | The printer starts only after the operator confirms by hand that the plate is clear. Asked when a job that did not start is started from its own page or from "Start" on the tile, not on a send from the print dialog |
+| send | sending | One file to one printer from the print dialog. The printer starts by itself when it is ready: to send is to start |
 | hold | hold | The queue stops sends to one printer until the operator releases it or forces a start |
 | queue, print queue | kø, utskriftskø | |
 | start rules | startregler | |
@@ -106,20 +106,22 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | backup | sikkerhetskopi | |
 | history (how long it is kept) | historikk | **Settings › History** (1.0.16): how many days old events, who did what, sends to many printers and stock movements are kept before the nightly clean-up. Not the job history on a printer or a file |
 | setup wizard | oppsettsveiviser | The five skippable steps on a new farm (`/setup`), run again with "Run the setup wizard again" on **Settings › About and setup** (a menu entry until 1.0.16). Called "Setup" until 1.0.13. Not the setup file for a printer (`setupfile.*`), not the setup code, and not "Move the setup to another farm" under Backup, where "the setup" means the farm's settings |
-| setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets a browser make the first administrator; not needed for the very first account, made from the local network |
-| add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the full OrcaSlicer), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
+| setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets you create the first administrator account in a browser; not needed for the very first account, made from the local network |
+| add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the camera add-on, OrcaSlicer in the browser), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
+| camera add-on | kameratillegget | ffmpeg, installed beside printfarm for the camera pictures from X1, H2 and P2S printers (P1 and A1 do not need it). The installers and the stick maker call it this |
 | restore | gjenoppretting, ta inn | |
 | passphrase | passordfrase | Protects the key in a backup |
 | access code | tilgangskode | Bambu Lab |
 | update | oppdatering | |
 | installer | installasjonsfil | `printfarm-install-linux.sh` (printfarm in Docker; it also makes the USB stick) or `printfarm-deb-installer.sh` (the `.deb`). `printfarm-installer.sh` is the old name of the first |
 | USB stick | minnepinne | Not "USB drive" |
+| stick maker | minnepinneverktøyet | The tool that makes an installer USB stick on a computer that is online: `printfarm-stick.command` on a Mac, `printfarm-stick.cmd` on Windows, `printfarm-stick.sh`, or option 2 of `printfarm-install-linux.sh`. Not the installer, which runs on the printfarm machine |
 | log in; sign-in | logge inn; innlogging | The verb is "log in", never "sign in". One login, counted or listed, is a **sign-in** (**Remote sign-ins** on Settings › Remote access) |
 | no connection | ingen kontakt | The app cannot reach the printer; the tile says «Ingen kontakt» (operator, 2026-12-08). Not "no contact" in English |
 | out of date | utdatert | A status the printer has not renewed in time. Not "stale". The tile says "last seen 14:02" (1.0.14), since "out of date" alone read like outdated firmware |
 | last seen | sist sett | When a connected printer last sent news, on a tile whose status is out of date |
-| remote access | tilgang utenfra | **Settings › Remote access**: who gets in |
-| from outside; on the local network | utenfra; på det lokale nettet | Where a device counts as being, judged by its address. A VPN's range set on the page counts as outside |
+| remote access | tilgang utenfra | **Settings › Remote access**: who can access printfarm |
+| from outside; on the local network | utenfra; på det lokale nettet | Where a device counts as being, judged by its address only: every private address is on the local network, a VPN's too |
 | stock | lager | **Stock** in the menu, with the tabs Filament and Parts and supplies (Spare parts until 1.0.16) |
 | parts and supplies | deler og forbruk | The Stock tab for everything that is not filament (1.0.16): printer parts, consumables, tools and equipment, and kinds an operator adds |
 | kind (stock) | type vare | Filament, Printer part, Consumable, Tool or equipment, or one an operator adds |

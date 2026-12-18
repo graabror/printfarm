@@ -736,15 +736,14 @@ document.addEventListener("click", function (e) {
   });
 })();
 
-// The hidden game. Every click on the farm name works as it always has (it goes to Status). The clicks are
-// remembered in this tab over the page loads, and the seventh within seven seconds opens the game instead: only
-// then are its window (/snake, in the page's language) and js/snake.js fetched, so no other page carries them
-// (Kvalitet N1). Seven seconds leave time for a page with a thousand tiles to load between the clicks (N2).
+// The hidden game. Two ways in, both secret: seven quick clicks or taps on the version number on About (or Enter
+// seven times when it has the focus), and the code ↑ ↑ ↓ ↓ ← → ← → B A on a keyboard. Only then are its window
+// (/snake, in the page's language, which also says where js/snake.js is) and the script fetched, so no other page
+// carries them (Kvalitet N1). The farm name in the top bar is a plain link home again (operator 2026-12-18).
 (function () {
   "use strict";
-  var CLICKS = 7, WINDOW_MS = 7000, KEY = "pf-snake-clicks";
-  var brand = document.querySelector(".brand a[data-game]");
-  if (!brand) return;
+  var CLICKS = 7, WINDOW_MS = 7000;
+  var CODE = ["arrowup", "arrowup", "arrowdown", "arrowdown", "arrowleft", "arrowright", "arrowleft", "arrowright", "b", "a"];
   var loading = false;
   function open() {
     if (window.pfSnake) { window.pfSnake.open(); return; }
@@ -755,22 +754,48 @@ document.addEventListener("click", function (e) {
       return r.text();
     }).then(function (html) {
       if (!document.getElementById("snakeTpl")) document.body.insertAdjacentHTML("beforeend", html);
+      var tpl = document.getElementById("snakeTpl");
       var s = document.createElement("script");
-      s.src = brand.getAttribute("data-game");
+      s.src = tpl.getAttribute("data-script");
       s.onload = function () { loading = false; if (window.pfSnake) window.pfSnake.open(); };
       s.onerror = function () { loading = false; };
       document.head.appendChild(s);
     }).catch(function () { loading = false; });
   }
-  brand.addEventListener("click", function (e) {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    var now = Date.now(), list = [];
-    try { list = JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch (err) { list = []; }
-    if (!Array.isArray(list)) list = [];
-    list = list.filter(function (t) { return typeof t === "number" && now - t >= 0 && now - t < WINDOW_MS; });
-    list.push(now);
-    var save = list.length >= CLICKS ? [] : list;
-    try { sessionStorage.setItem(KEY, JSON.stringify(save)); } catch (err) { /* no storage: no game */ }
-    if (list.length >= CLICKS) { e.preventDefault(); open(); }
+
+  // The version on About. The page does not reload between the clicks, so they are counted in memory.
+  var tap = document.querySelector("[data-game-tap]");
+  if (tap) {
+    var taps = [];
+    var count = function () {
+      var now = Date.now();
+      taps = taps.filter(function (t) { return now - t >= 0 && now - t < WINDOW_MS; });
+      taps.push(now);
+      if (taps.length >= CLICKS) { taps = []; open(); }
+    };
+    tap.addEventListener("click", function (e) {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      count();
+    });
+    tap.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.repeat) count(); });
+  }
+
+  // The code on a keyboard. Not while typing in a field, not with a window open, and never on the status wall
+  // (where a TV may have a keyboard) or in full screen. The keys are only watched: each one does what it always
+  // does, and only the last one, when the whole code is right, opens the game instead.
+  var at = 0;
+  function quiet(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return true;
+    var el = e.target;
+    if (el && el.closest && el.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return true;
+    if (document.querySelector("dialog[open]")) return true;
+    return !!(window.pfStatus || document.getElementById("fs") || document.fullscreenElement);
+  }
+  document.addEventListener("keydown", function (e) {
+    var k = (e.key || "").toLowerCase();
+    if (quiet(e)) { at = 0; return; }
+    if (k === CODE[at]) at++;
+    else at = k === CODE[0] ? 1 : 0;
+    if (at === CODE.length) { at = 0; e.preventDefault(); open(); }
   });
 })();

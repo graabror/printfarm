@@ -81,6 +81,7 @@ def _feature_on(c, db=None):
         from app.features import Features
         Features(db).set("records", True, "admin")
         return
+    c.app.state.features.preview = frozenset({"records"})  # not finished: listed as for a tester (PRINTFARM_PREVIEW)
     page = c.get("/admin/features")
     assert "Quality records" in page.text
     form = {"csrf": csrf_of(page.text), "records": "1"}
@@ -444,13 +445,16 @@ def test_the_report_stands_alone_and_an_export_is_a_marked_extract(web):
         assert not any("/raw/" in n for n in names) and not any("/photos/" in n for n in names)
 
 
-def test_report_in_norwegian_has_a_decimal_comma_in_numbers_only(web):
+def test_report_in_ukrainian_has_a_decimal_comma_in_numbers_only(web):
     svc, factory, jobs, c, tmp, rec = web
     with c:
         r, fid, jid = _finished_record(web)
-    html = record_report.build(rec.folder(r), t=lambda k, **p: rec.tr.t(k, "nb", **p), lang="nb",
+    html = record_report.build(rec.folder(r), t=lambda k, **p: rec.tr.t(k, "uk", **p), lang="uk",
                                options={"record": rec.get(r["id"]), "app_version": "1.0.20"})
-    assert "0,4 mm" in html and "1.0.20" in html  # a version number keeps its points
+    assert "0,4 mm" in html and "0.4 mm" not in html and "1.0.20" in html  # a version number keeps its points
+    html = record_report.build(rec.folder(r), t=lambda k, **p: rec.tr.t(k, "en", **p), lang="en",
+                               options={"record": rec.get(r["id"]), "app_version": "1.0.20"})
+    assert "0.4 mm" in html and "0,4 mm" not in html
 
 
 def test_folder_names_are_unique_and_windows_safe():

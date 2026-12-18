@@ -130,13 +130,13 @@ def test_statistics_settings_are_for_administrators(clock, services):
                       follow_redirects=False).status_code in (303, 403)
 
 
-def test_notifications_are_one_feature_on_one_page(clock, services):
+def test_notifications_are_one_page_and_always_there(clock, services):
+    """A normal setting since 2026-12-18 (operator), not a feature: under Administration, never "not found"."""
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        assert c.get("/settings/notify").status_code == 404 and c.get("/admin/notify").status_code == 404
         assert 'id="notify"' not in c.get("/settings").text  # no longer on General
-        _save(c, notify=True)
+        assert 'name="notify"' not in c.get("/admin/features").text
         page = c.get("/settings/notify").text
         assert 'id="mine"' in page and 'id="shared"' in page  # both sections, for an administrator
         assert 'action="/settings/notify"' in page and 'action="/admin/notify"' in page
@@ -148,18 +148,58 @@ def test_notifications_are_one_feature_on_one_page(clock, services):
         assert r.status_code == 303 and r.headers["location"] == "/settings/notify#mine"
 
 
-def test_notifications_off_send_nothing(services):
-    from app.domain.notify import Notifier
+def _receivers(db):
+    import json
+    return {r["key"]: json.loads(r["value"]).get("enabled", True)
+            for r in db.all("SELECT key, value FROM settings WHERE key LIKE 'notify.%'")}
+
+
+def test_a_farm_that_had_notifications_off_keeps_its_receivers_quiet(services):
+    """Operator 2026-12-18: once Notifications is no longer a feature, a farm that had it off must not start
+    sending. Off is a saved "0", or nothing saved on an installation from 1.0.16 on; nothing saved on an older one
+    means it was on. The rule runs once, and never decrypts a receiver."""
+    from app.domain.notify import SHARED, Notifier, Target, retire_notify_feature
     from app.i18n import Translator
-    n = Notifier(services.db, Translator(services.db))
-    sent = []
-    n.targets = lambda: sent.append("asked") or []
-    n.enabled = lambda: False
-    n.dispatch(["e"])
-    assert sent == []
-    n.enabled = lambda: True
-    n.dispatch(["e"])
-    assert sent == ["asked"]
+    from tests.conftest import Services
+
+    def farm(feature, defaults):
+        svc = Services()
+        n = Notifier(svc.db, Translator(svc.db), box=svc.box)
+        n.save(SHARED, Target(url="http://10.1.1.1/hook"), "admin")
+        n.save("1", Target(url="http://ntfy.lan/a", fmt="ntfy", enabled=False), "admin")
+        if feature is not None:
+            svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('feature.notify', ?, 't')", (feature,))
+        if defaults:
+            svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('features.defaults', '1.0.16', 't')")
+        svc.box.open = lambda b: (_ for _ in ()).throw(AssertionError("decrypted"))
+        return svc
+
+    for feature, defaults, off in (("0", True, 1), (None, True, 1), ("1", True, 0), (None, False, 0)):
+        svc = farm(feature, defaults)
+        assert retire_notify_feature(svc.db) == off, (feature, defaults)
+        assert _receivers(svc.db)["notify.shared"] is (off == 0) and _receivers(svc.db)["notify.user.1"] is False
+        svc.db.execute("UPDATE settings SET value = '1' WHERE key = 'feature.notify'")
+        assert retire_notify_feature(svc.db) == 0  # once only
+
+
+def test_the_rule_runs_at_start_before_the_features_defaults(tmp_path):
+    """An installation from before 1.0.16 that had saved nothing had Notifications on: it must stay on, even
+    though the features' defaults are saved at the same start."""
+    from app.adapters.registry import AdapterFactory
+    from app.db import Database
+    from app.domain.manager import StatusManager
+    from app.domain.notify import SHARED_KEY
+    from app.web.app import create_app
+    from tests.conftest import Services
+    path = str(tmp_path / "printfarm.db")
+    Database(path).close()  # made by an earlier version
+    svc = Services(path)
+    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 't')",
+                   (SHARED_KEY, '{"fmt": "json", "url": "http://10.1.1.1/h", "enabled": true}'))
+    assert not svc.db.created
+    create_app(StatusManager([], AdapterFactory(svc.repo)), svc.auth, svc.repo, start_manager=False)
+    assert _receivers(svc.db)["notify.shared"] is True
+    assert svc.db.one("SELECT 1 FROM settings WHERE key = 'features.defaults'")
 
 
 def test_the_setup_wizard_is_a_button_on_about_and_setup(clock, services):

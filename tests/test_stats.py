@@ -169,17 +169,17 @@ def test_stats_page_and_admin_only_settings(services):
     Features(services.db).set("stats", True, "admin")
     with TestClient(create_app(*_app(services))) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/stats").text
-        assert "Statistikk" in page and "Suksessrate" in page and 'href="/stats"' in page
+        assert "Статистика" in page and "Успішність" in page and 'href="/stats"' in page
         assert c.get("/stats?p=30d").status_code == 200 and c.get("/stats?p=tull").status_code == 200
         # "Delete all" is gone (operator 2026-12-09): switching the feature off does that, after a question
         assert c.post("/stats/purge", data={"csrf": csrf_of(page)}).status_code == 404
         assert c.post("/settings/statistics/keep", data={"csrf": "feil", "days": "45"}).status_code == 403
         r = c.post("/settings/statistics/keep", data={"csrf": csrf_of(page), "days": "45"}, follow_redirects=False)
         assert r.status_code == 303
-        assert "45 dager" in c.get("/stats").text
-        assert "0 per dag" in c.get("/stats").text  # numbers with a comma in Norwegian (25,6), not a point
+        assert "зберігається 45 дн." in c.get("/stats").text
+        assert "0 на день" in c.get("/stats").text  # numbers with a comma in Ukrainian (25,6), not a point
 
 
 def _app(services):

@@ -28,7 +28,7 @@ The app does not start and changes nothing. The log and the console show:
 
 What was done after the update (new jobs, changes to the setup) is not in the backup. Export the setup before rolling back if you have changed it since. Import it after the rollback if that version accepts it.
 
-**If you have set a VPN's address range** under **Using a VPN?** on Settings › Remote access, and go back to 1.0.20 or earlier: those versions do not know it, so the VPN's devices count as local again and go straight in. To keep them counting as outside, put the range in `PRINTFARM_REMOTE_NETS` ([configuration.md](configuration.md#login-and-networks)) before you go back.
+**VPN ranges** set under **Using a VPN?** on Settings › Remote access in 1.0.21 are deleted at the first start of a later version: every private address is the local network now ([configuration.md](configuration.md#login-and-networks)). Going back to 1.0.21 does not bring them back; set them again there if you need them.
 
 ## Export and import of the setup
 
@@ -63,7 +63,7 @@ Access codes, API keys and relay passwords are only included when you give a pas
 
 **Printers and relays already here** (1.0.16): an import that gives one of them another address keeps its stored access code, password or relay password only when the file brings it; otherwise it is removed, so it is never sent to the new address. The check before the import says so, and the log has the old and the new address. A printer's certificate is not in the file: it is learnt again at the first connection.
 
-**A file from before 1.0.16** says nothing about the features that were on by default then (Statistics, Stock, the Feedback button; Notifications, Texts and the floor map were not features yet). Imported, each feature the file says nothing about gets what that version had, as an updated installation does, so imported notification receivers keep sending. A file from 1.0.16 on is taken as it is.
+**A file from before 1.0.16** says nothing about the features that were on by default then (Statistics, Stock, the Feedback button; Texts and the floor map were not features yet). Imported, each feature the file says nothing about gets what that version had, as an updated installation does. Notifications is not a feature (since 2026-12-18): a `feature.notify` in a file is kept but changes nothing. A file from a farm that had it off (`feature.notify` "0", or none in a file from 1.0.16 on) brings its receivers switched off, so an import never starts sending. A file from 1.0.16 on is taken as it is.
 
 **The import:**
 - First shows what will be added and changed.
@@ -116,6 +116,14 @@ sha256sum --ignore-missing -c SHA256SUMS
 
 The first says `Signature Verified Successfully`, the second `OK` for each file you have. On a Mac, use `shasum -a 256 --ignore-missing -c SHA256SUMS` for the second.
 
+**Without OpenSSL 3** (a Mac, or Windows): `SHA256SUMS.sshsig` is the same key's signature over the same list, in the format `ssh-keygen` checks (OpenSSH 8.1 or newer, which macOS and Windows 10 and 11 have). Make a file `allowed_signers` with one line, `printfarm ` followed by the line `python3 packaging/release.py public-ssh` prints (or the key as `ssh-ed25519 AAAA…`), and run:
+
+```bash
+ssh-keygen -Y verify -f allowed_signers -I printfarm -n printfarm-release -s SHA256SUMS.sshsig < SHA256SUMS
+```
+
+It says `Good "printfarm-release" signature for printfarm`.
+
 **The installers also compare themselves** with `SHA256SUMS` and `SHA256SUMS.sig` when they lie beside `printfarm-install-linux.sh` or `printfarm-deb-installer.sh`, for example on the USB stick: it checks the signature with OpenSSL 3 and itself against the list, and stops before anything is changed if either does not match. That catches a wrong or damaged download, or a list for another version. It cannot prove that the file is printfarm's, since the key and the check are inside the file being checked: only the manual check above, with the key from the repository, does that. Without the two files, or without OpenSSL 3 on the machine, the installer says so in one line and goes on. `printfarm-deb-installer.sh` always checks its own payload against the checksums inside it, and `printfarm-install-linux.sh` checks printfarm's files against the release's `SHA256SUMS`: the folder's own list on a USB stick, and the signed list when it fetches them from the release.
 
-For whoever makes the release: `python3 packaging/release.py sign-sums upload/SHA256SUMS` writes `SHA256SUMS.sig` with the release key, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` checks the signature and every file it lists.
+For whoever makes the release: `python3 packaging/release.py sign-sums upload/SHA256SUMS` writes `SHA256SUMS.sig` and `SHA256SUMS.sshsig` with the release key, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` checks the signature and every file it lists.

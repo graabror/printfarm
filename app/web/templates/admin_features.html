@@ -2,7 +2,7 @@
 {% block title %}{{ t('features.title') }} · {{ t('app.title') }}{% endblock %}
 {% block settings %}
 <h2>{{ t('features.title') }}</h2>
-<p class="note">{{ t('features.intro') }} {{ t('features.help') }}</p>
+<p class="note">{{ t('features.intro') }}</p>
 {% if saved %}<p class="ok-box" role="status">{{ t("flash.saved") }}</p>{% endif %}
 {% if confirm_stats >= 0 %}
 {# Switching Statistics off deletes every statistic: asked here first, and nothing is saved until the answer
@@ -21,10 +21,13 @@
 {% endif %}
 <form method="post" action="/admin/features" class="form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for group, members in groups %}
+  <section class="feat-group" aria-labelledby="fg-{{ group }}">
+  <h3 id="fg-{{ group }}">{{ t('features.group.' ~ group) }}</h3>
   <ul class="feat-list">
-    {% for name in names %}
+    {% for name in members %}
     <li class="feat{% if state[name] %} on{% endif %}">
-      <label class="check"><input type="checkbox" name="{{ name }}" value="1" {% if state[name] %}checked{% endif %} aria-describedby="fh-{{ name }}"> <b>{{ t('features.' ~ name) }}</b></label>
+      <label class="check"><input type="checkbox" name="{{ name }}" value="1" {% if state[name] %}checked{% endif %} aria-describedby="fh-{{ name }}"> <b>{{ t('features.' ~ name) }}</b>{% if name in preview %} <span class="chip feat-preview">{{ t('features.preview') }}</span>{% endif %}</label>
       <p class="note" id="fh-{{ name }}">{{ t('features.' ~ name ~ '_help') }}</p>
       {% if name == 'slicing' and state[name] and not has_slicer %}
       <p class="warn-note small">{{ t('features.slicing_none') }} <a href="/admin/addons">{{ t('features.slicing_install') }}</a></p>
@@ -33,6 +36,8 @@
     </li>
     {% endfor %}
   </ul>
+  </section>
+  {% endfor %}
   <div class="actions"><button type="submit" class="btn primary">{{ t('features.save') }}</button></div>
 </form>
 {% endblock %}

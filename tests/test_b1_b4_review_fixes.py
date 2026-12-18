@@ -76,8 +76,8 @@ def test_the_reason_is_looked_up_for_the_reader_and_the_model():
           "error": {"code": "PRINT_ERROR_0700_8010", "message": None}}
     x = last_print_for_tile(lp, "FAILED", "error", tr, "en", hms=hms, device="01P")
     assert x["reason"] == "The AMS ran out of filament." and "error" not in x
-    tr.set_override("nb", "hms.PRINT_ERROR_0700_8010", "AMS-en er tom.", "t", "now")
-    assert last_print_for_tile(lp, "FAILED", "error", tr, "nb", hms=hms, device="01P")["reason"] == "AMS-en er tom."
+    tr.set_override("uk", "hms.PRINT_ERROR_0700_8010", "The reader's own text.", "t", "now")
+    assert last_print_for_tile(lp, "FAILED", "error", tr, "uk", hms=hms, device="01P")["reason"] == "The reader's own text."
     unknown = dict(lp, error={"code": "PRINT_ERROR_0700_9999", "message": None})
     assert last_print_for_tile(unknown, "FAILED", "error", tr, "en", hms=hms, device="01P")["reason"] == \
         "error PRINT-ERROR-0700-9999"

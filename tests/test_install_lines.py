@@ -69,7 +69,14 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
                              'case "$*" in "compose version --short") echo "${FAKE_COMPOSE:-v2.27.0}" ;;\n'
                              '  info) if [ -n "${FAKE_NEED_SUDO:-}" ] && [ -z "${FAKE_SUDO:-}" ]; then exit 1; fi ;;\n'
                              '  *has-admin*) exit "${FAKE_HAS_ADMIN:-1}" ;;\n'
+                             '  load*) echo "Loaded image: x" ;;\n'
+                             '  "info --format {{.MemTotal}}") echo "${FAKE_MEM:-8000000000}" ;;\n'
+                             '  "info --format {{.OperatingSystem}}") echo "${FAKE_OS:-Ubuntu 24.04 LTS}" ;;\n'
                              '  "info --format"*) echo "${FAKE_ARCH:-aarch64}" ;;\n'
+                             # the camera add-on: unpacked with the Python in printfarm's image, then run once
+                             '  run*python3*) cat > /dev/null; case "$*" in *" bin/ffmpeg") printf "ffmpeg program" ;;'
+                             ' *) printf "licence text" ;; esac ;;\n'
+                             '  run*-version*) exit "${FAKE_FF_FAIL:-0}" ;;\n'
                              '  "image inspect"*) [ -f "${FAKE_IMAGE:-/nonexistent}" ] && cat "$FAKE_IMAGE" && exit 0; exit 1 ;;\n'
                              '  "image rm"*) rm -f "$FAKE_IMAGE" ;;\n'
                              '  "compose --profile slicer pull slicer") echo "$FAKE_PULL_ID" > "$FAKE_IMAGE" ;;\n'
@@ -84,6 +91,7 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
         _fake(bin_dir, "stat", 'echo 10001\n')
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path / "home"),
            "PRINTFARM_INSTALL_SOURCE": (ROOT / "packaging" / "docker").as_uri(),
+           "PRINTFARM_ADDONS": "none",  # a test never fetches ffmpeg or OrcaSlicer from the internet
            "PRINTFARM_HOST_PORT": str(port), **extra_env}
     (tmp_path / "home").mkdir(exist_ok=True)
     script = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text(encoding="utf-8")
@@ -148,21 +156,21 @@ def test_the_docker_installer_sets_up_the_folder_and_starts_printfarm(tmp_path):
 
 def test_the_docker_installer_asks_who_must_log_in_like_the_linux_installer(tmp_path):
     """L5 of the install review (the operator approved it): a new install asks the same question with the same
-    default. Piped with no terminal it takes the default (only from outside) and says so; with the choices given in
+    default. Piped with no terminal it takes the default (the local network, straight in; operator 2026-12-18) and says so; with the choices given in
     the environment it makes the administrator in the container. A second run asks nothing."""
     srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         port = srv.server_address[1]
-        r = _run_installer(tmp_path, port, {})
+        r = _run_installer(tmp_path, port, {"FAKE_LINUX": "1"})
         assert r.returncode == 0, r.stdout + r.stderr
         env = (tmp_path / "home" / "printfarm" / "printfarm.env").read_text(encoding="utf-8")
-        assert re.findall(r"^PRINTFARM_REQUIRE_LOGIN=.*$", env, re.M) == ["PRINTFARM_REQUIRE_LOGIN=remote"]
-        assert "Cannot ask (no keyboard). Using: only from outside." in r.stdout
-        assert "No administrator was made. To log in from outside, make one:" in r.stdout
+        assert re.findall(r"^PRINTFARM_REQUIRE_LOGIN=.*$", env, re.M) == ["PRINTFARM_REQUIRE_LOGIN=off"]
+        assert "Cannot ask (no keyboard). Using: No login on the local network." in r.stdout
+        assert "No administrator was made. Settings for the whole farm need one:" in r.stdout
         assert "compose exec printfarm printfarm create-admin" in r.stdout
         (tmp_path / "docker.log").unlink()
-        r = _run_installer(tmp_path, port, {})  # an update: printfarm.env is there, nothing is asked
+        r = _run_installer(tmp_path, port, {"FAKE_LINUX": "1"})  # an update: printfarm.env is there, nothing is asked
         assert r.returncode == 0 and "Who must log in" not in r.stdout
         assert "create-admin" not in (tmp_path / "docker.log").read_text(encoding="utf-8")
 
@@ -175,7 +183,18 @@ def test_the_docker_installer_asks_who_must_log_in_like_the_linux_installer(tmp_
         assert re.findall(r"^PRINTFARM_REQUIRE_LOGIN=.*$", env, re.M) == ["PRINTFARM_REQUIRE_LOGIN=all"]
         calls = (other / "docker.log").read_text(encoding="utf-8")
         assert "compose exec -T -e PRINTFARM_ADMIN_PASSWORD printfarm printfarm create-admin --username kari" in calls
-        assert "Administrator: kari" in r.stdout and "Chosen: everyone logs in." in r.stdout
+        assert "Administrator: kari" in r.stdout and "Chosen: Login required. Each user's role controls access." in r.stdout
+        # Docker Desktop (a Mac): Login required by default (operator 2026-12-18); the first administrator is made
+        # in the setup by whoever comes first, with no code, as on every new farm
+        mac = tmp_path / "mac"
+        mac.mkdir()
+        r = _run_installer(mac, port, {})
+        assert r.returncode == 0, r.stdout + r.stderr
+        env = (mac / "home" / "printfarm" / "printfarm.env").read_text(encoding="utf-8")
+        assert re.findall(r"^PRINTFARM_REQUIRE_LOGIN=.*$", env, re.M) == ["PRINTFARM_REQUIRE_LOGIN=all"]
+        assert "PRINTFARM_FIRST_ADMIN" not in env and "setup-code" not in (mac / "docker.log").read_text()
+        assert "Cannot ask (no keyboard). Using: Login required on the local network." in r.stdout
+        assert "On the local network: Login required. Outside: Blocked." in r.stdout
         (tmp_path / "bad").mkdir()
         r = _run_installer(tmp_path / "bad", port, {"PRINTFARM_INSTALL_LOGIN": "maybe"})
         assert r.returncode != 0 and "must be off, remote or all" in r.stderr
@@ -203,13 +222,13 @@ def test_an_unfinished_first_run_is_finished_on_the_next_and_sudo_keeps_the_pass
         assert "Who must log in" not in r.stdout  # printfarm.env is there: the choice is kept
         assert "sudo --preserve-env=PRINTFARM_ADMIN_PASSWORD docker compose exec -T -e PRINTFARM_ADMIN_PASSWORD" in calls
         assert "compose exec -T -e PRINTFARM_ADMIN_PASSWORD printfarm printfarm create-admin --username kari [pw]" in calls
-        assert "Login: everyone logs in." in r.stdout and "Administrator: kari" in r.stdout
+        assert "On the local network: Login required. Outside: Blocked." in r.stdout and "Administrator: kari" in r.stdout
         assert "--preserve-env" not in r.stdout  # what a person is told to type is "sudo docker"
 
         (tmp_path / "docker.log").unlink()
         r = _run_installer(tmp_path, port, {**pw, "FAKE_HAS_ADMIN": "0"})  # there is one now: nothing is made
         assert r.returncode == 0 and "create-admin" not in (tmp_path / "docker.log").read_text()
-        assert "Login: everyone logs in." in r.stdout and "no administrator" not in r.stdout.lower()
+        assert "On the local network: Login required. Outside: Blocked." in r.stdout and "no administrator" not in r.stdout.lower()
     finally:
         srv.shutdown()
 
@@ -268,7 +287,16 @@ def test_the_two_docker_installers_fetch_the_same_files_and_say_the_same():
                  "PRINTFARM_HOST_PORT", "PRINTFARM_TAG", "PRINTFARM_DIR", "PRINTFARM_INSTALL_SOURCE",
                  "printfarm is running", "is too old. printfarm needs 2.24 or newer.",
                  "installed from files", "from another folder", "Who must log in to printfarm?",
-                 "Enter alone gives 2", "Cannot ask (no keyboard). Using: only from outside.",
+                 "or press Enter for", "Access from outside the local network: Off.",
+                 "Cannot ask (no keyboard). Using: Login required on the local network.",
+                 "Anyone who can open the address can do this until an account exists.",
+                 "Recommended with Docker Desktop, where even a device", "PRINTFARM_INSTALL_FROM", "is missing or damaged.",
+                 "docker load", "ghcr.io/graabror/printfarm:", "Installing from the USB stick", "SLICER_IMAGE_ID_",
+                 "compose.addons.yaml", "compose.override.yaml", "PRINTFARM_ORCA_GATE_KEY=", "PRINTFARM_ORCA_GATE_PORT=8443",
+                 "PRINTFARM_ORCA_EXCHANGE=/exchange", "orcaslicer-", "ffmpeg.lock", "/opt/printfarm/python/bin/python3",
+                 "-hide_banner -version", "the full OrcaSlicer needs about", "Settings > Resources > Memory",
+                 "Pictures from X1, H2 and P2S cameras now work.", "is your own, so it was left as it is.",
+                 "1) No login. Every device treated as local has full administrator access.",
                  "PRINTFARM_INSTALL_LOGIN", "PRINTFARM_INSTALL_ADMIN", "PRINTFARM_ADMIN_PASSWORD",
                  "printfarm create-admin --username", "PRINTFARM_REQUIRE_LOGIN",
                  "compose.yaml: the port is now published on IPv4 only (0.0.0.0), as since 1.0.16."):
@@ -314,7 +342,8 @@ def test_the_printfarm_machine_decides_the_way():
     assert "the printfarm machine, the computer that will run printfarm, not the computer you make the USB stick on" in " ".join(guide.split())
     assert "chosen by the printfarm machine" in (ROOT / "app" / "web" / "help" / "user-guide.md").read_text()
     for tool in ("printfarm-stick.sh", "printfarm-stick.ps1"):
-        assert "The printfarm machine (the computer that will run" in (ROOT / "packaging" / "usb" / tool).read_text()
+        text = (ROOT / "packaging" / "usb" / tool).read_text()
+        assert "Which computer will run printfarm?" in text and "The computer that gets the stick, not this one." in text
 
 
 
@@ -351,7 +380,7 @@ def test_add_slicing_to_the_one_line_docker_way(tmp_path):
     (f2 / "printfarm.env").write_text("X=1\n")
     r = _run_installer(other, 8000, {"FAKE_IMAGE": str(other / "img"), "FAKE_PULL_ID": "sha256:" + "9" * 64},
                        args=("--add", "slicing"))
-    assert r.returncode != 0 and "removed again" in r.stderr and "image rm" in (other / "docker.log").read_text()
+    assert r.returncode != 0 and "The installer removed the download." in r.stderr and "image rm" in (other / "docker.log").read_text()
     assert (f2 / "printfarm.env").read_text() == "X=1\n" and not (f2 / ".env").exists()
     # Not installed here
     none = tmp_path / "none"
@@ -451,3 +480,381 @@ def test_a_new_compose_replaces_a_stale_slicer_pin(tmp_path):
         assert (folder / "slicer.version").read_text() == "kept"
     finally:
         srv.shutdown()
+
+
+def _stick_bundle(stick: Path, slicer: bool = True, extras: bool = False) -> None:
+    """A USB stick as printfarm-stick makes it for a Mac or a Windows PC: the Docker folder with its SHA256SUMS, and
+    automatic slicing in slicer/ and third-party/ (operator 2026-12-18)."""
+    import hashlib
+    b = stick / "printfarm-docker-9.9.9"
+    b.mkdir(parents=True)
+    d = ROOT / "packaging" / "docker"
+    (b / "compose.yaml").write_text("services:\n  printfarm:\n    image: printfarm:9.9.9\n", encoding="utf-8")
+    (b / "compose.ghcr.yaml").write_bytes((d / "compose.ghcr.yaml").read_bytes())
+    (b / "printfarm.env").write_bytes((d / "printfarm.env").read_bytes())
+    (b / "printfarm-9.9.9-arm64.tar").write_bytes(b"image")
+    app = b"orca appimage"
+    (b / "slicer.txt").write_text(
+        "SLICER_IMAGE=ghcr.io/graabror/printfarm-slicer:2.0.0\nSLICER_IMAGE_ID_amd64=sha256:aaa\n"
+        "SLICER_IMAGE_ID_arm64=sha256:bbb\n"
+        f"APPIMAGE_arm64=Orca-arm64.AppImage {len(app)} {hashlib.sha256(app).hexdigest()}\n", encoding="utf-8")
+    names = ["compose.yaml", "compose.ghcr.yaml", "printfarm.env", "printfarm-9.9.9-arm64.tar", "slicer.txt"]
+    if extras:  # the camera add-on and the full OrcaSlicer (operator 2026-12-18)
+        arc = b"ffmpeg archive"
+        (b / "compose.addons.yaml").write_bytes((d / "compose.addons.yaml").read_bytes())
+        (b / "ffmpeg.txt").write_text(
+            "FFMPEG_VERSION=9.1\nFFMPEG_RELEASE=https://example.invalid/\nFFMPEG_SOURCE=src\nFFMPEG_BUILD_SOURCE=build\n"
+            "FFMPEG_LICENCE=LGPL-3.0\n"
+            f"FFMPEG_arm64=ffmpeg-9.1-linuxarm64.tar.xz {len(arc)} {hashlib.sha256(arc).hexdigest()} "
+            f"{hashlib.sha256(b'ffmpeg program').hexdigest()}\n")
+        names += ["compose.addons.yaml", "ffmpeg.txt"]
+        (stick / "third-party" / "ffmpeg" / "arm64").mkdir(parents=True)
+        (stick / "third-party" / "ffmpeg" / "arm64" / "ffmpeg-9.1-linuxarm64.tar.xz").write_bytes(arc)
+        orca = stick / "third-party" / "orcaslicer-arm64.tar"
+        orca.write_bytes(b"orca gui image")
+        orca.with_suffix(".txt").write_text(f"SHA256: {hashlib.sha256(b'orca gui image').hexdigest()}  {orca.name}\n")
+    (b / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((b / n).read_bytes()).hexdigest()}  {n}\n" for n in names))
+    if slicer:
+        (stick / "slicer").mkdir()
+        tar = stick / "slicer" / "printfarm-slicer-2.0.0-arm64.tar"
+        tar.write_bytes(b"slicer image")
+        tar.with_suffix(".txt").write_text(f"SHA256: {hashlib.sha256(b'slicer image').hexdigest()}  {tar.name}\n")
+        (stick / "third-party").mkdir(exist_ok=True)
+        (stick / "third-party" / "Orca-arm64.AppImage").write_bytes(app)
+
+
+def test_the_docker_installer_installs_from_a_usb_stick_with_no_internet(tmp_path):
+    """A Mac or a Windows PC with Docker Desktop, from a stick (operator 2026-12-18): nothing fetched, the image loaded
+    and named as on ghcr.io (so a later run of the line updates it), the version in .env, automatic slicing from the
+    stick, and Login required, as always under Docker Desktop. Only simulated: a stand-in for docker on this Mac."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        stick = tmp_path / "STICK"
+        _stick_bundle(stick)
+        image = tmp_path / "slicer-image"
+        image.write_text("sha256:bbb")  # what docker load of the slicer gives
+        env = {"FAKE_IMAGE": str(image), "PRINTFARM_INSTALL_SOURCE": "http://127.0.0.1:9/nothing-here"}
+        r = _run_installer(tmp_path, port, env, args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        folder = tmp_path / "home" / "printfarm"
+        calls = (tmp_path / "docker.log").read_text(encoding="utf-8")
+        assert f"load -i {stick}/printfarm-docker-9.9.9/printfarm-9.9.9-arm64.tar" in calls
+        assert "tag printfarm:9.9.9 ghcr.io/graabror/printfarm:9.9.9" in calls
+        assert f"load -i {stick}/slicer/printfarm-slicer-2.0.0-arm64.tar" in calls
+        assert "pull" not in calls and "compose up -d slicer" in calls and "compose up -d printfarm" in calls
+        assert (folder / "compose.yaml").read_bytes() == (ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_bytes()
+        dotenv = (folder / ".env").read_text()
+        assert "PRINTFARM_TAG=9.9.9" in dotenv and f"PRINTFARM_HOST_PORT={port}" in dotenv and "COMPOSE_PROFILES=slicer" in dotenv
+        penv = (folder / "printfarm.env").read_text()
+        assert "PRINTFARM_REQUIRE_LOGIN=all" in penv and "PRINTFARM_SLICER_URL=http://slicer:8091" in penv
+        assert re.search(r"^PRINTFARM_SLICER_KEY=[0-9a-f]{64}$", penv, re.M)
+        assert (folder / "slicer-data" / "Orca-arm64.AppImage").read_bytes() == b"orca appimage"
+        assert '"version": "2.0.0"' in (folder / "slicer.version").read_text()
+        assert "Installing from the USB stick" in r.stdout and "Automatic slicing is added from the USB stick" in r.stdout
+        assert "Anyone who can open the address can do this until an account exists." in r.stdout
+        assert "setup-code" not in r.stdout + calls
+    finally:
+        srv.shutdown()
+
+
+def test_a_damaged_usb_stick_installs_nothing(tmp_path):
+    stick = tmp_path / "STICK"
+    _stick_bundle(stick, slicer=False)
+    (stick / "printfarm-docker-9.9.9" / "printfarm.env").write_text("changed\n")
+    r = _run_installer(tmp_path, 8000, {}, args=("--from", str(stick)))
+    assert r.returncode != 0 and "printfarm.env on the USB stick is missing or damaged." in r.stderr
+    calls = (tmp_path / "docker.log").read_text(encoding="utf-8")
+    assert "load" not in calls and "up -d" not in calls
+    # A stick for another processor: said plainly
+    stick2 = tmp_path / "STICK2"
+    _stick_bundle(stick2, slicer=False)
+    (tmp_path / "b").mkdir()
+    r = _run_installer(tmp_path / "b", 8000, {"FAKE_ARCH": "x86_64"}, args=("--from", str(stick2)))
+    assert r.returncode != 0 and "no printfarm for this computer's processor (amd64)" in r.stderr
+    # No slicing on the stick: printfarm alone, and where to add it later
+    stick3 = tmp_path / "STICK3"
+    _stick_bundle(stick3, slicer=False)
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        (tmp_path / "c").mkdir()
+        r = _run_installer(tmp_path / "c", srv.server_address[1], {}, args=("--from", str(stick3)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "The stick has no slicer for arm64." in r.stdout
+        assert "up -d slicer" not in (tmp_path / "c" / "docker.log").read_text()
+    finally:
+        srv.shutdown()
+
+
+def test_the_camera_and_the_full_orcaslicer_from_a_usb_stick_under_docker_desktop(tmp_path):
+    """Operator 2026-12-18: under Docker Desktop the camera add-on and the full OrcaSlicer work too. From the stick:
+    compose.override.yaml from compose.addons.yaml (compose.yaml stays as the line gives it), ffmpeg checked and
+    unpacked in printfarm's own image, the OrcaSlicer image for this processor loaded, the gate's key and the
+    orca-gui profile. Only simulated: a stand-in for docker on this Mac."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        stick = tmp_path / "STICK"
+        _stick_bundle(stick, slicer=False, extras=True)
+        r = _run_installer(tmp_path, srv.server_address[1], {"FAKE_MEM": "2000000000"}, args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        folder = tmp_path / "home" / "printfarm"
+        calls = (tmp_path / "docker.log").read_text(encoding="utf-8")
+        assert (folder / "compose.override.yaml").read_bytes() == (ROOT / "packaging" / "docker" / "compose.addons.yaml").read_bytes()
+        assert (folder / "compose.yaml").read_bytes() == (ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_bytes()
+        assert (folder / "addons" / "ffmpeg").read_bytes() == b"ffmpeg program" and os.access(folder / "addons" / "ffmpeg", os.X_OK)
+        assert (folder / "addons" / "ffmpeg-LICENSE.txt").read_text() == "licence text"
+        assert "LGPL-3.0" in (folder / "addons" / "ffmpeg-SOURCE-CODE.txt").read_text()
+        assert f"load -i {stick}/third-party/orcaslicer-arm64.tar" in calls and "ghcr.io/graabror/printfarm:9.9.9" in calls
+        assert "compose up -d orca-gui orca-gate" in calls and "pull" not in calls
+        penv = (folder / "printfarm.env").read_text()
+        assert re.search(r"^PRINTFARM_ORCA_GATE_KEY=[0-9a-f]{64}$", penv, re.M)
+        assert "PRINTFARM_ORCA_GATE_PORT=8443" in penv and "PRINTFARM_ORCA_EXCHANGE=/exchange" in penv
+        assert "COMPOSE_PROFILES=orca-gui" in (folder / ".env").read_text()
+        assert all((folder / d).is_dir() for d in ("orca-gui-data", "orca-gate-data", "orca-exchange"))
+        # Docker Desktop with too little memory: said, with where to change it
+        assert "the full OrcaSlicer needs about 4 GB of memory in Docker, and Docker has 2 GB." in r.stdout
+        assert "Settings > Resources > Memory" in r.stdout
+    finally:
+        srv.shutdown()
+
+
+def test_a_bad_camera_add_on_on_the_stick_never_stops_the_installation(tmp_path):
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        stick = tmp_path / "STICK"
+        _stick_bundle(stick, slicer=False, extras=True)
+        (stick / "third-party" / "ffmpeg" / "arm64" / "ffmpeg-9.1-linuxarm64.tar.xz").write_bytes(b"changed")
+        (stick / "third-party" / "orcaslicer-arm64.tar").unlink()
+        r = _run_installer(tmp_path, srv.server_address[1], {}, args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "The camera add-on was not added: ffmpeg-9.1-linuxarm64.tar.xz does not match its checksum" in r.stdout
+        assert not (tmp_path / "home" / "printfarm" / "addons" / "ffmpeg").exists()
+        # A compose.override.yaml of the person's own is never replaced
+        (tmp_path / "b").mkdir()
+        own = tmp_path / "b" / "home" / "printfarm"
+        own.mkdir(parents=True)
+        (own / "compose.override.yaml").write_text("services: {}\n")
+        stick2 = tmp_path / "STICK2"
+        _stick_bundle(stick2, slicer=False, extras=True)
+        r = _run_installer(tmp_path / "b", srv.server_address[1], {}, args=("--from", str(stick2)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (own / "compose.override.yaml").read_text() == "services: {}\n" and "is your own" in r.stdout
+    finally:
+        srv.shutdown()
+
+
+def test_the_camera_and_the_full_orcaslicer_can_be_added_later_with_the_line(tmp_path):
+    """--add camera and --add orca, online: ffmpeg from its release page as ffmpeg.lock names it (here a folder), and
+    the OrcaSlicer image pulled for this processor."""
+    import hashlib
+    import json
+    port = 8000
+    r = _run_installer(tmp_path, port, {}, args=("--add", "camera"))
+    assert r.returncode != 0 and "printfarm is not installed in" in r.stderr
+    folder = tmp_path / "home" / "printfarm"
+    folder.mkdir(parents=True)
+    (folder / "compose.yaml").write_bytes((ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_bytes())
+    (folder / "printfarm.env").write_text("PRINTFARM_REQUIRE_LOGIN=all\n")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "compose.addons.yaml").write_bytes((ROOT / "packaging" / "docker" / "compose.addons.yaml").read_bytes())
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    (rel / "ff-arm64.tar.xz").write_bytes(b"ffmpeg archive")
+    lock = json.loads((ROOT / "packaging" / "docker" / "ffmpeg.lock").read_text())
+    lock["release"] = rel.as_uri() + "/"
+    lock["archive"]["arm64"] = {"name": "ff-arm64.tar.xz", "size": 14, "sha256": hashlib.sha256(b"ffmpeg archive").hexdigest(),
+                                "ffmpeg_sha256": hashlib.sha256(b"ffmpeg program").hexdigest()}
+    (src / "ffmpeg.lock").write_text(json.dumps(lock, indent=1))
+    env = {"PRINTFARM_INSTALL_SOURCE": src.as_uri()}
+    r = _run_installer(tmp_path, port, env, args=("--add", "camera"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (folder / "addons" / "ffmpeg").read_bytes() == b"ffmpeg program" and (folder / "compose.override.yaml").is_file()
+    assert "Pictures from X1, H2 and P2S cameras now work." in r.stdout
+    r = _run_installer(tmp_path, port, env, args=("--add", "orca"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "docker.log").read_text()
+    assert "compose --profile orca-gui pull orca-gui" in calls and "COMPOSE_PROFILES=orca-gui" in (folder / ".env").read_text()
+    assert "the full OrcaSlicer needs about" not in r.stdout  # 8 GB in Docker: enough
+    r = _run_installer(tmp_path, port, env, args=("--add", "something"))
+    assert r.returncode != 0 and "--add knows these add-ons: slicing, camera, orca" in r.stderr
+
+
+def test_the_add_ons_file_is_the_bundles_orcaslicer_for_the_line():
+    """compose.addons.yaml has the same OrcaSlicer and gate as the files' compose.yaml, with the gate from ghcr.io."""
+    d = ROOT / "packaging" / "docker"
+    add = (d / "compose.addons.yaml").read_text()
+    files = (d / "compose.yaml").read_text()
+    sect = lambda t, a, b: t[t.index(a):t.index(b)]
+    assert sect(add, "  orca-gui:\n", "  orca-gate:\n") == sect(files, "  orca-gui:\n", "  orca-gate:\n")
+    assert add[add.index("networks:\n  orca:"):] == files[files.index("networks:\n  orca:"):]
+    gate, fgate = sect(add, "  orca-gate:\n", "\nnetworks:"), sect(files, "  orca-gate:\n", "\nnetworks:")
+    assert "image: ghcr.io/graabror/printfarm:${PRINTFARM_TAG:-latest}" in gate and '"0.0.0.0:8443:8443"' in gate
+    keep = lambda t: [l for l in t.splitlines() if not any(k in l for k in ("image:", "pull_policy", "env_file", "path: printfarm.env",
+                                                                            "required: false", "8443:8443"))]
+    assert keep(gate) == keep(fgate)
+    assert "  printfarm:\n    volumes:\n      - ./addons:/opt/addons:ro" in add and "      - ./orca-exchange:/exchange" in add
+
+
+def test_a_second_install_from_a_newer_stick_moves_to_its_version(tmp_path):
+    import hashlib
+    """Kvalitet M1: a second --from found compose.yaml there already and died on an unset variable. Now it goes on,
+    and .env names the newer stick's version."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        stick = tmp_path / "STICK"
+        _stick_bundle(stick, slicer=False)
+        r = _run_installer(tmp_path, srv.server_address[1], {}, args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        folder = tmp_path / "home" / "printfarm"
+        assert "PRINTFARM_TAG=9.9.9" in (folder / ".env").read_text()
+        b = next(stick.glob("printfarm-docker-*"))
+        for f in b.iterdir():  # the same stick, made again for version 9.9.10
+            if f.is_file() and f.suffix in (".yaml", ".txt", "") and f.name != "SHA256SUMS":
+                f.write_text(f.read_text().replace("9.9.9", "9.9.10"))
+        tar = b / "printfarm-9.9.9-arm64.tar"
+        tar.rename(b / "printfarm-9.9.10-arm64.tar")
+        sums = (b / "SHA256SUMS").read_text().replace("9.9.9", "9.9.10")
+        lines = []
+        for line in sums.splitlines():
+            h, name = line.split(maxsplit=1)
+            f = b / name.lstrip("*")
+            lines.append(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {name}" if f.is_file() else line)
+        (b / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+        b.rename(stick / "printfarm-docker-9.9.10")
+        r = _run_installer(tmp_path, srv.server_address[1], {}, args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "unbound" not in r.stderr and "PRINTFARM_TAG=9.9.10" in (folder / ".env").read_text()
+        assert "compose.yaml is here already and is left as it is." in r.stdout
+    finally:
+        srv.shutdown()
+
+
+def test_docker_desktop_for_linux_gets_login_required_too(tmp_path):
+    """Kvalitet N2: Docker Desktop is found from docker info, not only from a Mac's uname."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        r = _run_installer(tmp_path, srv.server_address[1], {"FAKE_LINUX": "1", "FAKE_OS": "Docker Desktop"})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "PRINTFARM_REQUIRE_LOGIN=all" in (tmp_path / "home" / "printfarm" / "printfarm.env").read_text()
+        r = _run_installer(tmp_path / "b", srv.server_address[1], {"FAKE_LINUX": "1"}) if (tmp_path / "b").mkdir() is None else None
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "PRINTFARM_REQUIRE_LOGIN=all" not in (tmp_path / "b" / "home" / "printfarm" / "printfarm.env").read_text()
+    finally:
+        srv.shutdown()
+
+
+def test_a_new_install_with_the_line_adds_the_camera_unless_told_otherwise(tmp_path):
+    import hashlib
+    """Operator 2026-12-18: a new install with the line asks for the add-ons as the Linux installer does (camera yes,
+    the full OrcaSlicer no); with no keyboard the recommended choices apply; PRINTFARM_ADDONS answers ahead. Here
+    without a keyboard, ffmpeg from a release folder as ffmpeg.lock names it."""
+    import json
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        src = tmp_path / "src"
+        src.mkdir()
+        for f in (ROOT / "packaging" / "docker").iterdir():
+            if f.is_file():
+                (src / f.name).write_bytes(f.read_bytes())
+        rel = tmp_path / "rel"
+        rel.mkdir()
+        (rel / "ff-arm64.tar.xz").write_bytes(b"ffmpeg archive")
+        lock = json.loads((src / "ffmpeg.lock").read_text())
+        lock["release"] = rel.as_uri() + "/"
+        lock["archive"]["arm64"] = {"name": "ff-arm64.tar.xz", "size": 14,
+                                    "sha256": hashlib.sha256(b"ffmpeg archive").hexdigest(),
+                                    "ffmpeg_sha256": hashlib.sha256(b"ffmpeg program").hexdigest()}
+        (src / "ffmpeg.lock").write_text(json.dumps(lock, indent=1))
+        env = {"PRINTFARM_INSTALL_SOURCE": src.as_uri()}
+        script = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+        e = {k: v for k, v in env.items()}
+        r = _run_installer(tmp_path, srv.server_address[1], {**e, "PRINTFARM_ADDONS": "camera"})
+        assert r.returncode == 0, r.stdout + r.stderr
+        folder = tmp_path / "home" / "printfarm"
+        assert (folder / "addons" / "ffmpeg").read_bytes() == b"ffmpeg program"
+        assert (folder / "compose.override.yaml").is_file() and "orca-gui" not in (folder / ".env").read_text() \
+            if (folder / ".env").exists() else True
+        calls = (tmp_path / "docker.log").read_text()
+        assert calls.index("compose pull printfarm") < calls.index("python3")
+        # PRINTFARM_ADDONS=none: nothing added, and no question
+        (tmp_path / "b").mkdir()
+        r = _run_installer(tmp_path / "b", srv.server_address[1], {**e, "PRINTFARM_ADDONS": "none"})
+        assert r.returncode == 0 and not (tmp_path / "b" / "home" / "printfarm" / "addons").exists()
+        r = _run_installer(tmp_path / "b", srv.server_address[1], {**e, "PRINTFARM_ADDONS": "printer"})
+        assert "PRINTFARM_ADDONS knows: none, slicing, camera, orca" not in r.stderr  # not a new install: not asked
+        # The question's words and defaults, and no question without a keyboard
+        assert 'note "  The camera: yes. Pictures from X1, H2 and P2S printers (P1 and A1 do not need it)."' in script
+        assert 'note "  The full OrcaSlicer in the browser: no. For those who want to fix a model by hand."' in script
+        assert 'yn y "Add the camera' in script and 'yn n "Add the full OrcaSlicer' in script
+        assert '[ -n "$FROM" ] || ask_addons' in script
+    finally:
+        srv.shutdown()
+
+
+def test_the_powershell_line_survives_windows_powershell_5_1():
+    """Kvalitet M2 and L: Windows PowerShell 5.1 passes a double quote inside an argument to a native program
+    unescaped, and with ErrorActionPreference Stop turns a native program's redirected stderr into an error that stops
+    the script. The ffmpeg unpacker goes as base64 with no double quote, and stderr is redirected only in Dk and
+    Dk-Quiet, under Continue. Read only: there is no PowerShell here."""
+    ps = (ROOT / "packaging" / "docker" / "install-docker.ps1").read_text()
+    a = ps.index("$py = (@(")
+    py = ps[a:ps.index("-join", a)]
+    assert '"' not in py and "import shutil, sys, tarfile" in py
+    run = next(l for l in ps.splitlines() if "/opt/printfarm/python/bin/python3" in l and "run --rm" in l)
+    assert "-c \"exec(__import__('base64').b64decode('$b64'))\"" in run and "-c $script" not in ps
+    helpers = [l for l in ps.splitlines() if re.search(r"2>\s*\$null|\*>\s*\$null", l)]
+    assert helpers == ["  try { & docker @args 2>$null } finally { $ErrorActionPreference = $eap }",
+                       "  try { & docker @args *> $null } finally { $ErrorActionPreference = $eap }"], helpers
+    assert "'{{.Label \"" not in ps  # a format with double quotes inside does not reach docker on 5.1
+    # the add-on question, as in the shell line
+    for words in ("The camera: yes. Pictures from X1, H2 and P2S printers (P1 and A1 do not need it).",
+                  "The full OrcaSlicer in the browser: no. For those who want to fix a model by hand.",
+                  "PRINTFARM_ADDONS knows: none, slicing, camera, orca", "1) Use the recommended choices",
+                  "Automatic slicing: $(if ($slDef)", "try { Add-Slicing $source $dir } catch",
+                  "if (-not $from) { Ask-Addons $dir }", "$orcaAdded = Net-Extras $source $dir"):
+        assert words in ps, words
+
+
+def test_a_new_install_with_the_line_can_add_automatic_slicing_and_a_failure_never_stops_it(tmp_path):
+    """Operator 2026-12-18: automatic slicing is in the add-on question too, as on Linux (yes unless the machine is
+    too small). Added after the image is fetched, as --add slicing does it; when it cannot be added, printfarm is
+    installed without it and the line says so."""
+    import json as _json
+    real = _json.loads((ROOT / "packaging" / "docker" / "slicer.version").read_text())
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        env = {"PRINTFARM_ADDONS": "slicing", "FAKE_IMAGE": str(tmp_path / "img"), "FAKE_PULL_ID": real["images"]["arm64"]}
+        r = _run_installer(tmp_path, srv.server_address[1], env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        folder = tmp_path / "home" / "printfarm"
+        assert "PRINTFARM_SLICER_URL=http://slicer:8091" in (folder / "printfarm.env").read_text()
+        assert "COMPOSE_PROFILES=slicer" in (folder / ".env").read_text() and "Automatic slicing is added" in r.stdout
+        assert "restarts printfarm for about a minute" not in r.stdout and "printfarm is running" in r.stdout
+        calls = (tmp_path / "docker.log").read_text()
+        assert calls.index("compose pull printfarm") < calls.index("compose --profile slicer pull slicer")
+        # The image fetched is not the pinned one: removed, said, and printfarm is installed all the same
+        (tmp_path / "b").mkdir()
+        r = _run_installer(tmp_path / "b", srv.server_address[1], {**env, "FAKE_IMAGE": str(tmp_path / "b" / "img"),
+                                                                     "FAKE_PULL_ID": "sha256:" + "0" * 64})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "Automatic slicing was not added. printfarm is installed without it. Later: --add slicing" in r.stdout
+        assert "printfarm is running" in r.stdout
+    finally:
+        srv.shutdown()
+
+
+def test_automatic_slicing_is_asked_with_the_linux_installers_words():
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+    assert 'note "  Automatic slicing: $SL_DEF. printfarm makes the print file itself from a 3D model."' in sh
+    assert 'note "    Why not: $SL_WHY"' in sh and "-lt 1800000000" in sh and "-lt 2500000" in sh
+    linux = (ROOT / "packaging" / "usb" / "install-linux.sh").read_text()
+    assert 'note "  Automatic slicing: $SL_DEF. printfarm makes the print file itself from a 3D model."' in linux

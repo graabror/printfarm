@@ -323,7 +323,7 @@ def test_add_form_has_kind_and_open_fields_and_a_new_location(client, services):
     repo = StockRepo(services.db)
     row = repo.part_rows()["rows"][0]
     assert (row["category"], row["price"], row["order_up_to"], row["unit"]) == ("consumable", 12.5, 10, "pieces")
-    # Kind in Norwegian is understood too, and an own kind becomes an option
+    # A kind that is not one of the app's own becomes an option of its own
     client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "kind": "Reservedelskasse", "name": "Box",
                                     "where": "Drawer 3", "qty": "1"})
     assert "Reservedelskasse" in repo.options()["kind"]

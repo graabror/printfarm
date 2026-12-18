@@ -107,7 +107,8 @@ def test_a_start_with_nobody_logging_in_and_access_from_outside_turns_the_latter
     with c:
         page = c.get("/attention").text
         assert "Access from outside was turned off at start-up" in page
-        c.post("/admin/remote", data={"csrf": _csrf(c.get("/admin/remote").text), "access": "1"})
+        c.post("/admin/remote", data={"csrf": _csrf(c.get("/admin/remote").text), "access": "2", "outside": "0",
+                                      "local": "open"})
     c, access = _client(svc, mode="off", local=True)
     with c:
         assert "Access from outside was turned off at start-up" not in c.get("/attention").text
@@ -117,6 +118,7 @@ def test_a_start_with_nobody_logging_in_and_access_from_outside_turns_the_latter
     c, access = _client(svc, mode="off", local=True)  # forced off again
     with c:
         assert "Access from outside was turned off at start-up" in c.get("/attention").text
+    svc.db.execute("DELETE FROM settings WHERE key = 'access.login_mode'")  # the answer saved above, so the env counts
     c, access = _client(svc, mode="remote", local=True)
     with c:
         login(c)
@@ -213,8 +215,8 @@ def test_a_stricter_choice_needs_an_administrator_to_log_in_with(tmp_path):
     with c:
         page = c.get("/setup?step=2").text  # login off: this device is an administrator without logging in
         assert "Make one first" in page
-        for box in ("local", "outside"):
-            r = c.post("/admin/remote", data={"csrf": _csrf(page), "access": "1", box: "1", "next": "/setup?step=2"})
+        for answer in ({"outside": "0", "local": "login"}, {"outside": "1", "local": "open"}):
+            r = c.post("/admin/remote", data={"csrf": _csrf(page), "access": "2", **answer, "next": "/setup?step=2"})
             assert access.mode == "off" and "Make an administrator first" in r.text
 
 

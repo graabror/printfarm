@@ -9,7 +9,7 @@ A text counts as used when one of these holds:
 - it belongs to a family that is stored in the database (events and reasons). Rows written by an earlier
   version must still be readable, so those texts stay even when no code writes them any more.
 
-Texts that fail all four are dead: remove them from en.json, nb.json and uk.json.
+Texts that fail all four are dead: remove them from en.json and uk.json.
 """
 from __future__ import annotations
 

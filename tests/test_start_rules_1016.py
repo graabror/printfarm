@@ -273,8 +273,11 @@ def test_circuits_page_is_a_feature_and_saves(web):
         login(c)
         assert c.get("/admin/power-circuits").status_code == 404  # off by default
         page = c.get("/admin/start-rules")
-        assert "Power circuits are switched off" in page.text
+        assert "Power circuits are switched off" not in page.text  # not finished: no hint to a feature not offered
+        c.app.state.features.preview = frozenset({"power_circuits"})  # not finished: listed as for a tester
+        assert "Power circuits are switched off" in c.get("/admin/start-rules").text
         feats = c.get("/admin/features")
+        assert 'name="power_circuits"' in feats.text
         c.post("/admin/features", data={"csrf": csrf_of(feats.text), "power_circuits": "1", "stats": "1", "stock": "1",
                                         "slicing": "1", "feedback": "1"})
         c.app.state.racks.add_sim("Sim A")

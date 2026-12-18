@@ -56,7 +56,7 @@ How the stock page works. Built 2026-12-03 (L1–L3) and extended in 1.0.16 (the
 ## Import (1.0.16)
 
 - **⋯ › Import** (operators) reads a CSV file with the same columns as the export, and shows a preview before anything is saved: "12 new, 30 changed, 0 the same, 2 with errors", with each row, its line in the file, what changes and the count before → after. **Save** saves the new and changed rows in one transaction; rows with errors are skipped. **Cancel** throws the file away.
-- Headings may be in English, Norwegian or Ukrainian; the order does not matter; a column left out is not changed on an existing item. Filament needs Manufacturer, Material, Colour, Spool (g), Location and Quantity; parts and supplies need Part, Location and Quantity. "Total (g)" and "Stock level" are skipped.
+- Headings may be in English or Ukrainian; the order does not matter; a column left out is not changed on an existing item. Filament needs Manufacturer, Material, Colour, Spool (g), Location and Quantity; parts and supplies need Part, Location and Quantity. "Total (g)" and "Stock level" are skipped.
 - **Quantity** is the number at that location after the import (not a number to add). A location that does not exist is made. Kind accepts the names in every language, and an own kind. "All" (in any language) in Fits means all models.
 - Safety: at most 2 MB (3 MB for the whole upload, refused before it is read) and 5 000 rows. UTF-8 with or without BOM and UTF-16 with BOM are read as they are; any other file is read as Windows-1252 and the preview says to check the letters. An Excel file, or a file with NUL bytes, is refused with a message to save it as "CSV UTF-8". Semicolon, comma or tab is found from the heading. The apostrophe the export puts before `=`, `+`, `-` and `@` is taken away again; such text is stored as text, shown escaped and given the apostrophe again in the next export. The same item and location twice in one file is an error on the second line.
 - A read file waits in `stock_batches` (state `pending`) for the person who uploaded it, and is dropped when they upload another or after 24 hours. Saving gives the import an entry in History, with what is needed to undo it.
@@ -75,7 +75,7 @@ How the stock page works. Built 2026-12-03 (L1–L3) and extended in 1.0.16 (the
 
 ## Stock settings (1.0.16)
 
-`/stock/settings`, in the Settings menu under Features, for operators and administrators, only while Stock is on. Sections: **Locations and shelves** (name and area; delete for administrators when empty), **Kinds, types and units** (see Open choices), **Labels** (format and the address in the QR code; administrators only), **Import and export**, **Warnings** and **Counting**. The settings are `stock.count_mode` (0), `stock.attention` (1), `stock.notify` (1), `stock.label_format` (`a4`) and `stock.label_base` (empty) in the settings table.
+`/stock/settings`, in the Settings menu under Production, for operators and administrators, only while Stock is on. Sections: **Locations and shelves** (name and area; delete for administrators when empty), **Kinds, types and units** (see Open choices), **Labels** (format and the address in the QR code; administrators only), **Import and export**, **Warnings** and **Counting**. The settings are `stock.count_mode` (0), `stock.attention` (1), `stock.notify` (1), `stock.label_format` (`a4`) and `stock.label_base` (empty) in the settings table.
 
 ## Code
 

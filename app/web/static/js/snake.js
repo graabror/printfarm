@@ -1,5 +1,5 @@
-// A hidden game: a snake game on a green LCD. common.js counts the clicks on the farm's name and loads this file,
-// with the window from /snake, on the seventh; nothing of it is on a page before that. It touches nothing about
+// A hidden game: a snake game on a green LCD. common.js loads this file, with the window from /snake, on the seventh
+// quick click on the version on About or on a code typed on the keyboard; nothing of it is on a page before that. It touches nothing about
 // printers, prints or the queue, and sends nothing anywhere: the best scores stay in this browser (localStorage).
 // While it is open it keeps the keys to itself, and when it is closed the page's own keys work as before.
 (function () {
@@ -13,7 +13,7 @@
   function get(store, k) { try { return window[store].getItem(k); } catch (e) { return null; } }
   function put(store, k, v) { try { window[store].setItem(k, v); } catch (e) { /* no storage: the game still works */ } }
 
-  var brand = document.querySelector(".brand a");
+  var back = null;  // what had the focus when the game opened; it gets it back when the game closes
   if (!document.getElementById("snakeTpl")) return;
   window.pfSnake = { open: open };
 
@@ -69,7 +69,7 @@
     if (saved && /^[A-Z]{3}$/.test(saved)) initials = saved;
 
     dlg.addEventListener("keydown", onKey);
-    dlg.addEventListener("close", function () { stop(); show("start"); if (brand) brand.focus(); });
+    dlg.addEventListener("close", function () { stop(); show("start"); if (back && back.focus && document.contains(back)) back.focus(); });
     dlg.addEventListener("click", function (e) {
       if (e.target === dlg) {  // a click on the dark area around the window
         var r = dlg.getBoundingClientRect();
@@ -123,6 +123,7 @@
   function open() {
     if (!dlg) build();
     if (dlg.open) return;
+    back = document.activeElement;
     dlg.showModal();
     show("start");
     size();

@@ -661,3 +661,56 @@ def test_the_load_test_reports_the_pages_block_as_the_median_of_three_rounds():
     report = json.loads(text[text.index("{"):])
     rounds = report["pages_event_loop_max_block_ms_rounds"]
     assert len(rounds) == 3 and report["pages_event_loop_max_block_ms"] == statistics.median(rounds)
+
+
+def test_the_start_up_objects_are_frozen_once_per_process():
+    """Pi load test 2026-12-18: gc.freeze() after start-up shortens the full collections; a second call would freeze
+    what later app instances made, so it does nothing. In a process of its own, so the tests' objects stay unfrozen."""
+    import subprocess
+    import sys
+    code = ("import gc; from app.web import app as web; first = web.freeze_startup_objects(); n = gc.get_freeze_count(); "
+            "print(first, n > 0, web.freeze_startup_objects(), gc.get_freeze_count() == n)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert out.stdout.split() == ["True", "True", "False", "True"], out.stderr
+
+
+def test_an_app_made_for_the_tests_does_not_freeze(services, clock):
+    """Kvalitet 2026-12-18: the first test app's start-up froze every earlier test's objects. Only create_app(
+    freeze_gc=True) freezes, which app/main.py and scripts/loadtest.py use."""
+    import gc
+    m, _ = make_manager(clock, [PrinterConfig(id="g1", name="G1", vendor="bambu", model="P1S", transport="sim",
+                                              stale_after_s=30)])
+    before = gc.get_freeze_count()
+    with TestClient(create_app(m, services.auth, services.repo, start_manager=False)) as c:
+        login(c)
+    assert gc.get_freeze_count() == before
+
+
+def test_the_load_test_counts_the_block_of_one_request_not_of_three_in_a_row():
+    """Pi load test 2026-12-18: the three calls of a page were one block for the loop watcher (no I/O between them)."""
+    import asyncio
+    import importlib.util
+    import time as _time
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("loadtest", Path(__file__).resolve().parent.parent / "scripts" / "loadtest.py")
+    lt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lt)
+
+    class Slow:  # a call that blocks the loop for 40 ms, as a page build does
+        async def get(self, _path):
+            _time.sleep(0.04)
+            return type("R", (), {"content": b"x" * 2048, "status_code": 200})()
+
+    async def run():
+        stop, lag = asyncio.Event(), {}
+        watcher = asyncio.ensure_future(lt.loop_lag(stop, lag))
+        await asyncio.sleep(0.03)
+        got = await lt.timed_get(Slow(), "/x")
+        await asyncio.sleep(0.03)
+        stop.set()
+        await watcher
+        return got, lag["max_ms"]
+
+    got, block = asyncio.run(run())
+    assert 35 <= got["ms"] < 100 and got["first_ms"] >= 35  # the pause between the calls (20 ms) is not in the time
+    assert block < 100  # one call (about 40 ms), not three in a row (about 120 ms)

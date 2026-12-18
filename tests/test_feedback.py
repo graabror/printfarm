@@ -32,21 +32,21 @@ def test_send_list_and_export(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         home = c.get("/")
-        assert 'id="feedbackBtn"' in home.text and "Tilbakemelding" in home.text
+        assert 'id="feedbackBtn"' in home.text and "Відгук" in home.text
         tok = _token(home.text)
         assert c.post("/api/feedback", data={"text": "x"}).status_code == 403  # CSRF
         r = c.post("/api/feedback", headers={"X-CSRF-Token": tok},
                    data={"kind": "bug", "text": "Flisen viser feil", "page": "/?x=1",
-                         "client": json.dumps({"width": 1280, "height": 800, "theme": "dark", "lang": "nb",
+                         "client": json.dumps({"width": 1280, "height": 800, "theme": "dark", "lang": "uk",
                                                "browser": "Test", "host": "10.0.0.9", "token": "hemmelig"}),
                          "printers": json.dumps(["p1s", "core", "finnes-ikke"])},
                    files={"screenshot": ("s.png", PNG, "image/png")})
-        assert r.status_code == 200 and r.json()["message"].startswith("Takk!")
+        assert r.status_code == 200 and r.json()["message"].startswith("Дякуємо!")
         assert c.post("/api/feedback", headers={"X-CSRF-Token": tok}, data={"text": "  "}).status_code == 400
         fb = app.state.feedback.list()[0]
-        assert fb["client"] == {"width": 1280, "height": 800, "theme": "dark", "lang": "nb", "browser": "Test"}
+        assert fb["client"] == {"width": 1280, "height": 800, "theme": "dark", "lang": "uk", "browser": "Test"}
         assert [p["name"] for p in fb["printers"]] == [m.configs["p1s"].name, m.configs["core"].name]
         assert "host" not in json.dumps(fb["printers"]) and "serial" not in json.dumps(fb["printers"])
         assert fb["screenshot"] and fb["app_version"]
@@ -95,7 +95,7 @@ def test_mine_export_receipt_and_purge(clock, services, tmp_path):
     store = app.state.feedback
     with TestClient(app) as c:
         login(c, "vera", "viewer-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         tok = _token(c.get("/").text)
         c.post("/api/feedback", headers={"X-CSRF-Token": tok}, data={"kind": "idea", "text": "Mitt ønske"},
                files={"screenshot": ("s.png", PNG, "image/png")})
@@ -103,17 +103,17 @@ def test_mine_export_receipt_and_purge(clock, services, tmp_path):
                   created_by="admin")
         page = c.get("/feedback/mine")
         assert page.status_code == 200 and "Mitt ønske" in page.text and "Noen andres" not in page.text
-        assert "Lagret" in page.text
+        assert "Збережено" in page.text
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
         z = c.post("/feedback/mine/export", data={"csrf": csrf})
         with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
             assert [r["text"] for r in json.loads(zf.read("feedback.json"))["reports"]] == ["Mitt ønske"]
         mine = store.mine("vera")[0]
-        assert mine["receipt"] == "self" and "Eksportert av deg" in c.get("/feedback/mine").text
+        assert mine["receipt"] == "self" and "Експортовано вами" in c.get("/feedback/mine").text
         # a user's own export is only a copy for them: still new for the administrator, and never deleted for it
         # (operator 2026-12-09)
         assert mine["status"] == "new" and not mine["exported_at"]
-        assert "Slettes fra appen" not in c.get("/feedback/mine").text
+        assert "Буде видалено із застосунку" not in c.get("/feedback/mine").text
         assert sorted(r["text"] for r in store.list("new")) == ["Mitt ønske", "Noen andres"]
         assert c.post("/feedback/keep", data={"csrf": csrf, "days": "7"}).status_code == 403  # administrator only
     store.export_zip([mine["id"]], "x")  # the developers fetch: "received" overrides own export

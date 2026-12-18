@@ -2,8 +2,8 @@
 
 Every step only writes settings that exist elsewhere in the app too, and every step can be skipped: someone who
 skips them all has the app exactly as without the setup. It opens by itself once, for an administrator, on a farm
-with no printers and no saved answer; Settings › Running the farm › Setup opens it again at any time, starting
-from the settings as they are now.
+with no printers and no saved answer; "Run the setup wizard again" on Settings › About and setup opens it at any
+time, starting from the settings as they are now.
 """
 from __future__ import annotations
 
@@ -90,6 +90,10 @@ def register(app: Any, *, db: Any, require: Callable, render: Callable, features
         except ValueError:
             return 1
 
+    def asked_now() -> List[str]:
+        """The features step asks what the Features page lists: a hidden feature only while it is on or previewed."""
+        return [q for q in QUESTIONS if (has_jobs or q not in NEEDS_JOBS) and features.listed(q)]
+
     @app.get("/setup", response_class=HTMLResponse)
     async def setup_page(request: Request, step: str = "1") -> HTMLResponse:
         s = require(request, "admin")
@@ -98,7 +102,7 @@ def register(app: Any, *, db: Any, require: Callable, render: Callable, features
         names = printers()
         return render(request, "firstrun.html", s, step=n, steps=STEPS, step_titles=STEP_TITLES, farm_name=farm.get("name", ""),
                       switch=lang_switch(), langs=LANGS, printers=names[:12], printer_count=len(names),
-                      questions=[(q, features.on(q)) for q in QUESTIONS if has_jobs or q not in NEEDS_JOBS],
+                      questions=[(q, features.on(q)) for q in asked_now()],
                       acc=access_ctx(request), admins=auth.active_admins(),
                       anonymous=bool(ident and ident.anonymous), slicing_on=features.on("slicing"),
                       has_jobs=has_jobs, state=setting(db, STATE_KEY))
@@ -120,7 +124,7 @@ def register(app: Any, *, db: Any, require: Callable, render: Callable, features
     async def setup_features(request: Request) -> Response:
         s = require(request, "admin")
         f = await form_with_csrf(request, s)
-        asked = [q for q in QUESTIONS if has_jobs or q not in NEEDS_JOBS]
+        asked = asked_now()
         # Switching Statistics off deletes every statistic, so that is done under Settings › Features, which asks
         # first; here it is only switched on (operator 2026-12-09).
         if features.on("stats"):

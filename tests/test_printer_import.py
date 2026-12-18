@@ -65,12 +65,12 @@ def test_the_template_reads_back_with_its_examples_skipped():
         assert 'state="hidden"' in z.read("xl/workbook.xml").decode()
 
 
-def test_a_filled_xlsx_and_a_semicolon_csv_in_norwegian_give_the_same_table():
+def test_a_filled_xlsx_and_a_semicolon_csv_in_ukrainian_give_the_same_table():
     rows = [HEAD, bambu(), prusa()]
     a = pi.read_table(book(rows))
-    nb = ["Navn", "Produsent", "Modell", "Adresse", "Serienummer", "Tilgangskode", "PrusaLink-brukernavn",
-          "PrusaLink-passord", "Reol", "Etasje", "Plass", "Kort navn", "Mater", "Bare lesing"]
-    csv_text = "﻿" + "\r\n".join(";".join(r) for r in [nb, bambu(), prusa()])
+    uk = ["Назва", "Виробник", "Модель", "Адреса", "Серійний номер", "Код доступу", "Ім'я користувача PrusaLink",
+          "Пароль PrusaLink", "Стелаж", "Рівень", "Позиція", "Коротка назва", "Подавач", "Лише читання"]
+    csv_text = "﻿" + "\r\n".join(";".join(r) for r in [uk, bambu(), prusa()])
     b = pi.read_table(csv_text.encode("utf-8"))
     assert a == b and a[0][0] == 2 and a[0][1]["access_code"] == CODE and a[1][1]["password"] == "prusa-pw-1"
 
@@ -239,7 +239,7 @@ def test_the_list_of_printers_here_has_no_secrets_and_imports_as_unchanged(svc):
     svc.repo.create(PrinterInput(name="=cmd", vendor="bambu", model="P1S", host="192.0.2.10",
                                  serial="TESTSERIAL00001", access_code=CODE))
     raw = pi.template_xlsx(t_en, svc.repo, racks)
-    csv_raw = pi.template_csv(t_en, "nb", svc.repo, racks)
+    csv_raw = pi.template_csv(t_en, "uk", svc.repo, racks)
     assert CODE.encode() not in raw and CODE.encode() not in csv_raw
     assert "'=cmd" in csv_raw.decode("utf-8")  # a spreadsheet does not run it as a formula
     for r in (raw, csv_raw):

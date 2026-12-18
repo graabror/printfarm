@@ -22,24 +22,42 @@ class Page:
     feature: str = ""   # a feature in app/features.py that must be on
     jobs: bool = False  # needs the job system (HAS_JOBS)
     exact: bool = False  # the address must match exactly (otherwise: starts with)
+    parent: str = ""    # key of the page it stands under, indented, when that page is shown too (Slicer link)
     # Text keys the search looks in: a key matches a word that it equals or that it starts with, followed by "."
     # or "_". Written without the dot, so the check for dead texts (tests/test_i18n_unused.py) does not take
     # them for keys built in code. "word:role" limits that part of the page to a role; the longest word wins.
     words: Tuple[str, ...] = field(default=())
 
 
-def _feature_pages() -> List[Page]:
-    """Layout B (operator 2026-12-09): under Features, the overview with the switches and then one page per feature
-    that is on and has settings of its own (app/features.py, REGISTRY). A feature switched off takes its page away."""
-    out = [Page("features", "/admin/features", "features.title", role="admin", words=("features",))]
-    for f in REGISTRY:
-        if f.page is not None:
-            out.append(Page(f.name, f.page.href, f.page.title, role=f.page.role, feature=f.name, jobs=f.jobs,
-                            exact=f.page.exact, words=f.page.words))
+# Slicer link is a part of slicing: it stands indented under Slicing when Slicing is shown (operator 2026-12-18).
+# Not a tab on the Slicing page: an operator sees Slicer link but not Slicing.
+_PARENT = {"slicer_link": "slicing"}
+
+# A feature's own page stands in the menu group of its group on the Features page (Feature.group, operator
+# 2026-12-18), under the same heading. Status and display has only Statistics with a page of its own, so that
+# goes under Administration, beside History. Adding a feature is still one entry in app/features.py.
+_MENU_GROUP = {"production": "features.group.production", "printers": "features.group.printers",
+               "display": "features.group.admin", "admin": "features.group.admin"}
+
+
+def _feature_page(f: Any) -> Page:
+    return Page(f.name, f.page.href, f.page.title, role=f.page.role, feature=f.name, jobs=f.jobs,
+                exact=f.page.exact, words=f.page.words, parent=_PARENT.get(f.name, ""))
+
+
+def _features(group: str) -> List[Page]:
+    """The feature pages of one menu group, in registry order, each one with a parent right after that parent.
+    A page shows while its feature is on; a hidden feature (HIDDEN) that is off is off, so it is not shown either."""
+    pages = [_feature_page(f) for f in REGISTRY
+             if f.page is not None and _MENU_GROUP.get(f.group, "features.group.admin") == group]
+    out = [p for p in pages if not p.parent or p.parent not in {q.key for q in pages}]
+    for child in (p for p in pages if p not in out):
+        out.insert(out.index(next(q for q in out if q.key == child.parent)) + 1, child)
     return out
 
 
-# (group text key or None, pages). Grouped by what one comes to do (operator 2026-12-09).
+# (group text key or None, pages). Grouped by what one comes to do (operator 2026-12-09); the features' own pages
+# stand in those groups too, and the group names are the Features page's (operator 2026-12-18).
 GROUPS: List[Tuple[Optional[str], List[Page]]] = [
     (None, [
         Page("general", "/settings", "settings.general", exact=True,
@@ -47,27 +65,31 @@ GROUPS: List[Tuple[Optional[str], List[Page]]] = [
                     # sections of General that only some roles see (settings.html): searched only for them
                     "pref.switch:admin", "pref.for_everyone:admin")),
     ]),
-    ("settings.group.printers", [
+    ("features.group.printers", [
         Page("printers", "/admin/printers", "nav.printers", role="admin",
              words=("printers", "printer", "setupfile", "pimport")),
         Page("racks", "/admin/racks", "nav.racks", role="admin", words=("racks", "rack", "rows")),
         Page("hms", "/admin/hms", "nav.hms", role="admin", words=("hms",)),
-    ]),
-    ("settings.group.printing", [
+    ] + _features("features.group.printers")),
+    ("features.group.production", [
         Page("start_rules", "/admin/start-rules", "nav.start_rules", role="admin", jobs=True,
              words=("rules", "sched")),
-    ]),
+    ] + _features("features.group.production")),
     ("settings.group.people", [
         Page("users", "/admin/users", "nav.users", role="admin", words=("users", "role")),
         Page("remote", "/admin/remote", "remote.title", role="admin", words=("remote",)),
     ]),
-    ("settings.group.features", _feature_pages()),
-    ("settings.group.running", [
+    ("features.group.admin", [
+        # The switches first, where one looks for "can it do X?", and the add-ons beside them
+        Page("features", "/admin/features", "features.title", role="admin", words=("features",)),
         Page("addons", "/admin/addons", "addons.title", role="admin", words=("addons",)),
-        Page("update", "/admin/update", "update.title", role="admin", words=("update", "upgrade")),
-        Page("backup", "/admin/backup", "nav.backup", role="admin", words=("backup", "setup")),
+        # A normal setting since 2026-12-18, not a feature: one's own receiver, and for an administrator the shared one
+        Page("notify", "/settings/notify", "notify.title", role="operator", words=("notify",)),
+    ] + _features("features.group.admin") + [
         # How long the history is kept (retention, 1.0.16): part of running the farm, not a feature
         Page("history", "/admin/history", "history.title", role="admin", words=("history",)),
+        Page("backup", "/admin/backup", "nav.backup", role="admin", words=("backup", "setup")),
+        Page("update", "/admin/update", "update.title", role="admin", words=("update", "upgrade")),
         # Log names every kind of event; only its name and help are searched, so "backup" finds Backup, not Log.
         Page("log", "/log", "log.title", exact=True, words=("log.title", "log.help")),
         Page("feedback", "/feedback", "feedback.list_title", role="operator", exact=True, words=("feedback",)),
@@ -90,9 +112,13 @@ def menu(user: Any, feature: Callable[[str], bool], has_jobs: bool,
     """The groups with the pages this person may see; a group with none is left out."""
     out = []
     for group, pages in GROUPS:
+        shown = [p for p in pages if _shown(p, user, feature, has_jobs)]
+        keys = {p.key for p in shown}
         items = [{"key": p.key, "href": p.href, "title": p.title,
-                  "current": (path == p.href) if p.exact else path.startswith(p.href)}
-                 for p in pages if _shown(p, user, feature, has_jobs)]
+                  "current": (path == p.href) if p.exact else path.startswith(p.href),
+                  # indented under its parent only when the parent is there to stand under
+                  "sub": bool(p.parent) and p.parent in keys}
+                 for p in shown]
         if items:
             out.append({"title": group, "pages": items})
     return out

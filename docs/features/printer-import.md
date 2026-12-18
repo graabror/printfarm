@@ -41,7 +41,7 @@ package). Tests: [tests/test_printer_import.py](../../tests/test_printer_import.
 | Feeder | Bambu Lab: `external` or `AMS 1-1` … `AMS 4-4` (unit and slot); `ams:N` is also read |
 | Read-only | yes or no (also ja/nei, так/ні, 1/0). Empty: no on a new printer, unchanged on one here |
 
-The first filled row is the header. The column names are read in English, Norwegian and Ukrainian, with or
+The first filled row is the header. The column names are read in English and Ukrainian, with or
 without the `*`, and in any order; unknown columns are ignored. There is no nozzle column: the printer reports its
 nozzle itself.
 
@@ -96,7 +96,7 @@ filled up with empty rows. Formulas are not calculated: a formula cell gives its
 
 CSV: UTF-8 (with or without a byte order mark; an older Excel "CSV" in Windows-1252 is read as such), with the
 separator found from the header line (semicolon, comma or tab), or given by a first line `sep=;`. The CSV
-template uses a comma in English and a semicolon in Norwegian and Ukrainian, which is what a spreadsheet in that
+template uses a comma in English and a semicolon in Ukrainian, which is what a spreadsheet in that
 language expects.
 
 ## Command line

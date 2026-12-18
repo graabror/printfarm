@@ -53,7 +53,7 @@ def test_full_flow_through_web(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")  # norske tekster
+        c.get("/lang/uk")  # Ukrainian texts
         wait = time.time() + 3
         while time.time() < wait and not c.get("/api/printers").json()[0]["fields"]["state"]["known"]:
             time.sleep(0.05)
@@ -61,11 +61,11 @@ def test_full_flow_through_web(web):
         assert r.status_code == 303
         jid = int(r.headers["location"].rsplit("/", 1)[1])
         page = c.get(f"/jobs/{jid}").text
-        assert "Filprofil godkjent, ikke overført" in page and "Overfør til skriveren" in page
+        assert "Профіль файлу в порядку, не передано" in page and "Передати на принтер" in page
         c.post(f"/jobs/{jid}/transfer", data={"csrf": csrf_of(page)})
         wait_state(c, jid, "UPLOADED")
         page = c.get(f"/jobs/{jid}").text
-        assert "Overført og bekreftet på skriveren, ikke startet" in page
+        assert "Передано й підтверджено на принтері, не запущено" in page
         assert factory.controls["core"].start_requests == []
         r = c.post(f"/jobs/{jid}/start", data={"csrf": csrf_of(page), "plate_confirmed": "ja"}, follow_redirects=False)
         assert r.status_code == 303
@@ -73,19 +73,19 @@ def test_full_flow_through_web(web):
         # A double click after the start: no new request
         c.post(f"/jobs/{jid}/start", data={"csrf": csrf_of(page), "plate_confirmed": "ja"})
         assert len(factory.controls["core"].start_requests) == 1
-        assert "Start bekreftet av skriverens status" in c.get(f"/jobs/{jid}").text
+        assert "Запуск підтверджено статусом принтера" in c.get(f"/jobs/{jid}").text
 
 
 def test_wrong_profile_shows_reasons_and_no_actions(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")  # norske tekster
+        c.get("/lang/uk")  # Ukrainian texts
         r = upload(c, tmp, model="COREONEL")
         jid = int(r.headers["location"].rsplit("/", 1)[1])
         page = c.get(f"/jobs/{jid}").text
-        assert "Filprofil passer ikke" in page and "Prusa CORE One L" in page  # B5: the model name, not the code
-        assert "Overfør til skriveren" not in page and "Start utskrift" not in page
+        assert "Профіль файлу не підходить" in page and "Prusa CORE One L" in page  # B5: the model name, not the code
+        assert "Передати на принтер" not in page and "Запустити друк" not in page
 
 
 def test_viewer_can_look_but_not_act(web):
@@ -93,7 +93,7 @@ def test_viewer_can_look_but_not_act(web):
     with c:
         login(c, "leser", VIEWER_PW)
         page = c.get("/jobs")
-        assert page.status_code == 200 and "Ny jobb" not in page.text
+        assert page.status_code == 200 and "New job" not in page.text
         r = upload(c, tmp)
         assert r.status_code == 403
 
@@ -102,7 +102,7 @@ def test_csrf_required_for_actions(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")  # norske tekster
+        c.get("/lang/uk")  # Ukrainian texts
         jid = int(upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         assert c.post(f"/jobs/{jid}/transfer", data={"csrf": "feil"}).status_code == 403
         p = files.bgcode(tmp / "x.bgcode")
@@ -117,9 +117,9 @@ def test_jobs_page_has_one_way_to_a_new_job(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/jobs").text
-        assert 'href="/files">Ny jobb</a>' in page and 'type="file"' not in page
+        assert 'href="/files">Нове завдання</a>' in page and 'type="file"' not in page
 
 
 def test_file_times_are_shown_in_local_time(web):
@@ -147,7 +147,7 @@ def test_not_fitting_is_grouped_with_the_action_first(web):
     features_on(svc.db, "slicing")  # switched on without a slicer: the page says what must be done
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         wait = time.time() + 3
         while time.time() < wait and not c.get("/api/printers").json()[0]["fields"]["state"]["known"]:
             time.sleep(0.05)
@@ -158,6 +158,6 @@ def test_not_fitting_is_grouped_with_the_action_first(web):
         fid = int(r.headers["location"].split("?")[0].rsplit("/", 1)[1])
         detail = c.get(f"/files/{fid}").text
         section = detail[detail.index('class="notfit'):]
-        assert "Passer ikke (1)" in section and "<b>CORE One</b> · 0,4 mm" in section and "1 skriver" in section
-        assert "Sliceren er ikke satt opp" in section and "/slice" not in section  # no button without a slicer
-        assert section.index('class="notfit-groups"') < section.index("Vis skrivere (1)")
+        assert "Не підходить (1)" in section and "<b>CORE One</b> · 0,4 mm" in section and "Принтерів: 1" in section
+        assert "Слайсер не налаштовано" in section and "/slice" not in section  # no button without a slicer
+        assert section.index('class="notfit-groups"') < section.index("Показати принтери (1)")

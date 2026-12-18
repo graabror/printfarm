@@ -211,12 +211,12 @@ def test_admin_page_defaults_and_file_page_slice(tmp_path):
                       audit=svc.auth.audit)
     with TestClient(create_app(manager, svc.auth, svc.repo, jobs=jobs, slicer=client)) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         end = time.time() + 3
         while time.time() < end and not manager.view("p1s")["fields"]["nozzle_diameter"]["known"]:
             time.sleep(0.05)
         page = c.get("/admin/slicer").text
-        assert "Bambu Lab P1S 0.4 nozzle" in page and "0.20mm Standard @BBL X1C" in page and "Klar" in page
+        assert "Bambu Lab P1S 0.4 nozzle" in page and "0.20mm Standard @BBL X1C" in page and "Готово" in page
         r = c.post("/admin/slicer/defaults", data={"csrf": csrf_of(page), "quality:P1S 0.4": "fine",
                                                    "process:P1S 0.4": "0.20mm Standard @BBL X1C",
                                                    "filament:P1S 0.4:PETG": "Bambu PETG Basic @BBL X1C"},
@@ -230,18 +230,18 @@ def test_admin_page_defaults_and_file_page_slice(tmp_path):
         line = '<b>PETG</b> → <span data-fil-text>Bambu PETG Basic @BBL X1C</span>'
         assert line in card and card.index(line) < card.index('<select name="filament:P1S 0.4:PETG"')
         fold = card.index('<details class="fil-fold">')
-        assert fold < card.index(line) and "1 valgt for hånd" in card or "chosen by hand" in card
+        assert fold < card.index(line) and "вибрано вручну: 1" in card
         # Item 20: the button says what it saves; item 21: the sections fold and have ids for the sub-menu
         assert 'id="types" data-section' in card and 'id="own" data-section' in card
         assert "data-fil-auto hidden>" in card  # chosen, so not "(automatic)"
-        assert "Materialet kommer fra utskriften eller fra filamentet i skriveren" in card  # the page is in nb
+        assert "Матеріал береться з друку або з філаменту, завантаженого в принтер" in card  # the page is in uk
         src = jobs.archive.add(_stl(tmp_path / "kube.stl"), "kube.stl", "admin")
         fp = c.get(f"/files/{src}").text
-        assert "Slice for utskrift" in fp and 'value="P1S|0.4"' in fp and "Send til skriver" not in fp
+        assert "Нарізати для друку" in fp and 'value="P1S|0.4"' in fp and "Надіслати на принтер" not in fp
         assert 'data-select-all="targets"' not in fp  # one model: nothing to select all of
         # Adjust on the slice form: a layer height too thick for a 0.4 nozzle and walls with a decimal are refused
         # (quality review L2 and N1), and nothing is queued.
-        for adj, text in (({"adj_layer_height": "0.9"}, "0.08–0.3 mm"), ({"adj_wall_loops": "2.5"}, "Vegger")):
+        for adj, text in (({"adj_layer_height": "0.9"}, "0.08–0.3 мм"), ({"adj_wall_loops": "2.5"}, "Стінки")):
             r = c.post(f"/files/{src}/slice", data={"csrf": csrf_of(fp), "targets": "P1S|0.4", "material": "PETG", **adj})
             assert r.status_code == 400 and text in r.text and not jobs.slicing.for_source(src), (adj, r.text[-3000:])
         r = c.post(f"/files/{src}/slice", data={"csrf": csrf_of(fp), "targets": "P1S|0.4", "material": "PETG"},
@@ -249,28 +249,28 @@ def test_admin_page_defaults_and_file_page_slice(tmp_path):
         assert r.status_code == 303
         job = jobs.slicing.for_source(src)[0]
         assert (job["model"], job["nozzle"], job["material"], job["state"]) == ("P1S", 0.4, "PETG", "queued")
-        assert "I kø" in c.get(f"/files/{src}").text
+        assert "У черзі" in c.get(f"/files/{src}").text
         # A failed slicing: explanation, one next step, and the slicer's message collapsed
         # (manual-slicing.md, C).
         jobs.slicing._fail(job["id"], "too_large", "The selected printer's bed size is smaller than the bed size used in the print profile.")
         fp = c.get(f"/files/{src}").text
-        assert "Modellen er for stor for plata." in fp and "større byggevolum" in fp
-        assert "<summary>Vis slicerens melding</summary>" in fp and "bed size is smaller" in fp
+        assert "Модель завелика для пластини." in fp and "з більшим робочим об&#39;ємом" in fp
+        assert "<summary>Показати повідомлення слайсера</summary>" in fp and "bed size is smaller" in fp
         # A file sliced for the wrong nozzle, with the model in it: the page says the queue fixes it, and
         # offers to do it now.
         wrong = jobs.archive.add(files.bambu_3mf(tmp_path / "w.gcode.3mf", nozzle="0.6", with_model=True),
                                  "w.gcode.3mf", "admin")
         wp = c.get(f"/files/{wrong}").text
-        assert "slicer den på nytt av seg selv" in wp and f'action="/files/{wrong}/slice"' in wp
+        assert "черга сама наріже файл знову" in wp and f'action="/files/{wrong}/slice"' in wp
         # The print dialog says on the card that the printer gets the file sliced again (operator 2026-12-03)
         notes = [p.get("slice") for p in c.get(f"/api/print-options?files={wrong}").json()["printers"]]
-        assert any(n and n.startswith("Slices for P1S") and n.endswith("når den sendes") for n in notes), notes
+        assert any(n and n.startswith("Буде нарізано для P1S") and n.endswith("під час надсилання") for n in notes), notes
         r = c.post(f"/files/{wrong}/slice", data={"csrf": csrf_of(wp), "targets": "P1S|0.4", "material": "PETG-CF"},
                    follow_redirects=False)
         assert r.status_code == 303
         job = jobs.slicing.for_source(wrong)[0]
         assert (job["material"], job["keep_project"]) == ("PETG", 1)
-        assert "Slicet på nytt" in c.get(f"/files/{wrong}").text
+        assert "Нарізано знову" in c.get(f"/files/{wrong}").text
 
 
 def test_real_orca_names_are_picked_right():
@@ -470,15 +470,15 @@ def test_file_for_a_model_the_farm_lacks_gets_one_clear_line(tmp_path):
     p1s = files.bambu_3mf(tmp_path / "tarn2.gcode.3mf", model_id="C12", nozzle="0.6", filaments=["PETG"])
     with TestClient(create_app(manager, svc.auth, svc.repo, jobs=jobs)) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         end = time.time() + 3
         while time.time() < end and not manager.view("p1s")["fields"]["nozzle_diameter"]["known"]:
             time.sleep(0.05)
         bad = jobs.archive.add(p1p, "tarn.gcode.3mf", "admin")
         good = jobs.archive.add(p1s, "tarn2.gcode.3mf", "admin")
         page = c.get(f"/files/{bad}").text
-        assert "Fila er slicet for Bambu Lab P1P, og farmen har ingen slik skriver (skriverne her er CORE One, P1S)" in page
-        assert "farmen har ingen slik skriver" not in c.get(f"/files/{good}").text
+        assert "Файл нарізано для Bambu Lab P1P, а на фермі немає такого принтера (тут є CORE One, P1S)" in page
+        assert "на фермі немає такого принтера" not in c.get(f"/files/{good}").text
 
 
 def test_xl_family_uses_the_slicers_own_names():

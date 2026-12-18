@@ -209,7 +209,7 @@ def test_print_window_offers_slots_and_a_changed_slot_must_be_confirmed(web_ams)
     factory, jobs, c, tmp = web_ams
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         p = files.bambu_3mf(tmp / "to.gcode.3mf", filament_tags=TAGS)
         fid = jobs.archive.add(p, "to.gcode.3mf", "ola")
         end = time.time() + 5
@@ -237,7 +237,7 @@ def test_print_window_offers_slots_and_a_changed_slot_must_be_confirmed(web_ams)
         assert [(r.source, r.by) for r in spec.slots] == [("ams:0", "auto"), ("external", "ola")]
         job = jobs.list()[0]
         page = c.get(f"/jobs/{job['id']}").text
-        assert "Filament 2 (ASA)" in page and "valgt av ola" in page
+        assert "Філамент 2 (ASA)" in page and "вибрано (ola)" in page
 
 
 # --- F3: the queue and "any" -------------------------------------------------------------
@@ -245,7 +245,7 @@ def test_filaments_are_described_with_colour_names():
     from app.i18n import Translator
     tr = Translator()
     msg = S.join([S.describe(BLACK_PETG), S.describe(RED_ASA), S.describe({"type": "tpu", "color": None})])
-    assert tr.text(msg, "nb") == "PETG svart, ASA rød og TPU"
+    assert tr.text(msg, "uk") == "PETG чорний, ASA червоний і TPU"
     assert tr.text(msg, "en") == "black PETG, red ASA and TPU"
 
 
@@ -274,7 +274,7 @@ def test_any_free_printer_names_the_missing_filaments(web_ams):
     factory, jobs, c, tmp = web_ams
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         factory.controls["p1s"].push(trays=[t for t in TRAYS if t["type"] != "ASA"])
         fid = jobs.archive.add(files.bambu_3mf(tmp / "to.gcode.3mf", filament_tags=TAGS), "to.gcode.3mf", "ola")
         end = time.time() + 5
@@ -283,7 +283,7 @@ def test_any_free_printer_names_the_missing_filaments(web_ams):
         csrf = c.get(f"/api/print-options?files={fid}").json()["csrf"]
         r = c.post("/api/requests", json={"file_ids": [fid], "mode": "any", "model": "P1S"},
                    headers={"X-CSRF-Token": csrf})
-        assert r.status_code >= 400 and "PETG svart og ASA rød" in r.text, r.text
+        assert r.status_code >= 400 and "PETG чорний і ASA червоний" in r.text, r.text
 
 
 # --- an empty slot is never chosen (quality review 2026-12-11: the printer reports empty slots too) ----------

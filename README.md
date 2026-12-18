@@ -4,7 +4,7 @@
 
 A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
 
-Version 1.0.21. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Norwegian and Ukrainian can be chosen per device.
+Version 1.0.22. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Ukrainian can be chosen per device.
 
 > **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
 
@@ -15,7 +15,7 @@ Version 1.0.21. Download it from [Releases](https://github.com/graabror/printfar
 - **Queue:** a send waits in the queue until it has started. Start rules stagger the starts, and the queue holds a printer and asks for a person when something goes wrong.
 - **Slicing:** optional slicer service with OrcaSlicer, for files that do not fit the printer they are sent to.
 - **Projects:** orders with parts and target counts; a printer pulls the next plate when its plate is cleared, and one tap says Accepted or Rejected.
-- **Running the farm:** backups, signed updates installed from the app, users with roles, and remote access. Parts that not every farm needs, such as stock, statistics, projects, notifications, firmware and power relays, are switched on under Settings › Features.
+- **Running the farm:** backups, signed updates installed from the app, users with roles, and remote access. Parts that not every farm needs, such as stock, statistics, projects, notifications and power relays, are switched on under Settings › Features.
 
 Which printer models are tested, assumed or read-only: [docs/compat-matrix.md](docs/compat-matrix.md).
 
@@ -45,7 +45,7 @@ On Windows, in PowerShell (not yet tried on a Windows machine):
 irm https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker/install-docker.ps1 | iex
 ```
 
-The same line works on Linux with Docker. Step by step, and other ports and folders: [docs/operations/install-docker.md](docs/operations/install-docker.md).
+The same line works on Linux with Docker. Step by step, and other ports and folders: [docs/operations/install-docker.md](docs/operations/install-docker.md). Under Docker Desktop it asks for Login required by default. With no internet on that computer, the USB stick maker has a choice for a Mac or a Windows PC: [docs/operations/install-usb.md](docs/operations/install-usb.md).
 
 ### 2. The printfarm machine has no internet: use a USB stick
 
@@ -59,7 +59,7 @@ For a Linux PC or a Raspberry Pi, with the same systems as above.
 sudo sh /media/*/*/printfarm-install-linux.sh
 ```
 
-With only text, no windows: the line for that is in step 3 of [install-usb.md](docs/operations/install-usb.md#install-from-the-stick).
+With only text, no windows: the line for that is in step 3 of [install-usb.md](docs/operations/install-usb.md#install-from-the-stick-on-linux).
 
 Press Enter for `1`, "Install printfarm on this machine", and Enter again for the recommended add-ons. Nothing is fetched from the internet.
 
@@ -75,7 +75,7 @@ Each way ends by printing the address where printfarm answers, for example `http
 - Every setting: [docs/operations/configuration.md](docs/operations/configuration.md).
 - Day-to-day operation, rolling back and removing: [docs/operations/deb.md](docs/operations/deb.md) without Docker, [docs/operations/docker.md](docs/operations/docker.md) with Docker. Docker from the release's files by hand, and the `.deb` package by hand, are there too. All files are on the [Releases](https://github.com/graabror/printfarm/releases) page.
 
-Who must log in starts as only devices outside the local network. The Linux installer sets that without asking; the Docker line for a Mac or Windows and `printfarm-deb-installer.sh` ask, with the same default (nobody, only from outside, or everyone). It can be changed later under Settings › Remote access: let people in from outside or not, and log in on the local network too or not. People from outside always log in. Without login on the local network, every device there is an administrator and can change everything, so use that only on a closed printer network. The devices of a VPN normally count as on the local network, so without login there they are administrators too; to have them count as outside, set the VPN's address range there. Actions are logged with device and network. For professionals: the starting value is `PRINTFARM_REQUIRE_LOGIN`, see [configuration.md](docs/operations/configuration.md). A `.deb` or a Docker Compose set-up made by hand, not through an installer, starts with `PRINTFARM_REQUIRE_LOGIN=off`, where every device on the network is an administrator: set it, or choose under Settings › Remote access, before the machine is on a network you do not trust.
+A new installation lets in only the local network, and devices there need no login. The Linux installer sets that without asking; the Docker line for a Mac or Windows and `printfarm-deb-installer.sh` ask whether the local network should need a login instead (the Docker line under Docker Desktop suggests Login required, since every device may look local there). It can be changed later under Settings › Remote access, with two questions: access from outside the local network, Off or On (those outside always log in with their own account), and on the local network, No login or Login required. No login means every device on the network is an administrator and can change everything, so use it only on a closed printer network. Inside or outside goes by the device's address: a VPN that gives its devices private addresses is the local network. Actions are logged with device and network. For professionals: the starting value is `PRINTFARM_REQUIRE_LOGIN`, see [configuration.md](docs/operations/configuration.md). A `.deb` or a Docker Compose set-up made by hand, not through an installer, starts with `PRINTFARM_REQUIRE_LOGIN=off`, where every device on the network is an administrator: set it, or choose under Settings › Remote access, before the machine is on a network you do not trust.
 
 ## Development
 

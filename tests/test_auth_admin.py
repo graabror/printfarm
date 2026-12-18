@@ -320,9 +320,10 @@ def test_bambu_feeder_defaults_to_external_spool(setup):
         c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
         (row,) = svc.repo.list()
         assert svc.repo.to_config(row).feeder == "external"
-        assert "External spool" in c.get("/admin/printers").text
-        c.get("/lang/nb")
-        assert "Ekstern spole" in c.get("/admin/printers").text
+        edit = f"/admin/printers/{row['id']}/edit"  # the feeder is on the Edit page, not in the list (2026-12-18)
+        assert "External spool" in c.get(edit).text
+        c.get("/lang/uk")
+        assert "Зовнішня котушка" in c.get(edit).text
         c.post(f"/admin/printers/{row['id']}", data={**BAMBU, "access_code": "", "feeder": "ams:2",
                                                       "csrf": csrf_of(c.get("/").text)})
         assert svc.repo.to_config(svc.repo.get(row["id"])).feeder == "ams:2"
@@ -446,19 +447,20 @@ def test_archive_moves_the_printer_to_its_own_part_and_export_needs_a_tick(setup
         c.post("/admin/printers", data={**BAMBU, "csrf": csrf_of(c.get("/").text)})
         (row,) = svc.repo.list()
         page = c.get("/admin/printers").text
-        assert "Archive" in page and "Archived printers" not in page
+        assert "Archive" in page and 'data-state="archived" aria-pressed' not in page
         c.post("/admin/printers/bulk", data={"csrf": csrf_of(page), "action": "archive", "pid": row["id"]})
         page = c.get("/admin/printers").text
         assert row["id"] not in manager.configs
-        assert "Archived printers (1)" in page and "All printers are archived." in page and "Restore" in page
+        assert 'data-state="archived" aria-pressed="false">Archived <b>1</b>' in page
+        assert "All printers are archived." in page and "Restore" in page
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)})
         assert r.status_code == 400 and "Tick at least one printer" in r.text
-        # A refused export keeps the ticks, and opens the archived part when one of them is there.
+        # A refused export keeps the ticks (printers.js then shows the archived ones when one of them is ticked).
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page), "pid": row["id"],
                                                    "passphrase": "lang-frase-123", "passphrase2": "annen-frase-123"})
         assert r.status_code == 400 and f'value="{row["id"]}" form="bulkPrinters"' in r.text
         assert re.search(r'value="%s"[^>]* checked>' % re.escape(row["id"]), r.text)
-        assert '<details class="archived-printers" open>' in r.text and "1 selected" in r.text
+        assert "1 selected" in r.text
         assert '<details class="export-box" id="exportBox" open>' in r.text  # the passphrase fields stay in sight
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page), "pid": row["id"],
                                                    "passphrase": "lang-frase-123", "passphrase2": "lang-frase-123"})
@@ -472,25 +474,25 @@ def test_language_switch_on_a_page_answering_a_form_goes_back_to_the_form(setup)
     """An error after a POST is shown at the POST address, which cannot be opened again: the switch returns to
     the page the form was on (the referrer, from this site only), or to the page the form belongs to."""
     svc, _, c = setup
-    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,nb', '2026-12-08')")
+    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,uk', '2026-12-08')")
     with c:
         login(c)
         page = c.get("/admin/printers?x=1").text
-        assert 'href="/lang/nb?next=/admin/printers?x=1"' in page
+        assert 'href="/lang/uk?next=/admin/printers?x=1"' in page
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)},
                    headers={"referer": "http://testserver/admin/printers"})
-        assert r.status_code == 400 and 'href="/lang/nb?next=/admin/printers"' in r.text
+        assert r.status_code == 400 and 'href="/lang/uk?next=/admin/printers"' in r.text
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)},
                    headers={"referer": "https://elsewhere.example/admin/printers"})
-        assert 'href="/lang/nb?next=/admin/printers"' in r.text and "elsewhere" not in r.text
+        assert 'href="/lang/uk?next=/admin/printers"' in r.text and "elsewhere" not in r.text
         r = c.post("/admin/printers/export", data={"csrf": csrf_of(page)})
-        assert 'href="/lang/nb?next=/admin/printers"' in r.text
+        assert 'href="/lang/uk?next=/admin/printers"' in r.text
 
 
 def test_language_switch_after_an_error_on_a_printer_works_for_an_operator(setup):
     """Quality review 2026-12-16: it led to the list of printers, which only administrators may open."""
     svc, _, c = setup
-    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,nb', '2026-12-08')")
+    svc.db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('ui.lang_switch', 'en,uk', '2026-12-08')")
     svc.auth.create_user("ola", "operator-password", "operator")
     with c:
         login(c)
@@ -501,8 +503,8 @@ def test_language_switch_after_an_error_on_a_printer_works_for_an_operator(setup
         page = c.get(f"/admin/printers/{pid}/edit").text
         r = c.post(f"/admin/printers/{pid}", data={**BAMBU, "name": "", "access_code": "", "csrf": csrf_of(page)})
         assert r.status_code == 400
-        to = re.search(r'href="(/lang/nb[^"]*)"', r.text).group(1)
-        assert to == f"/lang/nb?next=/admin/printers/{pid}/edit"
+        to = re.search(r'href="(/lang/uk[^"]*)"', r.text).group(1)
+        assert to == f"/lang/uk?next=/admin/printers/{pid}/edit"
         assert c.get(to, follow_redirects=True).status_code == 200
 
 
@@ -526,7 +528,8 @@ def test_a_new_address_without_the_code_drops_the_stored_code(setup, data):
         assert c.post(f"/admin/printers/{row['id']}", data=edit, follow_redirects=False).status_code == 303
         assert svc.repo.get(row["id"])["host"] == "192.168.50.99:8443"
         assert not svc.repo.has_secret(row["id"]) and svc.repo.fingerprint(row["id"]) is None
-        assert "<dd>missing</dd>" in c.get("/admin/printers").text  # shown as needing its code
+        # shown as needing its code, on the Edit page where the list's Details went (2026-12-18)
+        assert "<dd>missing</dd>" in c.get(f"/admin/printers/{row['id']}/edit").text
     (audit_row,) = _address_rows(svc)
     assert audit_row["actor"] == "admin" and audit_row["target"] == row["id"]
     assert audit_row["detail"] == f"{data['host']} -> 192.168.50.99:8443; stored code removed"

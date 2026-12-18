@@ -48,16 +48,16 @@ def test_api_wall_tiles_unknowns_and_errors(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         data = c.get("/api/wall").json()
     t = {x["id"]: x for x in data["tiles"]}
     assert t["p1s"]["cls"] == "print" and t["p1s"]["d"]["progress"] == "42 %"
     assert t["p1s"]["d"]["job"] == "petg_<test>"  # raw text; the browser escapes it (esc in wall.js)
     assert t["p1s"]["errors"] == [{"code": "E1", "text": "Door open", "severity": "warning", "hint": None, "own": False}]
-    assert t["p1s"]["d"]["remaining"] == "ukjent" and t["p1s"]["temps"][0]["value"] == "ukjent"
+    assert t["p1s"]["d"]["remaining"] == "невідомо" and t["p1s"]["temps"][0]["value"] == "невідомо"
     assert t["core"]["cls"] == "access" and t["core"]["attention"] is True  # B3: a rejected login needs a person
-    assert t["core"]["d"]["connection"] == "Pålogging avvist"
-    assert t["core"]["d"]["connection_detail"].startswith("Skriveren avviste påloggingen")
+    assert t["core"]["d"]["connection"] == "Вхід відхилено"
+    assert t["core"]["d"]["connection_detail"].startswith("Принтер відхилив вхід")
     assert {x["vendor"] for x in data["tiles"]} == {"bambu", "prusa"}
 
 
@@ -91,8 +91,27 @@ def test_language_switch_only_allows_known_codes_and_local_redirects(clock, serv
     with TestClient(app) as c:
         r = c.get("/lang/xx?next=//evil.example", follow_redirects=False)
         assert r.headers["location"] == "/" and "pf_lang" not in r.headers.get("set-cookie", "")
+        r = c.get("/lang/uk?next=/jobs", follow_redirects=False)
+        assert r.headers["location"] == "/jobs" and "pf_lang=uk" in r.headers["set-cookie"]
+
+
+def test_norwegian_is_gone_and_an_old_nb_choice_gets_english(clock, services):
+    """Norwegian was dropped (2026-12-18): a device that still has pf_lang=nb, or follows an old /lang/nb link,
+    gets the English pages and never an error."""
+    from app.i18n import LANGS, pick_lang
+    assert "nb" not in LANGS and pick_lang("nb") == "en"
+    m, f, app = build(clock, services)
+    with TestClient(app) as c:
+        login(c)
         r = c.get("/lang/nb?next=/jobs", follow_redirects=False)
-        assert r.headers["location"] == "/jobs" and "pf_lang=nb" in r.headers["set-cookie"]
+        assert r.status_code == 303 and r.headers["location"] == "/jobs"
+        assert "pf_lang" not in r.headers.get("set-cookie", "")
+        c.cookies.set("pf_lang", "nb")
+        for path in ("/", "/attention", "/settings"):
+            page = c.get(path)
+            assert page.status_code == 200 and '<html lang="en"' in page.text, path
+        bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', c.get("/").text, re.S).group(1))
+        assert bundle["count.attention"] == "Needs attention"
 
 
 # --- SSE: called directly via ASGI, so the stream can be read and disconnected ---------------
@@ -164,12 +183,12 @@ def test_phone_menu_and_wall_zoom_texts(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/").text
-    assert 'id="menuBtn" aria-expanded="false" aria-controls="topmenu">Meny<' in page
-    assert 'id="topmenu"' in page and 'aria-controls="tools">Visningsvalg<' in page
+    assert 'id="menuBtn" aria-expanded="false" aria-controls="topmenu">Меню<' in page
+    assert 'id="topmenu"' in page and 'aria-controls="tools">Параметри перегляду<' in page
     bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', page, re.S).group(1))
-    assert bundle["wall.live"] == "Direkte"
+    assert bundle["wall.live"] == "Наживо"
 
 
 def test_navigation_has_four_main_items_and_settings(services):
@@ -185,7 +204,7 @@ def test_navigation_has_four_main_items_and_settings(services):
     c = TestClient(create_app(m, svc.auth, svc.repo))
     with c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         home = c.get("/").text
         nav = re.search(r'<nav class="nav".*?</nav>', home, re.S).group(0)
         assert "/admin/" not in nav and 'href="/settings"' in home
@@ -197,7 +216,7 @@ def test_navigation_has_four_main_items_and_settings(services):
         # Firmware and Power are off until an administrator switches them on under Settings › Features
         menu = re.search(r'<nav class="settings-nav".*?</nav>', users, re.S).group(0)
         assert 'href="/firmware"' not in menu and 'href="/admin/power"' not in menu
-        assert 'href="/admin/remote"' in menu and 'href="/settings/notify"' not in menu  # Notifications: a feature, off
+        assert 'href="/admin/remote"' in menu and 'href="/settings/notify"' in menu  # Notifications: a normal setting
         assert c.get("/firmware").status_code == 404 and c.get("/admin/power").status_code == 404
 
 
@@ -205,13 +224,13 @@ def test_attention_page_lists_what_needs_a_person(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         r = c.get("/attention")
         assert r.status_code == 200
-        assert "Pålogging avvist" in r.text and 'href="/log?printer=core"' in r.text
-        assert 'href="/?printer=core">Åpne skriveren</a>' in r.text  # the printer's own panel on Status
-        assert 'data-attn-sig="core:Pålogging avvist"' in r.text
-        assert 'id="navAttn"' in r.text and ">1</span>" in r.text  # merket i toppmenyen
+        assert "Вхід відхилено" in r.text and 'href="/log?printer=core"' in r.text
+        assert 'href="/?printer=core">Відкрити принтер</a>' in r.text  # the printer's own panel on Status
+        assert 'data-attn-sig="core:Вхід відхилено"' in r.text
+        assert 'id="navAttn"' in r.text and ">1</span>" in r.text  # marked in the top menu
         assert "actionbar" not in c.get("/").text  # the wall no longer has the action bar
 
 
@@ -219,12 +238,12 @@ def test_device_settings_section_and_wall_texts(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/settings").text
-        assert 'id="deviceForm"' in page and "Denne enheten" in page and "/static/js/settings.js" in page
+        assert 'id="deviceForm"' in page and "Цей пристрій" in page and "/static/js/settings.js" in page
         assert 'name="start"' in page and 'name="ev_failed"' in page and 'data-dev="tv"' in page
         bundle = json.loads(re.search(r'id="i18n">(.*?)</script>', c.get("/").text, re.S).group(1))
-        assert bundle["wall.notify_failed"].endswith("avbrutt") and "flash.maintenance_on" in bundle
+        assert bundle["wall.notify_failed"].endswith("скасовано") and "flash.maintenance_on" in bundle
         assert c.get("/static/js/settings.js").status_code == 200
 
 
@@ -235,10 +254,10 @@ def test_b5_b6_words_and_one_way_to_a_new_job(clock, services):
     m, f, app = build(clock, services)
     with TestClient(app) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         attn = c.get("/attention").text
         item = attn.split('data-printer-id="core"')[1].split("</li>\n    {% ")[0].split('class="actions"')[0]
-        assert item.count("Pålogging avvist") == 1  # the state; the reason is in the group's heading
+        assert item.count("Вхід відхилено") == 1  # the state; the reason is in the group's heading
 
 
 
@@ -311,10 +330,34 @@ def test_attention_reasons_never_share_a_text():
     """Attention groups printers by the reason's text, so two attn.* keys may never read the same in any language
     (quality review of review-attention-files, N3)."""
     import json
-    for lang in ("en", "nb", "uk"):
+    for lang in ("en", "uk"):
         texts = json.loads((Path(__file__).resolve().parent.parent / "app" / "web" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
         seen = {}
         for k, v in texts.items():
             if k.startswith("attn.") and isinstance(v, str) and "{" not in v:
                 assert v not in seen, f"{lang}: {k} and {seen.get(v)} both read {v!r}"
                 seen[v] = k
+
+
+def test_a_saved_norwegian_recipient_and_override_fall_back_to_english():
+    """Kvalitet, Low (2026-12-18): a notification recipient saved with "nb" kept it, so a whole extra tile set was
+    built in "nb" and old Norwegian overrides still came through. Both are ignored now, and left out of the export."""
+    import json as _json
+    from app import setup_io
+    from app.domain.notify import SHARED, Notifier, Target
+    from app.i18n import Translator
+    from tests.conftest import Services
+    svc = Services()
+    n = Notifier(svc.db, Translator(svc.db))
+    n.save(SHARED, Target(url="http://127.0.0.1:9/x", fmt="json", lang="en"), "boss")
+    row = svc.db.one("SELECT key, value FROM settings WHERE key LIKE 'notify.%'")
+    d = _json.loads(row["value"])
+    d["lang"] = "nb"
+    svc.db.execute("UPDATE settings SET value = ? WHERE key = ?", (_json.dumps(d), row["key"]))
+    assert n.load(SHARED).lang == "en" and n.langs() == ["en"]
+    svc.db.execute("INSERT INTO translation_overrides (lang, key, text, updated_at, updated_by) "
+                   "VALUES ('nb', 'nav.status', 'Status (nb)', 'x', 'boss')")
+    tr = Translator(svc.db)
+    assert tr.t("nav.status", "nb") == tr.t("nav.status", "en") != "Status (nb)"
+    exported = setup_io.export(svc.db, svc.box)
+    assert not [t for t in exported["translations"] if t["lang"] == "nb"]

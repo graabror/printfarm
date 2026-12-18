@@ -428,6 +428,13 @@ def bundle_files(folder: Path, tag: str) -> None:
                                          encoding="utf-8")
     shutil.copy2(HERE / "printfarm.env", folder / "printfarm.env")
     shutil.copy2(HERE / "compose.ghcr.yaml", folder / "compose.ghcr.yaml")  # setup with pull from ghcr.io
+    shutil.copy2(HERE / "compose.addons.yaml", folder / "compose.addons.yaml")  # its camera and full OrcaSlicer
+    # A Mac or a Windows PC with Docker Desktop, from a USB stick (operator 2026-12-18): the installers of the one-line
+    # way, run with the stick as their source, and the files to double-click, which printfarm-stick puts at the top.
+    for name in ("install-docker.sh", "install-docker.ps1"):
+        shutil.copy2(HERE / name, folder / name)
+    for name in ("printfarm-install-mac.command", "printfarm-install-windows.cmd"):
+        shutil.copy2(HERE.parent / "usb" / name, folder / name)
     for name in ("printfarm-update", "printfarm-update.path", "printfarm-update.service"):
         shutil.copy2(HERE / ("files" if name == "printfarm-update" else "systemd") / name, folder / name)
     (folder / "printfarm-update").chmod(0o755)

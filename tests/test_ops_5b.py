@@ -15,7 +15,7 @@ from app.domain.notify import SHARED, Event, Notifier, Target, check_url
 from app.domain.status import PrintState
 from app.i18n import Translator
 from app.web.app import create_app
-from tests.conftest import CORE, FAST, P1S, VIEWER_PW, Services, csrf_of, features_on, login, make_manager, wait_until
+from tests.conftest import CORE, FAST, P1S, VIEWER_PW, Services, csrf_of, login, make_manager, wait_until
 
 PRUSA = dataclasses.replace(CORE, feeder="single")
 B2 = dataclasses.replace(P1S, id="p1s-2", name="P1S 2")
@@ -42,7 +42,6 @@ async def test_manager_health_reports_a_stalled_loop(clock):
 
 def _web(tmp_path, notifier=None, printers=None):
     svc = Services(str(tmp_path / "db.sqlite3"))
-    features_on(svc.db, "notify")
     notifier = notifier(svc) if callable(notifier) else notifier
     svc.auth.create_user("ola", "operatør-passord-1", "operator")
     factory = AdapterFactory()
@@ -71,7 +70,7 @@ def test_bulk_actions_apply_where_they_fit_and_skip_the_rest(tmp_path):
     svc, factory, manager, c = _web(tmp_path)
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/").text
         token = re.search(r'data-csrf="([^"]+)"', page).group(1)
         assert 'id="selectBtn"' in page and 'id="selbar"' in page
@@ -82,7 +81,7 @@ def test_bulk_actions_apply_where_they_fit_and_skip_the_rest(tmp_path):
         c.post("/api/printers/core/maintenance", json={"on": True}, headers=h)
         r = c.post("/api/printers/bulk", json={"action": "maintenance_on", "ids": ids + ["ukjent"]}, headers=h).json()
         assert (r["done"], r["skipped"], r["failed"]) == (2, 1, []) and r["ok"]
-        assert "2 skrivere satt til vedlikehold" in r["message"] and "1 hoppet over" in r["message"]
+        assert "На обслуговуванні: 2." in r["message"] and "Пропущено: 1" in r["message"]
         tiles = {t["id"]: t for t in c.get("/api/wall").json()["tiles"]}
         assert all(tiles[i]["maintenance"] for i in ids)
         r = c.post("/api/printers/bulk", json={"action": "maintenance_off", "ids": ids}, headers=h).json()
@@ -105,7 +104,7 @@ def test_bulk_actions_apply_where_they_fit_and_skip_the_rest(tmp_path):
         assert viewer.post("/api/printers/bulk", json={"action": "pause", "ids": ids}).status_code == 403
 
 
-# --- lokale varsler ---------------------------------------------------------------------------------
+# --- local notifications------------------------------------------------------------------------------
 @pytest.mark.parametrize("url,fmt,key", [
     ("http://192.168.1.50:8123/api/webhook/abc", "json", None),
     ("http://localhost:2586/farm", "ntfy", None),
@@ -158,19 +157,19 @@ def _tile(pid, cls="idle", code="IDLE", **kw):
 def test_events_from_wall_changes_and_summaries(tmp_path):
     svc = Services()
     n = _notifier(svc, Recorder())
-    assert n.detect({"nb": {"a": _tile("a", "print", "PRINTING"), "b": _tile("b")}}) == []  # utgangspunkt
-    evs = n.detect({"nb": {"a": _tile("a", "idle", "FINISHED"),
+    assert n.detect({"uk": {"a": _tile("a", "print", "PRINTING"), "b": _tile("b")}}) == []  # utgangspunkt
+    evs = n.detect({"uk": {"a": _tile("a", "idle", "FINISHED"),
                            "b": _tile("b", "error", "IDLE", attention=True, attention_text=["Plate ikke tømt"])}})
-    assert [(e.kind, e.texts["nb"]) for e in evs] == [("done", "kube.gcode"), ("attention", "Plate ikke tømt")]
-    evs = n.detect({"nb": {"b": _tile("b", "error", attention=True, maintenance=True)}})
+    assert [(e.kind, e.texts["uk"]) for e in evs] == [("done", "kube.gcode"), ("attention", "Plate ikke tømt")]
+    evs = n.detect({"uk": {"b": _tile("b", "error", attention=True, maintenance=True)}})
     assert [e.kind for e in evs] == ["maintenance"] and evs[0].on is True
-    t = Target(url="http://ntfy.lan/f", fmt="ntfy", events=("maintenance", "offline"), lang="nb")
+    t = Target(url="http://ntfy.lan/f", fmt="ntfy", events=("maintenance", "offline"), lang="uk")
     msgs = n.messages("1", t, evs)
-    assert [m["title"] for m in msgs] == ["Til vedlikehold: B"]
+    assert [m["title"] for m in msgs] == ["На обслуговуванні: B"]
     assert n.messages("1", t, evs) == []  # not again within one minute
-    many = [Event("offline", f"p{i}", f"P{i}", "P1S", None, {"nb": ""}) for i in range(8)]
+    many = [Event("offline", f"p{i}", f"P{i}", "P1S", None, {"uk": ""}) for i in range(8)]
     msgs = n.messages("1", t, many)
-    assert len(msgs) == 1 and msgs[0]["count"] == 8 and msgs[0]["title"] == "Skriver mistet kontakten: 8 skrivere"
+    assert len(msgs) == 1 and msgs[0]["count"] == 8 and msgs[0]["title"] == "Принтер втратив зв'язок (принтерів: 8)"
 
 
 @pytest.mark.anyio
@@ -178,12 +177,12 @@ async def test_send_formats_tokens_and_clear_errors():
     svc = Services()
     rec = Recorder()
     n = _notifier(svc, rec)
-    ok, msg = await n.test(SHARED, Target(url="http://ntfy.lan/printfarm", fmt="ntfy", token="hemmelig", lang="nb"))
+    ok, msg = await n.test(SHARED, Target(url="http://ntfy.lan/printfarm", fmt="ntfy", token="hemmelig", lang="uk"))
     assert ok and msg.key == "notify.ok"
     r = rec.requests[-1]
     assert str(r.url) == "http://ntfy.lan/" and r.headers["authorization"] == "Bearer hemmelig"
     body = json.loads(r.content)
-    assert body["topic"] == "printfarm" and body["title"] == "Prøvevarsel fra printfarmen" and body["priority"] == 3
+    assert body["topic"] == "printfarm" and body["title"] == "Тестове сповіщення від принтерної ферми" and body["priority"] == 3
     ok, _ = await n.test("3", Target(url="http://10.0.0.9:8123/api/webhook/x", fmt="json", lang="en"))
     body = json.loads(rec.requests[-1].content)
     assert ok and body["event"] == "test" and body["app"] == "printfarm" and "authorization" not in rec.requests[-1].headers
@@ -224,25 +223,25 @@ def test_settings_pages_save_and_test(tmp_path):
     notifier = made[0]
     with c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/admin/notify")
-        assert page.status_code == 200 and "Felles mottaker" in page.text
+        assert page.status_code == 200 and "Спільний отримувач" in page.text
         tok = csrf_of(page.text)
-        r = c.post("/admin/notify", data={"csrf": tok, "url": "http://ntfy.sh/farm", "fmt": "ntfy", "lang": "nb",
+        r = c.post("/admin/notify", data={"csrf": tok, "url": "http://ntfy.sh/farm", "fmt": "ntfy", "lang": "uk",
                                           "events": ["failed"], "enabled": "1", "op": "save"})
-        assert r.status_code == 400 and "ikke innenfor nettet" in r.text
-        r = c.post("/admin/notify", data={"csrf": tok, "url": "http://ntfy.lan/farm", "fmt": "ntfy", "lang": "nb",
+        assert r.status_code == 400 and "поза мережею" in r.text
+        r = c.post("/admin/notify", data={"csrf": tok, "url": "http://ntfy.lan/farm", "fmt": "ntfy", "lang": "uk",
                                           "token": "abc", "events": ["attention", "failed"], "enabled": "1", "op": "test"})
-        assert r.status_code == 200 and "prøvevarselet ble sendt" in r.text and "Siste sending" in r.text
+        assert r.status_code == 200 and "тестове сповіщення надіслано" in r.text and "Останнє надсилання" in r.text
         assert rec.requests[-1].headers["authorization"] == "Bearer abc"
         page = c.get("/admin/notify").text
-        assert 'value="abc"' not in page and "Nøkkel er lagret" in page
+        assert 'value="abc"' not in page and "Ключ збережено" in page
         # Own recipient on the same page (one feature since 2026-12-09)
         s = c.get("/settings/notify").text
-        assert 'id="mine"' in s and "Mine varsler" in s and 'id="notify"' not in c.get("/settings").text
+        assert 'id="mine"' in s and "Мої сповіщення" in s and 'id="notify"' not in c.get("/settings").text
         r = c.post("/settings/notify", data={"csrf": csrf_of(s), "url": "http://192.168.0.9/hook", "fmt": "json",
                                              "lang": "en", "events": ["done"], "enabled": "1", "op": "save"})
-        assert r.status_code == 200 and "Varslene er lagret" in r.text
+        assert r.status_code == 200 and "Сповіщення збережено." in r.text
         uid = svc.db.one("SELECT id FROM users WHERE username = 'admin'")["id"]
         assert notifier.load(str(uid)).events == ("done",)
         assert [w for w, _ in notifier.targets()] == [SHARED, str(uid)]
@@ -271,7 +270,7 @@ async def test_real_local_receiver_over_http():
         svc = Services()
         n = Notifier(svc.db, Translator(svc.db))
         port = srv.server_address[1]
-        ok, msg = await n.test(SHARED, Target(url=f"http://127.0.0.1:{port}/printfarm", fmt="ntfy", lang="nb", token="t"))
+        ok, msg = await n.test(SHARED, Target(url=f"http://127.0.0.1:{port}/printfarm", fmt="ntfy", lang="uk", token="t"))
         assert ok, msg
         ok, msg = await n.test("1", Target(url=f"http://localhost:{port}/api/webhook/farm", fmt="json", lang="en"))
         assert ok, msg
@@ -283,3 +282,158 @@ async def test_real_local_receiver_over_http():
         assert not ok and msg.key == "notify.err.connect"
     finally:
         srv.server_close()
+
+
+@pytest.mark.anyio
+async def test_a_round_decrypts_each_receiver_once(caplog):
+    """Notifications study 2026-12-18: the wall asks for the receivers' languages several times a round; each stored
+    value is decrypted once. The repeat guard forgets old sends, and a failed send
+    is logged in English without the address."""
+    svc = Services()
+    rec = Recorder()
+    now = [0.0]
+    n = _notifier(svc, rec, clock=lambda: now[0])
+    n.save(SHARED, Target(url="http://10.1.1.1/hook", lang="uk"), "admin")
+    opened = []
+    real_open = svc.box.open
+    svc.box.open = lambda b: opened.append(1) or real_open(b)
+    assert n.langs() == n.langs() == ["uk"] and len(opened) == 1
+    n.save(SHARED, Target(url="http://10.1.1.1/hook", lang="en"), "admin")
+    assert n.langs() == ["en"]  # a changed receiver is read again
+    t = Target(url="http://10.1.1.1/hook", events=("offline",))
+    n.messages(SHARED, t, [Event("offline", f"p{i}", f"P{i}", "P1S", None, {"en": ""}) for i in range(50)])
+    assert len(n._sent) == 50
+    now[0] = 61.0
+    n.messages(SHARED, t, [Event("offline", "p0", "P0", "P1S", None, {"en": ""})])
+    assert len(n._sent) == 1
+    rec.status = "refuse"
+    with caplog.at_level("WARNING", logger="printfarm.notify"):
+        await n.test(SHARED, Target(url="http://10.1.1.1/hook"))
+    assert "Notification to the shared receiver failed" in caplog.text and "10.1.1.1" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_a_receiver_that_does_not_answer_is_tried_again_in_memory(caplog):
+    """Notifications study 2026-12-18: no contact, no answer in time or a server error is tried again after the
+    pauses (three tries in all, in order per receiver); a refusal is not. At most 20 messages wait per receiver,
+    a switched-off receiver is never decrypted, and only the last failure is logged."""
+    import asyncio
+    svc = Services()
+    statuses = []
+    waits = []
+
+    class Seq(Recorder):
+        def handler(self, request):
+            self.status = statuses.pop(0) if statuses else 200
+            return super().handler(request)
+
+    async def sleep(s):
+        waits.append(s)
+
+    rec = Seq()
+    n = _notifier(svc, rec, sleep=sleep)
+    n.save(SHARED, Target(url="http://10.1.1.1/hook", events=("offline",)), "admin")
+    ev = lambda i: Event("offline", f"p{i}", f"P{i}", "P1S", None, {"en": ""})  # noqa: E731
+
+    async def settle():
+        while n._workers:
+            await asyncio.sleep(0)
+
+    statuses[:] = ["refuse", 503]
+    with caplog.at_level("WARNING", logger="printfarm.notify"):
+        n.dispatch([ev(1)])
+        await settle()
+    assert len(rec.requests) == 3 and waits == [10.0, 60.0] and n.last[SHARED]["ok"] is True
+    assert "failed" not in caplog.text
+    statuses[:] = [401]
+    waits.clear()
+    with caplog.at_level("WARNING", logger="printfarm.notify"):
+        n.dispatch([ev(2)])
+        await settle()
+    assert len(rec.requests) == 4 and waits == []
+    assert caplog.text.count("Notification to the shared receiver failed: notify.err.auth") == 1
+    statuses[:] = ["refuse"] * 3
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="printfarm.notify"):
+        n.dispatch([ev(3)])
+        await settle()
+    assert len(rec.requests) == 7 and caplog.text.count("failed: notify.err.connect") == 1
+
+    # the receiver is behind: the newest 20 wait, in order
+    gate = asyncio.Event()
+
+    async def held(s):
+        await gate.wait()
+    n.sleep = held
+    statuses[:] = ["refuse"]
+    with caplog.at_level("WARNING", logger="printfarm.notify"):
+        n.dispatch([ev(4)])
+        await asyncio.sleep(0.05)
+        for i in range(10, 40):
+            n.dispatch([ev(i)])
+    assert len(n._pending[SHARED]) == 20 and "Dropped" not in caplog.text
+    gate.set()
+    with caplog.at_level("WARNING", logger="printfarm.notify"):
+        await settle()
+    assert caplog.text.count("Dropped 10 notifications for the shared receiver while it did not answer") == 1
+    names = [json.loads(r.content)["title"] for r in rec.requests[-22:]]
+    assert names[0] == names[1] == "No connection: P4" and [x.split()[-1] for x in names[2:]] == [f"P{i}" for i in range(20, 40)]
+
+    # switched off: not decrypted, not sent
+    n.save(SHARED, Target(url="http://10.1.1.1/hook", events=("offline",), enabled=False), "admin")
+    opened = []
+    real_open = svc.box.open
+    svc.box.open = lambda b: opened.append(1) or real_open(b)
+    assert n.targets() == [] and opened == []
+
+
+@pytest.mark.anyio
+async def test_a_waiting_message_goes_to_the_receiver_as_it_is_now():
+    """Quality review 2026-12-18, Low 1: a message waiting or tried again kept the receiver as it was when the event
+    came, so a receiver switched off or moved still got up to 20 × 3 tries at the old address. It is read again
+    before every try; switched off, removed or its user disabled, what waits is dropped."""
+    import asyncio
+    svc = Services()
+    statuses = []
+
+    class Seq(Recorder):
+        def handler(self, request):
+            self.status = statuses.pop(0) if statuses else 200
+            return super().handler(request)
+
+    gate = asyncio.Event()
+
+    async def held(s):
+        await gate.wait()
+
+    rec = Seq()
+    n = _notifier(svc, rec, sleep=held)
+    ev = lambda i: Event("offline", f"p{i}", f"P{i}", "P1S", None, {"en": ""})  # noqa: E731
+
+    async def round_(change):
+        gate.clear()
+        statuses[:] = ["refuse"]
+        before = len(rec.requests)
+        n.dispatch([ev(len(rec.requests) * 10 + i) for i in range(3)])
+        await asyncio.sleep(0.05)  # the first try failed; the retry waits
+        assert len(rec.requests) == before + 1
+        change()
+        gate.set()
+        while n._workers:
+            await asyncio.sleep(0)
+        return [str(r.url) for r in rec.requests[before + 1:]]
+
+    n.save(SHARED, Target(url="http://10.1.1.1/old", events=("offline",)), "admin")
+    # a new address: the retry and what waits go there, never to the old one
+    sent = await round_(lambda: n.save(SHARED, Target(url="http://10.1.1.2/new", events=("offline",)), "admin"))
+    assert sent and all(u == "http://10.1.1.2/new" for u in sent)
+    # switched off: nothing more is sent, and nothing is left waiting
+    sent = await round_(lambda: n.save(SHARED, Target(url="http://10.1.1.2/new", events=("offline",),
+                                                      enabled=False), "admin"))
+    assert sent == [] and not n._pending[SHARED]
+    # a person's own receiver, and the person is disabled while it waits
+    uid = svc.auth.create_user("kari", "kari-passord-123", "operator")
+    uid = str(uid.id if hasattr(uid, "id") else svc.db.one("SELECT id FROM users WHERE username='kari'")["id"])
+    n.save(uid, Target(url="http://10.1.1.3/kari", events=("offline",)), "kari")
+    sent = await round_(lambda: svc.db.execute("UPDATE users SET active = 0 WHERE id = ?", (int(uid),)))
+    assert sent == [] and not n._pending[uid]

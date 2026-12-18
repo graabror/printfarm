@@ -169,15 +169,16 @@ def test_proxy_hint_reads_addresses_not_text():
 
 
 def test_one_shared_network_without_a_proxy_does_not_warn():
-    """Quality review 2026-12-09, L2: a VPN in PRINTFARM_REMOTE_NETS, an office's private range, a carrier's CGNAT."""
-    import ipaddress
-    for net, remote_nets in (("10.99.{}.1", ["10.99.0.0/24"]), ("100.64.{}.1", []), ("172.16.{}.1", []),
-                             ("198.51.{}.1", ["198.51.0.0/16"])):
+    """Quality review 2026-12-09, L2: a VPN's or an office's private range, a carrier's CGNAT. Since 2026-12-18 no
+    network can be set to count as outside, so a public one shared by several users warns."""
+    for net in ("10.99.{}.1", "100.64.{}.1", "172.16.{}.1"):
         db = Database(":memory:")
         for i, who in enumerate(("a", "b", "c")):
             _add(db, who, True, net.format(i))
-        nets = [ipaddress.ip_network(n) for n in remote_nets]
-        assert rsi.RemoteSignins(db, remote_nets=lambda: nets).summary("all").warning is None, net
+        assert rsi.RemoteSignins(db).summary("all").warning is None, net
+    db = Database(":memory:")
+    for i, who in enumerate(("a", "b", "c")):
+        _add(db, who, True, "198.51.{}.1".format(i))
     assert rsi.RemoteSignins(db).summary("all").warning == "network"  # 198.51/16 is not quiet by itself
 
 

@@ -64,13 +64,13 @@ def test_classification_and_attention(v, kw, cls, attn):
 def test_tile_texts_temperatures_filament_and_unknowns():
     v = view("PRINTING", progress_pct=50.0, remaining_s=3720, nozzle_temp=250.4, nozzle_target=250.0,
              bed_temp=70.0, bed_target=0.0, filament={"source": "ams:1", "type": "PETG", "color": "#1f6feb"})
-    d = tile(v, TR, "nb", now=0)
-    assert d["d"]["remaining"] == "1 t 2 min" and d["d"]["progress"] == "50 %"
+    d = tile(v, TR, "uk", now=0)
+    assert d["d"]["remaining"] == "1 год 2 хв" and d["d"]["progress"] == "50 %"
     # The temperatures are in "temps" (the copy in "d" went in 1.0.16, as nothing read it); target 0 = off
-    assert [(x["label"], x["value"]) for x in d["temps"]] == [("Dyse", "250 °C"), ("Plate", "70 °C")]
+    assert [(x["label"], x["value"]) for x in d["temps"]] == [("Сопло", "250 °C"), ("Стіл", "70 °C")]
     assert "nozzle_temp" not in d["d"] and "bed_temp" not in d["d"] and "class_label" not in d["d"]
-    assert d["d"]["filament"] == "PETG · AMS 1, spor 2" and d["color"] == "#1f6feb"
-    assert d["d"]["firmware"] == "ukjent" and d["d"]["chamber"] == ""
+    assert d["d"]["filament"] == "PETG · AMS 1, слот 2" and d["color"] == "#1f6feb"
+    assert d["d"]["firmware"] == "невідомо" and d["d"]["chamber"] == ""
     assert d["eta_ts"] == 3720  # rounded to the minute
     assert tile(v, TR, "en", now=0)["d"]["filament"] == "PETG · AMS 1, slot 2"
 
@@ -85,10 +85,10 @@ def test_error_text_from_imported_hms_and_override(tmp_path):
     tr = Translator(db)
     v = view("PAUSED", errors=[{"code": "HMS_0700_6000_0002_0001", "severity": "warning", "message": None},
                                {"code": "PRINT_ERROR_0700_8010", "severity": "error", "message": None}])
-    items = tile(v, tr, "nb", hms=hms, device="093")["errors"]
+    items = tile(v, tr, "uk", hms=hms, device="093")["errors"]
     assert [i["text"] for i in items] == ["The AMS A Slot 1 is overloaded.", "The AMS assist motor is overloaded."]
-    tr.set_override("nb", "hms.PRINT_ERROR_0700_8010", "AMS-hjelpemotoren er overbelastet.", "t", "now")
-    assert tile(v, tr, "nb", hms=hms, device="093")["errors"][1]["text"] == "AMS-hjelpemotoren er overbelastet."
+    tr.set_override("uk", "hms.PRINT_ERROR_0700_8010", "The assist motor (the reader's own text).", "t", "now")
+    assert tile(v, tr, "uk", hms=hms, device="093")["errors"][1]["text"] == "The assist motor (the reader's own text)."
     assert tile(v, tr, "en", hms=hms, device="093")["errors"][1]["text"] == "The AMS assist motor is overloaded."
 
 
@@ -269,8 +269,8 @@ def code_keys():
 
 
 def test_every_key_used_in_code_exists_in_english():
-    # Norwegian and Ukrainian are filled in by the translation round before a release; the release check refuses
-    # a release with texts missing there (scripts/release_check.py, "Texts in every language").
+    # Ukrainian is filled in by the translation round before a release; the release check refuses
+    # a release with a text missing there (scripts/release_check.py, "Texts in every language").
     data = json.loads((I18N / "en.json").read_text(encoding="utf-8"))
     missing = sorted(k for k in code_keys() if k not in data and not k.endswith("."))  # prefikser: se neste test
     assert not missing, missing
@@ -302,14 +302,14 @@ def test_messages_render_per_language_and_overrides_win():
     tr = Translator(db)
     m = Msg("job.block.not_idle", state="PRINTING")
     assert tr.text(m, "en") == "The printer is not idle (state PRINTING)."
-    assert tr.text(m.to_json(), "nb") == "Skriveren er ikke ledig (tilstand PRINTING)."
-    tr.set_override("nb", "job.block.not_idle", "Opptatt: {state}", "admin", "now")
-    assert tr.text(m, "nb") == "Opptatt: PRINTING" and tr.text(m, "en").startswith("The printer")
-    tr.set_override("nb", "job.block.not_idle", "", "admin", "now")
-    assert tr.text(m, "nb").startswith("Skriveren er ikke ledig")
+    assert tr.text(m.to_json(), "uk") == "Принтер не вільний (стан PRINTING)."
+    tr.set_override("uk", "job.block.not_idle", "Busy: {state}", "admin", "now")
+    assert tr.text(m, "uk") == "Busy: PRINTING" and tr.text(m, "en").startswith("The printer")
+    tr.set_override("uk", "job.block.not_idle", "", "admin", "now")
+    assert tr.text(m, "uk").startswith("Принтер не вільний")
     assert tr.text("gammel norsk tekst", "en") == "gammel norsk tekst"  # history from before A
     nested = Msg("job.ev.start_uncertain", reason=Msg("start.err.no_ack").to_json())
-    assert tr.text(nested, "nb").startswith("Skriveren kvitterte ikke")
+    assert tr.text(nested, "uk").startswith("Принтер не підтвердив запит на запуск.")
 
 
 def test_translation_admin_page_overrides_live_text(clock, services):
@@ -318,13 +318,13 @@ def test_translation_admin_page_overrides_live_text(clock, services):
     app = create_app(m, services.auth, services.repo, start_manager=False)
     with TestClient(app) as c:
         login(c)
-        page = c.get("/admin/translations?tl=nb&q=count.attention")
+        page = c.get("/admin/translations?tl=uk&q=count.attention")
         assert "count.attention" in page.text
-        c.post("/admin/translations", data={"tl": "nb", "key": "count.attention", "text": "Se hit!",
+        c.post("/admin/translations", data={"tl": "uk", "key": "count.attention", "text": "Look here!",
                                             "csrf": csrf_of(page.text), "back": "/admin/translations"})
-        c.get("/lang/nb")
-        assert '"count.attention": "Se hit!"' in c.get("/").text
-        bad = c.post("/admin/translations", data={"tl": "nb", "key": "finnes.ikke", "text": "x", "csrf": csrf_of(page.text)})
+        c.get("/lang/uk")
+        assert '"count.attention": "Look here!"' in c.get("/").text
+        bad = c.post("/admin/translations", data={"tl": "uk", "key": "finnes.ikke", "text": "x", "csrf": csrf_of(page.text)})
         assert bad.status_code == 400
 
 
@@ -362,7 +362,7 @@ def test_unknown_job_name_is_flagged_so_the_card_shows_no_line():
     from app.i18n import Translator
     v = view("PAUSED")
     v["fields"]["job_name"] = {"known": False, "value": None, "age_s": None}
-    for lang in ("en", "nb", "uk"):
+    for lang in ("en", "uk"):
         t = build_tile(v, Translator(None), lang)
         assert t["no_job"] is True
     v["fields"]["job_name"] = {"known": True, "value": "benchy.gcode", "age_s": 0}
@@ -378,7 +378,7 @@ def test_job_name_on_card_without_marker_and_shortened_in_the_middle():
     assert clean_name("benchy_pfwhatever.3mf") == "benchy_pfwhatever"  # only the app's marker (8 hex digits)
     assert short_name("a" * 60, 40) == "a" * 28 + "…" + "a" * 11
     d = tile(view("FINISHED", job_name="100832_O1-1__pet_g_ONE__3000_optimized_0.4n_0.2mm_PETG_COREONE_2h30m.bgcode"),
-             TR, "nb")["d"]
+             TR, "uk")["d"]
     # Shortened in the middle by the browser according to how wide the card is (wall.js, fitMiddle)
     assert d["job"] == d["job_full"] == "100832_O1-1__pet_g_ONE__3000_optimized_0.4n_0.2mm_PETG_COREONE_2h30m"
 

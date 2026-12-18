@@ -168,7 +168,7 @@ def test_file_first_flow_in_browser(web):
     with c:
         import time
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         end = time.time() + 3  # the nozzle must have been read before the file can be checked against the printer
         while time.time() < end and not c.get("/api/printers").json()[0]["fields"]["nozzle_diameter"]["known"]:
             time.sleep(0.05)
@@ -180,7 +180,7 @@ def test_file_first_flow_in_browser(web):
         assert r.status_code == 303 and r.headers["location"].startswith("/files/")
         fid = int(r.headers["location"].rsplit("/", 1)[1])
         detail = c.get(f"/files/{fid}").text
-        assert f'data-print-files="{fid}"' in detail and "Skriv ut" in detail and "brikke.bgcode" in detail
+        assert f'data-print-files="{fid}"' in detail and "Друкувати" in detail and "brikke.bgcode" in detail
         printers = [v["id"] for v in jobs.manager.views()]
         fitting = [pid for pid in printers if jobs.fit(pid, jobs.archive.get(fid)).status == "OK"]
         assert fitting
@@ -240,10 +240,10 @@ def test_archive_page_tree_grid_and_bulk(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         fid = jobs.archive.add(files.bgcode(tmp / "y.bgcode"), "brikke.bgcode", "ola")
         page = c.get("/files")
-        assert "Prusa CORE One" in page.text and 'class="file-card"' in page.text and "Papirkurv" in page.text
+        assert "Prusa CORE One" in page.text and 'class="file-card"' in page.text and "Кошик" in page.text
         assert "Prusa CORE One" in c.get(f"/files/{fid}").text
         lst = c.get("/files?view=list").text
         assert '<table class="table files-table">' in lst and 'class="file-mini"' in lst and 'name="nozzle"' in lst
@@ -266,7 +266,7 @@ def test_file_panel_in_the_archive(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         fid = jobs.archive.add(files.bgcode(tmp / "y.bgcode"), "brikke.bgcode", "ola")
         archive = c.get("/files").text
         assert 'id="fileDrawer"' in archive and "/static/js/files.js" in archive
@@ -274,7 +274,7 @@ def test_file_panel_in_the_archive(web):
         assert panel.status_code == 200 and "<html" not in panel.text  # only the content
         p = panel.text
         assert 'id="fpTitle"' in p and "brikke.bgcode" in p and "data-fp-close" in p
-        assert "Gi nytt navn" in p and ">Mer<" in p and f'href="/files/{fid}">Åpne hele siden' in p
+        assert "Перейменувати" in p and ">Більше<" in p and f'href="/files/{fid}">Відкрити повну сторінку' in p
         assert p.count('name="panel" value="1"') >= 3  # name, move and delete
         assert c.get("/files/99999/panel").status_code == 404
         assert c.get(f"/files/{fid}").status_code == 200  # the whole page is still there
@@ -390,12 +390,12 @@ def test_start_rules_admin_and_operation_page(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get("/admin/start-rules")
-        assert page.status_code == 200 and "Startregler" in page.text
+        assert page.status_code == 200 and "Правила запуску" in page.text
         r = c.post("/admin/start-rules", data={"csrf": csrf_of(page.text), "batch_on": "1", "batch_n": "4",
                                               "batch_gap_min": "1,5", "heat_n": "3", "max_uploads": "2"})
-        assert r.status_code == 200 and "Lagret." in r.text
+        assert r.status_code == 200 and "Збережено." in r.text
         assert (jobs.scheduler.rules.batch_n, jobs.scheduler.rules.batch_gap_min) == (4, 1.5)
         assert jobs.scheduler.rules.heat_on is False
         bad = c.post("/admin/start-rules", data={"csrf": csrf_of(page.text), "batch_n": "0", "batch_gap_min": "2",
@@ -412,7 +412,7 @@ def test_operation_page_asks_for_printers_per_round_and_gap(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         fid = jobs.archive.add(files.bgcode(tmp / "s.bgcode"), "brikke.bgcode", "ola")
         end = time.time() + 3
         while time.time() < end and jobs.availability_blockers("core"):
@@ -422,7 +422,7 @@ def test_operation_page_asks_for_printers_per_round_and_gap(web):
                    follow_redirects=False)
         op_url = r.headers["location"]
         end = time.time() + 5
-        while time.time() < end and "Start på CORE One" not in c.get(op_url).text:
+        while time.time() < end and "Запустити на CORE One" not in c.get(op_url).text:
             time.sleep(0.05)
         page = c.get(op_url).text
         assert 'name="batch_n"' not in page  # one printer: nothing to stagger
@@ -576,7 +576,7 @@ def test_request_pages(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         fid = jobs.archive.add(files.bgcode(tmp / "q.bgcode"), "brikke.bgcode", "ola")
         page = c.get(f"/files/{fid}")
         assert f'data-print-files="{fid}"' in page.text and 'id="printDlg"' in page.text
@@ -586,7 +586,7 @@ def test_request_pages(web):
         jobs.manager.adapters["core"]  # noqa: B018  CORE One exists in the setup
         jobs.requests.create(fid, user="ola", printer="core")
         w = c.get("/jobs?tab=waiting").text
-        assert "brikke.bgcode" in w and "av 1 startet" in w
+        assert "brikke.bgcode" in w and "з 1 запущено" in w
         assert c.get("/queues", follow_redirects=False).headers["location"] == "/jobs?tab=waiting"
         assert 'href="/queues"' not in w  # the menu item is gone
         assert 'id="waiting" data-live' in w and 'id="jobTabs"' in w  # selvoppdaterende (files.js)
@@ -610,16 +610,16 @@ def test_job_page_shows_lifecycle_outcome_and_local_times(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         jid = int(upload(c, tmp).headers["location"].rsplit("/", 1)[1])
         page = c.get(f"/jobs/{jid}").text
-        assert 'class="timeline"' in page and "Filprofil kontrollert" in page and "<details" in page
+        assert 'class="timeline"' in page and "Файл перевірено" in page and "<details" in page
         assert 'data-local="datetime"' in page
         jobs.db.execute("UPDATE jobs SET state = 'START_OBSERVED', outcome = 'FINISHED', ended_at = ? WHERE id = ?",
                         ("2026-11-24T10:06:00+00:00", jid))
         page = c.get(f"/jobs/{jid}").text
-        assert 'job-headline ok">Ferdig' in page
-        assert "Ferdig" in c.get("/jobs?tab=finished").text  # finished jobs are under "Finished"
+        assert 'job-headline ok">Завершено' in page
+        assert "Завершено" in c.get("/jobs?tab=finished").text  # finished jobs are under "Finished"
 
 
 def test_trash_shows_confirmation_with_undo(web):
@@ -628,17 +628,17 @@ def test_trash_shows_confirmation_with_undo(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         fid = jobs.archive.add(files.bgcode(tmp / "z.bgcode"), "lokk.bgcode", "ola")
         page = c.get(f"/files/{fid}")
         assert "data-confirm" not in page.text.split(f'action="/files/{fid}/delete"')[1].split(">")[0]
         after = c.post(f"/files/{fid}/delete", data={"csrf": csrf_of(page.text)})  # follows the redirect
-        assert "«lokk.bgcode» er lagt i papirkurven" in after.text and 'value="restore"' in after.text
+        assert "«lokk.bgcode» переміщено в кошик" in after.text and 'value="restore"' in after.text
         assert 'role="status"' in after.text
-        assert "er lagt i papirkurven" not in c.get("/files").text  # shown once
+        assert "переміщено в кошик" not in c.get("/files").text  # shown once
         undone = c.post("/files/bulk", data={"csrf": csrf_of(after.text), "action": "restore", "ids": [str(fid)]})
         assert not jobs.archive.get(fid).get("deleted_at")
-        assert "Gjenopprettet: 1" in undone.text
+        assert "Відновлено: 1" in undone.text
 
 
 def test_flash_cookie_cannot_inject_text_or_actions(web):
@@ -687,7 +687,7 @@ def test_archive_cards_versions_and_group_actions(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         a = jobs.archive.add(files.bgcode(tmp / "a.bgcode"), "del_core.bgcode", "ola")
         b = jobs.archive.add(files.bgcode(tmp / "b.bgcode", model="MK4S"), "del_mk4.bgcode", "ola")
         top = jobs.archive.create_folder("Kunder", None, "ola")
@@ -696,10 +696,10 @@ def test_archive_cards_versions_and_group_actions(web):
         assert 'class="panel files-statbar"' in page and 'id="folderTree"' in page and 'class="tree-tog"' in page
         assert '<span class="file-badge">BGCODE</span>' in page and 'id="bulkPrint"' in page
         r = c.post("/files/bulk", data={"csrf": csrf_of(page), "action": "group", "ids": [str(a), str(b)]})
-        assert "gruppert som versjoner" in r.text
+        assert "Згруповано як версії" in r.text
         page = c.get("/files?view=grid").text
         card = page.split("class=\"file-card\"")[1].split("</article>")[0]
-        assert page.count('class="file-card"') == 1 and "2 versjoner" in card and f'data-print-files="{a},{b}"' in card
+        assert page.count('class="file-card"') == 1 and "Версій: 2" in card and f'data-print-files="{a},{b}"' in card
         assert f'data-print-files="{a},{b}"' in c.get(f"/files/{b}").text
         c.post("/files/bulk", data={"csrf": csrf_of(page), "action": "ungroup", "ids": [str(b)]})
         assert c.get("/files?view=grid").text.count('class="file-card"') == 2
@@ -724,13 +724,13 @@ def test_archive_shows_how_many_printers_are_ready(web):
     svc, factory, jobs, c, tmp = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         fit = jobs.archive.add(files.bgcode(tmp / "y.bgcode"), "brikke.bgcode", "ola")
         other = jobs.archive.add(files.bambu_3mf(tmp / "x.gcode.3mf", model_id="N7"), "annen.gcode.3mf", "ola")
         counts = c.get(f"/api/files/ready?ids={fit},{other},999").json()
         assert set(counts) == {str(fit), str(other)} and counts[str(other)] == 0
         assert counts[str(fit)] == 1  # the CORE One printer in the setup is idle
         page = c.get("/files").text
-        assert f'data-ready-for="{fit}"' in page and "Klare: 1" in page and "Ingen klare" in page
+        assert f'data-ready-for="{fit}"' in page and "Готових: 1" in page and "Немає готових" in page
         lst = c.get("/files?view=list").text
-        assert "<th>Klare</th>" in lst and f'data-ready-for="{other}"' in lst
+        assert "<th>Готові</th>" in lst and f'data-ready-for="{other}"' in lst

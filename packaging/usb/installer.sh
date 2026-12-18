@@ -77,7 +77,7 @@ if [ "$(id -u)" != 0 ]; then
   }
   if command -v sudo >/dev/null 2>&1; then
     echo "The installation needs administrator rights. Type your password if you are asked."
-    echo "(Nothing is shown while you type the password. That is normal. Press Enter when you are done.)"
+    echo "Your password will not appear as you type. Press Enter when finished."
     sudo -v || no_rights "This user may not use sudo, so the installation cannot get administrator rights."
     # sudo may be allowed for other commands only (Kvalitet L2). With timestamp_timeout=0 sudo may ask once more.
     sudo -l sh "$SELF" >/dev/null 2>&1 || no_rights "This user may use sudo, but not to run the installer."
@@ -150,7 +150,7 @@ RELEASE_KEY='@RELEASE_KEY@'  # filled in by packaging/usb/build.py from packagin
 check_release_signature() {
   D=$(cd "$(dirname "$SELF")" && pwd)
   if [ ! -f "$D/SHA256SUMS" ] || [ ! -f "$D/SHA256SUMS.sig" ]; then
-    note "No SHA256SUMS and SHA256SUMS.sig beside the installer: the download is not compared with the release's list."
+    note "Cannot check this download against the signed release list. It needs both SHA256SUMS and SHA256SUMS.sig beside the installer."
     return 0
   fi
   MAJOR=$(openssl version 2>/dev/null | sed -n 's/^OpenSSL \([0-9][0-9]*\)\..*/\1/p')
@@ -173,7 +173,7 @@ check_release_signature() {
     fail "This file is not the printfarm-deb-installer.sh that the signed SHA256SUMS beside it lists." \
       "Download it again from the release page, or remove SHA256SUMS and SHA256SUMS.sig if they belong to another version."
   else
-    note "This file matches the signed SHA256SUMS beside it (a wrong or damaged download would not)."
+    note "This installer matches its entry in the signed SHA256SUMS beside it."
     note "To check that it is the one printfarm released, see \"Checking a download\" in docs/operations/update.md."
   fi
 }
@@ -212,28 +212,29 @@ ask_login() {
     *) fail "PRINTFARM_INSTALL_LOGIN must be off, remote or all (got: $LOGIN)." ;;
   esac
   if [ -z "$LOGIN" ] && [ "$HAVE_TTY" = yes ]; then
-    note "1) Nobody. Every device on the network is an administrator. Only for a closed printer network."
-    note "2) Only from outside. The local network needs no password, everything else must log in."
-    note "3) Everyone must log in."
+    note "Access from outside the local network starts Off: only devices on the local network can connect."
+    note "To allow access from outside, open Settings › Remote access. Each remote user must log in."
+    note "On the local network:"
+    note "1) No login. Every device treated as local has full administrator access."
+    note "2) Login required. Each user's role controls access."
     while :; do
-      printf '    Type the number and press Enter (Enter alone gives 2): '
+      printf '    Type a number and press Enter, or press Enter for 1: '
       read -r CHOICE < /dev/tty || CHOICE=
       case "$CHOICE" in
-        1) LOGIN=off ;;
-        ''|2) LOGIN=remote ;;
-        3) LOGIN=all ;;
-        *) note "Type 1, 2 or 3."; continue ;;
+        ''|1) LOGIN=off ;;
+        2) LOGIN=all ;;
+        *) note "Type 1 or 2."; continue ;;
       esac
       break
     done
   elif [ -z "$LOGIN" ]; then
-    LOGIN=remote
-    note "Cannot ask (no keyboard). Using: only from outside."
+    LOGIN=off
+    note "Cannot ask (no keyboard). Using: No login on the local network."
   fi
   if [ "$LOGIN" != off ]; then
     ADMIN=${PRINTFARM_INSTALL_ADMIN:-}
     while [ -z "$ADMIN" ] && [ "$HAVE_TTY" = yes ]; do
-      printf '    User name for the first administrator (Enter alone gives admin): '
+      printf '    First administrator'\''s username (press Enter for admin): '
       read -r ADMIN < /dev/tty || ADMIN=
       ADMIN=${ADMIN:-admin}
       case "$ADMIN" in
@@ -242,9 +243,8 @@ ask_login() {
     done
   fi
   case "$LOGIN" in
-    off) note "Chosen: nobody logs in. Every device on the network is an administrator and can change everything." ;;
-    remote) note "Chosen: login only from outside the local network." ;;
-    all) note "Chosen: everyone logs in." ;;
+    off|remote) note "Chosen: No login. Every device treated as local has full administrator access." ;;
+    all) note "Chosen: Login required. Each user's role controls access." ;;
   esac
   if [ -n "$ADMIN" ] && [ -n "${PRINTFARM_ADMIN_PASSWORD:-}" ]; then
     note "The administrator \"$ADMIN\" is made at the end."
@@ -276,9 +276,8 @@ set_name() {
 
 login_result() {
   case "$LOGIN" in
-    off) echo "    Login: nobody logs in. Every device on the network can use printfarm." ;;
-    remote) echo "    Login: only from outside the local network." ;;
-    all) echo "    Login: everyone logs in." ;;
+    off|remote) echo "    On the local network: No login, full access. Outside: Blocked." ;;
+    all) echo "    On the local network: Login required. Outside: Blocked." ;;
   esac
   if [ "$ADMIN_OK" = yes ]; then
     echo "    Administrator: $ADMIN (with the password you chose)."
@@ -287,15 +286,13 @@ login_result() {
   elif [ "$LOGIN" = all ]; then
     echo "    NOTE: no administrator was made, so nobody can log in yet."
     echo "    Make one in Terminal: $ADMIN_CMD"
-  elif [ "$LOGIN" = remote ]; then
-    echo "    No administrator was made. To log in from outside, make one: $ADMIN_CMD"
   elif [ -z "$RESTORED" ]; then
     echo "    No administrator was made. Settings for the whole farm need one: $ADMIN_CMD"
   fi
   # Or in the browser, with the one-time setup code (app/setup_code.py): Log in, "Make the first administrator".
   [ "$ADMIN_OK" = yes ] || [ -n "$RESTORED" ] || \
     echo "    Or in a browser: Log in, then \"Make the first administrator\" with the code from: ${ADMIN_CMD%create-admin}setup-code"
-  echo "    To change who must log in: PRINTFARM_REQUIRE_LOGIN in $ENVFILE"
+  echo "    To turn on access from outside, or change this: Settings › Remote access in printfarm."
   echo
 }
 
@@ -330,6 +327,28 @@ sys.exit(0 if '\"status\"' in body else 1)" "$1" >/dev/null 2>&1 ;;
     *) return 1 ;;
   esac
 }
+mdns_lookup() {  # the IPv4 address of a .local name, at most 3 s a try: avahi if it is there, otherwise the system's resolver
+  if command -v timeout >/dev/null 2>&1; then MT="timeout 3"; else MT=; fi
+  if command -v avahi-resolve >/dev/null 2>&1; then
+    $MT avahi-resolve -4 -n "$1" 2>/dev/null | awk '{print $2}' | head -n 1
+  else
+    $MT getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | head -n 1
+  fi
+}
+mdns_name() {  # the .local name other devices find this machine by, in NAME; CLASH: the address that has the plain one
+  # avahi gives the name a -2, -3 ... when another machine on the network already has it (operator 2026-12-18: a
+  # second printfarm machine on the network was shown as printfarm.local, which led to the other one).
+  NAME= CLASH= MDNS_OK=no
+  MINE=$( { ip -4 -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}'; hostname -I 2>/dev/null | tr ' ' '\n'; } | grep -v -e '^$' -e ':' | sort -u)
+  B=$(hostname)
+  for I in "" -2 -3 -4 -5 -6 -7 -8 -9; do
+    G=$(mdns_lookup "$B$I.local")
+    [ -n "$G" ] || break  # avahi numbers the names in order: the first that nobody has ends the search
+    if printf '%s\n' $MINE | grep -q -x -F "$G"; then NAME="$B$I.local" MDNS_OK=yes; return 0; fi
+    [ -n "$I" ] || CLASH=$G
+  done
+  [ -n "$CLASH" ] || NAME="$B.local"  # nobody else has the name: it should work, though this machine could not look it up
+}
 show_addresses() {
   ASK_WITH= ASK_PY=
   if [ -x /opt/printfarm/python/bin/python3 ]; then ASK_WITH=py ASK_PY=/opt/printfarm/python/bin/python3
@@ -353,16 +372,17 @@ show_addresses() {
     echo
     echo "    1. Connect it to the network. It need not have internet. Nothing has to be installed again."
     echo "    2. Wait a minute, and type this on the machine to see its address: hostname -I"
-    echo "       (Addresses that begin with 172.17, 172.18 or 172.19 are usually Docker's own. Do not use those.)"
+    echo "       Choose the machine's local network address. Addresses starting with 172.17, 172.18 or 172.19 often belong to Docker."
     echo "    3. Open the web browser on a PC or phone on the same network, and type that address after http://"
     [ -z "$P" ] || echo "       with $P at the end. For example: http://192.168.1.50$P"
     if [ "$SYSTEMD" = yes ] && systemctl is-active --quiet avahi-daemon; then
-      echo "       This may work too: http://$(hostname).local$P   (not on Android, and not on every network)"
+      mdns_name
+      [ -z "$NAME" ] || echo "       This may work too: http://$NAME$P   (not on Android, and not on every network)"
     fi
     echo
     return 0
   fi
-  CONFIRMED= SILENT= UNTRIED= FIRST_OK= OKPORTS=
+  CONFIRMED= SILENT= UNTRIED= FIRST_OK= OKPORTS= NAME= CLASH= MDNS_OK=no
   for A in $IPS; do
     for P in "$@"; do
       if [ "$P" = 80 ]; then URL="http://$A"; else URL="http://$A:$P"; fi
@@ -380,21 +400,23 @@ show_addresses() {
   # gets one of its own addresses, on a port that answered. Otherwise it is a name that should work.
   NAME_URLS= NAME_STATE=
   if [ "$SYSTEMD" = yes ] && systemctl is-active --quiet avahi-daemon; then
-    N="$(hostname).local"
+    mdns_name
+    N=$NAME
     [ -n "$ASK_WITH" ] || OKPORTS="$*"
-    for P in $OKPORTS; do
-      if [ "$P" = 80 ]; then NAME_URLS="http://$N $NAME_URLS"; else NAME_URLS="$NAME_URLS http://$N:$P"; fi
-    done
-    GOT=$( { avahi-resolve -4 -n "$N" 2>/dev/null | awk '{print $2}'; getent ahostsv4 "$N" 2>/dev/null | awk '{print $1}'; } | head -n 1)
-    NAME_STATE=assumed
-    if [ -n "$GOT" ] && [ -n "$CONFIRMED" ] && printf '%s\n' $IPS | grep -q -x -F "$GOT"; then NAME_STATE=confirmed; fi
+    if [ -n "$N" ]; then
+      for P in $OKPORTS; do
+        if [ "$P" = 80 ]; then NAME_URLS="http://$N $NAME_URLS"; else NAME_URLS="$NAME_URLS http://$N:$P"; fi
+      done
+      NAME_STATE=assumed
+      if [ "$MDNS_OK" = yes ] && [ -n "$CONFIRMED" ]; then NAME_STATE=confirmed; fi
+    fi
   fi
   echo "    Open the web browser on a PC or phone on the same network, and type:"
   echo
   if [ -n "$FIRST_OK" ]; then echo "        $FIRST_OK"; else echo "        http://<the-machine-IP-address>:$1"; fi
   echo
   if [ -n "$CONFIRMED" ] || [ "$NAME_STATE" = confirmed ]; then
-    echo "    Confirmed: printfarm answered at these addresses when this machine asked just now."
+    echo "    printfarm answered at these addresses when tested from this machine."
     for U in $CONFIRMED; do echo "        $U"; done
     if [ "$NAME_STATE" = confirmed ]; then
       for U in $NAME_URLS; do echo "        $U   (the name points at this machine)"; done
@@ -402,11 +424,16 @@ show_addresses() {
     echo
   fi
   if [ "$NAME_STATE" = assumed ] || [ -n "$UNTRIED" ]; then
-    echo "    Not confirmed: these should work, but could not be tried from here."
+    echo "    Addresses to try from your device (untested from this machine):"
     for U in $UNTRIED; do echo "        $U"; done
     if [ "$NAME_STATE" = assumed ]; then
       for U in $NAME_URLS; do echo "        $U   (a .local name: not on Android, and not on every network)"; done
     fi
+    echo
+  fi
+  if [ -n "$CLASH" ]; then
+    if [ -n "$N" ]; then echo "    Another machine on the network ($CLASH) is also called $(hostname), so this one is found as $N."
+    else echo "    Another machine on the network ($CLASH) is also called $(hostname).local. Use the address above for this one."; fi
     echo
   fi
   if [ -n "$SILENT" ]; then
@@ -414,10 +441,10 @@ show_addresses() {
     echo "    Another program may be using that port, or printfarm is still starting."
     echo
   fi
-  echo "    Confirmed means that printfarm answers on the machine. A firewall or a guest network between"
+  echo "    An answer here means that printfarm answers on the machine. A firewall or a guest network between"
   echo "    the machine and your device can still stop it."
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    echo "    A firewall (ufw) is on here. If other devices get no answer: sudo ufw allow $1/tcp"
+    echo "    ufw is on. To allow incoming connections on this port, run: sudo ufw allow $1/tcp"
   fi
   echo
 }
@@ -538,7 +565,7 @@ if ! command -v adduser >/dev/null 2>&1; then
     elif [ "$MODE" = check ]; then
       note "Would ask whether to install it, showing this checksum."
     elif [ "$HAVE_TTY" = yes ]; then
-      printf '    Install it? Type y and press Enter if the checksum is the right one (Enter alone gives no): '
+      printf '    Install it? Type y and press Enter if the checksum is the right one, or press Enter for no: '
       read -r ANSWER < /dev/tty || ANSWER=
       case "$ANSWER" in y|Y|yes) ;; *) fail "adduser was not installed, so printfarm was not either." ;; esac
     else
@@ -617,7 +644,7 @@ if [ "$ACTION" = upgrade ] && [ "$SYSTEMD" = yes ] && systemctl is-active --quie
     N=$(printf '%s' "$H" | sed -n 's/.*"starting": *\([0-9][0-9]*\).*/\1/p')
     if [ -z "$N" ]; then
       note "Cannot see whether a printer is starting a job (version $OLD does not report it)."
-      note "Prints in progress continue on the printers. Make sure no job is started in the next few minutes."
+      note "Current prints will continue. Before continuing, make sure no job is starting or will start in the next few minutes."
       if [ "$MODE" = install ]; then
         if ! ( : < /dev/tty ) 2>/dev/null; then
           fail "Needs confirmation, but cannot read from the keyboard." "Run the line in a Terminal window."

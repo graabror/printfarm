@@ -6,11 +6,12 @@ network. All user-visible texts go through ``Translator`` (app/i18n.py).
 from __future__ import annotations
 
 import csv
+import gc
 import hashlib
 import io
 import hmac
 import html
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import asyncio
 import logging
@@ -57,7 +58,7 @@ from app.printers import (
     ValidationError,
     feeder_choices,
 )
-from app.features import REGISTRY as FEATURE_LIST, Features
+from app.features import GROUPS as FEATURE_GROUPS, REGISTRY as FEATURE_LIST, Features, preview_from_env
 from app.racks import MAX_LEVEL, RackError, RackRepo
 from app.secretbox import mask_serial
 from app.camera import CameraService
@@ -65,8 +66,8 @@ from app.temp_history import TempHistory
 from app.web.model_icons import model_mark
 from app.web.page_of import page_of
 from app.thumbs import JobThumbs
-from app.web.access import (DEVICE_COOKIE, AccessPolicy, VpnNetsError, docker_gateway, docker_hides_addresses, in_nets,
-                            parse_vpn_nets, remote_access_on, set_remote_access, suggest_vpn_net)
+from app.web.access import (DEVICE_COOKIE, AccessPolicy, docker_gateway, docker_hides_addresses, forget_vpn_nets,
+                            login_mode_for, remote_access_on, set_remote_access)
 from app.web.flash import COOKIE as FLASH_COOKIE, read_flash, set_flash
 from app import install_track, setup_code
 from app.web import addons_web, attention_web, firstrun_web, notify_web, settings_menu, full_screen
@@ -76,7 +77,7 @@ from app.web.assets import is_current, IMMUTABLE, asset
 from app import build_id
 from app.backup import BackupError, Backups
 from app.domain.control import ControlError, PrinterControl
-from app.domain.notify import Event, Notifier
+from app.domain.notify import Event, Notifier, retire_notify_feature
 from app.domain.retention import KINDS as KEEP_KINDS, MAX_DAYS as KEEP_MAX_DAYS, PAGE_KINDS as KEEP_PAGE_KINDS, Retention
 from app import printer_import, setup_io, upgrade
 from app import release_feed, setup_files, slicer_update, updates
@@ -97,6 +98,26 @@ RECHECK_S = 5.0  # how often an open live stream checks that its session still h
 # The reasons Settings › Users can show after a refused change (?err=…); nothing else is shown from the address.
 USERS_ERRORS = ("users.err.last_admin_keep", "users.err.last_admin", "users.err.self", "auth.err.role",
                 "auth.err.not_found")
+_GC_FROZEN = False
+
+
+def freeze_startup_objects() -> bool:
+    """Move what start-up made (the fleet, the caches, the modules) out of Python's garbage collection, once per
+    process. A full collection then walks only what came after: its longest pause went from 18–35 ms to about 3 ms
+    with 1000 printers on a Mac (Pi load test 2026-12-18). Frozen objects are still freed when nothing refers to
+    them; only cycles among them stay, and those are bounded by what start-up made. A second call would freeze more,
+    so later app instances in the same process do nothing. Only an app made with ``create_app(freeze_gc=True)`` calls
+    it (app/main.py and scripts/loadtest.py): the tests make many apps in one process, and a freeze there would keep
+    every earlier test's objects. Returns whether it froze."""
+    global _GC_FROZEN
+    if _GC_FROZEN:
+        return False
+    gc.collect()
+    gc.freeze()
+    _GC_FROZEN = True
+    return True
+
+
 SESSION_COOKIE = "pf_session"
 LOGIN_CSRF_COOKIE = "pf_login_csrf"
 LANG_COOKIE = "pf_lang"
@@ -111,6 +132,14 @@ JS_I18N_PREFIXES = ("wall.", "tile.", "detail.", "act.", "cls.", "attn.", "count
                     "requests.submit", "tuning.", "printer_files.", "project.tile.", "fs.")
 _DEC_POINT = re.compile(r"(?<=\d)\.(?=\d)")  # the decimal point in "0.4 mm" and "P1S 0.4 mm", not a full stop in a sentence
 
+
+
+_DIGITS = re.compile(r"(\d+)")
+
+
+def natural_key(name: str) -> List[Any]:
+    """A printer name in natural order: the numbers in it compare as numbers, so 3B-9 comes before 3B-10."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p.casefold()) for p in _DIGITS.split(name or "") if p]
 
 def dec_text(v: Any, lang: str) -> str:
     """A number or a label with numbers ("Bambu Lab P1S 0.4 mm") in the language's decimal sign."""
@@ -130,6 +159,10 @@ def sse(event: str, data: Any) -> str:
 
 class NeedsLogin(Exception):
     pass
+
+
+class NeedsFirstAdmin(Exception):
+    """A person opens a page on a new farm with no account: they make the administrator first (operator 2026-12-18)."""
 
 
 class Forbidden(Exception):
@@ -153,12 +186,18 @@ def create_app(
     backups: Optional[Backups] = None,
     slicer: Optional[Any] = None,
     notifier: Optional[Notifier] = None,
+    freeze_gc: bool = False,
 ) -> FastAPI:
     db = auth.db
     # A slicer is there: the slicer service, the full OrcaSlicer's folder or its gate (the default of Slicing)
     from app.web.orca import gate_on as orca_gate_on
     slicer_there = {"fn": orca_gate_on}  # set below, once slicing is known
-    features = Features(db, has_slicer=lambda: slicer_there["fn"]())
+    features = Features(db, has_slicer=lambda: slicer_there["fn"](), preview=preview_from_env())
+    # Notifications stopped being a feature (operator 2026-12-18): a farm that had it off keeps its receivers quiet.
+    # It runs before the features' defaults, which would make an installation from before 1.0.16 look newer.
+    switched_off = retire_notify_feature(db)
+    if switched_off:
+        auth.audit("system", "notify_receivers_off", None, str(switched_off))
     # An installation from before 1.0.16 keeps the features it had on; a new one gets the new defaults
     features.keep_what_was_on(new_install=getattr(db, "created", True))
     access = access or AccessPolicy(auth, mode="all")
@@ -167,7 +206,6 @@ def create_app(
     hms = hms or HmsCatalog(db)
     # Local notifications (step 5b): address and key are encrypted with the same key as the printer secrets.
     notifier = notifier or Notifier(db, tr, box=repo.box if repo is not None else None)
-    notifier.enabled = lambda: features.on("notify")  # off: nothing is sent (operator 2026-12-09)
     layout = {"version": 0}
 
     for cfg in manager.configs.values():  # simulated racks live in memory only
@@ -177,8 +215,7 @@ def create_app(
     eventlog = EventLog(db, manager)
     retention = Retention(db, lambda ip: access.is_remote(ip))  # how long history is kept (Settings › History)
     # Settings › Remote access (app/domain/remote_signins.py); "All" is what is kept
-    signins = rsi.RemoteSignins(db, keep_days=lambda: retention.days("remote_logins"),
-                                remote_nets=lambda: access.remote_nets)
+    signins = rsi.RemoteSignins(db, keep_days=lambda: retention.days("remote_logins"))
     try:
         signins.backfill(access.is_remote)  # once: sign-ins from before 1.0.16
     except Exception:  # a database without the settings table (old tests)
@@ -355,6 +392,8 @@ def create_app(
             await manager.start()
         if jobs is not None:
             await jobs.start()
+        if freeze_gc:  # the app itself and the load test; never the tests (see freeze_startup_objects)
+            freeze_startup_objects()
         try:
             yield
         finally:
@@ -379,6 +418,7 @@ def create_app(
     app = FastAPI(title="Print farm", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.temp_history = temp_history
     app.state.records = records
+    app.state.features = features
     app.state.manager = manager
     app.state.notifier = notifier
     app.state.eventlog = eventlog
@@ -397,7 +437,7 @@ def create_app(
     templates.env.globals["HAS_JOBS"] = jobs is not None
     templates.env.globals["asset"] = asset  # static addresses with the file's version (performance review L2)
     templates.env.globals["LANGS"] = LANGS
-    templates.env.globals["LANG_SHORT"] = {"en": "EN", "nb": "NO", "uk": "УКР"}
+    templates.env.globals["LANG_SHORT"] = {"en": "EN", "uk": "УКР"}
     templates.env.globals["feeder_choices"] = feeder_choices
     templates.env.globals["read_only_model"] = read_only_model
     templates.env.globals["two_extruders"] = lambda m: getattr(BY_MODEL.get(m), "nozzles", 1) >= 2
@@ -465,6 +505,8 @@ def create_app(
             eventlog.add("warning", "app", Msg("log.ev.remote_forced_off"))
 
     sync_remote_state()
+    if forget_vpn_nets(db):  # 2026-12-18: a VPN's private addresses are inside, like every other private address
+        eventlog.add("warning", "app", Msg("log.ev.vpn_forgotten"))
 
     # The gates and the security headers, as one plain ASGI layer (performance review 2026-12-09, N3). They were
     # five @app.middleware layers, and each passed every chunk of every response (the live stream too) through
@@ -598,7 +640,9 @@ def create_app(
     class SomeGzip:
         def __init__(self, inner: Any) -> None:
             self.inner = inner
-            self.gzip = GZipMiddleware(inner, minimum_size=1024)
+            # Level 6, not Starlette's 9: on a Raspberry Pi 5 half the time for /api/wall and /api/printers at 1000
+            # printers (27 → 14 ms and 41 → 25 ms), for about 9 % larger answers (Pi load test 2026-12-18).
+            self.gzip = GZipMiddleware(inner, minimum_size=1024, compresslevel=6)
 
         async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
             path = scope.get("path", "") if scope["type"] == "http" else ""
@@ -616,6 +660,10 @@ def create_app(
             return JSONResponse({"detail": "Login required"}, status_code=401)
         return RedirectResponse("/login", status_code=303)
 
+    @app.exception_handler(NeedsFirstAdmin)
+    async def _needs_first_admin(request: Request, _exc: NeedsFirstAdmin) -> Response:
+        return RedirectResponse("/setup/admin", status_code=303)
+
     @app.exception_handler(Forbidden)
     async def _forbidden(request: Request, _exc: Forbidden) -> Response:
         return HTMLResponse("Forbidden", status_code=403)
@@ -624,11 +672,34 @@ def create_app(
     def lang_of(request: Request) -> str:
         return pick_lang(request.cookies.get(LANG_COOKIE))
 
+    # A new farm with no account: every person who opens a page makes the administrator first, on a page of its own
+    # that cannot be skipped, whether or not the local network needs a login (operator 2026-12-18). Only a new farm
+    # (firstrun state not "existing"), so a farm that already runs without accounts is left as it is; and only pages
+    # a person opens: the API, the live stream, pictures and every POST (OrcaSlicer, scripts) work as before.
+    first_admin_made = {"yes": False}
+    FIRST_ADMIN_FREE = ("/api/", "/events", "/static/", "/printer-images/", "/lang/", "/login", "/logout",
+                        "/setup/admin", "/healthz", "/help")
+
+    def first_admin_gate(path: str) -> bool:
+        if first_admin_made["yes"] or path.startswith(FIRST_ADMIN_FREE):
+            return False
+        # Only a new farm, as the setup itself (firstrun_web.should_open): "" or "new". A farm whose setup was done or
+        # skipped, or that ran before the setup existed, is left as it is (Kvalitet, Medium, 2026-12-18).
+        if auth.has_users() or firstrun_web.setting(db, firstrun_web.STATE_KEY) not in ("", "new"):
+            # Kept for the rest of this run. Should every account later be removed (or a backup from before the first
+            # one restored), the gate stays open until a restart: the old behaviour, and the login page's rule for
+            # the first account still holds.
+            first_admin_made["yes"] = True
+            return False
+        return True
+
     def require(request: Request, role: str = "viewer") -> Session:
         ident = access.identify(request, SESSION_COOKIE)
         request.state.ident = ident
         if ident.session is None:
             raise NeedsLogin()
+        if ident.anonymous and request.method == "GET" and first_admin_gate(request.url.path):
+            raise NeedsFirstAdmin()
         if not ident.session.user.has_role(role):
             raise Forbidden()
         return ident.session
@@ -697,6 +768,8 @@ def create_app(
             "feedback_new": feedback.counts()["new"] if s and s.user.has_role("operator") else 0,
             "feedback_on": feedback.enabled(),
             "feature": features.on,
+            # Whether Settings › Features offers it: a hint that points there is shown only then (app/features.py, HIDDEN)
+            "feature_listed": features.listed,
             "farm_name": farm["name"],
             # The Settings menu for this person (app/web/settings_menu.py).
             "settings_menu": lambda u, path: settings_menu.menu(u, features.on, jobs is not None, path),
@@ -944,6 +1017,47 @@ def create_app(
                       code_lines=install_track.setup_code_lines(install_track.track()))
         resp.set_cookie(LOGIN_CSRF_COOKIE, token, httponly=True, samesite="strict", secure=cookie_secure, max_age=900)
         return resp
+
+    @app.get("/setup/admin", response_class=HTMLResponse)
+    async def setup_admin_page(request: Request) -> Response:
+        """Make the administrator: the first page on a new farm, for a device on the local network that gets in
+        without logging in. It has no Skip (operator 2026-12-18). Anyone else is sent on: the login page asks there."""
+        s = require(request, "admin")
+        if not first_admin_gate("/setup") or not getattr(request.state.ident, "anonymous", False):
+            return RedirectResponse("/", status_code=303)
+        if not first_account_open(request):
+            return RedirectResponse("/login", status_code=303)
+        return render(request, "first_admin_setup.html", s, fa_error=None, fa_username="")
+
+    @app.post("/setup/admin", response_class=HTMLResponse)
+    async def setup_admin(request: Request) -> Response:
+        """The same rule as the login page's first account (first_account_open): only from the local network and
+        only while the farm has no account; no setup code. The new user is logged in, and the setup follows."""
+        s = require(request, "admin")
+        f = await form_with_csrf(request, s)
+        lang = lang_of(request)
+        ip = access.client_ip(request)
+        username = str(f.get("username", "")).strip()[:64]
+        password, password2 = str(f.get("password", "")), str(f.get("password2", ""))
+        if not first_account_open(request):
+            return RedirectResponse("/login", status_code=303)
+        error = None
+        if password != password2:
+            error = tr.t("first_admin.err.repeat", lang)
+        else:
+            try:
+                user = auth.create_first_admin(username, password, first_account=True)
+            except AuthError as exc:
+                error = err_text(exc, lang)
+            else:
+                first_admin_made["yes"] = True
+                auth.audit(user.username, "user_created", user.username, f"admin (first account, before the setup, {ip})")
+                eventlog.add("warning", "app", Msg("log.ev.first_account", user=user.username, ip=ip))
+                resp = RedirectResponse("/", status_code=303)  # the setup opens from there on a new farm
+                resp.set_cookie(SESSION_COOKIE, auth.start_session(user), httponly=True, samesite="strict",
+                                secure=cookie_secure, max_age=auth.session_ttl_s)
+                return set_flash(resp, Msg("flash.admin_made", user=user.username))
+        return render(request, "first_admin_setup.html", s, status_code=400, fa_error=error, fa_username=username)
 
     PAUSED_LINES = 5
 
@@ -2224,22 +2338,21 @@ def create_app(
     # --- remote access -----------------------------------------------------------------------
     hides_addresses = docker_hides_addresses()  # Docker Desktop: everyone can look local
 
-    def access_ctx(request: Request, typed: Optional[Dict[str, str]] = None, error: Optional[Msg] = None,
-                   vpn_error: Optional[Msg] = None) -> Dict[str, Any]:
-        """What the access form shows (_access_form.html), on Settings › Remote access and in the setup. ``typed``:
-        the form as it was sent, when it was refused, so nothing has to be chosen again."""
+    def access_ctx(request: Request, typed: Optional[Dict[str, str]] = None, error: Optional[Msg] = None) -> Dict[str, Any]:
+        """What the access form shows (_access_form.html), on Settings › Remote access and in the setup: the two
+        answers, and under them what the saved state gives. ``typed``: the form as it was sent, when it was refused,
+        so nothing has to be chosen again."""
         ident = getattr(request.state, "ident", None)
         ip = access.client_ip(request)
-        saved = ", ".join(str(n) for n in access.vpn_nets)
         now = {"outside": remote_state["on"], "local": access.mode == "all"}
-        return {"now": now, "outside": typed.get("outside") == "1" if typed else now["outside"],
-                "local": typed.get("local") == "1" if typed else now["local"],
-                "vpn": typed.get("vpn", saved) if typed else saved, "vpn_saved": saved,
-                "vpn_all": ", ".join(str(n) for n in access.remote_nets),
-                "vpn_env": ", ".join(str(n) for n in access.env_remote_nets), "vpn_suggest": suggest_vpn_net(ip),
+        outside, local = ("1" if now["outside"] else "0"), ("login" if now["local"] else "open")
+        if typed:
+            outside = typed["outside"] if typed.get("outside") in ("0", "1") else outside
+            local = typed["local"] if typed.get("local") in ("open", "login") else local
+        return {"now": now, "outside": outside, "local": local,
                 "has_admin": auth.active_admins() > 0, "here_ip": ip, "here_remote": bool(ident and ident.remote),
                 "forced_off": remote_state["forced_off"] and access.mode == "off", "hides_addresses": hides_addresses,
-                "error": error, "vpn_error": vpn_error}
+                "error": error}
 
     async def remote_page(request: Request, s: Session, status_code: int = 200, **form: Any) -> HTMLResponse:
         q = request.query_params
@@ -2293,41 +2406,37 @@ def create_app(
 
     @app.post("/admin/remote")
     async def admin_remote_set(request: Request) -> Response:
-        """Who gets in (farm-46): from outside or not, login on the local network or not, and the VPN's ranges. All of
-        it is checked before any of it is saved. What needs a login needs an administrator who can log in; what makes
-        it less strict needs the person's own password again."""
+        """Who gets in (operator 2026-12-18): two answers, each on its own. Access from outside the local network, Off
+        or On; on the local network, No login or Login required (login_mode_for). Both must be answered. What needs a
+        login needs an administrator who can log in; dropping the login on the local network needs the person's own
+        password."""
         s = require(request, "admin")
         f = await form_with_csrf(request, s)
         nxt = f.get("next", "")
         nxt = nxt if nxt in ACCESS_NEXT else "/admin/remote"
         back = RedirectResponse(nxt, status_code=303)
 
-        async def refused(msg: Msg, at: str = "error") -> Response:
+        async def refused(msg: Msg) -> Response:
             if nxt != "/admin/remote":
                 return set_flash(back, msg)
-            return await remote_page(request, s, 400, typed=f, **{at: msg})
+            return await remote_page(request, s, 400, typed=f, error=msg)
 
-        if f.get("access") != "1":  # a page from before 1.0.21: a box that is not there must not read as "off"
+        if getattr(request.state.ident, "anonymous", False) and first_admin_gate("/admin/remote"):
+            return RedirectResponse("/setup/admin", status_code=303)  # a new farm makes its administrator first
+        if f.get("access") != "2":  # a page from before (two boxes): what it sends must not be read as an answer
             return set_flash(back, Msg("flash.access_reload"))
+        if f.get("outside") not in ("0", "1") or f.get("local") not in ("open", "login"):
+            return await refused(Msg("access.err.choose"))
         ip = access.client_ip(request)
         ident = getattr(request.state, "ident", None)
-        was_out, was_local, was_mode, was_vpn = remote_state["on"], access.mode == "all", access.mode, access.vpn_nets
-        out, local = f.get("outside") == "1", f.get("local") == "1"
-        vpn = was_vpn
-        if "vpn" in f:  # the setup does not ask
-            try:
-                vpn = parse_vpn_nets(f["vpn"], [gateway["ip"]] if gateway["ip"] else [])
-            except VpnNetsError as exc:
-                return await refused(Msg(exc.key, part=exc.part), "vpn_error")
+        was_out, was_mode = remote_state["on"], access.mode
+        was_local = was_mode == "all"
+        out = f["outside"] == "1"
+        mode = login_mode_for(out, f["local"] == "login")
         has_admin = auth.active_admins() > 0
-        if not has_admin and ((out and not was_out) or (local and not was_local)):
+        if not has_admin and ((out and not was_out) or (mode == "all" and not was_local)):  # someone must log in
             return await refused(Msg("flash.loginmode_no_admin"))
-        # Counting one's own device as outside while nobody from outside gets in (or can log in) shuts oneself out.
-        if not (ident and ident.remote) and in_nets(ip, vpn) and not (out and has_admin):
-            return await refused(Msg("access.vpn_err.self"), "vpn_error")
-        kept = access.env_remote_nets + vpn
-        forgets = any(not any(n.version == k.version and n.subnet_of(k) for k in kept) for n in was_vpn)
-        if (was_local and not local) or forgets:
+        if was_local and mode != "all":
             if ident is None or ident.anonymous:
                 return await refused(Msg("flash.loginmode_password"))
             # Its own counter, so wrong passwords here never lock the person's normal login (security review, nit).
@@ -2339,24 +2448,20 @@ def create_app(
                 return await refused(Msg("flash.loginmode_password"))
             auth.limiter.success(key, ip)
         user = s.user.username
-        # The order: closing first, opening last, so nothing is open in between. "off" (nobody logs in) is never
-        # written: opening from it makes those from outside log in first.
+        # The order: closing first, opening last, so nothing is open in between. Access from outside is opened only
+        # after the login mode makes those outside log in ("remote" or "all", never "off").
         if was_out and not out:
             set_remote_access(db, False, user)
             remote_state["on"] = False
             audit(request, s, "remote_access", None, "off")
             eventlog.add("warning", "app", Msg("log.ev.remote_off", user=user))
-        if vpn != was_vpn:
-            access.save_vpn_nets(vpn, user)
-            nets = ", ".join(str(n) for n in vpn) or "–"
-            audit(request, s, "vpn_nets", None, nets)
-            eventlog.add("warning" if forgets else "info", "app", Msg("log.ev.vpn_nets", user=user, nets=nets))
-        mode = "all" if local else "remote" if was_local or (out and was_mode == "off") else was_mode
         if mode != was_mode:
             access.save_mode(mode, user)
             audit(request, s, "login_mode", None, f"{was_mode} -> {mode}")
             eventlog.add("warning" if was_local else "info", "app",
                          Msg("log.ev.login_mode", user=user, old=was_mode, new=mode))
+        elif not access.mode_from_app:  # the same as the environment's: saved, so the answer stays if that changes
+            access.save_mode(mode, user)
         if out and not was_out:
             set_remote_access(db, True, user)
             remote_state["on"] = True
@@ -2659,15 +2764,32 @@ def create_app(
                                        for r in repo.list()})
         bump_layout()
 
+    def list_counts(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """How many printers each state chip and each filter choice on Settings › Printers would show."""
+        live = [r for r in rows if r["enabled"]]
+        out: Dict[str, Any] = {"all": len(live), "archived": len(rows) - len(live), "state": {}, "f": {}}
+        for r in rows:
+            if r["enabled"]:
+                out["state"][r["state"]] = out["state"].get(r["state"], 0) + 1
+                for key in ("v:" + r["vendor"], "m:%s:%s" % (r["vendor"], r["model"]),
+                            ("r:" + r["rack_id"]) if r.get("rack_id") else "-",
+                            ("row:" + r["row_id"]) if r.get("row_id") else ""):
+                    if key:
+                        out["f"][key] = out["f"].get(key, 0) + 1
+        return out
+
     def printer_rows(lang: str) -> List[Dict[str, Any]]:
+        """One line per printer for Settings › Printers, read in a fixed number of queries however many printers
+        there are (the printers, when each was last seen, the racks and the rows): nothing is read per printer.
+        The details that cost a query each (firmware, whether a code is stored) are on the printer's Edit page."""
         if repo is None:
             return []
         rack_list = racks.list()
         rack_names = {r.id: r.name for r in rack_list}
         rack_rows = {r.id: r.row_id for r in rack_list}
         rack_order = {r.id: i for i, r in enumerate(rack_list)}
+        row_names = {w.id: w.name for w in racks.rows()} if racks.rows_on() else {}
         seen = repo.seen_all()
-        t = lambda k, **p: tr.t(k, lang, **p)  # noqa: E731
         rows = []
         for r in repo.list():
             view = manager.view(r["id"]) if r["id"] in manager.configs else None
@@ -2676,21 +2798,23 @@ def create_app(
                 last = seen[r["id"]].timestamp()
             conn = view["connection"] if view else ""
             rid = r.get("rack_id")
+            row_id = rack_rows.get(rid) if row_names else None
             rows.append({
                 **r,
-                "serial_masked": mask_serial(r["serial"] or ""),
-                "has_secret": repo.has_secret(r["id"]),
-                "feeder_label": feeder_text(r.get("feeder") or DEFAULT_FEEDER[r["vendor"]], t),
-                "firmware": repo.firmware_history(r["id"]),
-                "live": build_tile(view, tr, lang) if view else None,
+                "conn": conn,
+                "conn_text": tr.t(f"conn.{conn}", lang) if conn else "",
                 "rack_name": rack_names.get(rid),
-                "row_id": rack_rows.get(rid),
+                "row_id": row_id,
+                "row_name": row_names.get(row_id) if row_id else None,
                 # For the sort and the filter on the page (printers.js): rack order, level, place; then the state.
                 "rack_sort": "%04d.%03d.%03d" % (rack_order.get(rid, 9999), r.get("level") or 0, r.get("position") or 999),
                 "seen_ts": int(last) if last else 0,
+                "seen_iso": datetime.fromtimestamp(last, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if last else "",
                 "state": ("archived" if not r["enabled"] else "ok" if conn == "CONNECTED"
                           else "look" if conn in ("CERT_MISMATCH", "AUTH_FAILED") else "off"),
             })
+        # Names in natural order, so 3B-9 comes before 3B-10 also without scripts.
+        rows.sort(key=lambda x: natural_key(x["name"]))
         return rows
 
     def input_from(data: Dict[str, str], vendor: str) -> PrinterInput:
@@ -2749,15 +2873,29 @@ def create_app(
                 "serial_warn": ({"n": len(s), "want": BAMBU_SERIAL_LEN}
                                 if serial_odd(str(printer.get("vendor") or ""), s) else None)}
 
+    def printer_facts(pid: str, row: Dict[str, Any], lang: str) -> Dict[str, Any]:
+        """What the list's "Details" showed, now at the top of the printer's Edit page: connection, firmware and
+        whether the access code or password is stored. Read for this one printer only."""
+        view = manager.view(pid) if pid in manager.configs else None
+        tile = build_tile(view, tr, lang) if view else None
+        fw = require_repo().firmware_history(pid)
+        return {"connection": tile["d"]["connection"] if tile else None,
+                "freshness": tile["d"]["freshness"] if tile else None,
+                "firmware": fw[0]["firmware"] if fw else None,
+                "has_secret": require_repo().has_secret(pid)}
+
     def printers_page(request: Request, s: Session, *, error: Optional[str] = None, status_code: int = 200,
                       chosen: Optional[List[str]] = None, confirm_delete: Optional[List[Dict[str, Any]]] = None,
                       export_open: bool = False, delete_key: str = "") -> HTMLResponse:
         rows = printer_rows(lang_of(request))
         return render(request, "admin_printers.html", s, printers=[r for r in rows if r["enabled"]],
                       archived=[r for r in rows if not r["enabled"]], error=error, status_code=status_code,
+                      counts=list_counts(rows),
                       chosen=set(chosen or ()), confirm_delete=confirm_delete or [], export_open=export_open, delete_key=delete_key,
                       racks=[k for k in racks.list() if not k.simulated],
-                      rack_rows=racks.rows() if racks.rows_on() else [])
+                      rack_rows=racks.rows() if racks.rows_on() else [],
+                      # Simulated printers are not on this list; the empty text says so only when there are some.
+                      sims_running=any(c.transport == "sim" for c in manager.configs.values()))
 
     @app.get("/admin/printers", response_class=HTMLResponse)
     async def admin_printers(request: Request) -> HTMLResponse:
@@ -3448,7 +3586,7 @@ def create_app(
             return HTMLResponse("Not found", status_code=404)
         return render(request, "printer_form.html", s, vendor=row["vendor"], models=MODELS[row["vendor"]],
                       editing=True, error=None, hours_info=hours.get(pid), model_warn=model_warn(pid, row),
-                      **form_ctx(row), **cert_ctx(pid))
+                      facts=printer_facts(pid, row, lang_of(request)), **form_ctx(row), **cert_ctx(pid))
 
     testing_hosts: set = set()  # one connection test per address at a time
 
@@ -3707,9 +3845,9 @@ def create_app(
 
     @app.get("/snake", response_class=HTMLResponse)
     async def snake_game(request: Request) -> HTMLResponse:
-        """The hidden game's window, in the page's language. common.js fetches it, with js/snake.js, only on the
-        seventh quick click on the farm name, so other pages carry neither (Kvalitet N1). No login is needed: it
-        holds texts only, and the farm name it opens from is on the sign-in page too. Rendered without render(),
+        """The hidden game's window, in the page's language, naming js/snake.js. common.js fetches it only on the
+        seventh quick click on the version on About or on a code typed on the keyboard, so other pages carry
+        neither (Kvalitet N1). No login is needed: it holds texts only (operator 2026-12-18). Rendered without render(),
         so a waiting message (flash) is not used up by it."""
         lang = lang_of(request)
         return templates.TemplateResponse(request, "_snake.html", {"t": lambda key, **p: tr.t(key, lang, **p)})
@@ -4164,12 +4302,17 @@ def create_app(
 
     # --- features that can be switched off (operator 2026-12-07; layout B 2026-12-09) ------------------
     def offered_features() -> List[str]:
-        return [f.name for f in FEATURE_LIST if jobs is not None or not f.jobs]
+        """What the page lists and a save reads: a hidden feature only while it is on or previewed (app/features.py,
+        HIDDEN), so a save never touches one that is not shown, and one switched off here is saved off."""
+        return [f.name for f in FEATURE_LIST if (jobs is not None or not f.jobs) and features.listed(f.name)]
 
     def features_page_for(request: Request, s: Session, *, saved: bool = False, state: Optional[Dict[str, bool]] = None,
-                          confirm_stats: int = -1) -> HTMLResponse:
-        return render(request, "admin_features.html", s, names=offered_features(), state=state or features.all(),
-                      saved=saved, pages={f.name: f.page.href for f in FEATURE_LIST if f.page is not None},
+                          confirm_stats: int = -1, names: Optional[List[str]] = None) -> HTMLResponse:
+        names = names if names is not None else offered_features()
+        groups = [(g, [f.name for f in FEATURE_LIST if f.group == g and f.name in names]) for g in FEATURE_GROUPS]
+        return render(request, "admin_features.html", s, names=names, groups=[(g, n) for g, n in groups if n],
+                      state=state or features.all(), saved=saved, preview=features.preview,
+                      pages={f.name: f.page.href for f in FEATURE_LIST if f.page is not None},
                       has_slicer=slicer_there["fn"](), confirm_stats=confirm_stats)
 
     @app.get("/admin/features", response_class=HTMLResponse)
@@ -4186,7 +4329,9 @@ def create_app(
         data = await form_with_csrf(request, s)
         wanted = {name: data.get(name) == "1" for name in offered_features()}
         if features.on("stats") and not wanted.get("stats", True) and data.get("delete_stats") != "1":
-            return features_page_for(request, s, state={**features.all(), **wanted}, confirm_stats=await stats.count())
+            # The same list as the form that was sent, so a hidden feature being switched off stays on the question
+            return features_page_for(request, s, state={**features.all(), **wanted}, confirm_stats=await stats.count(),
+                                     names=list(wanted))
         for name, on in wanted.items():
             if features.set(name, on, s.user.username):
                 audit(request, s, "feature_changed", name, "on" if on else "off")
@@ -4394,10 +4539,10 @@ def create_app(
 
     # --- administrasjon: tekster -------------------------------------------------
     @app.get("/admin/translations", response_class=HTMLResponse)
-    async def admin_translations(request: Request, tl: str = "nb", show: str = "all", q: str = "",
+    async def admin_translations(request: Request, tl: str = "uk", show: str = "all", q: str = "",
                                  page: int = 1) -> HTMLResponse:
         s = require(request, "admin")
-        tl = tl if tl in LANGS else "nb"
+        tl = tl if tl in LANGS and tl != "en" else "uk"
         entries = tr.entries(tl)
         if show == "missing":
             entries = [e for e in entries if e["missing"]]

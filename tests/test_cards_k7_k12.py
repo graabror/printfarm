@@ -115,18 +115,18 @@ def test_tile_shows_feeders_with_k_value_and_marks_the_one_in_use():
                          {"source": "external", "type": "PETG", "color": "#ffffff"}),
                "tray_k": {"external": 0.04}, "fans": ({"key": "part", "pct": 60},),
                "lights": {"chamber": False}, "speed_level": 3, "speed_pct": 124})
-    t = build_tile(v, tr, "nb", hours={"counted_h": 12.4, "base_h": 1660.0, "total_h": 1672.4, "since": "2026-11-26"})
+    t = build_tile(v, tr, "uk", hours={"counted_h": 12.4, "base_h": 1660.0, "total_h": 1672.4, "since": "2026-11-26"})
     assert [x["active"] for x in t["trays"]] == [False, True]
     assert t["trays"][1]["k"] == "0.040" and t["trays"][0]["k"] is None
-    assert t["fans"] == [{"key": "part", "label": "Delkjøling", "value": "60 %"}]
-    assert t["light_on"] is False and t["speed"] == "Sport · 124 %" and t["speed_level"] == 3
-    assert t["hours"] == "1672 t" and {"kind": "hours", "tone": "plain", "text": "1672 t"} in t["badges"]
-    t = build_tile(v, tr, "nb", hours={"counted_h": 3.0, "base_h": None, "total_h": None, "since": "2026-11-26T10:00"})
-    assert t["hours"] == "3 t siden 26.11.2026"  # without a starting value the total is unknown
+    assert t["fans"] == [{"key": "part", "label": "Обдув деталі", "value": "60 %"}]
+    assert t["light_on"] is False and t["speed"] == "Спорт · 124 %" and t["speed_level"] == 3
+    assert t["hours"] == "1672 год" and {"kind": "hours", "tone": "plain", "text": "1672 год"} in t["badges"]
+    t = build_tile(v, tr, "uk", hours={"counted_h": 3.0, "base_h": None, "total_h": None, "since": "2026-11-26T10:00"})
+    assert t["hours"] == "3 год з 26.11.2026"  # without a starting value the total is unknown
 
 
 def test_unknown_values_stay_unknown_on_the_tile():
-    t = build_tile(_view({"state": "IDLE"}), Translator(), "nb")
+    t = build_tile(_view({"state": "IDLE"}), Translator(), "uk")
     assert t["fans"] is None and t["light_on"] is None and t["speed"] is None and t["hours"] is None and t["trays"] == []
 
 
@@ -163,13 +163,13 @@ def test_light_and_speed_are_sent_and_confirmed_by_status(web):
     svc, factory, manager, c = web
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         token = re.search(r'data-csrf="([^"]+)"', c.get("/").text).group(1)
         h = {"X-CSRF-Token": token}
         _wait(lambda: _tile(c, "p1s")["tuning"] == ["light", "speed"])
         assert c.post("/api/printers/p1s/tuning", json={"kind": "light", "value": False}).status_code == 403  # CSRF
         r = c.post("/api/printers/p1s/tuning", json={"kind": "light", "value": False}, headers=h)
-        assert r.status_code == 200 and r.json()["message"] == "Lys av sendt til P1S"
+        assert r.status_code == 200 and r.json()["message"] == "Надіслано на P1S: світло — вимк."
         _wait(lambda: _tile(c, "p1s")["light_on"] is False)
         _wait(lambda: _tile(c, "p1s")["tuning"] == ["light", "speed"])  # the follow-up has seen the effect
         r = c.post("/api/printers/p1s/tuning", json={"kind": "speed", "value": 4}, headers=h)
@@ -178,7 +178,7 @@ def test_light_and_speed_are_sent_and_confirmed_by_status(web):
         # The same value again: nothing is sent, and the message does not say it was (review 2026-12-08)
         _wait(lambda: _tile(c, "p1s")["tuning"] == ["light", "speed"])  # the speed change is confirmed
         r = c.post("/api/printers/p1s/tuning", json={"kind": "light", "value": False}, headers=h)
-        assert r.status_code == 200 and r.json()["message"] == "Lyset på P1S var allerede av"
+        assert r.status_code == 200 and r.json()["message"] == "Світло на P1S уже вимк."
         assert factory.controls["p1s"].tuning_requests == [("light", False), ("speed", 4)]
         for bad in ({"kind": "speed", "value": 7}, {"kind": "speed", "value": True}, {"kind": "light", "value": "on"},
                     {"kind": "fan", "value": 1}):
@@ -214,7 +214,7 @@ def test_files_on_the_printer_are_listed_and_fetched_to_the_archive_in_the_backg
     ctl.download_delay_s = 0.6  # like PrusaLink: the fetch takes time
     with c:
         login(c, "ola", "operatør-passord-1")
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         token = re.search(r'data-csrf="([^"]+)"', c.get("/").text).group(1)
         h = {"X-CSRF-Token": token}
         _wait(lambda: _tile(c, "core")["files"] is True)
@@ -226,7 +226,7 @@ def test_files_on_the_printer_are_listed_and_fetched_to_the_archive_in_the_backg
         r = c.post("/api/printers/core/files/fetch", json=body, headers=h)
         assert r.status_code == 200 and r.json()["fetch"]["state"] == "running"  # answers at once
         r = c.post("/api/printers/core/files/fetch", json=body, headers=h)
-        assert r.status_code == 409 and "hentes allerede" in r.json()["message"]  # one at a time per printer
+        assert r.status_code == 409 and "вже копіюється файл" in r.json()["message"]  # one at a time per printer
         _wait(lambda: c.get("/api/printers/core/files/fetch").json()["fetch"]["state"] == "done")
         fx = c.get("/api/printers/core/files/fetch").json()["fetch"]
         assert fx["pct"] == 100 and fx["got"] == len(data) and fx["file_id"]
@@ -236,7 +236,7 @@ def test_files_on_the_printer_are_listed_and_fetched_to_the_archive_in_the_backg
         r = c.post("/api/printers/core/files/fetch", json={"name": "FINNES~1.BGC"}, headers=h)
         assert r.status_code == 200
         _wait(lambda: c.get("/api/printers/core/files/fetch").json()["fetch"]["state"] == "failed")
-        assert "kunne ikke hentes" in c.get("/api/printers/core/files/fetch").json()["fetch"]["error"]
+        assert "Не вдалося скопіювати файл" in c.get("/api/printers/core/files/fetch").json()["fetch"]["error"]
         assert c.post("/api/printers/core/files/fetch", json={"name": "../x"}, headers=h).status_code == 409
 
 
@@ -354,7 +354,7 @@ def test_base_hours_in_the_printer_form(tmp_path):
     manager = StatusManager([], AdapterFactory(svc.repo), backoff=FAST, watchdog_interval_s=0.05)
     with TestClient(create_app(manager, svc.auth, svc.repo, start_manager=False)) as c:
         login(c)
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         page = c.get(f"/admin/printers/{pid}/edit").text
         assert 'name="base_hours"' in page
         token = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
@@ -364,7 +364,7 @@ def test_base_hours_in_the_printer_form(tmp_path):
         assert r.status_code == 303, r.text[:300]
         assert c.app.state.hours.get(pid)["base_h"] == 1672.5
         r = c.post(f"/admin/printers/{pid}", data={**form, "base_hours": "mange"}, follow_redirects=False)
-        assert r.status_code == 400 and "Driftstimer må være et tall" in r.text
+        assert r.status_code == 400 and "Години роботи мають бути числом" in r.text
 
 
 # --- K10 and the interface ------------------------------------------------------------------------------------

@@ -23,9 +23,9 @@ The proxy warning. Behind a CDN or a second proxy the app may see the proxy's ad
 CDN's address ranges are shipped; the app warns when, in the period chosen, every successful remote sign-in either
 
 1. came with a forwarding header naming another client than the address the app used, or
-2. came from one network (/16) while several different users signed in from it. Not for a private range, the
-   carriers' shared range (100.64.0.0/10) or a network in ``PRINTFARM_REMOTE_NETS``: a VPN, an office or a mobile
-   carrier puts many people behind one network without any proxy (quality review 2026-12-09, L2).
+2. came from one network (/16) while several different users signed in from it. Not for a private range or the
+   carriers' shared range (100.64.0.0/10): a VPN, an office or a mobile carrier puts many people behind one network
+   without any proxy (quality review 2026-12-09, L2).
 
 Only successful sign-ins count (security review 2026-12-09): anyone can send such headers with a wrong password,
 and must not be able to raise the warning, or hide it, and so steer an administrator into trusting their addresses.
@@ -121,13 +121,13 @@ def first_day(period: str, keep_days: int, now: Optional[datetime] = None) -> st
     return ((now or datetime.now(timezone.utc)) - timedelta(days=max(days, 1) - 1)).strftime("%Y-%m-%d")
 
 
-def quiet_net(net: Optional[str], remote_nets: Sequence[Net] = ()) -> bool:
+def quiet_net(net: Optional[str]) -> bool:
     """True for a network that many people share without a proxy (case 2 does not warn for it)."""
     try:
         n = ipaddress.ip_network(net or "", strict=False)
     except ValueError:
         return True
-    return any(n.version == q.version and n.overlaps(q) for q in (*QUIET_NETS, *remote_nets))
+    return any(n.version == q.version and n.overlaps(q) for q in QUIET_NETS)
 
 
 @dataclass(frozen=True)
@@ -141,11 +141,9 @@ class Summary:
 
 
 class RemoteSignins:
-    def __init__(self, db: Any, keep_days: Callable[[], int] = lambda: 90,
-                 remote_nets: Callable[[], Sequence[Net]] = lambda: ()) -> None:
+    def __init__(self, db: Any, keep_days: Callable[[], int] = lambda: 90) -> None:
         self.db = db
         self.keep_days = keep_days
-        self.remote_nets = remote_nets
 
     def day(self, period: str, now: Optional[datetime] = None) -> str:
         return first_day(period, self.keep_days(), now)
@@ -174,7 +172,7 @@ class RemoteSignins:
             if r["ok_via"] == ok:
                 warning = "header"
             elif (len(nets) == 1 and r["ok_users"] >= WARN_MIN_USERS
-                  and not quiet_net(nets[0]["net"], self.remote_nets())):
+                  and not quiet_net(nets[0]["net"])):
                 warning = "network"
         return Summary(ok, r["refused"], r["users"], ok + r["refused"], warning,
                        nets[0]["net"] if warning == "network" else None)

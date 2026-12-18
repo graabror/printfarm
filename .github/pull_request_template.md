@@ -12,6 +12,6 @@ branch with you as co-author, and closes it with a link to the release it comes 
 
 - [ ] Tests that fail without the change
 - [ ] The documents by the table in `docs/release-checklist.md`, in the same commits
-- [ ] New texts in the app are in `en.json` (Norwegian and Ukrainian are filled in before a release)
+- [ ] New texts in the app are in `en.json` (Ukrainian is filled in before a release)
 - [ ] `python -m pytest` is green
 - [ ] No addresses, serial numbers, access codes or keys anywhere

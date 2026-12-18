@@ -187,10 +187,22 @@ def stick_zip(name: str, version: str, out: Path) -> Path:
     return path
 
 
+def release_ssh_key() -> str:
+    """The release key as an OpenSSH public key line, from printfarm-release-key.pem: the stick maker checks
+    SHA256SUMS.sshsig with it (ssh-keygen -Y verify) where the computer has no OpenSSL 3."""
+    import base64
+    pem = (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8")
+    der = base64.b64decode("".join(line for line in pem.splitlines() if not line.startswith("-----")))
+    assert len(der) == 44 and der[:12] == bytes.fromhex("302a300506032b6570032100"), "not an Ed25519 public key"
+    blob = b"".join(len(b).to_bytes(4, "big") + b for b in (b"ssh-ed25519", der[12:]))
+    return "ssh-ed25519 " + base64.b64encode(blob).decode()
+
+
 def stick_tool(name: str, version: str) -> str:
     text = (HERE / name).read_text(encoding="utf-8")
     key = (HERE.parent / "printfarm-release-key.pem").read_text(encoding="utf-8").strip()
-    for k, v in (("@RELEASE_TAG@", release_tag(version) or ""), ("@RELEASE_KEY@", key)):
+    for k, v in (("@RELEASE_TAG@", release_tag(version) or ""), ("@RELEASE_KEY@", key),
+                 ("@RELEASE_SSH_KEY@", release_ssh_key())):
         assert k in text, (name, k)
         text = text.replace(k, v)
     return text

@@ -45,18 +45,19 @@ A printer stands in a rack (`printers.rack_id`), on a level (`printers.level`, 1
 
 ## Features that can be switched off
 
-`app/features.py` lists them in `REGISTRY`: Statistics, Stock, Projects, Slicing, Slicer link ([slicer-link.md](slicer-link.md)), Notifications, Texts, Floor map, Camera on the tiles, Rows of racks, Firmware, Power relays and the Feedback button. The choice is a setting (`feature.<name>`, "1" or "0"; the Feedback button keeps its older key `feedback.enabled`), changed by an administrator on Settings › Features and written to the log. Off means hidden, never deleted, with one exception: switching Statistics off deletes the statistics, after a question (see [statistics.md](statistics.md)). Remote access and the start rules are not features.
+`app/features.py` lists them in `REGISTRY`, in four groups that the Features page shows with headings (operator 2026-12-18): **Production** (Stock, Slicing, Projects, Slicer link ([slicer-link.md](slicer-link.md)), Quality records), **Status and display** (Camera on the tiles, Floor map, Rows of racks, Statistics), **Printers and power** (Power relays, Power circuits, Firmware) and **Administration** (Texts, the Feedback button). The Settings menu follows the same order, without headings. The choice is a setting (`feature.<name>`, "1" or "0"; the Feedback button keeps its older key `feedback.enabled`), changed by an administrator on Settings › Features and written to the log. Off means hidden, never deleted, with one exception: switching Statistics off deletes the statistics, after a question (see [statistics.md](statistics.md)). Remote access and the start rules are not features.
 
-- **Defaults (operator 2026-12-09):** a new installation has Camera on the tiles on, Slicing on only when there is a slicer (the slicer service, the full OrcaSlicer's folder or its gate), and the rest off. An installation from before 1.0.16 keeps what it had: at its first start with 1.0.16 (`Features.keep_what_was_on`, marked by `features.defaults`), every feature it never chose is saved as it was then (Statistics, Stock, Slicing, Notifications, Texts, Floor map, Camera on the tiles and the Feedback button on; the rest off). A database made at this start (`Database.created`) counts as a new installation.
-- **Layout B:** Settings › Features is the overview with the switches; each feature that is on and has a `page` gets that page in the Settings menu under **Features**, and a link to it on the overview. Switching it off takes the page away. Switching Slicing on without a slicer shows how to add one (Settings › Add-ons).
+- **Defaults (operator 2026-12-09):** a new installation has Camera on the tiles on, Slicing on only when there is a slicer (the slicer service, the full OrcaSlicer's folder or its gate), and the rest off. An installation from before 1.0.16 keeps what it had: at its first start with 1.0.16 (`Features.keep_what_was_on`, marked by `features.defaults`), every feature it never chose is saved as it was then (Statistics, Stock, Slicing, Texts, Floor map, Camera on the tiles and the Feedback button on; the rest off). A database made at this start (`Database.created`) counts as a new installation.
+- **Layout B:** Settings › Features is the overview with the switches; each feature that is on and has a `page` gets that page in the Settings menu, in the group it has on the Features page (`Feature.group`, mapped by `_MENU_GROUP` in `app/web/settings_menu.py`; Status and display goes under Administration; operator 2026-12-18), and a link to it on the overview. Slicer link stands indented under Slicing when Slicing is shown. Switching it off takes the page away. Switching Slicing on without a slicer shows how to add one (Settings › Add-ons).
+- **Not finished (`HIDDEN`):** Quality records, Firmware and Power circuits. The Features page and the setup wizard list one only while it is on (so a farm that uses it keeps it, and can switch it off) or when `PRINTFARM_PREVIEW` names it, with a **Preview** mark ([configuration.md](../operations/configuration.md)). Off, it is out of the menu and its addresses answer "not found", as for any feature. A save reads only the features the page listed. Taking a name out of `HIDDEN` makes it an ordinary feature.
 
-- **Addresses:** each entry's `paths` are the starts of its addresses (`/stock`, `/stats`, `/settings/statistics`, `/admin/slicer`, `/slice-jobs`, `/orca`, `/print-host`, `/settings/slicer-link`, `/settings/notify`, `/admin/notify`, `/admin/translations`, `/api/floor`, `/firmware`, `/admin/power`, `/projects`). A middleware answers 404 on them while the feature is off, for every method.
+- **Addresses:** each entry's `paths` are the starts of its addresses (`/stock`, `/stats`, `/settings/statistics`, `/admin/slicer`, `/slice-jobs`, `/orca`, `/print-host`, `/settings/slicer-link`, `/admin/translations`, `/api/floor`, `/firmware`, `/admin/power`, `/projects`). A middleware answers 404 on them while the feature is off, for every method.
 - **Menus and pages:** templates ask `feature('name')`. The top menu leaves out Projects, Stock and Statistics, the Settings menu leaves out each feature's page, Status leaves out the map view and Full screen's Floor map box (Floor map) and the camera button on the tiles (Camera on the tiles; the panel keeps the camera), and the file page leaves out the slicing part.
-- **Notifications:** off, nothing is sent (`Notifier.enabled`); receivers that are set up are kept.
+- **Notifications** stopped being a feature on 2026-12-18 (operator): it is a normal setting, see [operations.md](operations.md#local-notifications).
 - **Slicing:** `SliceService.enabled` is false while the feature is off, whatever `PRINTFARM_SLICER_URL` says, so everything that asks it (the queue, the print dialog, "slice for this printer") behaves as on an installation without a slicer. The loop keeps running and does nothing.
 - **Statistics:** off, nothing is collected and the statistics are deleted when it is switched off; see [statistics.md](statistics.md).
 - **Power:** only the page is closed. Relays that are set up are not changed.
-- **A new feature** is one entry in `REGISTRY` (name, `new`, `before`, `paths`, and `page` when it has settings of its own), and the texts `features.<name>` and `features.<name>_help` in `en.json`; Norwegian and Ukrainian come in the translation round.
+- **A new feature** is one entry in `REGISTRY` (name, `new`, `before`, `paths`, and `page` when it has settings of its own), and the texts `features.<name>` and `features.<name>_help` in `en.json`; Ukrainian comes in the translation round.
 
 ## Rows of racks (optional)
 
@@ -298,7 +299,11 @@ whole processor core with no one looking. What the app does now:
   and by a proxy in front such as Cloudflare, for a year; a new version has a new address. Only an answer with the
   file's current version and status 200 is kept so: an old version's address (a page from before an update) and a
   refusal or "not found" are not. They, `/api/wall`,
-  `/api/printers` and `/api/temps` are compressed (gzip). HTML pages are not, as they carry the form token.
+  `/api/printers` and `/api/temps` are compressed (gzip, level 6: on a Raspberry Pi 5 half the time of level 9 for
+  about 9 % more bytes). HTML pages are not, as they carry the form token.
+- **Fewer long collections.** After start-up the app moves what start-up made out of Python's garbage collection
+  (`gc.freeze()`, once per process), so a full collection walks only what came later: its longest pause went from
+  18–35 ms to about 3 ms with 1000 printers on a Mac.
 - Smaller: the model labels are read from the printer list only when it changes, the printer pictures are looked up
   at most every 30 s, one TLS setup is shared by every Bambu connection, and the firmware is stored when it changes
   (and every 5 minutes as "last seen") instead of on every status message.
@@ -320,7 +325,9 @@ Measured with `scripts/loadtest.py --fleet config/demo-fleet.json --printers 105
 | Status updates handled | 18/s | 619/s | about 700/s |
 
 "After the improvements" are the follow-up items of the quality review on top of the first round. The load test counts the
-block of its own page requests apart (`pages_event_loop_max_block_ms`).
+block of its own page requests apart (`pages_event_loop_max_block_ms`). Since 2026-12-18 that is the block of one
+request; before, the three calls of a page came in a row without a pause and counted as one block, about three times
+as long. Each page also has the time of its first (cold) call (`first_ms`).
 
 ## Verified
 

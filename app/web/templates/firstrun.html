@@ -88,8 +88,8 @@
     <h3 id="fr-5">{{ t('firstrun.ready') }}</h3>
     <ul>
       <li>{{ t('firstrun.sum_farm', name=farm_name or t('app.title')) }}</li>
-      <li>{{ t('firstrun.sum_outside_on') if acc.now.outside else t('firstrun.sum_outside_off') }}</li>
-      <li>{{ t('firstrun.sum_local_on') if acc.now.local else t('firstrun.sum_local_off') }}</li>
+      <li>{{ t('access.result_local') }}: {{ t('access.r_login') if acc.now.local else t('access.r_open') }}</li>
+      <li>{{ t('access.result_outside') }}: {{ t('access.r_login') if acc.now.outside else t('access.r_blocked') }}</li>
       <li>{{ t('firstrun.added', n=printer_count) }}</li>
       {% set on = [] %}{% for q, v in questions %}{% if v %}{% set _ = on.append(t('features.' ~ q)) %}{% endif %}{% endfor %}
       <li>{{ t('firstrun.sum_features', list=on | join(', ') if on else '–') }}</li>

@@ -145,6 +145,9 @@ def fill_history(db: Database, cfgs, n_jobs: int) -> None:
     rows = [(cfgs[i % len(cfgs)].id, cfgs[i % len(cfgs)].name, cfgs[i % len(cfgs)].model, "gammel.gcode.3mf",
              "/dev/null", f"{i:064x}", 1, "PLA", "{}", "OK", "[]", f"k{i}", f"gammel_pf{i:08x}.gcode.3mf",
              "START_OBSERVED", "FINISHED", "loadtest", ts, ts) for i in range(n_jobs)]
+    # One transaction: the connection autocommits, and one commit per row is one fsync per row (on a Raspberry Pi's
+    # SD card the fill took 474 s instead of 2.4 s, 2026-12-18).
+    db._conn.execute("BEGIN")
     db._conn.executemany(
         "INSERT INTO jobs (printer_id, printer_name, printer_model, original_name, stored_path, sha256, size, material, "
         "profile, verdict, verdict_reasons, marker, remote_name, state, outcome, created_by, created_at, updated_at) "
@@ -164,12 +167,19 @@ async def loop_lag(stop: asyncio.Event, out: dict) -> None:
 
 
 async def timed_get(hc, path: str, n: int = 3) -> dict:
-    t0 = time.perf_counter()
+    """The page n times; ``ms`` is the average, ``first_ms`` the first (cold) call. The loop gets a turn between the
+    calls (not counted in the time): with httpx's ASGI transport a call never waits for I/O, so calls in a row would
+    be one block for the watcher, and the pages' block would be n requests instead of one (Pi load test 2026-12-18)."""
+    times = []
     r = None
-    for _ in range(n):
+    for i in range(n):
+        if i:
+            await asyncio.sleep(0.02)
+        t0 = time.perf_counter()
         r = await hc.get(path)
-    return {"ms": round((time.perf_counter() - t0) / n * 1000, 1), "kb": round(len(r.content) / 1024),
-            "status": r.status_code}
+        times.append(time.perf_counter() - t0)
+    return {"ms": round(sum(times) / n * 1000, 1), "first_ms": round(times[0] * 1000, 1),
+            "kb": round(len(r.content) / 1024), "status": r.status_code}
 
 
 async def main(n: int, k: int, seconds: float, history: int = 0, fleet_file: str = "", idle_s: float = 10.0) -> None:
@@ -188,7 +198,8 @@ async def main(n: int, k: int, seconds: float, history: int = 0, fleet_file: str
         print(f"history: {history} jobs and {history * 10} events in {time.perf_counter() - t0:.1f} s",
               file=sys.stderr)
         jobs = JobService(db, manager, JobServiceConfig(files_dir=tmp / "files"))
-    app = create_app(manager, auth, None, start_manager=False, access=AccessPolicy(auth, mode="off"), jobs=jobs)
+    app = create_app(manager, auth, None, start_manager=False, access=AccessPolicy(auth, mode="off"), jobs=jobs,
+                     freeze_gc=True)  # as in production (app/main.py)
     lag: dict = {}
     counter = {"updates": 0}
     stop = asyncio.Event()
@@ -250,7 +261,9 @@ async def main(n: int, k: int, seconds: float, history: int = 0, fleet_file: str
         "printers": n, "connected": connected, "clients": k, "seconds": round(elapsed, 1),
         "status_updates_per_s": round((counter["updates"] - upd0) / elapsed),
         "idle": {"cpu_percent_of_one_core": idle_cpu, "event_loop_max_block_ms": idle_lag},
-        "pages_event_loop_max_block_ms": pages_lag,  # the median of PAGE_ROUNDS rounds
+        # The median of PAGE_ROUNDS rounds; the longest block of one request (before 2026-12-18: of three in a row,
+        # so about three times higher; not comparable with older baseline rows).
+        "pages_event_loop_max_block_ms": pages_lag,
         "pages_event_loop_max_block_ms_rounds": page_lags,
         "pages": pages,
         "with_clients": {"cpu_percent_of_one_core": round(cpu / elapsed * 100, 1),

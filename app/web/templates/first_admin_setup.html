@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ t('first_admin.title') }} · {{ t('app.title') }}{% endblock %}
+{% block main %}
+{# The first page on a new farm with no account, for a device on the local network that gets in without logging in.
+   It has no Skip: the administrator is made first, whether or not the local network needs a login (operator
+   2026-12-18). The same rule as the login page's first account (app.py first_account_open). #}
+<section class="panel narrow" aria-labelledby="fa-title">
+  <h2 id="fa-title">{{ t('first_admin.title') }}</h2>
+  <p class="note">{{ t('firstrun.admin_help') }}</p>
+  {# The language first, so the rest of the page is read in it (operator 2026-12-18). #}
+  <h3>{{ t('pref.lang_device') }}</h3>
+  <div class="seg" role="group" aria-label="{{ t('pref.language') }}">
+    {% for code, name in LANGS.items() %}<a href="/lang/{{ code }}?next=/setup/admin" lang="{{ code }}" hreflang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+  </div>
+  {% if fa_error %}<p class="error" role="alert">{{ fa_error }}</p>{% endif %}
+  <form method="post" action="/setup/admin" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('login.username') }}
+      <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64" value="{{ fa_username }}" autofocus>
+    </label>
+    <label>{{ t('login.password') }}
+      <input name="password" type="password" autocomplete="new-password" required minlength="10">
+    </label>
+    <label>{{ t('first_admin.repeat') }}
+      <input name="password2" type="password" autocomplete="new-password" required minlength="10">
+    </label>
+    <div class="actions"><button type="submit" class="btn primary">{{ t('first_admin.submit') }}</button></div>
+  </form>
+</section>
+{% endblock %}

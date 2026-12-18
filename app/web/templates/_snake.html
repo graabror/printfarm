@@ -1,6 +1,7 @@
-{# A hidden game, opened by seven quick clicks on the farm's name (common.js counts them, then fetches this from
-   /snake and loads snake.js). Nothing here touches printers, prints or the queue; the scores stay in this browser. #}
-<template id="snakeTpl">
+{# A hidden game, opened by seven quick clicks on the version on About or by a code on the keyboard (common.js
+   watches for both, then fetches this from /snake and loads the snake.js named here). Nothing here touches
+   printers, prints or the queue; the scores stay in this browser. #}
+<template id="snakeTpl" data-script="{{ asset('js/snake.js') }}">
   <dialog class="pf-dialog snake-dlg mono" tabindex="-1" aria-labelledby="snakeTitle" data-l-letter="{{ t('snake.letter') }}"
           data-l-over="{{ t('snake.over') }}" data-l-score="{{ t('snake.score') }}">
     <div class="snake-top">

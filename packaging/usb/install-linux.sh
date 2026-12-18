@@ -116,11 +116,12 @@ Options, also for a run with no keyboard:
                           the camera pictures from X1, H2 and P2S printers)
   --without slicer,orca,camera
                           leave them out
-  --yes                   answer every question with its default, and fetch what that needs
+  --yes                   accepts the defaults and asks nothing; fetches what that needs
   --offline               never use the internet; stop instead
   --from FOLDER           take printfarm's files from this folder (default: the folder of this file)
   --port N                printfarm's port on this machine (default 8000)
-  --login off|remote|all  who must log in (default remote: only from outside the local network)
+  --login off|all         on the local network: No login (off, the default) or Login required (all); access
+                          from outside starts Off and is turned on in the app (remote, from before, works as off)
   --admin NAME            make this administrator (password from PRINTFARM_ADMIN_PASSWORD, or asked)
   For --stick: PRINTFARM_STICK_SYSTEM and PRINTFARM_STICK_ARCH narrow the stick (see --stick --help).
 
@@ -152,7 +153,7 @@ if [ -z "$TARGET" ]; then
     echo "  1) Install printfarm on this machine"
     echo "  2) Make an installer USB stick for another machine"
     while :; do
-      printf 'Type the number and press Enter (Enter alone gives 1): '
+      printf 'Type a number and press Enter, or press Enter for 1: '
       read -r CHOICE < /dev/tty || CHOICE=
       case "$CHOICE" in ''|1) TARGET=machine ;; 2) TARGET=stick ;; *) echo "Type 1 or 2."; continue ;; esac
       break
@@ -221,7 +222,7 @@ if [ "$(id -u)" != 0 ]; then
   }
   if command -v sudo >/dev/null 2>&1; then
     echo "Installing on this machine needs administrator rights. Type your password if you are asked."
-    echo "(Nothing is shown while you type the password. That is normal. Press Enter when you are done.)"
+    echo "Your password will not appear as you type. Press Enter when finished."
     sudo -v || no_rights "This user may not use sudo, so the installation cannot get administrator rights."
     # sudo may be allowed for other commands only (Kvalitet L2). With timestamp_timeout=0 sudo may ask once more.
     sudo -l sh "$SELF" >/dev/null 2>&1 || no_rights "This user may use sudo, but not to run the installer."
@@ -314,7 +315,7 @@ sig_ok() {  # sig_ok <list> <signature>: 0 matches, 1 does not, 2 cannot be chec
 check_release_signature() {
   D=$(cd "$(dirname "$SELF")" && pwd)
   if [ ! -f "$D/SHA256SUMS" ] || [ ! -f "$D/SHA256SUMS.sig" ]; then
-    note "No SHA256SUMS and SHA256SUMS.sig beside the installer: the download is not compared with the release's list."
+    note "Cannot check this download against the signed release list. It needs both SHA256SUMS and SHA256SUMS.sig beside the installer."
     return 0
   fi
   sig_ok "$D/SHA256SUMS" "$D/SHA256SUMS.sig"
@@ -326,12 +327,12 @@ check_release_signature() {
   esac
   WANT=$(awk -v f="$(basename "$SELF")" '$2 == f || $2 == "*" f || $2 == "printfarm-install-linux.sh" || $2 == "*printfarm-install-linux.sh" {print $1}' "$D/SHA256SUMS" | head -n 1)
   if [ -z "$WANT" ]; then
-    note "SHA256SUMS is signed, but does not list printfarm-install-linux.sh. Going on without that check."
+    note "The signed SHA256SUMS omits printfarm-install-linux.sh. Continuing without verifying this installer."
   elif [ "$(sha256sum "$SELF" | awk '{print $1}')" != "$WANT" ]; then
     fail "This file is not the printfarm-install-linux.sh that the signed SHA256SUMS beside it lists." \
       "Download it again from the release page, or remove SHA256SUMS and SHA256SUMS.sig if they belong to another version."
   else
-    note "This file matches the signed SHA256SUMS beside it (a wrong or damaged download would not)."
+    note "This installer matches its entry in the signed SHA256SUMS beside it."
     note "To check that it is the one printfarm released, see \"Checking a download\" in docs/operations/update.md."
   fi
 }
@@ -482,13 +483,13 @@ ENVFILE=/etc/printfarm/printfarm.env
 ADMIN_CMD="sudo printfarm create-admin"
 ( : < /dev/tty ) 2>/dev/null && HAVE_TTY=yes
 
-# Who must log in, new install only. The installer asks nothing about it (operator 2026-12-11): the default is login
-# only from outside the local network, and the first account is made in the browser, in the setup wizard. A
-# professional sets both here: --login (off, remote or all), and --admin with PRINTFARM_ADMIN_PASSWORD or the password
+# Who must log in, new install only. The installer asks nothing about it (operator 2026-12-11): the default is only
+# the local network, straight in (operator 2026-12-18), and the first account is made in the browser, in the setup
+# wizard. A professional sets both here: --login (off or all; remote from before is read as off), and --admin with PRINTFARM_ADMIN_PASSWORD or the password
 # asked at the end. The administrator is then made by "printfarm create-admin", which asks for the password itself,
 # without echo.
 ask_login() {
-  LOGIN=${ARG_LOGIN:-remote}
+  LOGIN=${ARG_LOGIN:-off}
   ADMIN=$ARG_ADMIN
   case "$ADMIN" in
     ''|??*) case "$ADMIN" in *[!A-Za-z0-9._@-]*) fail "--admin: use 2 to 64 letters, digits, dot, dash, underscore or @ (got: $ADMIN)." ;; esac ;;
@@ -525,19 +526,18 @@ login_result() {  # what to do first, then who must log in
     echo "    The users come from the backup. To add an administrator: $ADMIN_CMD"
   else
     # The first account is made in the browser (operator 2026-12-11). Whoever opens printfarm first makes it.
-    if [ "$NO_NET" = yes ]; then echo "    Do this as soon as the address opens in a browser: make the administrator there."
-    else echo "    Do this now: open the address above in a browser, and make the administrator there."; fi
-    echo "    Until an administrator is made, the first person to open printfarm can make one."
+    if [ "$NO_NET" = yes ]; then echo "    Create the first administrator as soon as the address opens in a browser."
+    else echo "    Open the address above in a browser and create the first administrator now."; fi
+    echo "    Anyone who can open the address can do this until an account exists."
     echo "    If printfarm asks for a setup code, it is shown by: ${ADMIN_CMD%create-admin}setup-code"
     echo "    In Terminal instead: $ADMIN_CMD"
   fi
   echo
   case "$LOGIN" in
-    off) echo "    Login: nobody logs in. Every device on the network can use printfarm and change everything." ;;
-    remote) echo "    Login: only from outside the local network. Devices on the local network need no password." ;;
-    all) echo "    Login: everyone logs in." ;;
+    off|remote) echo "    On the local network: No login, full access. Outside: Blocked." ;;
+    all) echo "    On the local network: Login required. Outside: Blocked." ;;
   esac
-  echo "    To change who must log in: Settings › Remote access in printfarm, or PRINTFARM_REQUIRE_LOGIN in $ENVFILE"
+  echo "    To turn on access from outside, or change this: Settings › Remote access in printfarm."
   echo
 }
 
@@ -581,6 +581,35 @@ camera_result() {  # the camera add-on's line in the summary
   esac
   echo
 }
+mdns_lookup() {  # the IPv4 address of a .local name, at most 3 s a try: avahi if it is there, otherwise the system's resolver
+  if command -v timeout >/dev/null 2>&1; then MT="timeout 3"; else MT=; fi
+  if command -v avahi-resolve >/dev/null 2>&1; then
+    $MT avahi-resolve -4 -n "$1" 2>/dev/null | awk '{print $2}' | head -n 1
+  else
+    $MT getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | head -n 1
+  fi
+}
+mdns_name() {  # the .local name other devices find this machine by, in NAME; CLASH: the address that has the plain one
+  # avahi gives the name a -2, -3 ... when another machine on the network already has it (operator 2026-12-18: a
+  # second printfarm machine on the network was shown as printfarm.local, which led to the other one).
+  NAME= CLASH= MDNS_OK=no
+  MINE=$( { ip -4 -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}'; hostname -I 2>/dev/null | tr ' ' '\n'; } | grep -v -e '^$' -e ':' | sort -u)
+  B=$(hostname)
+  for I in "" -2 -3 -4 -5 -6 -7 -8 -9; do
+    G=$(mdns_lookup "$B$I.local")
+    [ -n "$G" ] || break  # avahi numbers the names in order: the first that nobody has ends the search
+    if printf '%s\n' $MINE | grep -q -x -F "$G"; then NAME="$B$I.local" MDNS_OK=yes; return 0; fi
+    [ -n "$I" ] || CLASH=$G
+  done
+  [ -n "$CLASH" ] || NAME="$B.local"  # nobody else has the name: it should work, though this machine could not look it up
+}
+# The address of the full OrcaSlicer, for the certificate warning: the browser warns for exactly this address
+orca_url() {
+  OU=$(printf '%s\n' "${IPS:-}" | sed '/^$/d' | head -n 1)
+  [ -n "$OU" ] || OU=$(hostname -I 2>/dev/null | awk '{print $1}')
+  [ -n "$OU" ] || OU="<this machine's address>"
+  echo "https://$OU:8443"
+}
 show_addresses() {
   ASK_WITH= ASK_PY=
   if [ -x /opt/printfarm/python/bin/python3 ]; then ASK_WITH=py ASK_PY=/opt/printfarm/python/bin/python3
@@ -604,16 +633,17 @@ show_addresses() {
     echo
     echo "    1. Connect it to the network. It need not have internet. Nothing has to be installed again."
     echo "    2. Wait a minute, and type this on the machine to see its address: hostname -I"
-    echo "       (Addresses that begin with 172.17, 172.18 or 172.19 are usually Docker's own. Do not use those.)"
+    echo "       Choose the machine's local network address. Addresses starting with 172.17, 172.18 or 172.19 often belong to Docker."
     echo "    3. Open the web browser on a PC or phone on the same network, and type that address after http://"
     [ -z "$P" ] || echo "       with $P at the end. For example: http://192.168.1.50$P"
     if [ "$SYSTEMD" = yes ] && systemctl is-active --quiet avahi-daemon; then
-      echo "       This may work too: http://$(hostname).local$P   (not on Android, and not on every network)"
+      mdns_name
+      [ -z "$NAME" ] || echo "       This may work too: http://$NAME$P   (not on Android, and not on every network)"
     fi
     echo
     return 0
   fi
-  CONFIRMED= SILENT= UNTRIED= FIRST_OK= OKPORTS=
+  CONFIRMED= SILENT= UNTRIED= FIRST_OK= OKPORTS= NAME= CLASH= MDNS_OK=no
   for A in $IPS; do
     for P in "$@"; do
       if [ "$P" = 80 ]; then URL="http://$A"; else URL="http://$A:$P"; fi
@@ -631,21 +661,23 @@ show_addresses() {
   # gets one of its own addresses, on a port that answered. Otherwise it is a name that should work.
   NAME_URLS= NAME_STATE=
   if [ "$SYSTEMD" = yes ] && systemctl is-active --quiet avahi-daemon; then
-    N="$(hostname).local"
+    mdns_name
+    N=$NAME
     [ -n "$ASK_WITH" ] || OKPORTS="$*"
-    for P in $OKPORTS; do
-      if [ "$P" = 80 ]; then NAME_URLS="http://$N $NAME_URLS"; else NAME_URLS="$NAME_URLS http://$N:$P"; fi
-    done
-    GOT=$( { avahi-resolve -4 -n "$N" 2>/dev/null | awk '{print $2}'; getent ahostsv4 "$N" 2>/dev/null | awk '{print $1}'; } | head -n 1)
-    NAME_STATE=assumed
-    if [ -n "$GOT" ] && [ -n "$CONFIRMED" ] && printf '%s\n' $IPS | grep -q -x -F "$GOT"; then NAME_STATE=confirmed; fi
+    if [ -n "$N" ]; then
+      for P in $OKPORTS; do
+        if [ "$P" = 80 ]; then NAME_URLS="http://$N $NAME_URLS"; else NAME_URLS="$NAME_URLS http://$N:$P"; fi
+      done
+      NAME_STATE=assumed
+      if [ "$MDNS_OK" = yes ] && [ -n "$CONFIRMED" ]; then NAME_STATE=confirmed; fi
+    fi
   fi
   echo "    Open the web browser on a PC or phone on the same network, and type:"
   echo
   if [ -n "$FIRST_OK" ]; then echo "        $FIRST_OK"; else echo "        http://<the-machine-IP-address>:$1"; fi
   echo
   if [ -n "$CONFIRMED" ] || [ "$NAME_STATE" = confirmed ]; then
-    echo "    Confirmed: printfarm answered at these addresses when this machine asked just now."
+    echo "    printfarm answered at these addresses when tested from this machine."
     for U in $CONFIRMED; do echo "        $U"; done
     if [ "$NAME_STATE" = confirmed ]; then
       for U in $NAME_URLS; do echo "        $U   (the name points at this machine)"; done
@@ -653,11 +685,16 @@ show_addresses() {
     echo
   fi
   if [ "$NAME_STATE" = assumed ] || [ -n "$UNTRIED" ]; then
-    echo "    Not confirmed: these should work, but could not be tried from here."
+    echo "    Addresses to try from your device (untested from this machine):"
     for U in $UNTRIED; do echo "        $U"; done
     if [ "$NAME_STATE" = assumed ]; then
       for U in $NAME_URLS; do echo "        $U   (a .local name: not on Android, and not on every network)"; done
     fi
+    echo
+  fi
+  if [ -n "$CLASH" ]; then
+    if [ -n "$N" ]; then echo "    Another machine on the network ($CLASH) is also called $(hostname), so this one is found as $N."
+    else echo "    Another machine on the network ($CLASH) is also called $(hostname).local. Use the address above for this one."; fi
     echo
   fi
   if [ -n "$SILENT" ]; then
@@ -665,10 +702,10 @@ show_addresses() {
     echo "    Another program may be using that port, or printfarm is still starting."
     echo
   fi
-  echo "    Confirmed means that printfarm answers on the machine. A firewall or a guest network between"
+  echo "    An answer here means that printfarm answers on the machine. A firewall or a guest network between"
   echo "    the machine and your device can still stop it."
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    echo "    A firewall (ufw) is on here. If other devices get no answer: sudo ufw allow $1/tcp"
+    echo "    ufw is on. To allow incoming connections on this port, run: sudo ufw allow $1/tcp"
   fi
   echo
 }
@@ -833,14 +870,14 @@ add_slicing() {
     echo "COMPOSE_PROFILES=$NEW" >> "$DDIR/.env.part"
     mv "$DDIR/.env.part" "$DDIR/.env"
   fi
-  note "Starting the slicer, and restarting printfarm so that it uses it"
+  note "Starting the slicer, and restarting printfarm to use it"
   ( cd "$DDIR" && docker compose up -d ) || fail "Docker Compose could not start the slicer. See: cd $DDIR && sudo docker compose logs slicer"
   step "Automatic slicing is added"
   note "Slicer ${SIMG##*:} (image ${SPIN#sha256:}) in $DDIR, with its data in $DDIR/slicer-data."
   note "Added: the slicer's address and key in $ENVFILE, and the slicer profile in $DDIR/.env."
   note "Nothing else was changed: your printers, jobs, files, users and settings are as they were."
   [ -n "$APPFILE" ] && note "OrcaSlicer was copied from the USB stick." || note "The first start of the slicer fetches OrcaSlicer, which takes a few minutes."
-  note "Settings › Slicing shows when it is ready."
+  note "Settings › Slicing shows when the slicer is ready."
   exit 0
 }
 # --add orca: the full OrcaSlicer in the browser, afterwards (docs/operations/docker.md, "The full OrcaSlicer in the
@@ -913,8 +950,9 @@ add_orca() {
   note "Starting OrcaSlicer and its gate, and restarting printfarm so that it shows the button"
   ( cd "$DDIR" && docker compose up -d ) || fail "Docker Compose could not start OrcaSlicer. See: cd $DDIR && sudo docker compose logs orca-gui"
   step "The full OrcaSlicer is added"
-  note "Open it with \"Open OrcaSlicer\" on the Files page. It answers on port 8443 with its own certificate:"
-  note "the browser warns the first time. Nothing else was changed."
+  note "Open it with \"Open OrcaSlicer\" on the Files page. It answers at $(orca_url) with its own certificate."
+  note "The browser warns about that certificate the first time: expected for this address and port 8443."
+  note "Nothing else was changed."
   exit 0
 }
 # --add camera: ffmpeg for the camera pictures from X1, H2 and P2S printers, afterwards. The installation is kept as it
@@ -929,7 +967,7 @@ add_camera() {
     fi
     fail "printfarm is not installed in Docker by this installer on this machine ($DDIR)." \
       "Install it first: sudo sh printfarm-install-linux.sh --this-machine" \
-      "With the Docker line from ghcr.io, ffmpeg is added by hand: docs/operations/docker.md, \"The camera add-on\"."
+      "With the Docker line from ghcr.io, add it with that line and --add camera: docs/operations/docker.md, \"The camera add-on\"."
   fi
   have_compose || fail "Docker with Docker Compose is not available, so the camera add-on cannot be added."
   cam_lock || fail "This installer names no ffmpeg for this processor ($ARCH)."
@@ -1136,10 +1174,10 @@ if [ "$DEB_HERE" = yes ]; then
     step "printfarm is installed from the .deb on this machine"
     note "1) Leave it as it is. Update it with printfarm-deb-installer.sh, or under Settings › Update."
     note "2) Move it to Docker. printfarm then runs in a container, with the same printers, jobs, files,"
-    note "   users and settings. Needed for automatic slicing. printfarm is away for a few minutes."
+    note "   users and settings. Automatic slicing needs Docker. printfarm will be unavailable for a few minutes."
     note "   The installation that is here now is stopped and kept, so you can go back."
     while :; do
-      printf '    Type the number and press Enter (Enter alone gives 1): '
+      printf '    Type a number and press Enter, or press Enter for 1: '
       read -r CHOICE < /dev/tty || CHOICE=
       case "$CHOICE" in
         ''|1) MOVE=no ;;
@@ -1177,7 +1215,7 @@ if [ "$WAY" = docker ]; then
   # One way to ask (operator 2026-12-16): y or n for a yes or no, and numbers only to choose between things.
   yesno() {  # yesno <y or n, what Enter alone gives>: ANSWER=yes or no, from the keyboard
     while :; do
-      printf '    Type y or n and press Enter (Enter alone gives %s): ' "$1"
+      printf '    Type y or n and press Enter, or press Enter for %s: ' "$1"
       read -r CHOICE < /dev/tty || CHOICE=
       case "${CHOICE:-$1}" in [yY]|[yY][eE][sS]) ANSWER=yes ;; [nN]|[nN][oO]) ANSWER=no ;; *) note "Type y or n."; continue ;; esac
       break
@@ -1325,6 +1363,62 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
   # Then apt is asked, without changing anything, whether the machine has everything the packages need.
   DOCKER_KEY=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
   DOCKER_PKGS="containerd.io docker-ce docker-ce-cli docker-buildx-plugin docker-compose-plugin"
+  # apt for the stick's packages sees only those packages and what the machine has installed. The machine's own
+  # sources are never read: a machine installed from a DVD has a "deb cdrom:" line, and apt then sat waiting for the
+  # disc without a word (Debian 13, 2026-12-18); a mirror without network would wait too. Its sources list is left as
+  # it is. No apt step waits for ever: stdin is closed, so apt cannot ask, and each step has a time limit.
+  APT_STICK="apt-get -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=$DTMP/apt-parts"
+  APT_STICK="$APT_STICK -o Dir::State::lists=$DTMP/apt-lists -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache="
+  if command -v timeout >/dev/null 2>&1; then APT_LIMIT="timeout"; else APT_LIMIT=; fi
+  # apt_within <seconds> <log> <apt-get arguments...>: 0 when apt succeeded, 124 (or 137) when it ran out of time.
+  apt_within() {
+    AW_S=$1 AW_LOG=$2
+    shift 2
+    if [ -n "$APT_LIMIT" ]; then $APT_LIMIT -k 10 "$AW_S" "$@" < /dev/null > "$AW_LOG" 2>&1; else "$@" < /dev/null > "$AW_LOG" 2>&1; fi
+  }
+  CD='^[[:space:]]*deb\(-src\)\{0,1\}[[:space:]].*cdrom:'  # a cdrom: line in a .list file, deb or deb-src
+  has_cdrom() {  # the machine's package sources name a DVD or CD
+    grep -q -s "$CD" /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
+      || grep -q -s '^[[:space:]]*URIs:.*cdrom:' /etc/apt/sources.list.d/*.sources
+  }
+  # For apt online: the machine's sources without its cdrom: ones, as copies in $DTMP, in APT_NET. With a cdrom: line
+  # beside a mirror, "apt-get update" stops at once ("Please use apt-cdrom to make this CD-ROM recognized"). The
+  # machine's files are not changed, and List-Cleanup=0 keeps the disc's package lists. Without a cdrom: source,
+  # APT_NET is empty and apt reads the machine's sources as they are.
+  net_sources() {
+    APT_NET=
+    has_cdrom || return 0
+    NS=$(mktemp -d "$DTMP/apt-net.XXXXXX")  # a new folder each time, so nothing is removed
+    mkdir "$NS/parts"
+    grep -v -s "$CD" /etc/apt/sources.list > "$NS/sources.list" || true
+    for F in /etc/apt/sources.list.d/*.list; do
+      [ -f "$F" ] && { grep -v "$CD" "$F" > "$NS/parts/$(basename "$F")" || true; }
+    done
+    for F in /etc/apt/sources.list.d/*.sources; do
+      [ -f "$F" ] && awk 'BEGIN {RS = ""; ORS = "\n\n"}
+        {n = split($0, l, "\n"); c = 0; for (i = 1; i <= n; i++) if (l[i] ~ /^[ \t]*URIs:.*cdrom:/) c = 1; if (!c) print}' \
+        "$F" > "$NS/parts/$(basename "$F")"
+    done
+    APT_NET="-o Dir::Etc::SourceList=$NS/sources.list -o Dir::Etc::SourceParts=$NS/parts -o APT::Get::List-Cleanup=0"
+    note "The machine's DVD or CD (cdrom:) package source is left out here; everything comes from the internet."
+  }
+  mirror_line() {  # the line for the system's own mirror, for a machine whose only source is its DVD
+    case $DREPO-$ARCH in
+      ubuntu-amd64|ubuntu-i386) echo "deb http://archive.ubuntu.com/ubuntu $CODE main" ;;
+      ubuntu-*) echo "deb http://ports.ubuntu.com/ubuntu-ports $CODE main" ;;
+      *) echo "deb http://deb.debian.org/debian $CODE main" ;;
+    esac
+  }
+  apt_slow() {  # the message when apt ran out of time (the limit of the last apt_within)
+    tail -n 15 "$1"
+    if has_cdrom; then
+      fail "apt did not finish within $((AW_S / 60)) minutes. This machine's package sources name a DVD or CD (a line with cdrom:)," \
+           "and apt may be waiting for that disc. Put the disc in, or put # in front of the cdrom line in" \
+           "/etc/apt/sources.list, and run this file again."
+    fi
+    fail "apt did not finish within $((AW_S / 60)) minutes. See the messages above." \
+         "Is another installation or update running (apt, unattended-upgrades)? Wait for it, and run this file again."
+  }
   if [ "$DOCKER_FROM" = stick ]; then
     step "Checking Docker's packages on the USB stick"
     AGAIN="Run the build tool (printfarm-stick) again on a machine that is online, and copy the folder docker to the USB stick."
@@ -1415,7 +1509,12 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
       fi
     fi
     SIM=0
-    apt-get -s --no-download --no-install-recommends install "$DTMP"/debs/*.deb > "$DTMP/sim.log" 2>&1 || SIM=1
+    # A simulation never fetches anything. Not --no-download: it forbids fetching a package that the machine's
+    # package lists also offer, so with lists present (the stick's own system packages, or a missing dependency)
+    # apt stopped with "Unable to fetch some archives" on every apt version, and the offline installation with it.
+    mkdir -p "$DTMP/apt-parts" "$DTMP/apt-lists/partial"
+    apt_within 300 "$DTMP/sim.log" $APT_STICK -s --no-install-recommends install "$DTMP"/debs/*.deb || SIM=$?
+    case $SIM in 124|137) apt_slow "$DTMP/sim.log" ;; esac
     # What apt would add from the system's own packages, or names as not installable when it knows no source.
     MISSING=$({ awk '$1 == "Inst" {print $2}' "$DTMP/sim.log"
                 sed -n 's/.*Depends: \([^ ]*\).* but it is not \(installable\|going to be installed\).*/\1/p' "$DTMP/sim.log"
@@ -1426,7 +1525,7 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
            "    sudo apt-get install $MISSING" \
            "Then run this file again."
     fi
-    if [ "$SIM" = 1 ]; then
+    if [ "$SIM" != 0 ]; then
       tail -n 15 "$DTMP/sim.log"
       fail "Docker's packages cannot be installed on this machine as it is. See the messages above."
     fi
@@ -1507,7 +1606,7 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     note "1) Use the recommended choices"
     note "2) Let me choose"
     while :; do
-      printf '    Type the number and press Enter (Enter alone gives 1): '
+      printf '    Type a number and press Enter, or press Enter for 1: '
       read -r CHOICE < /dev/tty || CHOICE=
       case "$CHOICE" in ''|1) QUICK=yes ;; 2) ;; *) note "Type 1 or 2."; continue ;; esac
       break
@@ -1577,7 +1676,7 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
       if [ "$CAM_FROM" = stick ]; then note "It is on the USB stick: nothing is fetched."
       else note "It is fetched from the internet: about $((FFSIZE / 1048576)) MB."; fi
       if [ -z "$CAMERA" ] && [ "$ASKING" = yes ]; then
-        note "Add the camera? (Recommended: yes)"
+        note "Install the camera add-on? (Recommended: yes)"
         yesno y
         CAMERA=$ANSWER
       elif [ -z "$CAMERA" ] && [ "$CAM_FROM" = stick ]; then
@@ -1613,7 +1712,7 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
         || fail "slicer/$(basename "$STAR") is not the slicer image this printfarm names ($SPIN)." \
                 "Make the USB stick again with this version's installer (option 2)."
     else
-      note "slicer.txt locks no image (a development build): the image is checked against the stick's own note only."
+      note "For this development build, slicer.txt gives no expected image. The only check uses the stick's own record."
     fi
     [ "$(sha256sum "$HERE/third-party/$APPNAME" | awk '{print $1}')" = "$APPSUM" ] \
       || fail "third-party/$APPNAME does not match the checksum in slicer.txt: the copy is damaged or changed." \
@@ -1639,8 +1738,8 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
   # --- what will be done, before anything is changed (operator 2026-12-11) -----------------------------------------
   step "Ready to install"
   if [ "$MOVE" = yes ]; then
-    note "printfarm $TAG in Docker, in $DDIR. The printfarm installed now is stopped (and kept), backed up, and"
-    note "its backup restored into the new one."
+    note "Install printfarm $TAG in Docker in $DDIR. The installer will stop, keep and back up the current installation,"
+    note "then restore the backup into the new installation."
   else
     note "printfarm $TAG in Docker, in $DDIR, on port $HOST_PORT."
   fi
@@ -1676,7 +1775,7 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     step "The check is done"
     note "Nothing has been changed, and nothing was fetched."
     if [ "${NOANSWER:-}" = yes ]; then
-      note "To install: sudo sh $(basename "$SELF") --this-machine (with a person at the keyboard), or: sudo sh $(basename "$SELF") --this-machine --yes"
+      note "To install: sudo sh $(basename "$SELF") --this-machine (with a person at the keyboard), or, to accept the defaults and be asked nothing: sudo sh $(basename "$SELF") --this-machine --yes"
     fi
     exit 0
   fi
@@ -1731,19 +1830,34 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
     step "Installing Docker from the USB stick"
     CHANGED=yes
     export DEBIAN_FRONTEND=noninteractive
+    note "This takes a few minutes. apt waits up to 5 minutes if another installation is running."
     # Not --no-download: apt then fails on local files ("Pathname to install is not absolute"). The check
-    # above has shown that nothing has to be fetched.
-    if ! apt-get -o DPkg::Lock::Timeout=300 -y --no-install-recommends install "$DTMP"/debs/*.deb > "$DTMP/apt.log" 2>&1; then
+    # above has shown that nothing has to be fetched, and apt knows no source to fetch from.
+    R=0
+    apt_within 1800 "$DTMP/apt.log" $APT_STICK -o DPkg::Lock::Timeout=300 -y --no-install-recommends install "$DTMP"/debs/*.deb || R=$?
+    case $R in 124|137) apt_slow "$DTMP/apt.log" ;; esac
+    if [ "$R" != 0 ]; then
       tail -n 25 "$DTMP/apt.log"
       fail "Installing Docker failed. See the messages above."
     fi
   elif [ "$NEED_DOCKER" = yes ]; then
     step "Installing Docker from download.docker.com (a few minutes)"
     CHANGED=yes
-    APT="apt-get -o DPkg::Lock::Timeout=300 -y"
+    net_sources
+    APT="apt-get -o DPkg::Lock::Timeout=300 -y $APT_NET"
     export DEBIAN_FRONTEND=noninteractive
-    if ! { $APT update && $APT install ca-certificates curl; } > "$DTMP/apt.log" 2>&1; then
+    # The machine's own sources are needed here; apt still never waits for ever (see apt_within above).
+    R=0
+    apt_within 900 "$DTMP/apt.log" $APT update || R=$?
+    [ "$R" = 0 ] && { apt_within 900 "$DTMP/apt.log" $APT install ca-certificates curl || R=$?; }
+    case $R in 124|137) apt_slow "$DTMP/apt.log" ;; esac
+    if [ "$R" != 0 ]; then
       tail -n 15 "$DTMP/apt.log"
+      [ -n "$APT_NET" ] && ! grep -q -s -e '^[[:space:]]*deb[[:space:]]' -e '^[[:space:]]*URIs:' "$NS/sources.list" "$NS"/parts/* \
+        && fail "This machine's only package source is its DVD or CD (cdrom:), so apt has nowhere to fetch from." \
+                "Add a line like this to /etc/apt/sources.list and run this file again:" \
+                "    $(mirror_line)" \
+                "Or install from a USB stick made with option 2, which needs no internet."
       fail "Could not fetch packages for the machine. Is it connected to the internet?" \
            "Docker needs the internet this once, or a USB stick made with option 2. printfarm-deb-installer.sh needs none."
     fi
@@ -1762,7 +1876,13 @@ Architectures: $ARCH
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
     fi
-    if ! { $APT update && $APT install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; } > "$DTMP/apt.log" 2>&1; then
+    net_sources >/dev/null  # again, now with Docker's source
+    APT="apt-get -o DPkg::Lock::Timeout=300 -y $APT_NET"
+    R=0
+    apt_within 900 "$DTMP/apt.log" $APT update || R=$?
+    [ "$R" = 0 ] && { apt_within 1800 "$DTMP/apt.log" $APT install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin || R=$?; }
+    case $R in 124|137) apt_slow "$DTMP/apt.log" ;; esac
+    if [ "$R" != 0 ]; then
       tail -n 25 "$DTMP/apt.log"
       fail "Installing Docker failed. See the messages above."
     fi
@@ -1810,7 +1930,7 @@ EOF
   if [ "$MOVE" = yes ]; then
     # The choices of the installation that is moved: who must log in, the networks and the proxy, and a slicer
     # service elsewhere. Where the data is and which ports are used is decided by compose.yaml in Docker.
-    CARRY="PRINTFARM_REQUIRE_LOGIN PRINTFARM_LOCAL_NETS PRINTFARM_REMOTE_NETS PRINTFARM_COOKIE_SECURE PRINTFARM_TRUST_FORWARDED PRINTFARM_TRUSTED_PROXIES PRINTFARM_ALLOWED_HOSTS PRINTFARM_SLICER_URL PRINTFARM_SLICER_KEY"
+    CARRY="PRINTFARM_REQUIRE_LOGIN PRINTFARM_LOCAL_NETS PRINTFARM_COOKIE_SECURE PRINTFARM_TRUST_FORWARDED PRINTFARM_TRUSTED_PROXIES PRINTFARM_ALLOWED_HOSTS PRINTFARM_SLICER_URL PRINTFARM_SLICER_KEY"
     ( umask 077
       awk -F= -v carry=" $CARRY " '
         NR == FNR { if ($0 ~ /^[A-Z_][A-Z0-9_]*=/ && index(carry, " " $1 " ")) { if (!($1 in keep)) order[++n] = $1; keep[$1] = $0 }; next }
@@ -1821,7 +1941,7 @@ EOF
     # A slicer service on the machine itself is not reachable from the container under that address.
     if grep -q '^PRINTFARM_SLICER_URL=.*\(127\.0\.0\.1\|localhost\)' "$ENVFILE"; then
       sed -i '/^PRINTFARM_SLICER_\(URL\|KEY\)=/d' "$ENVFILE"
-      note "The slicer service on this machine (PRINTFARM_SLICER_URL) is not carried over: set it again in $ENVFILE."
+      note "The move does not copy the slicer service address. Set PRINTFARM_SLICER_URL again in $ENVFILE."
     fi
     LEFT=$(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$OLDENV" | grep -v -x -F "$(echo "$CARRY PRINTFARM_DATA_DIR PRINTFARM_HOST PRINTFARM_PORT" | tr ' ' '\n')" | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
     [ -n "$LEFT" ] && note "Not carried over from $OLDENV: $LEFT. See docs/operations/configuration.md."
@@ -1952,7 +2072,7 @@ EOF
         N=$(printf '%s' "$(old_health "$OPORT")" | sed -n 's/.*"starting": *\([0-9][0-9]*\).*/\1/p')
         if [ -z "$N" ]; then
           note "Cannot see whether a printer is starting a job (version $OLDVER does not report it)."
-          note "Prints in progress continue on the printers. Make sure no job is started in the next few minutes."
+          note "Current prints will continue. Before continuing, make sure no job is starting or will start in the next few minutes."
           [ "$HAVE_TTY" = yes ] || fail "Needs confirmation, but cannot read from the keyboard." "Run the line in a Terminal window."
           printf '    Press Enter to continue, or Ctrl-C to cancel: '
           read -r _ < /dev/tty || true
@@ -2109,7 +2229,7 @@ print(n('printers'), n('jobs'))" ) 2>/dev/null | tr -d '\r' | tail -n 1)
   if [ "$MOVE" = yes ]; then
     echo
     echo "  ================================================================"
-    echo "    Done! printfarm $TAG is running in Docker, with the data from"
+    echo "    printfarm $TAG is running in Docker, with the data from"
     echo "    printfarm $OLDVER: $(echo "$WANT" | awk '{print $1 " printers and " $2 " jobs"}')."
     echo
     echo "    The address is the same as before, and so are the users."
@@ -2131,7 +2251,7 @@ print(n('printers'), n('jobs'))" ) 2>/dev/null | tr -d '\r' | tail -n 1)
     echo "    To go back to it:"
     echo "        cd $DDIR && sudo docker compose down"
     echo "        sudo systemctl enable --now printfarm"
-    echo "    When you are sure you do not need it:"
+    echo "    To remove the old installation once you no longer need it:"
     echo "        sudo apt-get remove printfarm"
     echo "    Its data stays in $ODATA until you delete that folder yourself."
     echo
@@ -2142,7 +2262,7 @@ print(n('printers'), n('jobs'))" ) 2>/dev/null | tr -d '\r' | tail -n 1)
   fi
   echo
   echo "  ================================================================"
-  echo "    Done! printfarm $TAG is running in Docker."
+  echo "    printfarm $TAG is running in Docker."
   echo
   show_addresses "$HOST_PORT"
   login_result
@@ -2151,7 +2271,8 @@ print(n('printers'), n('jobs'))" ) 2>/dev/null | tr -d '\r' | tail -n 1)
   camera_result
   if [ "$ORCA" = yes ]; then
     echo "    The full OrcaSlicer is on. Open it with \"Open OrcaSlicer\" on the Files page."
-    echo "    It answers on port 8443 with its own certificate: the browser warns the first time."
+    echo "    It answers at $(orca_url) with its own certificate. The browser warns about that certificate"
+    echo "    the first time: expected for this address and port 8443."
     echo
   fi
   echo "    printfarm is in $DDIR. Keep that folder: it holds the data."

@@ -6,6 +6,8 @@ import os
 import re
 import stat
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app import setup_code
@@ -14,6 +16,7 @@ from app.auth import AuthService
 from app.db import Database
 from app.domain.manager import StatusManager
 from app.printers import PrinterRepo
+from app.web.access import AccessPolicy
 from app.web.app import create_app
 
 
@@ -60,13 +63,14 @@ def test_a_damaged_file_gives_a_new_code(tmp_path):
     assert code and len(code) == setup_code.LENGTH
 
 
-def _app(tmp_path, client=("testclient", 50000)):
+def _app(tmp_path, client=("testclient", 50000), mode=None):
     """The test client's address is no IP address, so it counts as outside: the setup code is needed. A local
     address (172.16.x) is a device on the local network."""
     db = Database(str(tmp_path / "db.sqlite3"))  # the data folder is the database's folder
     auth, repo = AuthService(db), PrinterRepo(db, None)
-    return auth, TestClient(create_app(StatusManager([], AdapterFactory(repo)), auth, repo, start_manager=False),
-                            client=client)
+    extra = {"access": AccessPolicy(auth, mode=mode)} if mode else {}
+    return auth, TestClient(create_app(StatusManager([], AdapterFactory(repo)), auth, repo, start_manager=False,
+                                       **extra), client=client)
 
 
 def _csrf(page: str) -> str:
@@ -257,3 +261,63 @@ def test_the_first_account_is_checked_again_inside_the_write():
     with pytest.raises(AuthError) as e:
         auth.create_first_admin("boss", "a-long-password", first_account=True)
     assert e.value.msg.key == "first_admin.err.not_first"
+
+
+@pytest.mark.parametrize("mode", ["remote", "off"])
+def test_a_new_farm_makes_the_administrator_first_on_a_page_that_cannot_be_skipped(tmp_path, mode):
+    """Operator 2026-12-18: everyone who opens a new farm makes the administrator first, whether or not the local
+    network needs a login. A page of its own with no Skip; the API, the live stream and pictures work as before."""
+    auth, c = _app(tmp_path, client=LOCAL, mode=mode)
+    with c:
+        for path in ("/", "/attention", "/log", "/setup", "/setup?step=4", "/settings"):
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 303 and r.headers["location"] == "/setup/admin", path
+        for path in ("/api/wall", "/healthz", "/api/printers", "/help"):
+            assert c.get(path, follow_redirects=False).status_code == 200, path
+        page = c.get("/setup/admin").text
+        assert 'action="/setup/admin"' in page and "Before anything else" in page
+        assert 'href="/lang/uk?next=/setup/admin"' in page and 'href="/lang/en?next=/setup/admin"' in page
+        assert "/lang/nb" not in page  # Norwegian was dropped (2026-12-18)
+        r = c.get("/lang/uk?next=/setup/admin", follow_redirects=False)  # the language is chosen before anything
+        assert r.status_code == 303 and r.headers["location"] == "/setup/admin"
+        c.cookies.delete("pf_lang")
+        assert "/setup?step=" not in page and "firstrun-steps" not in page and "Skip to content" in page
+        form = {"csrf": _csrf(page), "username": "boss", "password": "a-long-password", "password2": "a-long-passwrd"}
+        r = c.post("/setup/admin", data=form, follow_redirects=False)
+        assert r.status_code == 400 and "The passwords do not match." in r.text and not auth.has_users()
+        r = c.post("/setup/admin", data={**form, "password2": "a-long-password"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/" and auth.active_admins() == 1
+        r = c.get("/", follow_redirects=False)  # logged in, and the setup follows on a new farm
+        assert r.status_code == 303 and r.headers["location"] == "/setup"
+        assert "boss is the administrator" in c.get("/setup").text  # the flash survives the way there
+        assert c.get("/admin/users").status_code == 200
+        audit = auth.db.all("SELECT * FROM audit_log WHERE action = 'user_created'")
+        assert audit and "first account, before the setup" in str(dict(audit[0]))
+        assert auth.db.all("SELECT detail FROM event_log WHERE detail LIKE '%first_account%'")
+        # once there is an account the page is gone, and a second try makes nobody
+        assert c.get("/setup/admin", follow_redirects=False).headers["location"] == "/"
+        c.post("/setup/admin", data={**form, "username": "second", "password2": "a-long-password"})
+        assert [u["username"] for u in auth.db.all("SELECT username FROM users")] == ["boss"]
+
+
+@pytest.mark.parametrize("state", ["existing", "done", "skipped"])
+def test_a_farm_that_already_runs_without_accounts_is_left_as_it_is(tmp_path, state):
+    """Operator 2026-12-18: only a new farm. One that ran before, or whose setup was done or skipped, with login off
+    and no account opens as before after the update (Kvalitet: done and skipped were gated)."""
+    auth, c = _app(tmp_path, client=LOCAL, mode="off")
+    auth.db.execute("UPDATE settings SET value = ? WHERE key = 'firstrun.state'", (state,))
+    with c:
+        r = c.get("/", follow_redirects=False)
+        assert r.status_code == 200
+        assert c.get("/setup/admin", follow_redirects=False).headers["location"] == "/"
+
+
+def test_the_administrator_page_is_never_used_from_outside(tmp_path):
+    """From outside the local network there is no way in without a login; the login page asks for the code there."""
+    auth, c = _app(tmp_path, mode="remote")
+    with c:
+        r = c.get("/setup/admin", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/login"
+        r = c.post("/setup/admin", data={"username": "x1", "password": "a-long-password",
+                                         "password2": "a-long-password", "csrf": "x"}, follow_redirects=False)
+        assert not auth.has_users() and r.headers.get("location") == "/login"

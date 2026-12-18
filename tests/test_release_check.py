@@ -32,14 +32,13 @@ def test_no_match_passes(tmp_path, monkeypatch):
     assert passed and "is clean (1 patterns)" in detail
 
 
-def test_a_text_missing_in_norwegian_or_ukrainian_stops_a_release(tmp_path, monkeypatch):
+def test_a_text_missing_in_ukrainian_stops_a_release(tmp_path, monkeypatch):
     i18n = tmp_path / "app" / "web" / "i18n"
     i18n.mkdir(parents=True)
     (i18n / "en.json").write_text('{"a": "A", "b": "B"}', encoding="utf-8")
-    (i18n / "nb.json").write_text('{"a": "A"}', encoding="utf-8")
-    (i18n / "uk.json").write_text('{"a": "A", "b": "Б"}', encoding="utf-8")
+    (i18n / "uk.json").write_text('{"a": "A"}', encoding="utf-8")
     monkeypatch.setattr(release_check, "ROOT", tmp_path)
     passed, detail = release_check.check_texts_in_every_language()
-    assert not passed and detail == "missing in nb: 1 (b)"
-    (i18n / "nb.json").write_text('{"a": "A", "b": "B"}', encoding="utf-8")
+    assert not passed and detail == "missing in uk: 1 (b)"
+    (i18n / "uk.json").write_text('{"a": "A", "b": "Б"}', encoding="utf-8")
     assert release_check.check_texts_in_every_language() == (True, "all there")

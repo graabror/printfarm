@@ -14,26 +14,45 @@
 # machine), PRINTFARM_TAG (a version instead of the newest), and for a new install without a keyboard
 # PRINTFARM_INSTALL_LOGIN (off, remote or all), PRINTFARM_INSTALL_ADMIN and PRINTFARM_ADMIN_PASSWORD.
 #
-# Added later: automatic slicing, with "| sh -s -- --add slicing" after the same line (docs/operations/docker.md).
+# Added later: automatic slicing, with "| sh -s -- --add slicing" after the same line (docs/operations/docker.md); the
+# camera add-on (ffmpeg) with "--add camera", and the full OrcaSlicer in the browser with "--add orca". Those two go
+# in compose.override.yaml (compose.addons.yaml), so compose.yaml stays as the line gives it; on Docker Desktop too.
+#
+# Without internet, from a USB stick made by printfarm-stick for a Mac or a Windows PC: --from <the stick's folder>
+# (printfarm-install-mac.command on the stick runs that). The image is loaded from the stick (docker load) instead of
+# fetched, and automatic slicing, the camera add-on and the full OrcaSlicer are added from the stick when they are there. It installs the same way as the line, so
+# a later run of the line updates it.
+#
+# Under Docker Desktop (a Mac here; Windows in install-docker.ps1) every device may look like part of the local
+# network to printfarm, so the default there is Login required (operator 2026-12-18). The first administrator is made
+# as on every new farm: by whoever opens printfarm first, in the setup.
 # Keep it in step with install-docker.ps1.
 set -eu
 
 ADD=
+FROM=${PRINTFARM_INSTALL_FROM:-}
 while [ $# -gt 0 ]; do
   case "$1" in
     --add) ADD=${2:-}; shift ;;
     --add=*) ADD=${1#--add=} ;;
+    --from) FROM=${2:-}; shift ;;
+    --from=*) FROM=${1#--from=} ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 1 ;;
   esac
   shift
 done
-case "$ADD" in ''|slicing) ;; *) printf '%s\n' "--add knows one add-on: slicing (got: $ADD)." >&2; exit 1 ;; esac
+case "$ADD" in ''|slicing|camera|orca) ;; *) printf '%s\n' "--add knows these add-ons: slicing, camera, orca (got: $ADD)." >&2; exit 1 ;; esac
 
 # PRINTFARM_INSTALL_SOURCE is for the tests, which read from a folder instead.
 SOURCE=${PRINTFARM_INSTALL_SOURCE:-https://raw.githubusercontent.com/graabror/printfarm/main/packaging/docker}
 DIR=${PRINTFARM_DIR:-$HOME/printfarm}
 PORT=${PRINTFARM_HOST_PORT:-8000}
 UID_IN_IMAGE=10001
+# Docker Desktop: a Mac (this script never runs on Windows; install-docker.ps1 does), or Docker Desktop for Linux,
+# which main finds from docker info once Docker answers (Kvalitet N2)
+DESKTOP=no
+[ "$(uname -s)" = Linux ] || DESKTOP=yes
+WANT_SLICING=no WANT_CAM=no WANT_ORCA=no
 
 step() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -48,7 +67,7 @@ ask_admin_name() {
   ADMIN=${PRINTFARM_INSTALL_ADMIN:-}
   [ -z "$ADMIN" ] && [ "$HAVE_TTY" = yes ] || return 0
   while :; do
-    printf '    User name for the first administrator (Enter alone: none now, make one later): '
+    printf '    First administrator'\''s username (press Enter to create the account later): '
     read -r ADMIN < /dev/tty || ADMIN=
     case "$ADMIN" in
       '') return 0 ;;
@@ -68,34 +87,42 @@ ask_login() {
     ''|off|remote|all) ;;
     *) fail "PRINTFARM_INSTALL_LOGIN must be off, remote or all (got: $LOGIN)." ;;
   esac
-  if [ "$(uname -s)" != Linux ]; then
-    note "On Docker Desktop every device may look like part of the local network. If printfarm can be"
-    note "reached from outside your network, choose 3."
-  fi
+  # Two questions, as under Settings › Remote access: from outside (Off here, always), and on the local network.
+  # Docker Desktop: Login required by default, since every device may look local there (operator 2026-12-18).
+  DEF=1 DEFLOGIN=off
+  [ "$DESKTOP" = no ] || DEF=2 DEFLOGIN=all
   if [ -z "$LOGIN" ] && [ "$HAVE_TTY" = yes ]; then
-    note "1) Nobody. Every device on the network is an administrator. Only for a closed printer network."
-    note "2) Only from outside. The local network needs no password, everything else must log in."
-    note "3) Everyone must log in."
+    note "Access from outside the local network: Off. Only devices on the local network can connect."
+    note "To allow access from outside, open Settings › Remote access. Each remote user must log in."
+    note "On the local network:"
+    if [ "$DESKTOP" = yes ]; then
+      note "1) No login. Every device treated as local has full administrator access."
+      note "2) Login required. Each user's role controls access. Recommended with Docker Desktop, where even a device"
+      note "   outside the local network may appear local."
+    else
+      note "1) No login. Every device treated as local has full administrator access."
+      note "2) Login required. Each user's role controls access."
+    fi
     while :; do
-      printf '    Type the number and press Enter (Enter alone gives 2): '
+      printf '    Type a number and press Enter, or press Enter for %s: ' "$DEF"
       read -r CHOICE < /dev/tty || CHOICE=
+      [ -n "$CHOICE" ] || CHOICE=$DEF
       case "$CHOICE" in
         1) LOGIN=off ;;
-        ''|2) LOGIN=remote ;;
-        3) LOGIN=all ;;
-        *) note "Type 1, 2 or 3."; continue ;;
+        2) LOGIN=all ;;
+        *) note "Type 1 or 2."; continue ;;
       esac
       break
     done
   elif [ -z "$LOGIN" ]; then
-    LOGIN=remote
-    note "Cannot ask (no keyboard). Using: only from outside."
+    LOGIN=$DEFLOGIN
+    if [ "$LOGIN" = all ]; then note "Cannot ask (no keyboard). Using: Login required on the local network."
+    else note "Cannot ask (no keyboard). Using: No login on the local network."; fi
   fi
   [ "$LOGIN" = off ] || ask_admin_name
   case "$LOGIN" in
-    off) note "Chosen: nobody logs in. Every device on the network is an administrator and can change everything." ;;
-    remote) note "Chosen: login only from outside the local network." ;;
-    all) note "Chosen: everyone logs in." ;;
+    off|remote) note "Chosen: No login. Every device treated as local has full administrator access." ;;
+    all) note "Chosen: Login required. Each user's role controls access." ;;
   esac
   [ -z "$ADMIN" ] || note "The administrator \"$ADMIN\" is made at the end."
 }
@@ -103,9 +130,8 @@ ask_login() {
 login_result() {
   ADMIN_CMD="cd $DIR && $DSHOW compose exec printfarm printfarm create-admin"
   case "$LOGIN" in
-    off) note "Login: nobody logs in. Every device on the network can use printfarm." ;;
-    remote) note "Login: only from outside the local network." ;;
-    all) note "Login: everyone logs in." ;;
+    off|remote) note "On the local network: No login, full access. Outside: Blocked." ;;
+    all) note "On the local network: Login required. Outside: Blocked." ;;
     *) return 0 ;;
   esac
   if [ "$ADMIN_OK" = yes ]; then
@@ -113,16 +139,17 @@ login_result() {
   elif [ "${HAS_ADMIN:-}" = yes ]; then
     :
   elif [ "$LOGIN" = all ]; then
-    note "NOTE: no administrator was made, so nobody can log in yet. Make one: $ADMIN_CMD"
-  elif [ "$LOGIN" = remote ]; then
-    note "No administrator was made. To log in from outside, make one: $ADMIN_CMD"
+    # The first account is made in the browser (operator 2026-12-11, and for Docker Desktop 2026-12-18)
+    note "Open the address above in a browser and create the first administrator now."
+    note "Anyone who can open the address can do this until an account exists."
+    note "In Terminal instead: $ADMIN_CMD"
   else
     note "No administrator was made. Settings for the whole farm need one: $ADMIN_CMD"
   fi
-  # Or in the browser, with the one-time setup code (app/setup_code.py).
-  [ "$ADMIN_OK" = yes ] || [ "${HAS_ADMIN:-}" = yes ] || \
+  # Or in the browser, with the one-time setup code (app/setup_code.py), where printfarm asks for it.
+  [ "$ADMIN_OK" = yes ] || [ "${HAS_ADMIN:-}" = yes ] || [ "$LOGIN" = all ] || \
     note "Or in a browser: Log in, then \"Make the first administrator\" with the code from: ${ADMIN_CMD%create-admin}setup-code"
-  note "To change who must log in: PRINTFARM_REQUIRE_LOGIN in $DIR/printfarm.env, then: $DSHOW compose up -d"
+  note "To turn on access from outside, or change this: Settings › Remote access in printfarm."
 }
 
 # --add slicing: automatic slicing added to printfarm installed with this line (docs/operations/docker.md). The
@@ -191,7 +218,7 @@ add_slicing() {
     note "Automatic slicing is added already (slicer $SV). Nothing was changed."
     exit 0
   fi
-  note "Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers."
+  [ "${IN_INSTALL:-}" = yes ] || note "Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers."
   if [ "$HAVE" != "$PIN" ]; then
     note "Fetching the slicer image $SIMG (about 230 MB)"
     $DOCKER compose --profile slicer pull slicer || fail "Could not fetch the slicer image $SIMG from ghcr.io." \
@@ -199,7 +226,7 @@ add_slicing() {
       "can take a while): try again later. Nothing was changed."
     if [ "$($DOCKER image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null || true)" != "$PIN" ]; then
       $DOCKER image rm "$SIMG" >/dev/null 2>&1 || true
-      fail "The slicer image fetched is not the one pinned ($PIN), so it was removed again." "Nothing else was changed."
+      fail "The downloaded slicer image did not match the expected image ($PIN). The installer removed the download." "Nothing else was changed."
     fi
   fi
   mkdir -p slicer-data
@@ -229,15 +256,373 @@ add_slicing() {
     echo "COMPOSE_PROFILES=$NEW" >> .env.part
     mv .env.part .env
   fi
-  note "Starting the slicer, and restarting printfarm so that it uses it"
+  note "Starting the slicer, and restarting printfarm to use it"
   $DOCKER compose up -d || fail "Docker Compose could not start the slicer. See: cd $DIR && $DSHOW compose logs slicer"
   step "Automatic slicing is added"
   note "Slicer $SV (image ${PIN#sha256:}) in $DIR, with its data in $DIR/slicer-data."
-  note "Added: the slicer's address and key in printfarm.env, and the slicer profile in .env."
-  note "Nothing else was changed: your printers, jobs, files, users and settings are as they were."
+  if [ "${IN_INSTALL:-}" != yes ]; then
+    note "Added: the slicer's address and key in printfarm.env, and the slicer profile in .env."
+    note "Nothing else was changed: your printers, jobs, files, users and settings are as they were."
+  fi
   note "The first start of the slicer fetches OrcaSlicer from GitHub (about 200 MB), which takes a few minutes."
-  note "Settings > Slicing shows when it is ready."
+  note "Settings › Slicing shows when the slicer is ready."
   exit 0
+}
+
+# --- the camera add-on and the full OrcaSlicer in the browser (operator 2026-12-18) -----------------------------------
+# Their place is compose.override.yaml, made from compose.addons.yaml, which Docker Compose reads with compose.yaml.
+# Each comes from a USB stick (--from) or from its source (--add camera, --add orca). A problem with either never stops
+# an installation from a stick: printfarm starts without it, and the end says why. Each helper answers 1, with WHY.
+OVERRIDE_MARK='# The add-ons for printfarm installed with the one-line Docker installer'
+own_dirs() {  # on Linux the app's user (10001) must be able to write these; Docker Desktop handles the owner itself
+  mkdir -p "$@" || return 1
+  [ "$(uname -s)" = Linux ] || return 0
+  for D in "$@"; do
+    [ "$(stat -c %u "$D" 2>/dev/null || echo)" = "$UID_IN_IMAGE" ] && continue
+    if [ "$(id -u)" = 0 ]; then chown "$UID_IN_IMAGE:$UID_IN_IMAGE" "$D" || return 1
+    else sudo chown "$UID_IN_IMAGE:$UID_IN_IMAGE" "$D" || return 1; fi
+  done
+}
+put_override() {
+  if [ -f compose.override.yaml ] && ! grep -q "^$OVERRIDE_MARK" compose.override.yaml; then
+    WHY="compose.override.yaml in $DIR is your own, so it was left as it is. Add the lines of compose.addons.yaml to it: $SOURCE/compose.addons.yaml"
+    return 1
+  fi
+  if [ -n "$FROM" ]; then
+    sum_ok "$BUNDLE/compose.addons.yaml" || { WHY="compose.addons.yaml on the USB stick is missing or damaged"; return 1; }
+    cp "$BUNDLE/compose.addons.yaml" compose.override.yaml.part
+  else
+    curl -fsSL "$SOURCE/compose.addons.yaml" -o compose.override.yaml.part \
+      || { rm -f compose.override.yaml.part; WHY="compose.addons.yaml could not be fetched (is this machine online?)"; return 1; }
+  fi
+  mv compose.override.yaml.part compose.override.yaml
+  mkdir -p addons
+  own_dirs orca-exchange || { WHY="the folder orca-exchange could not be given to printfarm's user"; return 1; }
+}
+sum_ok() { W=$(listed "$BUNDLE/SHA256SUMS" "$(basename "$1")"); [ -n "$W" ] && [ -f "$1" ] && [ "$(sha "$1")" = "$W" ]; }
+img_tag() { T=$(sed -n 's/^PRINTFARM_TAG=//p' .env 2>/dev/null | tail -n 1); echo "ghcr.io/graabror/printfarm:${T:-latest}"; }
+# ffmpeg's lock as FFMPEG_<key>= lines: ffmpeg.txt from the stick, or ffmpeg.lock fetched beside the line
+ff_lines() {
+  if [ -n "$FROM" ]; then sum_ok "$BUNDLE/ffmpeg.txt" && cat "$BUNDLE/ffmpeg.txt"; return; fi
+  FL=$(curl -fsSL "$SOURCE/ffmpeg.lock" 2>/dev/null | tr -d '\n\r\t') || return 1
+  for K in version release source build_source licence; do
+    printf 'FFMPEG_%s=%s\n' "$(echo "$K" | tr a-z A-Z)" "$(echo "$FL" | sed -n "s/.*\"$K\": *\"\([^\"]*\)\".*/\1/p")"
+  done
+  for A in amd64 arm64; do
+    echo "$FL" | sed -n "s/.*\"$A\": *{ *\"name\": *\"\([^\"]*\)\", *\"size\": *\([0-9]*\), *\"sha256\": *\"\([0-9a-f]*\)\", *\"ffmpeg_sha256\": *\"\([0-9a-f]*\)\".*/FFMPEG_$A=\1 \2 \3 \4/p"
+  done
+}
+# add_camera <archive on the stick, or "" to fetch it>: ffmpeg in addons/, which printfarm sees as /opt/addons/ffmpeg.
+# Checked against the lock: the archive, then the program in it, unpacked with the Python in printfarm's own image (a
+# Mac or Windows may lack xz), and run once in the container before it is put in use.
+add_camera() {
+  WHY=
+  FFT=$(ff_lines) || { WHY="ffmpeg's lock could not be read (on the USB stick: ffmpeg.txt damaged; else: is this machine online?)"; return 1; }
+  ffv() { printf '%s\n' "$FFT" | sed -n "s/^FFMPEG_$1=//p" | head -n 1; }
+  # shellcheck disable=SC2046
+  set -- "$1" $(ffv "$ARCH")
+  [ $# -eq 5 ] || { WHY="ffmpeg's lock names nothing for this computer's processor ($ARCH)"; return 1; }
+  case "$2" in */*|.*|*..*|'') WHY="ffmpeg's lock names an odd file"; return 1 ;; esac
+  FFFILE=$1 FFNAME=$2 FFSUM=$4 FFBIN=$5
+  if [ -z "$FFFILE" ]; then
+    FFFILE=$DIR/.ffmpeg.part
+    note "Fetching ffmpeg $(ffv VERSION) ($(($3 / 1048576)) MB) from its release page on GitHub"
+    curl -fsSL "$(ffv RELEASE)$FFNAME" -o "$FFFILE" || { rm -f "$FFFILE"; WHY="ffmpeg could not be fetched from GitHub (is this machine online?)"; return 1; }
+  fi
+  [ -f "$FFFILE" ] && [ "$(sha "$FFFILE")" = "$FFSUM" ] || { WHY="$FFNAME does not match its checksum, so it is not used"; return 1; }
+  mkdir -p addons
+  rm -f addons/ffmpeg.part addons/LICENSE.part
+  for F in bin/ffmpeg LICENSE.txt; do
+    T=addons/ffmpeg.part; [ "$F" = bin/ffmpeg ] || T=addons/LICENSE.part
+    $DOCKER run --rm -i --network none --read-only --cap-drop ALL --entrypoint /opt/printfarm/python/bin/python3 "$(img_tag)" -I -c '
+import shutil, sys, tarfile
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|xz") as t:
+    for m in t:
+        if m.isfile() and m.name.split("/", 1)[-1] == sys.argv[1]:
+            shutil.copyfileobj(t.extractfile(m), sys.stdout.buffer)
+            sys.exit(0)
+sys.exit(1)' "$F" < "$FFFILE" > "$T" 2>/dev/null || { rm -f addons/*.part; WHY="$FFNAME could not be unpacked"; return 1; }
+  done
+  [ "$FFFILE" != "$DIR/.ffmpeg.part" ] || rm -f "$FFFILE"
+  [ "$(sha addons/ffmpeg.part)" = "$FFBIN" ] || { rm -f addons/*.part; WHY="the program in $FFNAME does not match its checksum"; return 1; }
+  chmod 0755 addons/ffmpeg.part
+  $DOCKER run --rm --network none --read-only --cap-drop ALL -v "$DIR/addons:/opt/addons:ro" --entrypoint /opt/addons/ffmpeg.part \
+    "$(img_tag)" -hide_banner -version >/dev/null 2>&1 || { rm -f addons/*.part; WHY="ffmpeg does not run in printfarm's container"; return 1; }
+  mv -f addons/ffmpeg.part addons/ffmpeg
+  mv -f addons/LICENSE.part addons/ffmpeg-LICENSE.txt
+  { echo "ffmpeg $(ffv VERSION) ($FFNAME), not part of printfarm"
+    echo "Licence: $(ffv LICENCE), in ffmpeg-LICENSE.txt"
+    echo "Source code: $(ffv SOURCE)"
+    echo "How it was built: $(ffv BUILD_SOURCE)"; } > addons/ffmpeg-SOURCE-CODE.txt
+  CAM_VER=$(ffv VERSION)
+}
+# add_orca <image archive on the stick, or "" to fetch it>: the full OrcaSlicer for this computer's processor, its
+# gate's key in printfarm.env and the orca-gui profile. It needs about 4 GB of memory in Docker.
+ORCA_MEM_GB=4
+add_orca() {
+  WHY=
+  MEM=$($DOCKER info --format '{{.MemTotal}}' 2>/dev/null || true)
+  case "$MEM" in ''|*[!0-9]*) ;; *)
+    if [ "$MEM" -lt $((ORCA_MEM_GB * 1000000000 - 300000000)) ]; then
+      note "Note: the full OrcaSlicer needs about $ORCA_MEM_GB GB of memory in Docker, and Docker has $((MEM / 1000000000)) GB."
+      if [ "$DESKTOP" = yes ]; then note "Give Docker Desktop more under Settings > Resources > Memory, or it may be slow or stop."; fi
+    fi ;;
+  esac
+  if [ -n "$1" ]; then
+    W=$(sed -n 's/^SHA256: \([0-9a-f]\{64\}\) .*/\1/p' "${1%.tar}.txt" 2>/dev/null | head -n 1)
+    [ -n "$W" ] && [ "$(sha "$1")" = "$W" ] || { WHY="$(basename "$1") on the USB stick does not match its checksum"; return 1; }
+    note "Loading the full OrcaSlicer from the USB stick (several minutes)"
+    $DOCKER load -i "$1" >/dev/null || { WHY="Docker could not load $(basename "$1")"; return 1; }
+  else
+    note "Fetching the full OrcaSlicer from lscr.io for $ARCH (about 1.3 GB)"
+    $DOCKER compose --profile orca-gui pull orca-gui || { WHY="the full OrcaSlicer could not be fetched (is this machine online?)"; return 1; }
+  fi
+  own_dirs orca-gui-data orca-gate-data orca-exchange || { WHY="OrcaSlicer's folders could not be given to printfarm's user"; return 1; }
+  { grep -v -e '^PRINTFARM_ORCA_GATE_PORT=' -e '^PRINTFARM_ORCA_EXCHANGE=' printfarm.env || true; } > printfarm.env.part
+  [ -z "$(tail -c 1 printfarm.env.part)" ] || echo >> printfarm.env.part
+  if ! grep -q '^PRINTFARM_ORCA_GATE_KEY=..' printfarm.env.part; then
+    # The key between the app and the gate is made here and never shown.
+    grep -v '^#*PRINTFARM_ORCA_GATE_KEY=' printfarm.env.part > printfarm.env.k || true
+    printf 'PRINTFARM_ORCA_GATE_KEY=%s\n' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> printfarm.env.k
+    mv printfarm.env.k printfarm.env.part
+  fi
+  printf 'PRINTFARM_ORCA_GATE_PORT=8443\nPRINTFARM_ORCA_EXCHANGE=/exchange\n' >> printfarm.env.part
+  chmod 600 printfarm.env.part
+  mv printfarm.env.part printfarm.env
+  add_profile orca-gui
+}
+add_profile() {
+  PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -n 1)
+  case ",$PROFILES," in *",$1,"*) return 0 ;; esac
+  { grep -v '^COMPOSE_PROFILES=' .env 2>/dev/null || true; echo "COMPOSE_PROFILES=${PROFILES:+$PROFILES,}$1"; } > .env.part
+  mv .env.part .env
+}
+# --add camera, --add orca: to printfarm installed with this line. Checks first; a stop says nothing was changed.
+add_later() {
+  case "$ADD" in camera) WHAT="the camera add-on" ;; *) WHAT="the full OrcaSlicer in the browser" ;; esac
+  step "Adding $WHAT to printfarm in $DIR"
+  [ -f "$DIR/compose.yaml" ] || fail "printfarm is not installed in $DIR." \
+    "Install it first with the same line without \"-s -- --add $ADD\", or set PRINTFARM_DIR to its folder." "Nothing was changed."
+  cd "$DIR"
+  grep -Eq '^[[:space:]]*image:[[:space:]]*"?ghcr\.io/graabror/printfarm:' compose.yaml || fail \
+    "printfarm in $DIR was installed from files, not with this line." \
+    "Add it with the installer of that installation: sudo sh printfarm-install-linux.sh --add $ADD" "Nothing was changed."
+  case "$($DOCKER info --format '{{.Architecture}}' 2>/dev/null)" in
+    x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;;
+    *) fail "Docker runs on a processor printfarm is not made for." "Nothing was changed." ;;
+  esac
+  put_override || fail "$WHY" "Nothing was changed."
+  if [ "$ADD" = camera ]; then
+    add_camera "" || fail "$WHY" "printfarm is as it was, with compose.override.yaml beside it for the add-ons."
+  else
+    add_orca "" || fail "$WHY" "printfarm is as it was, with compose.override.yaml beside it for the add-ons."
+  fi
+  note "Restarting printfarm to use the add-on"
+  $DOCKER compose up -d || fail "Docker Compose could not start it. See: cd $DIR && $DSHOW compose logs"
+  step "$(echo "$WHAT" | sed 's/^t/T/') is added"
+  if [ "$ADD" = camera ]; then note "ffmpeg $CAM_VER in $DIR/addons. Pictures from X1, H2 and P2S cameras now work."
+  else note "OrcaSlicer opens from printfarm, behind its login, at https://<this computer's address>:8443. The browser warns about its certificate the first time: expected for that address and port 8443."; fi
+  note "Nothing else was changed: your printers, jobs, files, users and settings are as they were."
+  exit 0
+}
+# A new install with the line asks for the camera add-on and the full OrcaSlicer, with the Linux installer's texts and
+# defaults: the camera yes, the full OrcaSlicer no; Enter alone gives the recommended. Without a keyboard the
+# recommended choices apply and nothing is asked. --add skips the question (operator 2026-12-18).
+yn() {  # yn <y or n, what Enter alone gives> <question>: ANSWER=yes or no
+  while :; do
+    printf '    %s Type y or n and press Enter, or press Enter for %s: ' "$2" "$( [ "$1" = y ] && echo yes || echo no)"
+    read -r A < /dev/tty || A=
+    case "$A" in '') [ "$1" = y ] && ANSWER=yes || ANSWER=no ;; y|Y|yes) ANSWER=yes ;; n|N|no) ANSWER=no ;;
+      *) note "Type y or n."; continue ;; esac
+    return 0
+  done
+}
+ask_addons() {
+  # Automatic slicing is the default only where it fits, as on Linux: 2 GB of memory in Docker and 2.5 GB free
+  SL_WHY=
+  MEM=$($DOCKER info --format '{{.MemTotal}}' 2>/dev/null || true)
+  FREE_KB=$(df -Pk "$DIR" 2>/dev/null | awk 'NR == 2 {print $4}')
+  case "$MEM" in ''|*[!0-9]*) MEM= ;; esac
+  case "$FREE_KB" in ''|*[!0-9]*) FREE_KB= ;; esac
+  if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt 2500000 ]; then
+    SL_WHY="it needs about 2.5 GB free, and this machine has $(awk -v k="$FREE_KB" 'BEGIN { printf "%.1f GB", k / 1048576 }')."
+  elif [ -n "$MEM" ] && [ "$MEM" -lt 1800000000 ]; then
+    SL_WHY="it needs at least 2 GB of memory in Docker, and Docker has $(awk -v b="$MEM" 'BEGIN { printf "%.1f GB", b / 1000000000 }')."
+  fi
+  SL_DEF=yes; [ -z "$SL_WHY" ] || SL_DEF=no
+  WANT_SLICING=$SL_DEF WANT_CAM=yes WANT_ORCA=no
+  # PRINTFARM_ADDONS answers it ahead: none, camera, orca, or camera,orca
+  if [ -n "${PRINTFARM_ADDONS+x}" ]; then
+    WANT_SLICING=no WANT_CAM=no
+    for A in $(printf '%s' "$PRINTFARM_ADDONS" | tr ',' ' '); do
+      case "$A" in slicing) WANT_SLICING=yes ;; camera) WANT_CAM=yes ;; orca) WANT_ORCA=yes ;; none) ;;
+        *) fail "PRINTFARM_ADDONS knows: none, slicing, camera, orca (got: $A)." "Nothing was installed." ;; esac
+    done
+    return 0
+  fi
+  if [ "$HAVE_TTY" = no ]; then
+    if [ "$WANT_SLICING" = yes ]; then note "Add-ons: automatic slicing and the camera, as recommended (nobody is at the keyboard, so nothing is asked)."
+    else note "Add-ons: the camera, as recommended (nobody is at the keyboard, so nothing is asked). Not automatic slicing: $SL_WHY"; fi
+    return 0
+  fi
+  step "Add-ons"
+  note "printfarm works without add-ons, and each can be added later with this line and --add. Recommended:"
+  note "  Automatic slicing: $SL_DEF. printfarm makes the print file itself from a 3D model."
+  [ -z "$SL_WHY" ] || note "    Why not: $SL_WHY"
+  note "  The camera: yes. Pictures from X1, H2 and P2S printers (P1 and A1 do not need it)."
+  note "  The full OrcaSlicer in the browser: no. For those who want to fix a model by hand."
+  note "    It needs about $ORCA_MEM_GB GB of memory in Docker."
+  note "1) Use the recommended choices"
+  note "2) Let me choose"
+  while :; do
+    printf '    Type a number and press Enter, or press Enter for 1: '
+    read -r CHOICE < /dev/tty || CHOICE=
+    case "$CHOICE" in ''|1) return 0 ;; 2) break ;; *) note "Type 1 or 2." ;; esac
+  done
+  yn "$(echo "$SL_DEF" | cut -c1)" "Add automatic slicing (about 230 MB, and OrcaSlicer about 200 MB at its first start)?"
+  WANT_SLICING=$ANSWER
+  yn y "Add the camera (ffmpeg, about 60 MB)?"; WANT_CAM=$ANSWER
+  yn n "Add the full OrcaSlicer in the browser (about 1.3 GB, and about $ORCA_MEM_GB GB of memory)?"; WANT_ORCA=$ANSWER
+}
+# After the image is fetched: what ask_addons chose. A problem with an add-on never stops the installation.
+net_extras() {
+  if [ "$WANT_SLICING" = yes ]; then
+    # add_slicing is the --add slicing of a printfarm already installed: run apart, so that its end or a stop of
+    # its own never ends this installation (it says itself what went wrong)
+    if (IN_INSTALL=yes; add_slicing); then :
+    else note "Automatic slicing was not added. printfarm is installed without it. Later: --add slicing"; fi
+  fi
+  [ "$WANT_CAM$WANT_ORCA" != nono ] || return 0
+  case "$($DOCKER info --format '{{.Architecture}}' 2>/dev/null)" in
+    x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;;
+    *) note "Docker runs on a processor the add-ons are not made for, so none was added."; return 0 ;;
+  esac
+  if ! put_override; then note "$WHY"; note "The add-ons were not added."; return 0; fi
+  if [ "$WANT_CAM" = yes ]; then
+    step "Adding the camera add-on"
+    if add_camera ""; then note "ffmpeg $CAM_VER is in $DIR/addons."; CAM_DONE=yes
+    else note "The camera add-on was not added: $WHY. printfarm is installed without it. Later: --add camera"; fi
+  fi
+  if [ "$WANT_ORCA" = yes ]; then
+    step "Adding the full OrcaSlicer in the browser"
+    if add_orca ""; then ORCA_DONE=yes
+    else note "The full OrcaSlicer was not added: $WHY. printfarm is installed without it. Later: --add orca"; fi
+  fi
+}
+# From a USB stick: the camera add-on and the full OrcaSlicer, when the stick carries them for this processor
+stick_extras() {
+  FFN=$(sed -n "s/^FFMPEG_$ARCH=\([^ ]*\) .*/\1/p" "$BUNDLE/ffmpeg.txt" 2>/dev/null | head -n 1)
+  CAMTAR=$FROM/third-party/ffmpeg/$ARCH/$FFN
+  OTAR=$FROM/third-party/orcaslicer-$ARCH.tar
+  [ -n "$FFN" ] && [ -f "$CAMTAR" ] || CAMTAR=
+  [ -f "$OTAR" ] || OTAR=
+  [ -n "$CAMTAR$OTAR" ] || return 0
+  if ! put_override; then note "$WHY"; note "The camera add-on and the full OrcaSlicer were not added."; return 0; fi
+  if [ -n "$CAMTAR" ]; then
+    step "Adding the camera add-on from the USB stick"
+    if add_camera "$CAMTAR"; then note "ffmpeg $CAM_VER is in $DIR/addons."; CAM_DONE=yes
+    else note "The camera add-on was not added: $WHY. printfarm is installed without it."; fi
+  fi
+  if [ -n "$OTAR" ]; then
+    step "Adding the full OrcaSlicer in the browser from the USB stick"
+    if add_orca "$OTAR"; then ORCA_DONE=yes
+    else note "The full OrcaSlicer was not added: $WHY. printfarm is installed without it."; fi
+  fi
+}
+
+# A new printfarm.env: who logs in.
+new_env() {
+  if [ -n "$LOGIN" ]; then
+    awk -v v="$LOGIN" 'BEGIN{d=0} /^PRINTFARM_REQUIRE_LOGIN=/{print "PRINTFARM_REQUIRE_LOGIN=" v; d=1; next} {print}
+      END{if(!d) print "PRINTFARM_REQUIRE_LOGIN=" v}' printfarm.env > printfarm.env.part && mv printfarm.env.part printfarm.env
+  fi
+}
+
+# --- from a USB stick (--from): the files and images printfarm-stick put there, checked against their lists ------
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+listed() {  # listed <SHA256SUMS> <name>: the checksum the list gives the file
+  awk -v n="$2" '$2 == n || $2 == "*" n {print $1; exit}' "$1"
+}
+checked() {  # checked <file> <SHA256SUMS>: stops unless the file is there and matches the list
+  W=$(listed "$2" "$(basename "$1")")
+  [ -n "$W" ] && [ -f "$1" ] && [ "$(sha "$1")" = "$W" ] || fail "$(basename "$1") on the USB stick is missing or damaged." \
+    "Make the stick again with printfarm-stick, or use another USB stick. Nothing was installed."
+}
+stick_files() {
+  FETCHED_COMPOSE=no  # a second install from a stick finds compose.yaml there already (Kvalitet M1)
+  step "Installing from the USB stick: $FROM"
+  [ -d "$FROM" ] || fail "There is no folder $FROM." "Nothing was installed."
+  BUNDLE=$(ls -d "$FROM"/printfarm-docker-*/ 2>/dev/null | sed 's|/$||' | sort -V | tail -n 1)
+  [ -n "$BUNDLE" ] && [ -f "$BUNDLE/SHA256SUMS" ] || fail "There are no printfarm files on the USB stick ($FROM)." \
+    "Make the stick with printfarm-stick, for a Mac or a Windows PC. Nothing was installed."
+  case "$($DOCKER info --format '{{.Architecture}}' 2>/dev/null)" in
+    x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;;
+    *) fail "Docker runs on a processor printfarm is not made for." "Nothing was installed." ;;
+  esac
+  TAG=$(sed -n 's/^ *image: printfarm:\(.*\)$/\1/p' "$BUNDLE/compose.yaml" | head -n 1)
+  ITAR=$BUNDLE/printfarm-$TAG-$ARCH.tar
+  [ -n "$TAG" ] && [ -f "$ITAR" ] || fail "The USB stick has no printfarm for this computer's processor ($ARCH)." \
+    "Make the stick again with printfarm-stick, for a Mac or a Windows PC. Nothing was installed."
+  for f in compose.ghcr.yaml printfarm.env slicer.txt; do checked "$BUNDLE/$f" "$BUNDLE/SHA256SUMS"; done
+  note "printfarm $TAG, for $ARCH"
+  if [ -f compose.yaml ]; then note "compose.yaml is here already and is left as it is."
+  else cp "$BUNDLE/compose.ghcr.yaml" compose.yaml; FETCHED_COMPOSE=yes; note "compose.yaml from the USB stick."; fi
+  if [ -f printfarm.env ]; then note "printfarm.env is here already and is left as it is."
+  else cp "$BUNDLE/printfarm.env" printfarm.env; new_env; note "printfarm.env from the USB stick."; fi
+  # slicer.version, as the line fetches it, made from slicer.txt: --add slicing reads it later
+  SIMAGE=$(sed -n 's/^SLICER_IMAGE=//p' "$BUNDLE/slicer.txt")
+  SV=${SIMAGE##*:}
+  if [ "$FETCHED_COMPOSE" = yes ] && [ -n "$SV" ]; then
+    A=$(sed -n 's/^SLICER_IMAGE_ID_amd64=//p' "$BUNDLE/slicer.txt"); B=$(sed -n 's/^SLICER_IMAGE_ID_arm64=//p' "$BUNDLE/slicer.txt")
+    printf '{\n "version": "%s",\n "images": {\n  "amd64": "%s",\n  "arm64": "%s"\n }\n}\n' "$SV" "$A" "$B" > slicer.version
+  fi
+  # The version on the stick, so that compose.yaml names the image loaded from it
+  { grep -v '^PRINTFARM_TAG=\|^PRINTFARM_HOST_PORT=' .env 2>/dev/null || true; echo "PRINTFARM_TAG=$TAG"
+    [ "$PORT" = 8000 ] || echo "PRINTFARM_HOST_PORT=$PORT"; } > .env.part
+  mv .env.part .env
+}
+stick_images() {
+  step "Loading printfarm from the USB stick"
+  checked "$ITAR" "$BUNDLE/SHA256SUMS"
+  $DOCKER load -i "$ITAR" >/dev/null || fail "Could not load printfarm into Docker from the USB stick." "Nothing was started."
+  $DOCKER tag "printfarm:$TAG" "ghcr.io/graabror/printfarm:$TAG" || fail "Could not name the image printfarm $TAG in Docker."
+  note "printfarm $TAG is loaded."
+  # Automatic slicing, when the stick carries it: the image pinned by its ID in slicer.txt, and OrcaSlicer
+  STAR=$FROM/slicer/printfarm-slicer-$SV-$ARCH.tar
+  SPIN=$(sed -n "s/^SLICER_IMAGE_ID_$ARCH=//p" "$BUNDLE/slicer.txt")
+  set -- $(sed -n "s/^APPIMAGE_$ARCH=//p" "$BUNDLE/slicer.txt")
+  APPNAME=${1:-} APPSUM=${3:-}
+  case "$APPNAME" in */*|.*|*..*) APPNAME= ;; esac
+  [ -f "$STAR" ] && [ -n "$SPIN" ] && [ -n "$APPNAME" ] && [ -f "$FROM/third-party/$APPNAME" ] || {
+    note "The stick has no slicer for $ARCH. To add automatic slicing later, rerun the installer with --add slicing."
+    return 0; }
+  STXT=${STAR%.tar}.txt
+  SSUM=$(sed -n 's/^SHA256: \([0-9a-f]*\) .*/\1/p' "$STXT" 2>/dev/null)
+  if [ -z "$SSUM" ] || [ "$(sha "$STAR")" != "$SSUM" ] || [ "$(sha "$FROM/third-party/$APPNAME")" != "$APPSUM" ]; then
+    note "Automatic slicing on the USB stick is damaged, so it was not added. printfarm is installed without it."
+    return 0
+  fi
+  $DOCKER load -i "$STAR" >/dev/null || { note "Could not load the slicer. printfarm is installed without it."; return 0; }
+  if [ "$($DOCKER image inspect --format '{{.Id}}' "$SIMAGE" 2>/dev/null || true)" != "$SPIN" ]; then
+    $DOCKER image rm "$SIMAGE" >/dev/null 2>&1 || true
+    note "The slicer on the USB stick does not match this printfarm version. Automatic slicing was skipped."
+    return 0
+  fi
+  mkdir -p slicer-data
+  cp "$FROM/third-party/$APPNAME" "slicer-data/$APPNAME"
+  { grep -v '^PRINTFARM_SLICER_URL=\|^PRINTFARM_SLICER_KEY=' printfarm.env || true; } > printfarm.env.part
+  [ -z "$(tail -c 1 printfarm.env.part)" ] || echo >> printfarm.env.part
+  echo "PRINTFARM_SLICER_URL=http://slicer:8091" >> printfarm.env.part
+  printf 'PRINTFARM_SLICER_KEY=%s\n' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> printfarm.env.part
+  chmod 600 printfarm.env.part
+  mv printfarm.env.part printfarm.env
+  PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -n 1)
+  case ",$PROFILES," in *,slicer,*) ;; *)
+    { grep -v '^COMPOSE_PROFILES=' .env 2>/dev/null || true; echo "COMPOSE_PROFILES=${PROFILES:+$PROFILES,}slicer"; } > .env.part
+    mv .env.part .env ;;
+  esac
+  SLICER_ADDED=yes
+  note "Automatic slicing is added from the USB stick (slicer $SV)."
 }
 
 main() {
@@ -261,6 +646,7 @@ main() {
         "On Linux: sudo systemctl start docker"
     fi
   fi
+  case "$($DOCKER info --format '{{.OperatingSystem}}' 2>/dev/null)" in *"Docker Desktop"*) DESKTOP=yes ;; esac
   VERSION=$($DOCKER compose version --short 2>/dev/null | sed 's/^v//') || VERSION=
   [ -n "$VERSION" ] || fail "Docker Compose is missing." \
     "On Ubuntu and Debian with Docker's own packages: sudo apt install docker-compose-plugin"
@@ -271,7 +657,8 @@ main() {
   fi
   note "Docker Compose $VERSION"
 
-  [ -z "$ADD" ] || add_slicing
+  [ "$ADD" != slicing ] || add_slicing
+  [ -z "$ADD" ] || add_later
   step "Folder: $DIR"
   mkdir -p "$DIR"
   cd "$DIR"
@@ -293,9 +680,11 @@ main() {
   fi
   mkdir -p data
   # A new install is one without printfarm.env: only then is the login asked, before anything is fetched.
-  [ -f printfarm.env ] || ask_login
+  if [ ! -f printfarm.env ]; then ask_login; [ -n "$FROM" ] || ask_addons; fi
+  [ -z "$FROM" ] || stick_files
   FETCHED_COMPOSE=no
   for f in compose.yaml printfarm.env slicer.version; do
+    [ -z "$FROM" ] || break
     # slicer.version: the pin of the slicer this compose.yaml names, for --add slicing later. It goes with
     # compose.yaml: fetched, and replaced if there, only when compose.yaml is fetched new, so it is never stale.
     if [ "$f" = slicer.version ] && [ "$FETCHED_COMPOSE" = no ]; then continue; fi
@@ -307,10 +696,7 @@ main() {
       [ "$f" != compose.yaml ] || FETCHED_COMPOSE=yes
       mv "$f.part" "$f"
       note "$f fetched."
-      if [ "$f" = printfarm.env ] && [ -n "$LOGIN" ]; then
-        awk -v v="$LOGIN" 'BEGIN{d=0} /^PRINTFARM_REQUIRE_LOGIN=/{print "PRINTFARM_REQUIRE_LOGIN=" v; d=1; next} {print}
-          END{if(!d) print "PRINTFARM_REQUIRE_LOGIN=" v}' printfarm.env > printfarm.env.part && mv printfarm.env.part printfarm.env
-      fi
+      [ "$f" != printfarm.env ] || new_env
     fi
   done
   # Before 1.0.16 compose.yaml published the port on IPv6 as well, where Docker hands connections on from its own
@@ -322,7 +708,7 @@ main() {
       compose.yaml > compose.yaml.part && mv compose.yaml.part compose.yaml
     note "compose.yaml: the port is now published on IPv4 only (0.0.0.0), as since 1.0.16."
   fi
-  if [ "$PORT" != 8000 ] || [ -n "${PRINTFARM_TAG:-}" ]; then
+  if [ -z "$FROM" ] && { [ "$PORT" != 8000 ] || [ -n "${PRINTFARM_TAG:-}" ]; }; then
     : > .env.part
     [ "$PORT" = 8000 ] || echo "PRINTFARM_HOST_PORT=$PORT" >> .env.part
     [ -z "${PRINTFARM_TAG:-}" ] || echo "PRINTFARM_TAG=$PRINTFARM_TAG" >> .env.part
@@ -342,10 +728,20 @@ main() {
     fi
   fi
 
-  step "Fetching printfarm"
-  $DOCKER compose pull printfarm || fail "Could not fetch the image from ghcr.io." "Is this machine online?"
+  if [ -n "$FROM" ]; then
+    stick_images
+    stick_extras
+  else
+    step "Fetching printfarm"
+    $DOCKER compose pull printfarm || fail "Could not fetch the image from ghcr.io." "Is this machine online?"
+    net_extras
+  fi
 
   step "Starting printfarm"
+  [ "${SLICER_ADDED:-}" != yes ] || $DOCKER compose up -d slicer || note "The slicer did not start. See: cd $DIR && $DSHOW compose logs slicer"
+  if [ "${ORCA_DONE:-}" = yes ]; then
+    $DOCKER compose up -d orca-gui orca-gate || note "The full OrcaSlicer did not start. See: cd $DIR && $DSHOW compose logs orca-gui"
+  fi
   $DOCKER compose up -d printfarm || fail "printfarm did not start." \
     "If the message above says the port is in use, choose another, for example:" \
     "curl -fsSL $SOURCE/install-docker.sh | PRINTFARM_HOST_PORT=8080 sh"
@@ -403,7 +799,7 @@ main() {
   note "On this machine:         http://localhost:$PORT"
   [ -z "$ADDR" ] || note "From other devices:      http://$ADDR:$PORT"
   login_result
-  note "Next: open the address and add printers under Settings > Printers."
+  note "Open the address above. Go to Settings › Printers to add printers."
   note "Everything is in $DIR. Your data is in $DIR/data: keep it."
 }
 

@@ -306,7 +306,7 @@ class RecordService:
                 value = str(n)
             else:
                 value = str(raw or "").strip()[:80]
-                if name == "report_lang" and value not in ("", "en", "nb", "uk"):
+                if name == "report_lang" and value not in ("", "en", "uk"):
                     value = ""
                 if name == "export_parts":
                     value = ",".join(p for p in REPORT_PARTS if p in value.split(","))
@@ -951,7 +951,7 @@ class RecordService:
 
     def _lang(self) -> str:
         lang = self.setting("report_lang")
-        if lang:
+        if lang in ("en", "uk"):  # "nb", saved before Norwegian was dropped (2026-12-18), gives the default
             return lang
         try:
             from app.i18n import DEFAULT_LANG

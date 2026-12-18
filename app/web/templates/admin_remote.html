@@ -16,7 +16,6 @@
   <p class="note">{{ t('access.how_help') }}</p>
   <dl class="kv">
     <dt>{{ t('remote.local_nets') }}</dt><dd class="tnum">{{ local_nets | join(', ') }}</dd>
-    <dt>{{ t('access.how_vpn_env') }}</dt><dd class="tnum">{{ acc.vpn_env or '–' }}</dd>
     <dt>{{ t('remote.forwarded') }}</dt><dd>{{ t('remote.yes') if trust_forwarded else t('remote.no') }}</dd>
     <dt>{{ t('access.how_login') }}</dt><dd>{{ t('loginmode.where_app') if mode_from_app else t('loginmode.where_env') }}</dd>
   </dl>

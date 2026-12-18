@@ -149,9 +149,12 @@ def test_compose_and_env(tmp_path):
     assert [l.split("#")[0].strip() for l in gui.splitlines() if l.strip().startswith("- ./")] == [
         "- ./orca-gui-data:/config", "- ./orca-exchange:/config/printfarm", f"- ./data/files:{STORE}:ro"]
     sums = (folder / "SHA256SUMS").read_text().splitlines()
-    assert sorted(l.split("  ")[1] for l in sums) == ["compose.ghcr.yaml", "compose.yaml", "ffmpeg.txt", "printfarm-update", "printfarm-update.path",
-                                                       "printfarm-update.service", "printfarm-x-amd64.tar", "printfarm.env",
-                                                       "slicer.txt"]
+    assert sorted(l.split("  ")[1] for l in sums) == sorted([
+        "compose.ghcr.yaml", "compose.yaml", "ffmpeg.txt", "printfarm-update", "printfarm-update.path",
+        "printfarm-update.service", "printfarm-x-amd64.tar", "printfarm.env", "slicer.txt",
+        # A Mac or a Windows PC from a USB stick (operator 2026-12-18)
+        "install-docker.sh", "install-docker.ps1", "printfarm-install-mac.command", "printfarm-install-windows.cmd",
+        "compose.addons.yaml"])
     # slicer.txt names the slicer image compose.yaml asks for, and the locked AppImages (printfarm-stick reads it)
     txt = (folder / "slicer.txt").read_text()
     image = re.search(r"^SLICER_IMAGE=(.+)$", txt, re.M).group(1)

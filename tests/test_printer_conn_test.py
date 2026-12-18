@@ -159,15 +159,15 @@ def test_refusals_come_in_the_users_language(farm):
     _, c, row, calls, _ = farm
     with c:
         login(c)
-        c.cookies.set("pf_lang", "nb")
+        c.cookies.set("pf_lang", "uk")
         nf = _test(c, "nope")
         c.cookies.clear()
         login(c, "ola", "operator-password")
-        c.cookies.set("pf_lang", "nb")
+        c.cookies.set("pf_lang", "uk")
         moved = _test(c, row["id"], host="192.168.50.99", access_code="NEWCODE1")
     assert nf.status_code == 404 and moved.status_code == 403 and calls == []
     from app.i18n import Msg, Translator
     tr = Translator()
-    assert nf.json()["text"] == tr.text(Msg("printer.err.not_found"), "nb")
-    assert moved.json()["text"] == tr.text(Msg("printer.host_admin_only"), "nb")
+    assert nf.json()["text"] == tr.text(Msg("printer.err.not_found"), "uk")
+    assert moved.json()["text"] == tr.text(Msg("printer.host_admin_only"), "uk")
     assert nf.json()["text"] != tr.text(Msg("printer.err.not_found"), "en")

@@ -130,7 +130,7 @@ def test_page_shows_the_period_the_comparison_and_the_picker(services):
         today = c.get("/stats?p=today").text
         assert "(1 day)" in today and "compared with the day before" in today
         assert 'aria-disabled="true"' in today  # no next period yet
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         assert c.get("/stats?last=10").status_code == 200
 
 

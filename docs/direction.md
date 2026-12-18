@@ -87,7 +87,7 @@ The operator thinks in racks and many printers: selecting many (5b), "any", batc
 - **The print dialog:** file or options, "Specific printers" as tiles or "Any [model]", material, and the warning in the dialog.
 - **Attention:** only what needs a person, grouped by reason.
 - **Messages at the bottom right:** what the app is doing. "Needs you" stays longer and links to Attention.
-- **Language:** English, Norwegian and Ukrainian. The texts are in one place and can be corrected in the app.
+- **Language:** English and Ukrainian (Norwegian was dropped 2026-12-18). The texts are in one place and can be corrected in the app.
 
 ## 6. Recommendations for development
 

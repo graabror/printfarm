@@ -14,7 +14,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
-LANGS: Dict[str, str] = {"en": "English", "nb": "Norsk", "uk": "Українська"}
+# Norwegian was dropped (operator 2026-12-18): a device or setting that still says "nb" gets the default (pick_lang).
+LANGS: Dict[str, str] = {"en": "English", "uk": "Українська"}
 DEFAULT_LANG = "en"
 I18N_DIR = Path(__file__).resolve().parent / "web" / "i18n"
 
@@ -101,7 +102,8 @@ class Translator:
         ov: Dict[Tuple[str, str], str] = {}
         if self.db is not None:
             for r in self.db.all("SELECT lang, key, text FROM translation_overrides"):
-                ov[(r["lang"], r["key"])] = r["text"]
+                if r["lang"] in LANGS:  # an override in a dropped language ("nb", 2026-12-18) is ignored
+                    ov[(r["lang"], r["key"])] = r["text"]
         with self._lock:
             self._overrides = ov
             self.version += 1

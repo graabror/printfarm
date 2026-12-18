@@ -284,7 +284,7 @@ def test_printer_types_in_messages_use_the_languages_decimal_sign(tmp_path):
         ps.allocate(pid, "printer", "core", "ola")
         ps.activate(pid, "ola")
         assert "CORE One 0.4 mm" in c.get("/attention").text
-        c.get("/lang/nb")
+        c.get("/lang/uk")
         assert "CORE One 0,4 mm" in c.get("/attention").text
         assert "CORE One 0,4 mm" in c.get(f"/projects/{pid}?tab=parts").text
         assert "CORE One 0,4 mm" in c.get(f"/projects/{pid}?tab=overview").text
