@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.domain import feeders
 from app.domain.activity import clean_name
@@ -248,6 +248,11 @@ def classify(view: Dict[str, Any], *, start_uncertain: bool = False, maintenance
         reasons.append("attn.stale")
     if start_uncertain:
         reasons.append("attn.uncertain")
+    rep = f.get("reported_model")
+    if conn == "CONNECTED" and rep and rep["known"] and rep["value"] and rep["value"] != view.get("model"):
+        # Registered as another model than the printer reports (feedback 2026-12-11): the tile's warning says which
+        # and where to change it; here it also counts under Attention. An unknown name is never reported (codec).
+        reasons.append("attn.model_mismatch")
     if maintenance:
         # To maintenance (P1): often turned off on purpose. Not attention, not idle. A print in progress is
         # shown as before.
@@ -260,7 +265,8 @@ def classify(view: Dict[str, Any], *, start_uncertain: bool = False, maintenance
 def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCatalog] = None,
          rack: Optional[Dict[str, Any]] = None, start_uncertain: bool = False,
          maintenance: bool = False, hours: Optional[Dict[str, Any]] = None,
-         now: Optional[float] = None, device: Optional[str] = None) -> Dict[str, Any]:
+         now: Optional[float] = None, device: Optional[str] = None,
+         model_changed: Optional[Tuple[str, str]] = None, model_auto: bool = False) -> Dict[str, Any]:
     t = _t(tr, lang)
     f = view["fields"]
     unknown = t("ui.unknown")
@@ -469,12 +475,16 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
             hint = t("hms.fam_two", a=fam[0], b=fam[1]) if len(fam) == 2 else fam[0] if fam else None
         items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error"), "hint": hint,
                       "own": own and not e.get("message")})
+    # Corrected by the app in the last day (app/domain/model_fix.py): the panel says so, on a line of its own, not
+    # among the notes from the printer (review N3)
+    model_note = t("log.ev.model_corrected", old=model_changed[0], new=model_changed[1]) if model_changed else None
     # The printer names another model than the one it is registered as (feedback 2026-12-11): a warning of its own
     # on the tile and in the panel. Shown only; it blocks nothing.
     km, rep = val("reported_model")
     if km and rep and rep != view["model"]:
         items.append({"code": None, "severity": "warning", "hint": None,  # no code: not the printer's own
-                      "text": t("printer.model_mismatch", registered=view["model"], reported=rep)})
+                      "text": t("printer.model_mismatch_auto" if model_auto else "printer.model_mismatch",
+                                registered=view["model"], reported=rep)})
     # K2: what the tile's bottom line reads (wall.js wifiMark and metaLine): the connection and Wi-Fi always, then
     # maintenance and the operating hours when they apply. Since 1.0.16 no error or firmware badge: nothing has read
     # them since 1.0.15, and the errors are in ``errors``, the firmware in ``d.firmware`` (improvement 8, 2026-12-09).
@@ -529,6 +539,7 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         },
         "errors": items,
         "notes": notes,
+        "model_note": model_note,
         "temps": temps,
         "form": form_family(view["vendor"], view["model"]),
         "photo": model_photo(view["vendor"], view["model"]),

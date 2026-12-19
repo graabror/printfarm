@@ -83,6 +83,7 @@ from app import printer_import, setup_io, upgrade
 from app import release_feed, setup_files, slicer_update, updates
 from app.domain.feedback import ISSUES_URL, FeedbackStore, clean_client
 from app.domain.maintenance import Maintenance
+from app.domain.model_fix import ModelFix
 from app.power import KINDS as RELAY_KINDS, PowerService, RelayError
 from app.firmware import LATEST as FW_LATEST, FirmwareStore, guess as fw_guess, status as fw_status
 from app.domain.eventlog import SOURCES as LOG_SOURCES, EventLog
@@ -272,6 +273,16 @@ def create_app(
     firmware = FirmwareStore(db, feedback_dir.parent / "firmware", audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d))
     if jobs is not None:
         jobs.in_maintenance = maintenance.is_on
+
+    async def model_fix_apply(pid: str) -> None:  # as Save on Edit does: a new adapter, and the layout follows
+        await apply_to_manager(pid)
+        notifier.forget(pid)  # the new connection starts blank: not a printer that went offline
+        bump_layout()
+
+    # The app corrects a wrong registered model by itself, when it is safe (app/domain/model_fix.py)
+    model_fix = ModelFix(db, repo, manager, jobs=jobs, maintenance=maintenance.is_on, eventlog=eventlog,
+                         audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d),
+                         apply=model_fix_apply, send_lock=lambda: app.state.send_lock() if hasattr(app.state, "send_lock") else None) if repo is not None else None
     control = PrinterControl(db, manager, audit=lambda u, a, t=None, d=None: auth.audit(u, a, t, d), eventlog=eventlog,
                              on_job_control=jobs.operator_controlled if jobs is not None else None)
     hours = HoursCounter(db, manager)
@@ -351,6 +362,14 @@ def create_app(
             except Exception:  # noqa: BLE001
                 logging.getLogger("app.backup").error("Automatic backup failed", exc_info=True)
 
+    async def model_fix_loop() -> None:
+        while True:
+            await asyncio.sleep(5.0)
+            try:
+                await model_fix.round()
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).warning("Correcting printer models failed", exc_info=True)
+
     async def control_loop() -> None:
         while True:
             try:
@@ -374,6 +393,8 @@ def create_app(
         tasks.append(asyncio.ensure_future(eventlog.run()))
         tasks.append(asyncio.ensure_future(stats.run()))
         tasks.append(asyncio.ensure_future(control_loop()))
+        if model_fix is not None:
+            tasks.append(asyncio.ensure_future(model_fix_loop()))
         tasks.append(asyncio.ensure_future(temp_history.run()))
         tasks.append(hub.start())  # the tiles, built once for streams and notifications (tilehub.py)
         if records is not None:  # rests while the feature is off
@@ -426,6 +447,7 @@ def create_app(
     app.state.hours = hours
     app.state.feedback = feedback
     app.state.maintenance = maintenance
+    app.state.model_fix = model_fix
     app.state.firmware = firmware
     app.state.power = power
     app.state.auth = auth
@@ -1170,7 +1192,9 @@ def create_app(
             thumb = job_thumbs.url_for(view)
         rk = racks.get(view.get("rack_id"))
         t = build_tile(view, tr, lang, hms=hms, rack=rk.to_dict() if rk else None, start_uncertain=uncertain,
-                       maintenance=maintenance.is_on(pid), hours=hours.get(pid), device=hms_device(pid))
+                       maintenance=maintenance.is_on(pid), hours=hours.get(pid), device=hms_device(pid),
+                       model_changed=model_fix.recent(pid) if model_fix is not None else None,
+                       model_auto=model_fix is not None and model_fix.wanted(pid) is not None)
         t["thumb"] = thumb
         t["model_short"] = farm_labels().get(view["model"] or "", t["model_short"])
         t["since_ts"] = eventlog.since(pid, t["state_code"])  # "Finished 14:02"
@@ -3574,7 +3598,11 @@ def create_app(
             return None
         f = manager.view(pid)["fields"].get("reported_model") or {}
         rep = f.get("value") if f.get("known") else None
-        return {"reported": str(rep)} if rep and rep != row["model"] and rep in MODELS[row["vendor"]] else None
+        if not (rep and rep != row["model"] and rep in MODELS[row["vendor"]]):
+            return None
+        # The app sets it by itself when the printer is free (app/domain/model_fix.py): say so, so Save does not fight it
+        auto = model_fix is not None and model_fix.wanted(pid) == rep
+        return {"reported": str(rep), "auto": "1" if auto else ""}
 
     @app.get("/admin/printers/{pid}/edit", response_class=HTMLResponse)
     async def edit_printer(request: Request, pid: str) -> HTMLResponse:
@@ -3642,7 +3670,9 @@ def create_app(
         cfg = replace(base, model=inp.model, host=inp.host, serial=inp.serial)
         testing_hosts.add(inp.host)
         try:
-            res = await probe_mod.probe(probe_mod.build(cfg, secret, r.fingerprint(pid) if same_host else None))
+            # A Bambu names its model and firmware in the answer to get_version, which may come after the first status
+            res = await probe_mod.probe(probe_mod.build(cfg, secret, r.fingerprint(pid) if same_host else None),
+                                        wait_for=("firmware",) if vendor == "bambu" else ())
         finally:
             testing_hosts.discard(inp.host)
         audit(request, s, "printer_tested", pid or None, "ok" if res["ok"] else res["why"])
@@ -3659,6 +3689,8 @@ def create_app(
         if isinstance(v.get("wifi_dbm"), int):
             parts.append(tr.text(Msg("printer.test.wifi", dbm=str(v["wifi_dbm"])), lang))
         text = " · ".join(parts)
+        if vendor == "bambu" and not v.get("firmware"):  # no answer to get_version: the model is not known
+            text += ". " + tr.text(Msg("printer.test.no_model"), lang)
         if rep and rep != inp.model:  # the printer names another model than the form (feedback 2026-12-11)
             text += ". " + tr.text(Msg("printer.model_mismatch_form", reported=str(rep), registered=inp.model), lang)
         return JSONResponse({"ok": True, "warn": bool(rep and rep != inp.model), "text": text})

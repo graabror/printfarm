@@ -180,6 +180,10 @@ class PrinterRepo:
             self.db.execute("DELETE FROM printer_secrets WHERE printer_id = ?", (pid,))
         return str(old["host"]) if reset_cert else None
 
+    def set_model(self, pid: str, model: str) -> None:
+        """Only the model, as the printer reports it (app/domain/model_fix.py)."""
+        self.db.execute("UPDATE printers SET model=?, updated_at=? WHERE id=?", (model, now_iso(), pid))
+
     def delete(self, pid: str) -> None:
         self.db.execute("DELETE FROM printers WHERE id = ?", (pid,))
         self.db.execute("DELETE FROM printer_seen WHERE printer_id = ?", (pid,))

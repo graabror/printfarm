@@ -1886,6 +1886,8 @@
       cause += '<ul class="pd-notes" aria-label="' + esc(t("detail.notes")) + '">' +
         p.notes.map(function (e) { return "<li>" + codeItem(id, e) + "</li>"; }).join("") + "</ul>";
     }
+    // The app changed the printer's model in the last day (app/domain/model_fix.py): the app's own line, not the printer's
+    if (p.model_note) cause += '<p class="small muted pd-model-note">' + esc(p.model_note) + "</p>";
     // What is waiting for the printer and why. Removing it needs operator access (operator 2026-12-07).
     var next = p.next_request ? '<section class="pd-next"><p><b>' + esc(t("detail.next")) + ':</b> <a href="/jobs?tab=waiting#req-' +
       encodeURIComponent(p.next_request) + '">' + esc(p.next_file || "") + "</a></p>" +

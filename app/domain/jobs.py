@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from app.adapters.base import (
     AdapterError,
@@ -92,8 +92,10 @@ ACTIVE_START = (START_REQUESTED, START_ACKED, START_UNCERTAIN)
 # Can be put in the start queue: waiting for transfer or ready to start.
 QUEUEABLE = (VALIDATED, UPLOADING, UPLOADED, UPLOAD_FAILED, START_REJECTED, NOT_STARTED)
 # Blocks that take a start out of the queue: the plate may have changed, so the operator must confirm again.
+# A file for another model can never start on the printer, so it leaves the queue at once too (operator 2026-12-19),
+# for example after the app corrected the printer's model (app/domain/model_fix.py)
 QUEUE_DROP_BLOCKERS = ("job.block.not_idle", "job.block.active_start", "job.block.errors", "job.block.read_only",
-                       "job.block.maintenance")
+                       "job.block.maintenance", "file.chk.model")
 STARTABLE = (UPLOADED, START_REJECTED, NOT_STARTED)
 TRANSFERABLE = (VALIDATED, UPLOAD_FAILED, START_REJECTED, NOT_STARTED)  # the file may have disappeared
 MARKER_CACHE = 5000  # markers for the job image on the tiles kept in memory (finding 37)
@@ -280,6 +282,8 @@ class JobService:
         self.cfg.files_dir.mkdir(parents=True, exist_ok=True)
         self._audit = audit or (lambda *a: None)
         self._locks: Dict[str, asyncio.Lock] = {}
+        self.changing: Set[str] = set()  # printers whose model the app is changing now (app/domain/model_fix.py)
+        self._transfer_later: Dict[int, str] = {}  # multi-start jobs whose transfer met a model change: job → user
         self._watch: Dict[int, _Watch] = {}
         self._after: Dict[int, _After] = {}
         self._before: Dict[int, FrozenSet[str]] = {}  # error codes when the start request was sent
@@ -378,6 +382,13 @@ class JobService:
         # plate with a finished part (review 2026-12-07).
         for row in self.db.all("SELECT id, queued_name FROM jobs WHERE queued_at IS NOT NULL AND queued_name IS NOT NULL"):
             self._queued_name[row["id"]] = row["queued_name"]
+        # Multi-start jobs whose transfer met a model change and that the app went down before (review N3): their
+        # last event says so; they are transferred in the first round, as before the restart
+        for row in self.db.all(
+                "SELECT j.id, j.created_by FROM jobs j JOIN operations o ON o.id = j.operation_id "
+                "WHERE j.state = ? AND j.queued_at IS NULL AND o.cancelled_at IS NULL AND (SELECT detail FROM job_events e "
+                "WHERE e.job_id = j.id ORDER BY e.id DESC LIMIT 1) LIKE ?", (VALIDATED, '%"job.block.model_changing"%')):
+            self._transfer_later[row["id"]] = row["created_by"] or "system"
         now = self.manager.clock()
         for row in self.db.all("SELECT * FROM jobs WHERE state IN (?, ?)", (START_ACKED, START_UNCERTAIN)):
             pid = row["printer_id"]
@@ -427,6 +438,10 @@ class JobService:
 
     def _lock(self, pid: str) -> asyncio.Lock:
         return self._locks.setdefault(pid, asyncio.Lock())
+
+    def printer_lock(self, pid: str) -> asyncio.Lock:
+        """The lock every start on the printer takes (``request_start``); the model correction takes it too."""
+        return self._lock(pid)
 
     # --- lesing -------------------------------------------------------------
     def get(self, job_id: int) -> Optional[Dict[str, Any]]:
@@ -853,6 +868,8 @@ class JobService:
         if job["state"] not in TRANSFERABLE:
             raise JobError(Msg("job.err.not_transferable"))
         self._writable(job["printer_id"])
+        if job["printer_id"] in self.changing:  # app/domain/model_fix.py: the new connection is on its way
+            raise JobError(Msg("job.block.model_changing"))
         snap = self.manager.snapshot(job["printer_id"])
         if snap.connection != Connection.CONNECTED:
             raise JobError(Msg("job.block.not_connected"))
@@ -1255,6 +1272,30 @@ class JobService:
                             log.exception("The start scheduler failed in %s (%s)", name, type(exc).__name__)
             await asyncio.sleep(self.cfg.reconcile_interval_s)
 
+    def _wrong_model(self, job: Dict[str, Any]) -> Optional[Msg]:
+        """The file check's "sliced for another model", against the printer's model now, or None."""
+        if job["printer_id"] not in self.manager.configs:
+            return None
+        v = self._verdict(job["printer_id"], FileProfile.from_dict(job["profile"]))
+        return next((m for m in v.reasons if getattr(m, "key", None) == "file.chk.model"), None)
+
+    def _transfers_after_change(self) -> None:
+        """The multi-start transfers that met a model change (create_operation), once the change is done."""
+        for jid, user in list(self._transfer_later.items()):
+            job = self.get(jid)
+            if job is None or job["state"] != VALIDATED or job.get("queued_at"):
+                self._transfer_later.pop(jid, None)  # moved on by itself (a queued job is transferred by the queue)
+            elif job["printer_id"] not in self.changing:
+                self._transfer_later.pop(jid, None)
+                wrong = self._wrong_model(job)
+                if wrong is not None:  # the new model does not take this file: say so, copy nothing (review N1)
+                    self._event(jid, wrong)
+                    continue
+                try:
+                    self.begin_transfer(jid, user)
+                except JobError as exc:
+                    self._event(jid, exc.messages[0])
+
     async def schedule_tick(self) -> int:
         """Send the starts in the queue that the rules allow now. Returns the number sent.
 
@@ -1262,6 +1303,7 @@ class JobService:
         others (review 2026-11-25, finding 16). The starts decided in this round are counted in the start
         rules.
         """
+        self._transfers_after_change()
         sent = 0
         decided: List[Tuple[float, str]] = []
         now = self.manager.clock()
@@ -1310,6 +1352,11 @@ class JobService:
         if known is None and now_name is not None:
             self._queued_name[jid] = now_name
             self.db.execute("UPDATE jobs SET queued_name = ? WHERE id = ?", (now_name, jid))
+        wrong = self._wrong_model(job) if job["state"] in (VALIDATED, UPLOAD_FAILED) else None
+        if wrong is not None:
+            # A file for another model is not copied to the printer only to be dropped after (review 2026-12-19, N1)
+            self.unqueue(jid, "system", Msg("job.ev.unqueued_model", reason=wrong.to_json()))
+            return False
         if job["state"] in (VALIDATED, UPLOAD_FAILED):
             # Failed transfer: a new attempt after 1, 5 and 15 min, then the job is taken out of the queue
             # with a reason (finding 15). Before, it was retried every second without a limit. The wait is
@@ -1349,6 +1396,11 @@ class JobService:
             return False
         blockers = self.start_blockers(job)
         hard = [b for b in blockers if b.key in QUEUE_DROP_BLOCKERS]
+        model = [b for b in hard if b.key == "file.chk.model"]
+        if model:
+            # The file can never start on the printer: the reason alone, not a plate to confirm again (review N2)
+            self.unqueue(jid, "system", Msg("job.ev.unqueued_model", reason=model[0].to_json()))
+            return False
         if hard:
             # The printer is busy or has errors: the plate may have changed. Requires a new confirmation.
             self.unqueue(jid, "system", Msg("job.ev.unqueued_busy", reason=hard[0].to_json()))
@@ -1477,6 +1529,10 @@ class JobService:
                 self.begin_transfer(jid, user)
             except JobError as exc:
                 self._event(jid, exc.messages[0])
+                if exc.messages[0].key == "job.block.model_changing":
+                    # Transferred as soon as the change is done, as the others are now; it is not queued, since
+                    # that would confirm the plate before the operator does (review N3)
+                    self._transfer_later[jid] = user
         self._audit(user, "operation_created", str(op_id), f"{len(job_ids)} jobber")
         return op_id, job_ids, skipped
 

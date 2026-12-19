@@ -80,7 +80,7 @@ You do this once per printer, as an administrator, under **Settings › Printers
 1. **Get the printer onto the network.** **Connect a new printer** in the first setup shows how for each make. Later, while Settings › Printers is still empty, the line "Printer not on the network yet? See how to connect a new printer" there opens the same page; once you have printers it is at the address `/admin/printers/setup`. For Prusa printers it also makes the settings file you put on the printer's USB drive.
 2. **Register it.** Press **+ Add printer**, choose the make at the top of the form and fill it in:
    - a name, and a short name that fits on a small tile, for example `1-01`
-   - the model
+   - the model. A Bambu Lab printer names its own model; if it names another model the app knows, the app corrects the model by itself as soon as the printer is idle and nothing is on its way to it, and the printer's panel says so for a day
    - the printer's IP address or host name. Give the printer a fixed address in your router, so that it does not change
    - **Bambu Lab:** the serial number and the access code. The printer shows both on its screen, and it must be in LAN Only mode with Developer Mode on
    - **Prusa:** the PrusaLink user name and password from the printer's screen

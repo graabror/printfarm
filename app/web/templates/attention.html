@@ -135,7 +135,7 @@
       <ul class="attn-why">
         {% for r in p.attention_text if r != why %}<li>{{ r }}</li>{% endfor %}
         {% if p.hold_text %}<li class="muted">{{ p.hold_text }}</li>{% endif %}
-        {% for e in p.errors %}<li><code>{{ e.code }}</code>{% if e.text %} {{ e.text }}{% endif %}</li>{% endfor %}
+        {% for e in p.errors %}<li>{% if e.code %}<code>{{ e.code }}</code>{% endif %}{% if e.text %} {{ e.text }}{% endif %}</li>{% endfor %}
         {% if p.cls in ('off', 'access') and p.d.connection_detail %}<li class="muted">{{ p.d.connection_detail }}</li>{% endif %}
       </ul>
       <div class="actions">

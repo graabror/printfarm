@@ -575,3 +575,21 @@ def test_a_deeply_nested_body_is_refused_not_a_500(clock, services):
             body = deep if url.endswith("boards") else "[" * 8000 + "]" * 8000
             r = c.post(url, content=body, headers={"X-CSRF-Token": tok, "Content-Type": "application/json"})
             assert r.status_code == 400, url
+
+
+def test_a_refused_full_screen_is_said_on_the_board(clock, services):
+    """Feedback farm-48: "Full screen tiles doesn't actually go to full screen". When the browser refuses its own full
+    screen, the board still fills the window, and a note says how to get the whole screen instead of nothing."""
+    with _client(clock, services) as c:
+        login(c)
+        page = c.get("/").text
+    i = page.index('id="fs" role="region"')
+    fs = page[i:page.index('id="fsStage"', i)]
+    # Rendered but empty: the text is put in on a refusal, so screen readers announce it (quality review L1)
+    assert re.search(r'<p class="fs-note" id="fsNote" role="status" data-text="[^"]*F11[^"]*"></p>', fs)
+    assert ".fs-note:empty { display: none; }" in (WEB / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    # The refusal shows the note (only while the board is on); leaving the board hides it again.
+    refused = FS[FS.index("document.documentElement.requestFullscreen().then("):FS.index("baseSize();\n    showBoard(0);")]
+    assert "$note.textContent = $note.dataset.text" in refused and "if (!on) return;" in refused
+    stop = FS[FS.index("  function stop() {"):FS.index("document.getElementById(\"fsExit\").addEventListener")]
+    assert '$note.textContent = ""' in stop and "clearTimeout(noteTimer)" in stop

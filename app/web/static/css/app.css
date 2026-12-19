@@ -2024,6 +2024,10 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .fs-dot-s.on { background: var(--ink); border-color: var(--ink); }
 .fs-exit { font-size: var(--fs-base); opacity: 0.35; }
 .fs-exit:hover, .fs-exit:focus-visible { opacity: 1; }
+/* Said when the browser refuses its full screen (feedback farm-48): the board still fills the window. */
+.fs-note { position: absolute; top: 4px; left: 8px; z-index: 2; max-width: min(560px, calc(100% - 220px)); margin: 0; padding: 6px 10px; border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); border: 1px solid var(--line); font-size: var(--fs-base); }
+.fs-note:empty { display: none; }
+@media (max-width: 600px) { .fs-note { top: 52px; right: 8px; max-width: none; } }
 /* A board: a box is ¼ to full wide and low (1), medium (3) or high (6) rows tall */
 .fs-stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; }
 .fs-box, .fs-ed-box { min-width: 0; min-height: 0; overflow: hidden; }
@@ -2290,8 +2294,10 @@ body[data-fs] > .top, body[data-fs] > main, body[data-fs] > .skip-link, body[dat
 .snake-close { min-width: var(--ctrl-h); justify-content: center; font-size: var(--fs-l); line-height: 1; }
 .snake-stage { position: relative; display: grid; justify-items: center; }
 .snake-stage > canvas, .snake-screen { grid-area: 1 / 1; }
-.snake-board { display: block; touch-action: none; }
-.snake-screen { align-self: stretch; justify-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; background: var(--lcd-bg); border: 2px solid var(--lcd-ink); text-align: center; }
+.snake-board { position: relative; z-index: 0; display: block; touch-action: none; }
+/* The screens lie over the board in every browser: on a real iPhone the canvas was drawn over the start screen
+   and hid Start (operator 2026-12-19). Each screen and the board are positioned with their own z-index. */
+.snake-screen { position: relative; z-index: 1; align-self: stretch; justify-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; background: var(--lcd-bg); border: 2px solid var(--lcd-ink); text-align: center; }
 .snake-big { margin: 0; font-size: var(--fs-l); font-weight: 700; }
 .snake-sub { margin: 4px 0 0; font-size: var(--fs-base); }
 .snake-line { margin: 0; }

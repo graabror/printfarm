@@ -73,6 +73,13 @@ It stops and asks for a person (Attention) on:
 - the wrong file for the printer;
 - the printer starting something else while the send waits.
 
+**A file for another model leaves the start queue at once** (operator 2026-12-19). A queued job is checked against the
+printer's model again at every round. When its file is sliced for another model (for example after the app corrected
+the printer's model, [tiles-and-control.md](tiles-and-control.md)), it is taken out of the queue at once, as for a busy
+printer or one in maintenance, with the reason on the job ("Removed from the start queue: The file is sliced for P1S,
+the printer is P2S."), and does not wait out the limit below. A job not yet transferred is dropped before its file is
+copied to the printer. Such a file can never start on that printer: "Send anyway" does not cover a wrong model.
+
 A new send to a held printer releases it. The hold applies only to sends already in the queue.
 
 **A waiting send ends after a limit** (operator 2026-12-07). A send that has waited for its printer longer than "Cancel a send that has waited …" under Settings › Start rules (60 minutes by default, 0 = never) is cancelled: the job gets "Waited too long for the printer", Attention gets a message, and the copy does not go back to the queue. The file stays in the archive. The limit counts the time the printer keeps the send waiting (no contact, old status, the wrong material in the slot) and a send with no job on the way (a held printer). Waiting for the start rules is planned and has no limit.

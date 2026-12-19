@@ -746,7 +746,7 @@
   }
 
   // --- running Full screen ----------------------------------------------------------------------------------------
-  var $stage = document.getElementById("fsStage"), $btn = document.getElementById("fsBtn"), $pos = document.getElementById("fsPos");
+  var $stage = document.getElementById("fsStage"), $btn = document.getElementById("fsBtn"), $pos = document.getElementById("fsPos"), $note = document.getElementById("fsNote"), noteTimer = null;
   var $corner = $fs.querySelector(".fs-corner");
   var on = false, shows = [], secs = LIM.scene.default, at = 0, cur = null, boardTimer = null, resizeTimer = null, weFull = false, quiet = null;
   function showBoard(i) {
@@ -805,7 +805,14 @@
       document.documentElement.requestFullscreen().then(function () {
         if (on) weFull = true;
         else if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
-      }, function () { /* a window is fine too */ });
+      }, function () {
+        // The board fills the window anyway; say so, so it is not taken for a fault (feedback farm-48).
+        if (!on) return;
+        // Text put into a region that is already there, so screen readers announce it (quality review L1).
+        $note.textContent = $note.dataset.text;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(function () { $note.textContent = ""; }, 10000);
+      });
     }
     baseSize();
     showBoard(0);
@@ -825,6 +832,8 @@
     if (cur) cur.stop();
     cur = null;
     $stage.innerHTML = "";
+    clearTimeout(noteTimer); noteTimer = null;
+    $note.textContent = "";
     $fs.hidden = true;
     body.removeAttribute("data-fs");
     setInert(false);

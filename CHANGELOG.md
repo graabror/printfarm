@@ -2,6 +2,23 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.23 (2026-12-19)
+
+- **The app corrects a wrong printer model by itself.** When a Bambu Lab printer reports another model than the one it is registered as, and the app knows that model, the app changes it, as if it had been saved under Edit. The change waits until the printer is idle and no transfer, start or send is on its way to it; until then the tile and the edit page say the app will change it. It is recorded in the log, and the printer's panel says so for a day. A printer in maintenance, a read-only printer or model, and a model the app does not know are never changed.
+- **Until it is corrected, the printer shows under Attention.** Before, the warning was only on the tile. It now also counts under Attention and in the menu's count, in the group "Reports another model".
+- **Test connection waits for the model.** A Bambu Lab printer reports its model in an answer that can come after its first status, so the test sometimes said nothing about the model. It now waits up to 3 seconds for that answer, and says so when the printer does not report its model. The test still only reads.
+- **A queued job whose file is for another model leaves the start queue at once.** It shows why on the job ("The file is sliced for P1S, the printer is P2S."), instead of waiting until the send limit ran out. Such a file can never start on that printer.
+- **A queued file for another model is no longer copied first.** A job in the start queue whose file is sliced for another model is taken out of the queue before its file is copied to the printer. The job says "Removed from the start queue" with the reason, without asking for the plate to be confirmed again, since that file can never start there.
+- **A multi-start that met a model change still gets its files after a restart.** The transfer follows once the change is done, also when the app was restarted in between. It is skipped, with the reason on the job, when the file does not fit the new model.
+- **Full screen says so when the browser keeps its window** (feedback #48). If the browser refuses its own full
+  screen, the boards still fill the window, and a note for 10 seconds says to press F11 (Ctrl+Cmd+F on a Mac) for the
+  whole screen. Before, nothing was said, and it looked as if Full screen did not work.
+- **The hidden game starts on an iPhone.** In Safari and Chrome on an iPhone the board was drawn over the start
+  screen, so Start was hidden and the snake stood still. The start, pause and end screens now always lie over the
+  board.
+- Simulated: tests/test_snake_game.py (the screens above the board; fails without the fix); the game in the simulator on a Mac (start screen above the board, Start begins the game). The iOS Simulator drew the old order right, so it could not show the fault. tests/test_model_check.py (correction when idle, not while printing, paused or with a send or transfer under way, and afterwards; a start pressed during the change waits and meets the new model; no offline notification; never an unknown or read-only model or a printer in maintenance; the log lines and the panel line; a queued job checked against the new model and taken out of the queue at once; Attention and the menu count; a late and a missing model answer; the time limit); the full test suite. tests/test_full_screen.py (the note is on the page, shown on a refusal and hidden on Exit); a refused full screen in the simulator in the built-in browser. tests/test_model_check.py (a queued file for another model dropped before any transfer, with its own message; a multi-start transfer after a change skipped for the wrong model; the waiting transfer remembered after a restart); the full test suite.
+- Physically verified: the Snake fault seen on the operator's iPhone in Safari and Chrome with 1.0.22; the fix not yet seen on a phone. The model correction, the Attention line, Test connection's wait and the Full screen note are not yet seen with a real printer or on the screen where farm-48 was reported.
+
 ## 1.0.22 (2026-12-19)
 
 - **The Linux installer works without internet again on a machine that has package lists.** On Debian 12 and 13,

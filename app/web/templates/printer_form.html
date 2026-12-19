@@ -43,7 +43,7 @@
     </label>
     {# The printer names another model than the registered one (feedback 2026-12-11), outside the label so the
        select keeps its name. The button only picks it in the list; Save stores it. #}
-    {% if model_warn %}<div class="model-warn"><p class="warn-note" id="modelWarn" role="alert">{{ t('printer.model_mismatch_form', reported=model_warn.reported, registered=printer.model) }}</p>
+    {% if model_warn %}<div class="model-warn"><p class="warn-note" id="modelWarn" role="alert">{{ t('printer.model_mismatch_form', reported=model_warn.reported, registered=printer.model) }}{% if model_warn.auto %} {{ t('printer.model_auto_form', reported=model_warn.reported) }}{% endif %}</p>
       <button type="button" class="btn small" id="modelUse" data-model="{{ model_warn.reported }}">{{ t('printer.model_use', model=model_warn.reported) }}</button></div>{% endif %}
     <label>{{ t('printer.host') }}
       <input name="host" required value="{{ printer.host or '' }}" placeholder="192.168.50.20" inputmode="url"{% if editing and not user.has_role('admin') %} readonly{% endif %}>
