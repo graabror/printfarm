@@ -332,6 +332,23 @@ block of its own page requests apart (`pages_event_loop_max_block_ms`). Since 20
 request; before, the three calls of a page came in a row without a pause and counted as one block, about three times
 as long. Each page also has the time of its first (cold) call (`first_ms`).
 
+### A Raspberry Pi 5
+
+Measured 2026-12-20 on a Raspberry Pi 5 (4 cores, 16 GB, SD card, Debian 13) with the same command (`--clients 5`,
+`--seconds 20`), in a container from an image of 1.0.22 with gzip level 6 and the start-up freeze added for the run; median of 3 runs:
+
+| Printers | `/` | `/attention` | `/api/wall` | `/api/printers` | Longest block: pages / five open walls / at rest | CPU at rest | Memory |
+|---|---|---|---|---|---|---|---|
+| 800 | 5 ms | 31 ms | 25 ms | 117 ms | 130 / 245 / 33 ms | 10 % | 115 MB |
+| 1000 | 5 ms | 34 ms | 30 ms | 185 ms | 166 / 298 / 31 ms | 12 % | 122 MB |
+| 1200 | 5 ms | 38 ms | 88 ms | 184 ms | 213 / 321 / 42 ms | 16 % | 141 MB |
+
+The limit that is reached first is the event loop's longest block with five walls open (250 ms): at about 800 printers.
+The pages and the CPU hold up to 1200. So a Pi 5 carries about 800 printers; about 600 leaves room for what the
+simulation does not have (a TLS connection per printer, the database on the card). An SD card makes every write to the
+database wait for the card (about 2.5 ms each, up to 27 ms); an SSD does not. Not measured: real printers, a Pi 4, a
+Pi with less memory (the app used under 150 MB).
+
 ## Verified
 
 - Simulated: the nozzle and material line and the Status filter by material and nozzle (`tests/test_tile_kit.py`).

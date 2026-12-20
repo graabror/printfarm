@@ -2,6 +2,16 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.24 (2026-12-20)
+
+- **Automatic slicing can be added under Docker Desktop.** Docker Desktop, and new installs of Docker Engine 29, keep images in the containerd image store, which names the slicer by another ID than the one printfarm pins. The install line, the installer from a USB stick and the update helper took the right slicer for another image there, removed it, and did not add automatic slicing. They now read the pinned ID in both kinds of image store, and still refuse any other image.
+- **The update helper switches the slicer under the containerd image store too.** After a switch it now compares the running slicer with the image it checked, so a good switch is not rolled back. It checks the new slicer again after waiting for slicing to stop, and a failed check never removes the name of the slicer that runs.
+- **The stick maker says a folder is ready when it wrote to a folder.** Before, writing to a folder with no USB stick in ended with "The USB stick is ready" and how to eject it.
+- **How many printers a Raspberry Pi 5 carries: about 800**, measured with simulated printers; about 600 leaves
+  room. The Docker and `.deb` guides say so, and recommend an SSD rather than an SD card.
+- Simulated: scripts/loadtest.py on a Raspberry Pi 5 with 800, 1000 and 1200 simulated printers, 3 runs each (2026-12-20). tests/test_install_lines.py, tests/test_usb.py and tests/test_slicer_update.py (stand-ins for docker: another image put under the name during the wait, a failed check on the running version; for docker in both image stores: the pinned slicer taken, another image or two images refused; the stick maker's end for a folder and for a stick); the full test suite. On this Mac with Docker Desktop (containerd image store), the check took the real slicer 1.0.13 pulled from ghcr.io and loaded from a stick file, and refused the other processor's pin.
+- Physically verified: the slicer check failed on the Mac with Docker Desktop (Docker 29.10.2, containerd store) with 1.0.23, and the fixed install line added and started automatic slicing there; a running farm server with Docker 29.9.2 uses the containerd store, and its slicer status showed the wrongly skipped check (read only). An offline install of 1.0.23 from a stick folder on a Debian 13 VM installed from DVD went through with the cdrom line on. The Raspberry Pi 5 numbers are measured on a real Pi 5 with simulated printers. The fixed update helper is not yet run on a real containerd store.
+
 ## 1.0.23 (2026-12-19)
 
 - **The app corrects a wrong printer model by itself.** When a Bambu Lab printer reports another model than the one it is registered as, and the app knows that model, the app changes it, as if it had been saved under Edit. The change waits until the printer is idle and no transfer, start or send is on its way to it; until then the tile and the edit page say the app will change it. It is recorded in the log, and the printer's panel says so for a day. A printer in maintenance, a read-only printer or model, and a model the app does not know are never changed.

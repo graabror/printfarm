@@ -41,6 +41,20 @@ function Dk-Quiet {
   $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   try { & docker @args *> $null } finally { $ErrorActionPreference = $eap }
 }
+# Is the local image the pinned slicer? The pin is the image's config ID. Docker's classic image store gives that as
+# the image's ID; the containerd image store (Docker Desktop's default) gives the ID of the index or manifest instead,
+# so there the config is read from what "docker save" writes (manifest.json), for this processor. cmd passes the bytes
+# on unchanged, and nothing is written to disk. Only one config, the pinned one, passes.
+function Test-Pinned($img, $pin, $arch) {
+  if (-not $pin) { return $false }
+  if ((Dk image inspect --format '{{.Id}}' $img) -eq $pin) { return $true }
+  Dk-Quiet image inspect $img
+  if ($LASTEXITCODE -ne 0) { return $false }
+  $json = cmd /c "docker save --platform linux/$arch `"$img`" 2>nul | tar -xOf - manifest.json 2>nul"
+  if (-not $json) { $json = cmd /c "docker save `"$img`" 2>nul | tar -xOf - manifest.json 2>nul" }
+  $ids = @([regex]::Matches("$json", '"Config"\s*:\s*"[^"]*([0-9a-f]{64})[^"]*"') | ForEach-Object { 'sha256:' + $_.Groups[1].Value } | Sort-Object -Unique)
+  return ($ids.Count -eq 1 -and $ids[0] -eq $pin)
+}
 function Note($t) { Write-Host "    $t" }
 function Fail($lines) {
   Write-Host ""
@@ -167,15 +181,15 @@ function Add-Slicing($source, $dir) {
   $profiles = ''
   if (Test-Path '.env') { $line = Get-Content '.env' | Where-Object { $_ -match '^COMPOSE_PROFILES=' } | Select-Object -Last 1; if ($line) { $profiles = ($line -split '=', 2)[1] } }
   $onProfile = (",$profiles," -like '*,slicer,*')
-  $have = (Dk image inspect --format '{{.Id}}' $img)
+  $have = (Test-Pinned $img $pin $arch)
   $hasUrl = Select-String -Path 'printfarm.env' -Pattern '^PRINTFARM_SLICER_URL=' -Quiet
-  if ($have -eq $pin -and $onProfile -and $hasUrl) { Note "Automatic slicing is added already (slicer $($sv.version)). Nothing was changed."; return }
+  if ($have -and $onProfile -and $hasUrl) { Note "Automatic slicing is added already (slicer $($sv.version)). Nothing was changed."; return }
   if (-not $script:InInstall) { Note 'Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers.' }
-  if ($have -ne $pin) {
+  if (-not $have) {
     Note "Fetching the slicer image $img (about 230 MB)"
     docker compose --profile slicer pull slicer
     if ($LASTEXITCODE -ne 0) { Fail @("Could not fetch the slicer image $img from ghcr.io.", 'Either this machine is not online, or this slicer is not published yet (just after a new version is made, it can take a while): try again later.', 'Nothing was changed.') }
-    if ((Dk image inspect --format '{{.Id}}' $img) -ne $pin) {
+    if (-not (Test-Pinned $img $pin $arch)) {
       Dk-Quiet image rm $img
       Fail @("The downloaded slicer image did not match the expected image ($pin). The installer removed the download.", 'Nothing else was changed.')
     }
@@ -299,7 +313,7 @@ function Stick-Images($s) {
   docker load -i $star | Out-Null
   if ($LASTEXITCODE -ne 0) { Note 'Could not load the slicer. printfarm is installed without it.'; return $false }
   $img = $s.Slicer['SLICER_IMAGE']
-  if ((Dk image inspect --format '{{.Id}}' $img) -ne $spin) {
+  if (-not (Test-Pinned $img $spin $a)) {
     Dk-Quiet image rm $img
     Note 'The slicer on the USB stick does not match this printfarm version. Automatic slicing was skipped.'
     return $false

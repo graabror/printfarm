@@ -260,7 +260,8 @@ st=$STATE
 case "$*" in
   "compose ps -q slicer") [ -n "${NOSLICER:-}" ] || echo scid; exit 0 ;;
   "compose ps -q printfarm") echo cid1; exit 0 ;;
-  "compose exec -T printfarm printfarm slicer-busy") exit "${BUSY_RC:-0}" ;;
+  "compose exec -T printfarm printfarm slicer-busy") [ -z "${RETAG:-}" ] || echo "sha256:$RETAG" > "$st/img-1.0.13"
+    exit "${BUSY_RC:-0}" ;;
   "compose exec -T printfarm printfarm update-verify --request") cat "$VERIFY"; exit 0 ;;
   "inspect -f {{.State.Health.Status}} scid") echo "${SHEALTH:-healthy}"; exit 0 ;;
   "inspect -f {{.Image}} scid")
@@ -269,13 +270,14 @@ case "$*" in
   "inspect -f {{.State.Health.Status}} cid1") echo healthy; exit 0 ;;
 esac
 case "$1 $2" in
-  "image inspect") v=${5##*:}; cat "$st/img-$v" 2>/dev/null || exit 1; exit 0 ;;
+  "image inspect") v=${5:-$3}; v=${v##*:}; cat "$st/img-$v" 2>/dev/null || exit 1; exit 0 ;;
+  "save --platform") v=${4##*:}; cat "$st/save-$v" 2>/dev/null || exit 1; exit 0 ;;
   "run --rm")
     case "$*" in *slicer-check*)
       case "$*" in *"/staged/slicer.tar"*) [ -z "${BADTAR:-}" ] || exit 1 ;; esac
-      printf 'SLICER_VERSION=1.0.13\nSLICER_IMAGE_ID=sha256:%s\n' "$PINHEX"; exit 0 ;;
+      printf 'SLICER_VERSION=%s\nSLICER_IMAGE_ID=sha256:%s\n' "${SNEWV:-1.0.13}" "$PINHEX"; exit 0 ;;
     esac ;;
-  "load -i") echo "sha256:${LOADHEX:-$PINHEX}" > "$st/img-1.0.13"; exit 0 ;;
+  "load -i") echo "sha256:${LOADHEX:-$PINHEX}" > "$st/img-1.0.13"; [ -z "${SAVED:-}" ] || cp "$SAVED" "$st/save-1.0.13"; exit 0 ;;
   "pull --platform") [ -n "${PULLHEX:-}" ] || exit 1; echo "sha256:$PULLHEX" > "$st/img-1.0.13"; exit 0 ;;
   "rmi ghcr.io/graabror/printfarm-slicer:1.0.13") rm -f "$st/img-1.0.13"; exit 0 ;;
   "images --format") exit 0 ;;
@@ -447,3 +449,41 @@ def test_an_app_update_brings_the_slicer_only_from_a_file_never_from_the_network
         else:
             assert st["state"] == "skipped" and "slicer:1.0.12" in (d / "compose.yaml").read_text()
             assert "Upload printfarm-slicer-1.0.13-amd64.tar" in app["detail"]
+
+
+def test_helper_takes_the_pinned_slicer_in_the_containerd_image_store(tmp_path):
+    """Install test 2026-12-20: in Docker's containerd image store the loaded slicer is called by its index or
+    manifest, not by the config the pin names. The helper reads the config from docker save, and still refuses
+    another image."""
+    from tests.test_install_lines import docker_save_tar
+    d, state, bin_ = _farm(tmp_path, request="update")
+    saved = docker_save_tar(tmp_path / "saved.tar", f"blobs/sha256/{HEX_NEW}")
+    st, log, out = _run(tmp_path, d, state, bin_, LOADHEX="6" * 64, SAVED=str(saved))
+    assert st["state"] == "ok" and st["to"] == "1.0.13", out
+    assert "save --platform linux/amd64 ghcr.io/graabror/printfarm-slicer:1.0.13" in log
+    assert "image: ghcr.io/graabror/printfarm-slicer:1.0.13\n" in (d / "compose.yaml").read_text()
+
+    t2 = tmp_path / "other"
+    t2.mkdir()
+    d, state, bin_ = _farm(t2, request="update")
+    st, log, out = _run(t2, d, state, bin_, LOADHEX="6" * 64, SAVED=str(docker_save_tar(t2 / "s.tar", "blobs/sha256/" + "9" * 64)))
+    assert st["state"] == "failed" and "pinned image ID" in st["detail"], out
+    assert "slicer:1.0.12" in (d / "compose.yaml").read_text()
+
+
+def test_helper_checks_the_slicer_again_after_waiting_for_slicing_to_stop(tmp_path):
+    """Review 2026-12-20, N1: another image put under the new slicer's name during the wait is not switched to."""
+    d, state, bin_ = _farm(tmp_path, request="update")
+    before = (d / "compose.yaml").read_text()
+    st, log, out = _run(tmp_path, d, state, bin_, RETAG="9" * 64)
+    assert st["state"] == "failed" and "no longer the pinned image" in st["detail"], out
+    assert (d / "compose.yaml").read_text() == before and "compose up" not in log
+
+
+def test_helper_never_untags_the_running_slicer(tmp_path):
+    """Review 2026-12-20, N2: when the pinned slicer is the version that runs but its image is not the pinned one,
+    the failed check leaves the running slicer's name alone."""
+    d, state, bin_ = _farm(tmp_path, request="update", staged=False)
+    st, log, out = _run(tmp_path, d, state, bin_, SNEWV="1.0.12")
+    assert st["state"] == "failed" and "pinned image ID" in st["detail"], out
+    assert "rmi" not in log and (state / "img-1.0.12").exists()

@@ -123,6 +123,18 @@ hold() {  # on|off: while on, the app sends no new slice jobs to the slicer (app
 okversion() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; }
 okid() { case "$1" in sha256:*) okversion "${1#sha256:}" ;; *) return 1 ;; esac; }
 image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true; }
+# Is the local image the pinned slicer? The pin is the image's config ID. Docker's classic image store gives that as
+# the image's ID; the containerd image store (Docker Desktop, and new installs of Docker Engine 29) gives the ID of the
+# index or manifest instead, so there the config is read from what "docker save" writes (manifest.json), for this
+# processor. Nothing is written to disk. Only one config, the pinned one, passes.
+is_pinned() {  # is_pinned <image> <config ID>
+  [ -n "$2" ] || return 1
+  [ "$(docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true)" = "$2" ] && return 0
+  docker image inspect "$1" >/dev/null 2>&1 || return 1
+  PINNED_CFG=$({ docker save --platform "linux/$ARCH" "$1" 2>/dev/null || docker save "$1" 2>/dev/null; } | tar xOf - manifest.json 2>/dev/null \
+    | grep -o '"Config": *"[^"]*"' | sed 's/.*\([0-9a-f]\{64\}\)[^"]*"$/sha256:\1/' | sort -u)
+  [ "$PINNED_CFG" = "$2" ]
+}
 
 # slicer_step MODE APP_TAG. MODE: auto (after an update: never fetches), update (may pull from ghcr.io) or back.
 # Every way out says what happened in slicer-status.json and leaves the queue free.
@@ -141,7 +153,7 @@ slicer_step() {
     # Written by this helper at the last switch, beside compose.yaml where the app cannot write
     SNEW="" PIN=""
     [ -f slicer.before ] && [ ! -L slicer.before ] && read -r SNEW PIN < slicer.before || true
-    if ! okversion "$SNEW" || ! okid "$PIN" || [ "$(image_id "$SIMG:$SNEW")" != "$PIN" ]; then
+    if ! okversion "$SNEW" || ! okid "$PIN" || ! is_pinned "$SIMG:$SNEW" "$PIN"; then
       sstatus failed "$SOLD" "$SNEW" "The slicer from before the last switch is no longer on this machine. Nothing has been changed."
       return 0
     fi
@@ -155,12 +167,12 @@ slicer_step() {
       [ "$mode" = auto ] || sstatus failed "$SOLD" "" "This printfarm names no slicer for $ARCH. Nothing has been changed."
       return 0
     fi
-    if [ "$SNEW" = "$SOLD" ] && [ "$(image_id "$SIMG:$SOLD")" = "$PIN" ]; then
+    if [ "$SNEW" = "$SOLD" ] && is_pinned "$SIMG:$SOLD" "$PIN"; then
       [ "$mode" = auto ] || sstatus skipped "$SOLD" "$SNEW" "The slicer is already $SNEW."
       return 0
     fi
   fi
-  if [ "$(image_id "$SIMG:$SNEW")" != "$PIN" ]; then
+  if ! is_pinned "$SIMG:$SNEW" "$PIN"; then
     TAR="$UPD/staged/printfarm-slicer-$SNEW-$ARCH.tar"
     if [ "$mode" != back ] && [ -f "$TAR" ] && [ ! -L "$TAR" ]; then
       # A copy the app cannot change, checked from the app's image: one image, the pinned one, with no other name
@@ -184,8 +196,10 @@ slicer_step() {
       sstatus skipped "$SOLD" "$SNEW" "The slicer stays on $SOLD: this version belongs with $SNEW. Upload printfarm-slicer-$SNEW-$ARCH.tar with the update, or use Update the slicer under Settings › Slicing."
       return 0
     fi
-    if [ "$(image_id "$SIMG:$SNEW")" != "$PIN" ]; then
-      docker rmi "$SIMG:$SNEW" >/dev/null 2>&1 || true
+    if ! is_pinned "$SIMG:$SNEW" "$PIN"; then
+      # Never the name the running slicer has: with a second name on its image the untag would go through, and a
+      # start without a network would then have no slicer (review 2026-12-20, N2)
+      [ "$SNEW" = "$SOLD" ] || docker rmi "$SIMG:$SNEW" >/dev/null 2>&1 || true
       sstatus failed "$SOLD" "$SNEW" "Could not get slicer $SNEW with the pinned image ID $PIN (no file, no network, or another image). Nothing has been changed."
       return 0
     fi
@@ -206,6 +220,15 @@ slicer_step() {
   done
 
   OLDID=$(image_id "$SIMG:$SOLD")
+  # What Docker calls the checked image, in the store it uses: a container started from it carries the same ID. The
+  # name is checked again after the wait, between two reads of that ID, so another image put under it meanwhile is
+  # never switched to (review 2026-12-20, N1).
+  NEWID=$(image_id "$SIMG:$SNEW")
+  if [ -z "$NEWID" ] || ! is_pinned "$SIMG:$SNEW" "$PIN" || [ "$(image_id "$SIMG:$SNEW")" != "$NEWID" ]; then
+    hold off
+    sstatus failed "$SOLD" "$SNEW" "Slicer $SNEW was no longer the pinned image ($PIN) after the wait. Nothing has been changed."
+    return 0
+  fi
   cp compose.yaml compose.yaml.before-slicer
   sed -e "s|^    image: ghcr.io/graabror/printfarm-slicer:$SOLD\$|    image: ghcr.io/graabror/printfarm-slicer:$SNEW|" \
       compose.yaml.before-slicer > compose.yaml
@@ -216,7 +239,7 @@ slicer_step() {
     sleep 5
     scid=$(docker compose ps -q slicer || true)
     if [ -n "$scid" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$scid" 2>/dev/null)" = healthy ] && \
-       [ "$(docker inspect -f '{{.Image}}' "$scid" 2>/dev/null)" = "$PIN" ]; then
+       [ -n "$NEWID" ] && [ "$(docker inspect -f '{{.Image}}' "$scid" 2>/dev/null)" = "$NEWID" ]; then
       ok=yes
       break
     fi

@@ -1142,6 +1142,28 @@ def _released_tool(folder: Path) -> None:
     (folder / "printfarm-stick.sh").write_text(text)
 
 
+def test_the_stick_maker_says_a_folder_is_ready_when_it_wrote_to_a_folder(tmp_path):
+    """Install test 2026-12-20: written to a folder given by PRINTFARM_STICK_DEST, with no stick in, the end said "The
+    USB stick is ready" and to eject it in Finder. A folder on no removable volume is said to be a folder; a folder
+    on a stick is still the stick."""
+    rel = _fake_release(tmp_path)
+    tool, out, stick = tmp_path / "Downloads", tmp_path / "out", tmp_path / "STICK"
+    _released_tool(tool)
+    out.mkdir()
+    source = _one_docker_source(tmp_path)
+    r = _run_stick(tool, source, PRINTFARM_STICK_RELEASE=f"file://{rel}", PRINTFARM_STICK_DEST=str(out),
+                   PRINTFARM_STICK_VOLUMES="", **ONE_MACHINE)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Done. The files are ready in a folder" in r.screen and "USB stick is ready" not in r.screen
+    assert "Eject" not in r.screen and "Copy all files and folders directly onto" in r.screen
+    assert "printfarm-stick.txt in that folder" in r.screen and (out / "printfarm-install-linux.sh").exists()
+    # A folder on the stick: the stick
+    (stick / "sub").mkdir(parents=True)
+    r = _run_stick(tool, source, PRINTFARM_STICK_RELEASE=f"file://{rel}", PRINTFARM_STICK_DEST=str(stick / "sub"),
+                   PRINTFARM_STICK_VOLUMES=str(stick), **ONE_MACHINE)
+    assert r.returncode == 0 and "Done. The USB stick is ready" in r.screen, r.stdout + r.stderr
+
+
 def test_the_stick_maker_fetches_its_own_release_and_writes_to_the_stick(tmp_path):
     """B and D (the operator approved it): only printfarm-stick is downloaded; it fetches its own release's files,
     checks each against SHA256SUMS, writes them to the removable volume, and reads them back."""
@@ -1554,13 +1576,15 @@ def test_a_path_with_quotes_gets_no_su_line_and_sudo_for_other_commands_is_refus
 
 
 def _add_run(tmp_path: Path, *, deb=False, installed=True, image_id_after_pull="", stick=True, env_text=None,
-             already=False, dotenv=None, opt_slicer_txt=False, embedded_version="1.0.13", want="1.0.13"):
+             already=False, dotenv=None, opt_slicer_txt=False, embedded_version="1.0.13", want="1.0.13",
+             containerd=False):
     """The installer's --add slicing step on its own (packaging/usb/installer.sh, 1a), with /opt/printfarm-docker
     in a temporary folder and stand-ins for docker, dpkg-query and install."""
     import shutil as _sh
     s = (USB / "install-linux.sh").read_text()
     fn = s[s.index("add_slicing() {"):s.index("\n}\n", s.index("add_slicing() {")) + 3]
     pinned_fn = s[s.index("slicer_is_pinned() {"):s.index("\n}\n", s.index("slicer_is_pinned() {")) + 3]
+    pinned_fn += s[s.index("\nis_pinned() {") + 1:s.index("\n}\n", s.index("\nis_pinned() {")) + 3]  # either image store
     owner_fns = s[s.index("APP_UID=10001"):s.index("\n}\n", s.index("app_file() {")) + 3]  # app_dir, app_file (A1)
     ddir, here, bins, state = tmp_path / "opt", tmp_path / "stick", tmp_path / "bin", tmp_path / "image-id"
     for d in (here, bins):
@@ -1592,9 +1616,16 @@ def _add_run(tmp_path: Path, *, deb=False, installed=True, image_id_after_pull="
                                  f'case "$1 $2" in\n'
                                  f'  "compose version") exit 0 ;;\n'
                                  f'  "image inspect") [ -f "{state}" ] && cat "{state}" && exit 0; exit 1 ;;\n'
-                                 f'  "image rm") rm -f "{state}" ;;\n'
+                                 f'  "image rm") rm -f "{state}" "{state}.save" ;;\n'
+                                 f'  "save --platform") cat "{state}.save" 2>/dev/null; exit $? ;;\n'
                                  f'esac\n'
                                  f'case "$1" in load) echo "{pin}" > "{state}" ;; pull) echo "{image_id_after_pull or pin}" > "{state}" ;; esac\n')
+    if containerd:  # the containerd image store: the image is called by its index, and docker save names its config
+        from tests.test_install_lines import INDEX_ID, docker_save_tar
+        docker_save_tar(tmp_path / "pinned.tar", "blobs/sha256/" + pin.split(":")[1])
+        (bins / "docker").write_text((bins / "docker").read_text().replace(
+            f'load) echo "{pin}" > "{state}" ;;',
+            f'load) echo "{INDEX_ID}" > "{state}"; cp "{tmp_path / "pinned.tar"}" "{state}.save" ;;'))
     (bins / "dpkg-query").write_text("#!/bin/sh\n" + ('echo "install ok installed"\n' if deb else "exit 1\n"))
     (bins / "chown").write_text(f'#!/bin/sh\necho "chown $*" >> "{log}"\n')  # the folders for uid 10001 (A1)
     (bins / "install").write_text('#!/bin/sh\nd=no; a=; b=\nwhile [ $# -gt 0 ]; do case "$1" in -d) d=yes ;; -o|-g|-m) shift ;; '
@@ -1628,6 +1659,15 @@ def test_add_slicing_to_the_usb_docker_way(tmp_path):
     assert (ddir / "slicer-data" / "Orca.AppImage").read_bytes() == b"orca appimage"
     assert "Automatic slicing is added" in r.stdout and "OrcaSlicer was copied from the USB stick." in r.stdout
     assert (tmp_path / "stick" / "image-id").read_text().strip() == pin  # the pinned image is the one loaded
+
+
+def test_add_slicing_from_the_stick_in_the_containerd_image_store(tmp_path):
+    """Install test 2026-12-20: in Docker's containerd image store the loaded slicer is called by its index or
+    manifest, not by the config the pin names; the installer read that as another image and removed it."""
+    r, ddir, calls, pin = _add_run(tmp_path / "stick", containerd=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "docker save --platform linux/arm64 ghcr.io/graabror/printfarm-slicer:1.0.13" in calls and "docker image rm" not in calls
+    assert "Automatic slicing is added" in r.stdout and "PRINTFARM_SLICER_URL=" in (ddir / "printfarm.env").read_text()
 
 
 def test_add_slicing_refuses_what_it_cannot_do_and_changes_nothing(tmp_path):

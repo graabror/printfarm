@@ -2,7 +2,7 @@
 
 **This is printfarm without Docker.** The usual way to install on Linux is printfarm in Docker, with the add-ons: [on Linux with internet](install-linux.md) or [from a USB stick](install-usb.md). The `.deb` is for a machine that should not run Docker, or has no systemd. It is installed with `printfarm-deb-installer.sh` (below) or by hand. This page is also for the machine afterwards: where things are, daily use, rolling back and removing.
 
-The package is available for **amd64** (ordinary PCs and servers) and **arm64** (Raspberry Pi 4 and 5 with Pi OS 64-bit). It carries its own Python 3.12 and all dependencies, so the installation fetches nothing from the network. The slicer service is not included, see [slicing.md](../features/slicing.md). The Docker setup is in [docker.md](docker.md).
+The package is available for **amd64** (ordinary PCs and servers) and **arm64** (Raspberry Pi 4 and 5 with Pi OS 64-bit). It carries its own Python 3.12 and all dependencies, so the installation fetches nothing from the network. The slicer service is not included, see [slicing.md](../features/slicing.md). The Docker setup is in [docker.md](docker.md). A Raspberry Pi 5 carries about 800 printers within the app's performance limits (measured with simulated printers, [tiles-and-control.md](../features/tiles-and-control.md#a-raspberry-pi-5)); keep to about 600 to leave room, and use an SSD rather than an SD card. A Pi 4 is not measured.
 
 Made for:
 - Ubuntu 24.04 and 26.04

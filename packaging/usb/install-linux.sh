@@ -718,6 +718,18 @@ if ! command -v dpkg >/dev/null 2>&1 || ! command -v apt-get >/dev/null 2>&1; th
        "printfarm can only be installed on these. See the guide."
 fi
 ARCH=$(dpkg --print-architecture)
+# Is the local image the pinned slicer? The pin is the image's config ID. Docker's classic image store gives that as
+# the image's ID; the containerd image store (Docker Desktop, and new installs of Docker Engine 29) gives the ID of the
+# index or manifest instead, so there the config is read from what "docker save" writes (manifest.json), for this
+# processor. Nothing is written to disk. Only one config, the pinned one, passes.
+is_pinned() {  # is_pinned <image> <config ID>
+  [ -n "$2" ] || return 1
+  [ "$(docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true)" = "$2" ] && return 0
+  docker image inspect "$1" >/dev/null 2>&1 || return 1
+  PINNED_CFG=$({ docker save --platform "linux/$ARCH" "$1" 2>/dev/null || docker save "$1" 2>/dev/null; } | tar xOf - manifest.json 2>/dev/null \
+    | grep -o '"Config": *"[^"]*"' | sed 's/.*\([0-9a-f]\{64\}\)[^"]*"$/sha256:\1/' | sort -u)
+  [ "$PINNED_CFG" = "$2" ]
+}
 case "$ARCH" in
   amd64) KIND="PC (amd64)" ;;
   arm64) KIND="Raspberry Pi / ARM (arm64)" ;;
@@ -796,18 +808,19 @@ add_slicing() {
   fi
   ENVFILE=$DDIR/printfarm.env
   PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' "$DDIR/.env" 2>/dev/null | tail -n 1)
-  HAVE=$(docker image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null || true)
+  HAVE=no
+  is_pinned "$SIMG" "$SPIN" && HAVE=yes
   note "Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers."
   ONPROFILE=no
   case ",$PROFILES," in *,slicer,*) ONPROFILE=yes ;; esac
-  if [ "$HAVE" = "$SPIN" ] && [ "$ONPROFILE" = yes ] && grep -q '^PRINTFARM_SLICER_URL=' "$ENVFILE" 2>/dev/null; then
+  if [ "$HAVE" = yes ] && [ "$ONPROFILE" = yes ] && grep -q '^PRINTFARM_SLICER_URL=' "$ENVFILE" 2>/dev/null; then
     note "Automatic slicing is added already (slicer ${SIMG##*:}). Nothing on the machine has been changed."
     exit 0
   fi
   STAR="$HERE/slicer/printfarm-slicer-${SIMG##*:}-$ARCH.tar"
   APPFILE=
   [ -n "$APPNAME" ] && [ -f "$HERE/third-party/$APPNAME" ] && APPFILE="$HERE/third-party/$APPNAME"
-  if [ "$HAVE" = "$SPIN" ]; then
+  if [ "$HAVE" = yes ]; then
     FROM=here
     note "The slicer image is on the machine already."
   elif [ -f "$STAR" ]; then
@@ -843,7 +856,7 @@ add_slicing() {
     docker pull "$SIMG" || fail "Could not fetch the slicer image from ghcr.io. Is this machine online?" \
       "Without internet: make a USB stick with this installer (option 2) on a computer that is online, and run this line from it."
   fi
-  if [ "$(docker image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null)" != "$SPIN" ]; then
+  if ! is_pinned "$SIMG" "$SPIN"; then
     [ "$FROM" = here ] || docker image rm "$SIMG" >/dev/null 2>&1 || true
     fail "The slicer image is not the one this installer names ($SPIN), so it was removed again."
   fi
@@ -1900,11 +1913,11 @@ EOF
   # installation: printfarm is installed without it, and the end says how to add it.
   if [ "$SLICER" = yes ] && [ "$SL_FROM" = net ]; then
     step "Fetching the slicer from ghcr.io (about 230 MB)"
-    if docker pull "$SIMAGE" > "$DTMP/pull.log" 2>&1 && [ "$(docker image inspect --format '{{.Id}}' "$SIMAGE" 2>/dev/null)" = "$SPIN" ]; then
+    if docker pull "$SIMAGE" > "$DTMP/pull.log" 2>&1 && is_pinned "$SIMAGE" "$SPIN"; then
       note "The slicer image is the one this version names ($SPIN)."
     else
       tail -n 5 "$DTMP/pull.log" | sed 's/^/    /'
-      docker image inspect "$SIMAGE" >/dev/null 2>&1 && [ "$(docker image inspect --format '{{.Id}}' "$SIMAGE")" != "$SPIN" ] \
+      docker image inspect "$SIMAGE" >/dev/null 2>&1 && ! is_pinned "$SIMAGE" "$SPIN" \
         && docker image rm "$SIMAGE" >/dev/null 2>&1
       SLICER=failed
       note "Automatic slicing could not be fetched, or was not the image this version names. printfarm is installed without it."

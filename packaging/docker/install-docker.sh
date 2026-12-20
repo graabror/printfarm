@@ -213,18 +213,19 @@ add_slicing() {
   PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -n 1)
   ONPROFILE=no
   case ",$PROFILES," in *,slicer,*) ONPROFILE=yes ;; esac
-  HAVE=$($DOCKER image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null || true)
-  if [ "$HAVE" = "$PIN" ] && [ "$ONPROFILE" = yes ] && grep -q '^PRINTFARM_SLICER_URL=' printfarm.env 2>/dev/null; then
+  HAVE=no
+  is_pinned "$SIMG" "$PIN" && HAVE=yes
+  if [ "$HAVE" = yes ] && [ "$ONPROFILE" = yes ] && grep -q '^PRINTFARM_SLICER_URL=' printfarm.env 2>/dev/null; then
     note "Automatic slicing is added already (slicer $SV). Nothing was changed."
     exit 0
   fi
   [ "${IN_INSTALL:-}" = yes ] || note "Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers."
-  if [ "$HAVE" != "$PIN" ]; then
+  if [ "$HAVE" = no ]; then
     note "Fetching the slicer image $SIMG (about 230 MB)"
     $DOCKER compose --profile slicer pull slicer || fail "Could not fetch the slicer image $SIMG from ghcr.io." \
       "Either this machine is not online, or this slicer is not published yet (just after a new version is made, it" \
       "can take a while): try again later. Nothing was changed."
-    if [ "$($DOCKER image inspect --format '{{.Id}}' "$SIMG" 2>/dev/null || true)" != "$PIN" ]; then
+    if ! is_pinned "$SIMG" "$PIN"; then
       $DOCKER image rm "$SIMG" >/dev/null 2>&1 || true
       fail "The downloaded slicer image did not match the expected image ($PIN). The installer removed the download." "Nothing else was changed."
     fi
@@ -539,6 +540,18 @@ new_env() {
 }
 
 # --- from a USB stick (--from): the files and images printfarm-stick put there, checked against their lists ------
+# Is the local image the pinned slicer? The pin is the image's config ID. Docker's classic image store gives that as
+# the image's ID; the containerd image store (Docker Desktop, and new installs of Docker Engine 29) gives the ID of the
+# index or manifest instead, so there the config is read from what "docker save" writes (manifest.json), for this
+# processor. Nothing is written to disk. Only one config, the pinned one, passes.
+is_pinned() {  # is_pinned <image> <config ID>
+  [ -n "$2" ] || return 1
+  [ "$($DOCKER image inspect --format '{{.Id}}' "$1" 2>/dev/null || true)" = "$2" ] && return 0
+  $DOCKER image inspect "$1" >/dev/null 2>&1 || return 1
+  PINNED_CFG=$({ $DOCKER save --platform "linux/$ARCH" "$1" 2>/dev/null || $DOCKER save "$1" 2>/dev/null; } | tar xOf - manifest.json 2>/dev/null \
+    | grep -o '"Config": *"[^"]*"' | sed 's/.*\([0-9a-f]\{64\}\)[^"]*"$/sha256:\1/' | sort -u)
+  [ "$PINNED_CFG" = "$2" ]
+}
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 listed() {  # listed <SHA256SUMS> <name>: the checksum the list gives the file
   awk -v n="$2" '$2 == n || $2 == "*" n {print $1; exit}' "$1"
@@ -603,7 +616,7 @@ stick_images() {
     return 0
   fi
   $DOCKER load -i "$STAR" >/dev/null || { note "Could not load the slicer. printfarm is installed without it."; return 0; }
-  if [ "$($DOCKER image inspect --format '{{.Id}}' "$SIMAGE" 2>/dev/null || true)" != "$SPIN" ]; then
+  if ! is_pinned "$SIMAGE" "$SPIN"; then
     $DOCKER image rm "$SIMAGE" >/dev/null 2>&1 || true
     note "The slicer on the USB stick does not match this printfarm version. Automatic slicing was skipped."
     return 0

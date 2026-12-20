@@ -613,6 +613,10 @@ $Out = Join-Path $Here 'docker'
 $Tp = Join-Path $Here 'third-party'
 $Sl = Join-Path $Here 'slicer'
 $StickName = if ($Chosen) { $Chosen.Label } else { Split-Path -Leaf $Here }
+# A folder on this computer, or a stick: this tool's own folder, and any folder on no removable volume, are said to be
+# a folder, so the end does not tell anyone to remove a stick that is not there (install test 2026-12-20)
+$InFolder = ($Here -eq $ToolDir) -or -not @(Sticks | Where-Object {
+  ($Here.TrimEnd('\') + '\').StartsWith($_.Path.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })
 Note "Writing installer files to $Here ($(FreeMb $Here) MB free)."
 Say ''
 Say "Looking up what to download $Dots"
@@ -1111,7 +1115,7 @@ try {
   if ($camBytes -gt 0) { Note "The camera add-on, $([int]($camBytes / 1MB)) MB, to the folder third-party." }
   Note "Free space there: $([int]($freeBytes / 1MB)) MB."
   $needBytes = $planBytes + $orcaBytes * 2 + $slicerBytes * 2 + $camBytes + $ddBytes + 10MB
-  $whereText = if ($Here -eq $ToolDir) { 'this computer' } else { $StickName }
+  $whereText = if ($InFolder) { 'this computer' } else { $StickName }
   if ($freeBytes -le $needBytes) {
     Fail "there is too little room on ${whereText}: it needs about $(Gb $needBytes), and has $(Gb $freeBytes) free.",
       'Use a larger USB stick, fewer add-ons, or "Choose one Linux system to save space" (about 750 MB).'
@@ -1126,7 +1130,7 @@ try {
   Say "  For:        $ForText"
   Say "  Add-ons:    $addonsText"
   if ($DdName) { Say "  Also:       Docker Desktop's installer, for $DdFor" }
-  if ($Here -eq $ToolDir) { Say "  Folder:     $Here" } else { Say "  USB stick:  $StickName, $(GbOf $Here) GB free" }
+  if ($InFolder) { Say "  Folder:     $Here" } else { Say "  USB stick:  $StickName, $(GbOf $Here) GB free" }
   Say "  Download:   about $(Gb $totalBytes)"
   if (-not $Yes -and -not $env:PRINTFARM_STICK_YES) {
     if (-not $Tty) { Fail 'nobody is at the keyboard, and -Yes is not given.' }
@@ -1406,7 +1410,7 @@ try {
   $minutes = [int][Math]::Round(((Get-Date) - $TStart).TotalMinutes)
   $took = if ($minutes -lt 1) { 'It took less than a minute.' } elseif ($minutes -eq 1) { 'It took 1 minute.' } else { "It took $minutes minutes." }
   Say ''
-  if ($Here -eq $ToolDir) {
+  if ($InFolder) {
     Say "Done. The files are ready in a folder: $(Gb $stickBytes), checked. $took"
     Say ''
     Say 'Next'
@@ -1439,7 +1443,7 @@ try {
   Say ''
   Say "The guide, step by step: $Guide"
   if ($script:LogHome -eq $Here) {
-    if ($Here -eq $ToolDir) { Say 'What was downloaded and checked: printfarm-stick.txt in that folder' }
+    if ($InFolder) { Say 'What was downloaded and checked: printfarm-stick.txt in that folder' }
     else { Say 'What was downloaded and checked: printfarm-stick.txt on the stick' }
   }
 } finally {

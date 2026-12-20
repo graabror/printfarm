@@ -53,6 +53,24 @@ def test_the_usb_line_is_the_one_in_the_printed_guide():
     assert "sudo sh /media/*/*/printfarm-install-linux.sh" in guide
 
 
+def docker_save_tar(path: Path, *configs: str) -> Path:
+    """What "docker save" writes, as far as the slicer check reads it: manifest.json naming each image's config, in the
+    OCI layout Docker 25 and later write (blobs/sha256/<hex>) or the older one (<hex>.json)."""
+    import io
+    import json as _json
+    import tarfile
+    with tarfile.open(path, "w") as t:
+        t.addfile(tarfile.TarInfo("blobs/sha256/"), None)
+        body = _json.dumps([{"Config": c, "RepoTags": ["x:1"], "Layers": []} for c in configs]).encode()
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(body)
+        t.addfile(info, io.BytesIO(body))
+    return path
+
+
+INDEX_ID = "sha256:" + "6" * 64  # what the containerd image store calls a pulled image: its index
+
+
 def _fake(bin_dir: Path, name: str, body: str) -> None:
     p = bin_dir / name
     p.write_text("#!/bin/sh\n" + body, encoding="utf-8")
@@ -78,8 +96,11 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
                              ' *) printf "licence text" ;; esac ;;\n'
                              '  run*-version*) exit "${FAKE_FF_FAIL:-0}" ;;\n'
                              '  "image inspect"*) [ -f "${FAKE_IMAGE:-/nonexistent}" ] && cat "$FAKE_IMAGE" && exit 0; exit 1 ;;\n'
-                             '  "image rm"*) rm -f "$FAKE_IMAGE" ;;\n'
-                             '  "compose --profile slicer pull slicer") echo "$FAKE_PULL_ID" > "$FAKE_IMAGE" ;;\n'
+                             # the containerd image store: "docker save" is how the config is read (FAKE_PULL_SAVE)
+                             '  save*) [ -f "$FAKE_IMAGE.save" ] && cat "$FAKE_IMAGE.save" && exit 0; exit 1 ;;\n'
+                             '  "image rm"*) rm -f "$FAKE_IMAGE" "$FAKE_IMAGE.save" ;;\n'
+                             '  "compose --profile slicer pull slicer") echo "$FAKE_PULL_ID" > "$FAKE_IMAGE"\n'
+                             '    [ -z "${FAKE_PULL_SAVE:-}" ] || cp "$FAKE_PULL_SAVE" "$FAKE_IMAGE.save" ;;\n'
                              '  "ps -a"*) [ -z "${FAKE_ELSEWHERE:-}" ] || echo "$FAKE_ELSEWHERE" ;; esac\n')
     # sudo: drops the environment as the real one does, except what --preserve-env names; runs docker, logs the rest
     _fake(bin_dir, "sudo", f'echo "sudo $*" >> "{log}"\n'
@@ -860,3 +881,82 @@ def test_automatic_slicing_is_asked_with_the_linux_installers_words():
     assert 'note "    Why not: $SL_WHY"' in sh and "-lt 1800000000" in sh and "-lt 2500000" in sh
     linux = (ROOT / "packaging" / "usb" / "install-linux.sh").read_text()
     assert 'note "  Automatic slicing: $SL_DEF. printfarm makes the print file itself from a 3D model."' in linux
+
+
+def test_add_slicing_takes_the_pinned_slicer_in_the_containerd_image_store(tmp_path):
+    """Install test 2026-12-20: Docker Desktop's containerd image store calls the pulled slicer by its index
+    (sha256:6360b51e…), not by the config the pin names, so the line removed the right image as "did not match". The
+    config is now read from what docker save writes; another image is still refused and removed."""
+    import json as _json
+    pin = _json.loads((ROOT / "packaging" / "docker" / "slicer.version").read_text())["images"]["arm64"]
+    hexpin = pin.split(":")[1]
+
+    def install(home, saved):
+        folder = home / "home" / "printfarm"
+        folder.mkdir(parents=True)
+        (folder / "compose.yaml").write_text((ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_text())
+        (folder / "printfarm.env").write_text("X=1\n")
+        env = {"FAKE_IMAGE": str(home / "img"), "FAKE_PULL_ID": INDEX_ID, "FAKE_PULL_SAVE": str(saved)}
+        return _run_installer(home, 8000, env, args=("--add", "slicing")), folder
+
+    r, folder = install(tmp_path / "a", docker_save_tar(tmp_path / "a.tar", f"blobs/sha256/{hexpin}"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Automatic slicing is added" in r.stdout and "PRINTFARM_SLICER_URL=" in (folder / "printfarm.env").read_text()
+    calls = (tmp_path / "a" / "docker.log").read_text()
+    assert "save --platform linux/arm64 ghcr.io/graabror/printfarm-slicer:" in calls and "image rm" not in calls
+    # The older docker save layout names the config <hex>.json
+    r, _ = install(tmp_path / "b", docker_save_tar(tmp_path / "b.tar", f"{hexpin}.json"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    # Another config, or the pinned one beside another, is refused and removed
+    for name, cfgs in (("c", ["blobs/sha256/" + "9" * 64]), ("d", [f"blobs/sha256/{hexpin}", "blobs/sha256/" + "9" * 64])):
+        r, folder = install(tmp_path / name, docker_save_tar(tmp_path / f"{name}.tar", *cfgs))
+        assert r.returncode != 0 and "The installer removed the download." in r.stderr, name
+        assert "image rm" in (tmp_path / name / "docker.log").read_text() and (folder / "printfarm.env").read_text() == "X=1\n"
+
+
+def test_every_slicer_check_works_in_both_image_stores():
+    """No script compares docker's image ID with the slicer pin by itself any more: each asks is_pinned (Test-Pinned in
+    PowerShell), which reads the config in the containerd image store too."""
+    scripts = {ROOT / "packaging" / "docker" / "install-docker.sh": 3, ROOT / "packaging" / "usb" / "install-linux.sh": 4,
+               ROOT / "packaging" / "docker" / "files" / "printfarm-update": 5,
+               ROOT / "packaging" / "docker" / "install-docker.ps1": 3}
+    for path, uses in scripts.items():
+        text = path.read_text(encoding="utf-8")
+        name = "Test-Pinned" if path.suffix == ".ps1" else "is_pinned"
+        assert len(re.findall(rf"(?<![\w-]){name} [\"$]", text)) == uses, path  # every check
+        checks = [ln for ln in text.splitlines() if "{{.Id}}" in ln]
+        assert all("= \"$2\"" in ln or "-eq $pin" in ln or ln.startswith("image_id()") for ln in checks), (path, checks)
+
+
+def _is_pinned_run(tmp_path, script: Path, plain_id: str, saved, platform_ok=True):
+    """is_pinned from ``script`` on its own, with a stand-in for docker: the image's ID, and what docker save writes."""
+    text = script.read_text(encoding="utf-8")
+    start = text.index("\nis_pinned() {") + 1
+    fn = text[start:text.index("\n}\n", start) + 3]
+    bins = tmp_path / "bin"
+    bins.mkdir(parents=True)
+    _fake(bins, "docker", f'echo "$*" >> "{tmp_path}/calls"\n'
+                          f'case "$1 $2" in "image inspect") [ "$3" = --format ] && echo "{plain_id}"; exit 0 ;;\n'
+                          f'  "save --platform") {"" if platform_ok else "exit 125"} ;; esac\n'
+                          f'[ "$1" = save ] && {{ [ -n "{saved or ""}" ] && cat "{saved}"; exit $?; }}\nexit 0\n')
+    pin = "sha256:" + "d" * 64
+    sh = f'DOCKER=docker\nARCH=arm64\n{fn}\nis_pinned img:1 "{pin}" && echo YES || echo NO\nis_pinned img:1 "" && echo YES || echo NO\n'
+    return subprocess.run(["sh", "-c", sh], env={**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"},
+                          capture_output=True, text=True, timeout=30).stdout.split()
+
+
+def test_is_pinned_in_every_shell_script(tmp_path):
+    pin_hex = "d" * 64
+    for i, script in enumerate((ROOT / "packaging" / "docker" / "install-docker.sh", ROOT / "packaging" / "usb" / "install-linux.sh",
+                                ROOT / "packaging" / "docker" / "files" / "printfarm-update")):
+        t = tmp_path / str(i)
+        t.mkdir()
+        good = docker_save_tar(t / "good.tar", f"blobs/sha256/{pin_hex}")
+        two = docker_save_tar(t / "two.tar", f"blobs/sha256/{pin_hex}", "blobs/sha256/" + "e" * 64)
+        other = docker_save_tar(t / "other.tar", "blobs/sha256/" + "e" * 64)
+        assert _is_pinned_run(t / "a", script, "sha256:" + pin_hex, None) == ["YES", "NO"], script  # classic store
+        assert _is_pinned_run(t / "b", script, INDEX_ID, good) == ["YES", "NO"], script  # containerd store
+        assert _is_pinned_run(t / "c", script, INDEX_ID, good, platform_ok=False) == ["YES", "NO"], script  # old docker
+        assert _is_pinned_run(t / "d", script, INDEX_ID, two) == ["NO", "NO"], script
+        assert _is_pinned_run(t / "e", script, INDEX_ID, other) == ["NO", "NO"], script
+        assert _is_pinned_run(t / "f", script, INDEX_ID, None) == ["NO", "NO"], script

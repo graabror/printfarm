@@ -786,6 +786,18 @@ fi
 [ -d "$DEST" ] && [ -w "$DEST" ] || fail "cannot write to $DEST."
 HERE=$(cd "$DEST" && pwd)
 log_home "$HERE"
+# A folder on this computer, or a stick: this tool's own folder, and any folder on no removable volume, are said to be
+# a folder, so the end does not tell anyone to eject a stick that is not there (install test 2026-12-20)
+INFOLDER=yes
+if [ "$HERE" != "$TOOLDIR" ]; then
+  HERE_P=$(cd "$HERE" && pwd -P)
+  while read -r V; do
+    [ -n "$V" ] && V_P=$(cd "$V" 2>/dev/null && pwd -P) || continue
+    case "$HERE_P/" in "${V_P%/}"/*) INFOLDER=no ;; esac
+  done <<EOF
+$(removable)
+EOF
+fi
 OUT=$HERE/docker
 TP=$HERE/third-party
 SL=$HERE/slicer
@@ -1282,7 +1294,7 @@ step "What will be fetched"
 [ "$CAM_KB" = 0 ] || note "The camera add-on, $((CAM_KB / 1024)) MB, to the folder third-party."
 note "Free space there: $((FREE_KB / 1024)) MB."
 NEED_KB=$((TOTAL_KB + ORCA_KB * 2 + SLICER_KB * 2 + CAM_KB + DD_KB + 10240))
-if [ "$HERE" = "$TOOLDIR" ]; then WHERE_TEXT="this computer"; else WHERE_TEXT=$(basename "$HERE"); fi
+if [ "$INFOLDER" = yes ]; then WHERE_TEXT="this computer"; else WHERE_TEXT=$(basename "$HERE"); fi
 [ "$FREE_KB" -gt "$NEED_KB" ] || fail "there is too little room on $WHERE_TEXT: it needs about $(gb $((NEED_KB * 1024))), and has $(gb $((FREE_KB * 1024))) free." \
   "Use a larger USB stick, fewer add-ons, or \"Choose one Linux system to save space\" (about 750 MB)."
 ADDONS_TEXT=
@@ -1294,7 +1306,7 @@ say "Ready to make the stick"
 say "  For:        $FOR_TEXT"
 say "  Add-ons:    ${ADDONS_TEXT:-none}"
 [ "$DD" = no ] || say "  Also:       Docker Desktop's installer, for $DD_FOR"
-if [ "$HERE" = "$TOOLDIR" ]; then say "  Folder:     $HERE"
+if [ "$INFOLDER" = yes ]; then say "  Folder:     $HERE"
 else say "  USB stick:  $(basename "$HERE"), $(gb_of "$HERE" 4) GB free"; fi
 say "  Download:   about $(gb "$TOTAL_BYTES")"
 if [ -z "${PRINTFARM_STICK_YES:-}" ]; then
@@ -1572,7 +1584,7 @@ if [ "$MINUTES" -lt 1 ]; then TOOK="It took less than a minute."
 elif [ "$MINUTES" = 1 ]; then TOOK="It took 1 minute."
 else TOOK="It took $MINUTES minutes."; fi
 say ""
-if [ "$HERE" = "$TOOLDIR" ]; then
+if [ "$INFOLDER" = yes ]; then
   say "Done. The files are ready in a folder: $(gb $((STICK_KB * 1024))), checked. $TOOK"
   say ""
   say "Next"
@@ -1611,6 +1623,6 @@ fi
 say ""
 say "The guide, step by step: $GUIDE"
 if [ "$LOGHOME" = "$HERE" ]; then
-  if [ "$HERE" = "$TOOLDIR" ]; then say "What was downloaded and checked: printfarm-stick.txt in that folder"
+  if [ "$INFOLDER" = yes ]; then say "What was downloaded and checked: printfarm-stick.txt in that folder"
   else say "What was downloaded and checked: printfarm-stick.txt on the stick"; fi
 fi

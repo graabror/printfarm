@@ -2,7 +2,7 @@
 
 **To install on a machine that is online, use the one line in [install-docker.md](install-docker.md).** It fetches the image from ghcr.io. This page is for the machine afterwards (where things are, daily use, rolling back, the slicer), and for installing from image files on a machine without a network.
 
-The image is available for **amd64** (ordinary PCs, servers and VMs) and **arm64** (Raspberry Pi 4 and 5 with a 64-bit OS). It is based on `debian:12-slim` and carries the same Python 3.12 and app as the [.deb package](deb.md). The machine fetches nothing from the network: the image is loaded from a file, and Compose has `pull_policy: never`.
+The image is available for **amd64** (ordinary PCs, servers and VMs) and **arm64** (Raspberry Pi 4 and 5 with a 64-bit OS). It is based on `debian:12-slim` and carries the same Python 3.12 and app as the [.deb package](deb.md). The machine fetches nothing from the network: the image is loaded from a file, and Compose has `pull_policy: never`. A Raspberry Pi 5 carries about 800 printers within the app's performance limits (measured with simulated printers, [tiles-and-control.md](../features/tiles-and-control.md#a-raspberry-pi-5)); keep to about 600 to leave room, and use an SSD rather than an SD card. A Pi 4 is not measured.
 
 Needs Docker Engine with Compose v2 (`docker compose`).
 
@@ -161,7 +161,7 @@ The slicer has **its own version**, not the app's (`packaging/docker/slicer.vers
 
 ### Add it with one line
 
-Automatic slicing can be added afterwards to printfarm in Docker, with one line in a terminal on the printfarm machine. It keeps the installation's data and settings, adds only the slicer's address and key (`printfarm.env`), the slicer profile (`.env`) and the folder `slicer-data`, and restarts printfarm. The slicer image must be the one printfarm pins by its image ID (`packaging/docker/slicer.version`); another one is removed again. Every stop says nothing was changed, and a second run changes nothing.
+Automatic slicing can be added afterwards to printfarm in Docker, with one line in a terminal on the printfarm machine. It keeps the installation's data and settings, adds only the slicer's address and key (`printfarm.env`), the slicer profile (`.env`) and the folder `slicer-data`, and restarts printfarm. The slicer image must be the one printfarm pins by its image ID (`packaging/docker/slicer.version`); another one is removed again. The ID is the image's config digest. Docker's classic image store shows it as the image's ID; the containerd image store (Docker Desktop's default, and new installs of Docker Engine 29) shows the ID of the index or manifest instead, so there the installers and the update helper read the config from what `docker save` writes. That takes a second and writes nothing to disk. Every stop says nothing was changed, and a second run changes nothing.
 
 | How printfarm was installed | The line |
 |---|---|
