@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Dict, Optional
+from typing import AsyncIterator, Dict, List, Optional
 
 ENV = "PRINTFARM_FFMPEG"
 ADDON = Path("/opt/addons/ffmpeg")
@@ -55,3 +55,36 @@ async def state() -> Dict[str, str]:
     if proc.returncode != 0 or not m:
         return {"state": "down", "path": path}
     return {"state": "ok", "path": path, "version": m.group(1).decode()}
+
+
+MAX_PICTURE = 4 * 1024 * 1024
+
+
+def live_args(ffmpeg: str, url: str, width: int, fps: float) -> List[str]:
+    """The live view's ffmpeg (docs/features/camera-addon.md, "Live view"): the camera's H.264 from the app's RTSP
+    proxy (no access code in ``url``), out as JPEG pictures at most ``width`` wide and ``fps`` a second, in ffmpeg's
+    multipart format, which gives the size of every picture."""
+    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-an",
+            "-vf", f"fps={fps:g},scale='min({int(width)},iw)':-2", "-c:v", "mjpeg", "-q:v", "5", "-f", "mpjpeg",
+            "pipe:1"]
+
+
+async def read_mpjpeg(reader: asyncio.StreamReader, timeout_s: float) -> AsyncIterator[bytes]:
+    """The JPEG pictures of ffmpeg's ``mpjpeg`` output: a boundary, headers with Content-length, then the picture.
+    Ends when ffmpeg ends; ``asyncio.TimeoutError`` when no picture comes within ``timeout_s``."""
+    while True:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout_s)
+        except asyncio.IncompleteReadError:
+            return
+        except asyncio.LimitOverrunError:
+            raise ValueError("mpjpeg header too long")
+        m = re.search(rb"content-length:\s*(\d+)", head, re.I)
+        if not m or not 0 < int(m.group(1)) <= MAX_PICTURE:
+            raise ValueError("mpjpeg part without a size")
+        try:
+            data = await asyncio.wait_for(reader.readexactly(int(m.group(1))), timeout_s)
+        except asyncio.IncompleteReadError:
+            return
+        if data[:2] == b"\xff\xd8":
+            yield data

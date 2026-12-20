@@ -487,3 +487,27 @@ def test_helper_never_untags_the_running_slicer(tmp_path):
     st, log, out = _run(tmp_path, d, state, bin_, SNEWV="1.0.12")
     assert st["state"] == "failed" and "pinned image ID" in st["detail"], out
     assert "rmi" not in log and (state / "img-1.0.12").exists()
+
+
+def test_an_app_update_replaces_a_stale_slicer_message_when_the_pinned_slicer_is_in_place(tmp_path):
+    """Seen 2026-12-20: an older helper had wrongly written that the slicer stays behind; the next app update found the
+    pinned slicer in place, wrote nothing, and the wrong line stayed on the update page. Now it says what is true."""
+    from tests.test_updates import _bundle
+    d, state, bin_ = _farm(tmp_path, staged=False)
+    (d / "compose.yaml").write_text((d / "compose.yaml").read_text().replace("printfarm:1.0.21", "printfarm:1.0.20")
+                                    .replace("printfarm-slicer:1.0.12", "printfarm-slicer:1.0.13"))
+    (state / "img-1.0.13").write_text(f"sha256:{HEX_NEW}\n")
+    stale = {"state": "skipped", "from": "1.0.13", "to": "1.0.13", "at": "2026-12-20T08:25:00Z",
+             "detail": "The slicer stays on 1.0.13: this version belongs with 1.0.13. Upload printfarm-slicer-1.0.13-amd64.tar"}
+    (d / "data" / "updates" / "slicer-status.json").write_text(json.dumps(stale))
+    b = _bundle(tmp_path)
+    (d / "data" / "updates" / "staged" / b.name).write_bytes(b.read_bytes())
+    (d / "data" / "updates" / "approved" / "request.json").write_text("{}")
+    (tmp_path / "verify").write_text(f"FILE=updates/staged/{b.name}\nBACKUP=\nVERSION=1.0.21\nTAG=1.0.21\nKIND=docker\n"
+                                     "ARCH=amd64\nPAYLOAD=printfarm-x-amd64.tar\n")
+    st, log, out = _run(tmp_path, d, state, bin_, VERIFY=str(tmp_path / "verify"))
+    app = json.loads((d / "data" / "updates" / "status.json").read_text())
+    assert app["state"] == "ok" and "image: printfarm:1.0.21\n" in (d / "compose.yaml").read_text(), out
+    assert st["at"] != stale["at"] and "stays on" not in st["detail"], st
+    assert st["state"] == "skipped" and st["detail"] == "The slicer is already 1.0.13."
+    assert "slicer:1.0.13" in (d / "compose.yaml").read_text() and "compose up -d slicer" not in log

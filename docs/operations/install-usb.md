@@ -22,9 +22,11 @@ The stick maker first asks about the printfarm machine and the add-ons. Check ea
 
 **Which computer will run printfarm?**
 
-- `1` Linux: include Ubuntu, Debian and Raspberry Pi OS (recommended), so you need not know which. Press Enter for this.
+- `1` Any computer: Linux, a Mac or a Windows PC (recommended), so you need not know which. Press Enter for this. The stick brings Docker for Linux, and the files to double-click on a Mac or a Windows PC, where Docker Desktop must be installed first (it is not on this stick). About 1.9 GB with automatic slicing and the camera.
 - `2` Choose one Linux system to save space (the files take about 750 MB). It then asks which: `1` a PC with Ubuntu, `2` a PC with Debian, `3` a Raspberry Pi 4 or 5 with Raspberry Pi OS, `4` a Raspberry Pi 4 or 5 with Ubuntu or Debian. Press Enter to go back.
-- `3` A Mac or a Windows PC with Docker Desktop.
+- `3` A Mac or a Windows PC with Docker Desktop. It then asks which: `1` a Mac with an Apple chip (M1 or newer), `2` a Mac with an Intel processor, `3` a Windows PC, or `4` not sure, or more than one (the stick then works on all of them, and takes about 450 MB more). Press Enter to go back.
+
+A stick is made for the computer you choose here, not for the computer you make it on: a stick made on a Mac can install printfarm on a Linux PC, and the other way round. With `1` it installs on any of them. A smaller stick from `2` or `3` installs only on the computer chosen: for another kind of computer, make another stick. `READ-ME-FIRST.txt` at the top of every stick says which computer it is for and what to do there.
 
 **Add-ons.** It lists what the stick will bring, `yes` or `no` for each. `1` Yes, as listed (press Enter for this). `2` Change the list: then it asks about each, and you type `y` or `n`.
 
@@ -55,7 +57,7 @@ The recommended choices use about 1.9 GB on the stick. With the full OrcaSlicer 
 
    It is offered only for a USB stick the tool found, and never touches the computer's own disk. It is not offered for a disk with more than one volume or partition holding data, a Time Machine disk, a USB disk over 256 GB that is not marked removable, or, on Linux, a disk with any part in use by the computer, or holding anything but a file system for Macs (an encrypted container, LVM, RAID, swap, or a file system Linux reads); the log says why. On Linux it needs the program `mkfs.exfat` (the package `exfatprogs`), and says so when it is missing, downloading nothing.
 
-5. **Ready to make the stick.** It shows what you chose, the stick, and how much it will download. Press Enter to start the download. One progress line shows how far it has come, and about how long is left. Leave the stick plugged in until the files have been checked. If the internet goes away, or a download stalls for a minute, it waits: files already downloaded are kept, and Enter goes on from the file it stopped at. A file that fails its check is downloaded again. This is the only step that uses the internet.
+5. **Ready to make the stick.** It shows what you chose, the stick, and how much it will download. Press Enter to start the download. One progress line shows how far it has come, and about how long is left. printfarm itself is fetched first, before this screen, and the amount shown is what is left to download. Leave the stick plugged in until the files have been checked. If a download breaks off, it says so and tries again from where it stopped. If the internet goes away, or a download stalls for a minute, it waits: files already downloaded are kept, and Enter goes on from the file it stopped at. A file that fails its check is downloaded again. This is the only step that uses the internet.
 
 6. **The end.** It reads back the files written to the stick, checks them, and says what to do next. **What it did, file by file,** is in `printfarm-stick.txt` on the stick: what was downloaded and from where, each check, and any error in full. The screen keeps to what you need.
 
@@ -95,7 +97,7 @@ Before you install on a machine that already runs a printfarm, or move printfarm
 
 5. **Press Enter for `1`, "Install printfarm on this machine".** It then shows what it found under "This machine", and where printfarm's files come from: the folder `printfarm-docker-<version>` on the stick.
 
-6. **Press Enter for the recommended add-ons.** It lists what it recommends for this machine: automatic slicing (no on a machine with too little room for it, and it says why) and the camera add-on, but not the full OrcaSlicer in the browser. Type `2`, "Let me choose", to answer each with `y` or `n`: do that if you made the stick with the full OrcaSlicer and want it here. The installer uses the copies on the stick.
+6. **Press Enter for the recommended add-ons.** It lists what it recommends for this machine: automatic slicing (no on a machine with too little room for it, and it says why) and the camera add-on, but not the full OrcaSlicer in the browser. Type `2`, "Let me choose", to answer each with `y` or `n`: do that if you made the stick with the full OrcaSlicer and want it here. The installer uses the copies on the stick. The full OrcaSlicer needs about 5 GB free on top of printfarm and slicing; where there is less, it is left out, with the reason and the line that adds it later.
 
 7. **Review "Ready to install".** It lists what will be done; with a stick made for this machine it says "Nothing is fetched from the internet." Press Enter only if the choices match. Type `n` and press Enter to stop instead. Nothing is changed before this.
 
@@ -113,9 +115,9 @@ A machine where printfarm already runs in Docker is not changed by the stick: up
 
 ## Install from the stick on a Mac or Windows PC
 
-Make the stick with `3` at "Which computer will run printfarm?". The stick then holds printfarm for both kinds of processor, the add-ons as for Linux (press Enter for automatic slicing and the camera add-on, not OrcaSlicer in the browser), and two files to double-click at the top: `printfarm-install-mac.command` and `printfarm-install-windows.cmd`. It brings no Docker packages: **Docker Desktop must be installed and running on that computer.**
+A stick made with `1` (any computer) works here as it is. A smaller one: make the stick with `3` at "Which computer will run printfarm?", then choose the Mac or Windows PC. The stick then holds printfarm and the add-ons for that computer's processor (for both kinds with "not sure"), the add-ons as for Linux (press Enter for automatic slicing and the camera add-on, not OrcaSlicer in the browser), and two files to double-click at the top: `printfarm-install-mac.command` and `printfarm-install-windows.cmd`. The end of the stick maker, and `READ-ME-FIRST.txt` on the stick, name the one for the computer you chose. It brings no Docker packages: **Docker Desktop must be installed and running on that computer.**
 
-The stick maker then asks whether to put **Docker Desktop's own installer** on the stick too, for a computer with no internet (about 600 MB; press Enter for no), and "Which computer will run Docker Desktop?": a Mac with an Apple chip, a Mac with an Intel processor, or a Windows PC. Docker Desktop is Docker's, not printfarm's: [Docker's own terms](https://www.docker.com/legal/docker-subscription-service-agreement/) say who may use it for free and who needs a paid subscription. It is downloaded over HTTPS from desktop.docker.com, into `third-party/docker-desktop/`, with a note of where it came from.
+The stick maker then asks whether to put **Docker Desktop's own installer** on the stick too, for a computer with no internet (about 600 MB; press Enter for no). With `y` it is the installer for the computer you chose; only after "not sure" does it ask which computer will run Docker Desktop. Docker Desktop is Docker's, not printfarm's: [Docker's own terms](https://www.docker.com/legal/docker-subscription-service-agreement/) say who may use it for free and who needs a paid subscription. It is downloaded over HTTPS from desktop.docker.com, into `third-party/docker-desktop/`, with a note of where it came from.
 
 To install:
 

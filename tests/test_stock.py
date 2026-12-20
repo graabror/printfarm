@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -347,3 +348,152 @@ def test_a_long_list_is_drawn_two_hundred_lines_at_a_time(client, services):
     assert client.get("/stock?show=1").text.count("<tr data-item=") == 200  # and never fewer
     csv = client.get("/stock/export.csv?show=400").text
     assert csv.count("\n") >= 250  # the file has every line, whatever the page shows
+
+
+# --- remove selected rows (feedback farm-50) --------------------------------------------------------
+def test_selected_rows_are_removed_together_and_undone_together(repo):
+    loc = main_loc(repo)
+    other = repo.add_location("Reol 2")
+    a, _, _ = repo.add_filament("op", pla(), loc, 3)
+    repo.add_filament("op", pla(), other, 2)
+    b, _, _ = repo.add_filament("op", pla(color_name="Hvit", color_hex="#ffffff"), loc, 0)
+    bid, n, stocked = repo.remove_rows("op", [(a, loc), (b, loc), (str(b), str(loc))])
+    assert (n, stocked) == (2, 1)
+    left = repo.rows()["rows"]
+    assert [(r["item_id"], r["loc_id"], r["qty"]) for r in left] == [(a, other, 2)]
+    assert repo.db.one("SELECT 1 FROM stock_items WHERE id = ?", (b,)) is None  # nowhere now: gone
+    out = repo.db.one("SELECT * FROM stock_moves WHERE batch_id = ?", (bid,))
+    assert (out["kind"], out["reason"], out["qty"]) == ("out", "removed", 3)
+    batch = repo.batches()[0]
+    assert (batch["kind"], batch["summary"]) == ("remove", {"rows": 2, "stocked": 1})
+    with pytest.raises(StockError) as e:  # its take-out goes back only with the batch
+        repo.undo("op", out["id"])
+    assert e.value.msg.key == "stock.err.undo"
+    assert repo.undo_batch("op", bid)["kind"] == "remove"
+    rows = {(r["item_id"], r["loc_id"]): r["qty"] for r in repo.rows()["rows"]}
+    assert rows == {(a, loc): 3, (a, other): 2, (b, loc): 0}
+    assert repo.item(b)["color_name"] == "Hvit"
+    assert repo.batches()[0]["state"] == "undone"
+
+
+def test_removing_rows_is_all_or_nothing(repo):
+    loc = main_loc(repo)
+    a, _, _ = repo.add_filament("op", pla(), loc, 1)
+    for rows, key in (([], "stock.err.remove_none"), ([(a, loc), (a, 999)], "stock.err.location"),
+                      ([("x", loc)], "stock.err.remove_none"),
+                      ([(i, loc) for i in range(repo.REMOVE_MAX + 1)], "stock.err.remove_many")):
+        with pytest.raises(StockError) as e:
+            repo.remove_rows("op", rows)
+        assert e.value.msg.key == key
+    assert repo.qty(a, loc) == 1 and repo.batches() == []
+
+
+def test_a_removal_is_not_undone_when_its_item_id_is_taken_again(repo):
+    loc = main_loc(repo)
+    a, _, _ = repo.add_filament("op", pla(), loc, 1)
+    bid, _, _ = repo.remove_rows("op", [(a, loc)])
+    repo.db.execute("INSERT INTO stock_items (id, kind, created_at, updated_at) VALUES (?, 'part', 'x', 'x')", (a,))
+    with pytest.raises(StockError) as e:
+        repo.undo_batch("op", bid)
+    assert e.value.msg.key == "stock.err.batch_changed"
+    assert repo.batches()[0]["state"] == "done"
+
+
+def test_operator_removes_ticked_rows_from_the_list(client):
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    for name in ("Rød", "Blå"):
+        client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "Prusament", "material": "PETG",
+                                        "color_name": name, "spool_g": "1000", "loc_id": loc, "qty": "2"})
+    page = client.get("/stock")
+    assert 'id="removeSelForm"' in page.text and 'form="removeSelForm"' in page.text
+    rows = re.findall(r'name="row" value="(\d+:\d+)"', page.text)
+    assert len(rows) == 2
+    r = client.post("/stock/remove-selected", data={"csrf": csrf, "back": "/stock", "row": rows},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get("/stock")
+    assert "Rows removed: 2. Rows with stock left, taken out: 2." in page.text and "Rød" not in page.text
+    hist = client.get("/stock/history").text
+    assert "Rows removed" in hist and "Rows: 2 · with stock taken out: 2" in hist and "Row removed" in hist
+    bid = re.search(r'action="/stock/batches/(\d+)/undo"', hist).group(1)
+    client.post(f"/stock/batches/{bid}/undo", data={"csrf": csrf, "back": "/stock/history"})
+    page = client.get("/stock")
+    assert "Rød" in page.text and "Blå" in page.text
+
+
+def test_viewer_cannot_remove_rows(client):
+    login(client, "leser", VIEWER_PW)
+    page = client.get("/stock")
+    assert "removeSelForm" not in page.text
+    r = client.post("/stock/remove-selected", data={"csrf": csrf_of(page.text), "row": "1:1"},
+                    follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_the_remove_bar_selects_all_at_every_width_and_never_sums_units(client):
+    """Quality review 2026-12-20: "Select all rows shown" is in the bar, which a phone shows too (the heading is
+    hidden there, L1); the confirmation counts the rows that still have stock instead of summing units that differ
+    on Parts (L2), says when they are all empty (N1), and the script gets the limit of 500 (N2)."""
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "Prusament", "material": "PETG",
+                                    "color_name": "Rød", "spool_g": "1000", "loc_id": loc, "qty": "2"})
+    page = client.get("/stock").text
+    bar = page[page.index('id="removeSelForm"'):page.index("</form>", page.index('id="removeSelForm"'))]
+    assert 'class="stock-pick-all"' in bar and "Select all rows shown" in bar
+    thead = page[page.index("<thead>"):page.index("</thead>")]
+    assert "stock-pick-all" not in thead
+    assert 'data-max="500"' in bar and 'data-too-many="Select at most 500 rows at a time."' in bar
+    assert "Rows with spools left: {stocked}." in bar and 'data-empty="Remove the selected rows ({n})? They are empty.' in bar
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable",
+                                    "name": "PTFE tube", "unit": "m", "loc_id": loc, "qty": "5"})
+    parts = client.get("/stock?tab=parts").text
+    assert "PTFE tube" in parts
+    assert "Rows with stock left: {stocked}." in parts and "pcs" not in parts[parts.index('id="removeSelForm"'):][:800]
+    js = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "stock.js").read_text()
+    assert "n > max ? sel.dataset.tooMany" in js and "btn2.disabled = !n || n > max;" in js
+    assert "stocked ? sel.dataset.text : sel.dataset.empty" in js and "units +=" not in js
+    css = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "css" / "app.css").read_text()
+    phone = css[css.index("@media (max-width: 760px)"):]
+    assert ".stock-selbar" not in phone[:phone.index("}\n}")]  # never hidden on a phone
+
+
+def test_empty_rows_removed_say_so_and_parts_are_not_summed_across_units(client):
+    """Kvalitet 2, second pass: removing only empty rows says they were empty (message and History), with the number
+    standing alone (no "1 of them have"); and the sum above Parts adds up only rows in one unit."""
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    for name, qty in (("Rød", "0"), ("Blå", "0")):
+        client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "Prusament", "material": "PETG",
+                                        "color_name": name, "spool_g": "1000", "loc_id": loc, "qty": qty})
+    rows = re.findall(r'name="row" value="(\d+:\d+)"', client.get("/stock").text)
+    r = client.post("/stock/remove-selected", data={"csrf": csrf, "back": "/stock", "row": rows}, follow_redirects=False)
+    assert r.status_code == 303 and len(rows) == 2
+    assert "Rows removed: 2. They were empty." in client.get("/stock").text
+    hist = client.get("/stock/history").text
+    assert "Rows: 2 · empty" in hist and "with stock taken out" not in hist
+    def add_part(name, unit, qty):
+        client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": name,
+                                        "unit": unit, "loc_id": loc, "qty": qty})
+    add_part("PTFE tube", "m", "5")
+    assert ">5 m<" in client.get("/stock?tab=parts").text
+    add_part("Nozzle", "", "2")
+    parts = client.get("/stock?tab=parts").text
+    assert "Lines: 2 (in different units)" in parts and "7 pcs" not in parts
+
+
+def test_no_unit_and_pieces_are_summed_as_one_unit(client):
+    """Kvalitet 2, third pass: a part without a unit and one counted in "pieces" (stock.unit.pcs) are the same unit
+    in the sum above Parts."""
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    for name, unit, qty in (("Nozzle", "", "2"), ("Wiper pad", "pieces", "3"), ("Belt", "pcs", "1")):
+        client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": name,
+                                        "unit": unit, "loc_id": loc, "qty": qty})
+    parts = client.get("/stock?tab=parts").text
+    assert ">6 pcs<" in parts and "different units" not in parts

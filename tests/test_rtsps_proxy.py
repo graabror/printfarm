@@ -258,3 +258,19 @@ def test_digest_answer_follows_rfc_2617():
         rp.secrets.token_hex = rp_token
     assert 'response="6629fae49393a05397450978507c4ef1"' in h and "nc=00000001" in h  # the RFC's own example
     assert not Auth("u", "p").challenge(['Digest realm="x", nonce="y", algorithm="SHA-256"'])  # not understood: refused
+
+
+@pytest.mark.anyio
+async def test_a_wrong_access_code_is_named_for_the_still_and_the_live_view(tmp_path, monkeypatch):
+    """Tried on an H2S (2026-12-20): the camera refused the code and the page said "not answering"."""
+    from app.adapters.base import CameraError
+    a, printer, server, fp = await _setup(tmp_path, monkeypatch, "digest", stored="same")
+    a._access_code = "00000000"
+    async with server:
+        with pytest.raises(CameraError) as exc:
+            await a.camera_snapshot()
+        assert str(exc.value) == "camera.err.auth"
+        with pytest.raises(CameraError) as exc:
+            async for _ in a.camera_live(1280, 5):
+                pass
+        assert str(exc.value) == "camera.err.auth"

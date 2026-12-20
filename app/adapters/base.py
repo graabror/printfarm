@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Protocol, Tuple
 
 from app.domain.status import StatusDelta
 
@@ -228,3 +228,13 @@ class PrinterAdapter(abc.ABC):
     async def camera_snapshot(self) -> Tuple[bytes, str]:
         """One still image from the camera: (data, MIME type). Raises ``CameraError`` or ``NotSupported``."""
         raise NotSupported("Camera is not supported for this printer")
+
+    def camera_live_missing(self) -> Optional[str]:
+        """Why this printer has no live view (an i18n key, ``camera.err.*``), or None when it has one
+        (docs/features/camera-addon.md, "Live view")."""
+        return "camera.err.unsupported"
+
+    def camera_live(self, width: int, fps: float) -> AsyncIterator[bytes]:
+        """The live view: JPEG pictures, at most ``width`` pixels wide and ``fps`` per second, until the caller stops
+        reading. Raises ``CameraError`` or ``NotSupported`` when it cannot start or the stream breaks."""
+        raise NotSupported("Live view is not supported for this printer")

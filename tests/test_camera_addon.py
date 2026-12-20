@@ -124,7 +124,7 @@ def _question(tmp: Path, *, stick, **v) -> str:
     """The installer's add-on 3 on its own: prints CAMERA, where from, and what is fetched."""
     s = (USB / "install-linux.sh").read_text()
     a, b = s.index("  # The camera (docs/features/camera-addon.md)"), s.index('    step "Add-on 3 of 3: the camera"')
-    part = (s[a:s.index("  # One question for all three", a)] + s[b:s.index("\n  fi\n\n  # The files on the stick are checked", b) + 1]
+    part = (s[a:s.index("  # One question for all three", a)] + s[b:s.index("\n  fi\n\n  # The full OrcaSlicer only where it fits", b) + 1]
             + "\n".join(x for x in s.splitlines() if 'netfetch "The camera add-on' in x) + "\n")
     here = tmp / "stick"
     data = _archive(here / "third-party" / "ffmpeg" / "arm64" / NAME)

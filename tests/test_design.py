@@ -477,6 +477,18 @@ def test_model_mark_size_and_place_per_card_size():
     assert ".t-thumb.dim{opacity:0.45;" in css
 
 
+def test_panel_job_picture_has_no_model_badge():
+    """Operator 2026-12-20: the panel is about one printer, so its job picture has no model badge. The panel keeps
+    the badge by the name, and the tiles keep theirs.
+    """
+    wall = (WEB / "static" / "js" / "wall.js").read_text(encoding="utf-8")
+    status = wall[wall.index("var status = '<section class=\"pd-status\">'"):]
+    status = status[:status.index("</section>")]
+    assert '<img class="pd-thumb"' in status and "p.thumb && running" in status
+    assert "modelVisual" not in status and "mbadge" not in status and "jb-model" not in wall
+    assert 'modelVisual(p, 48, "pd-model")' in wall and 'modelVisual(p, 34, "t-img")' in wall
+
+
 def test_review_2026_11_25_accessibility_and_coherence():
     """Findings 9, 25–32: the alarm line, form groups, messages, Attention, modal panel, the TV menu, #live and
     thumbnail links.
@@ -735,3 +747,11 @@ def test_no_table_is_hidden_by_itself():
     text, so the hidden table widened the page. Hide a box around it."""
     for p in sorted((WEB / "templates").glob("*.html")):
         assert not re.search(r"<table[^>]*visually-hidden", p.read_text(encoding="utf-8")), p.name
+
+
+def test_a_lone_folded_heading_wraps_beside_its_arrow():
+    """On a phone a long heading alone in the summary takes the room beside the ▾ instead of a line of its own.
+    A summary with more than the heading (Remote sign-ins and its sums) wraps as before."""
+    rules = [_decls(body) for media, sel, body in _rules(CSS)
+             if sel.strip() == ".signins > summary.signins-head > h3:only-child"]
+    assert rules and rules[0]["flex"] == "1 1 0" and rules[0]["min-width"] == "0"

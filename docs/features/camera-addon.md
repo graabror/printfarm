@@ -1,6 +1,6 @@
 # Camera add-on: ffmpeg, and live view from the printer cameras
 
-**Status: the first part is built (2026-12-16), live view is not.** Built: ffmpeg for still pictures, chosen in `printfarm-install-linux.sh` and the stick maker for Mac, Linux and Windows, `--add camera`, Settings › Add-ons and `PRINTFARM_FFMPEG`. Not built: a line for the Docker installation from ghcr.io (by hand until then: [docker.md](../operations/docker.md), "The camera add-on"), `Suggests: ffmpeg` in the `.deb`, the link in the camera box, and everything under "Live view". The build is BtbN's LGPL build of ffmpeg 9.1 (operator 2026-12-16), locked in `packaging/docker/ffmpeg.lock`; it replaces the GPL example below. Today's camera is described in [camera-and-remote.md](camera-and-remote.md).
+**Status: the first part is built (2026-12-16); live view is built and simulated (2026-12-20), see "Live view, as built" below.** Built: ffmpeg for still pictures, chosen in `printfarm-install-linux.sh` and the stick maker for Mac, Linux and Windows, `--add camera`, Settings › Add-ons and `PRINTFARM_FFMPEG`. Not built: a line for the Docker installation from ghcr.io (by hand until then: [docker.md](../operations/docker.md), "The camera add-on"), `Suggests: ffmpeg` in the `.deb`, the link in the camera box, and the parts of "Live view" listed as not built under "Live view, as built". The build is BtbN's LGPL build of ffmpeg 9.1 (operator 2026-12-16), locked in `packaging/docker/ffmpeg.lock`; it replaces the GPL example below. Today's camera is described in [camera-and-remote.md](camera-and-remote.md).
 
 ## Why ffmpeg is an add-on
 
@@ -78,7 +78,7 @@ The browser gets the live view as MJPEG over plain HTTP (`multipart/x-mixed-repl
   - one session gets at most 2 live views at once (a setting), which also stops one viewer from taking every slot on the farm;
   - one camera per window, never several in one view (operator 2026-12-11), so each window is one connection;
   - closing the panel or the camera window clears the picture's address, so the browser closes the connection;
-  - behind a reverse proxy with HTTP/2 the six-connection limit does not apply, and the operations guide will say so.
+  - behind a reverse proxy with HTTP/2 the six-connection limit does not apply, as the operations guides say.
 
 ### One process per camera, only while someone watches
 
@@ -95,7 +95,7 @@ The browser gets the live view as MJPEG over plain HTTP (`multipart/x-mixed-repl
   - the RTSPS stills do not check the certificate today, so the code goes to whatever answers on that address on the network;
   - the code is in ffmpeg's command line, which other users on the machine can read in the process list (in Docker the host's users see the container's processes).
 - The stills move to the proxy first, as a security fix of its own (operator 2026-12-11), and live view uses the same proxy. From then on the code never appears in `/proc`.
-- Extra hardening on top, not instead: `ProtectProc=invisible` in `printfarm.service` on a `.deb` server, and the `hidepid=2` mount option for `/proc` on a Docker host, which the operations guide will name.
+- Extra hardening on top, not instead: the `hidepid=invisible` mount option for `/proc` on the host, which the operations guides name (`ProtectProc=` in a systemd unit was planned here, but it only limits what the unit itself sees).
 
 ### CPU, and how many at once
 
@@ -103,15 +103,15 @@ Estimates, to be measured before building (see the test plan):
 
 | Server | One stream (1080p H.264 in at the camera's 15–30 pictures/s, 1280 px at 5 pictures/s out) | Default limit |
 |---|---|---|
-| A VM with 2–4 modern x86 cores | about 15–30 % of one core | 4 live views at once |
-| Raspberry Pi 4 (hardware decoding, `h264_v4l2m2m`) | to be measured; in software about 60–100 % of one core | 1 live view at once |
-| Raspberry Pi 5 (no hardware H.264 decoding) | in software, less than a Pi 4 in software | 1 live view at once |
+| A VM with 2–4 modern x86 cores | about 15–30 % of one core | 4 live views at once (6 since the measurement) |
+| Raspberry Pi 4 (hardware decoding, `h264_v4l2m2m`) | to be measured; in software about 60–100 % of one core | 1 live view at once (2 since the measurement) |
+| Raspberry Pi 5 (no hardware H.264 decoding) | in software, less than a Pi 4 in software | 1 live view at once (2 since the measurement) |
 | P1/A1 picture stream (no ffmpeg) | under 2 % of a core | counted in the same limit |
 
 - Decoding follows what the camera sends (15–30 pictures per second), not the 5 the browser gets, so the input decides the cost.
 - A cheaper "low" mode decodes only the key frames (`-skip_frame nokey`): about one picture every second or two, at a fraction of the CPU. It is measured as an option for the Pi.
 
-- The limit is a setting (`PRINTFARM_CAMERA_STREAMS`, and on the camera add-on's row under Settings › Add-ons). When it is reached, the next viewer gets the still picture, refreshed every 10 s as today, with the line "Live view is busy (4 of 4); showing a still picture."
+- The limit is a setting (`PRINTFARM_CAMERA_STREAMS`, and on the camera add-on's row under Settings › Add-ons). When it is reached, the next viewer gets the still picture, refreshed every 10 s as today, with the line "Live view is busy (6 of 6); showing a still picture."
 - Stills on the tiles and in the panel do not count against the limit.
 - Live view never runs for a read-only printer, as stills do not today.
 
@@ -125,11 +125,44 @@ Estimates, to be measured before building (see the test plan):
 - The stream goes from the printer to the server to the browser, all on the farm's network. Nothing is sent to or fetched from the internet.
 - The add-on is fetched once, by the line the administrator runs, or brought on a USB stick.
 
+### Live view, as built (2026-12-20)
+
+- `GET /api/printers/<id>/live` gives the MJPEG stream (`multipart/x-mixed-replace`), `…/live/state` says whether it can be given and, if not, why, without opening one. Both need a login as for the stills. `app/live_view.py` keeps one feed per camera, shared by its viewers.
+- The printer panel's camera has **Live** and **Open in window**; the tile's camera icon opens the still picture with the same **Live** and **Open in window** (operator 2026-12-20: live only as a further step once the picture is open, never on the tile itself). The window is `/printers/<id>/camera` (`camera_window.html`, `camera_window.js`), with the printer's name, state and progress on top (`/api/printers/<id>/brief`). The picture itself is `camview.js`, shared by both.
+- The live view has an `<img>` of its own laid over the still picture, made new for every start, so the still stays in sight until the stream's first picture; taking it away closes the connection. A tab hidden for more than 10 s closes its stream and starts it again when it is shown.
+- The limit: `PRINTFARM_CAMERA_STREAMS`, else the number saved on the add-on's row (Settings › Add-ons), else 6, or 2 on a Raspberry Pi (operator 2026-12-20; found in `/proc/cpuinfo`, which Docker does not hide). 0 turns live view off. 2 per signed-in person; with login off only the limit for the server holds, since every device behind one NAT, proxy or Docker Desktop has the same address (Kvalitet 2, 2026-12-20). `LiveService.refusal` decides for the stream and for `/live/state` alike. Refused views get the still picture with the reason. A camera already live costs nothing more, and one lingering after its last viewer gives way when another camera needs its place.
+- X1, H2, P2S: ffmpeg through the RTSP proxy (`live_args` in `app/ffmpeg.py`: 1280 px, 5 pictures/s, `mpjpeg` out, read by its sizes). P1/A1: the port 6000 pictures as they come, at most 5 a second, no ffmpeg; the panel says "not tried on a printer yet" for them until a P1S has been tried (decision 7).
+- The simulator: a fake camera (`app/adapters/sim/fake_camera.py`) that draws JPEG pictures itself (every 8 × 8 block one colour, so no image library is needed): a bed, a part that grows with the print, a moving head, "SIM" and the time.
+- **Measured** with `scripts/measure_live_view.py` and the pinned LGPL ffmpeg 9.1 (2026-12-20). The first rows come from a synthetic clip: 1080p H.264 at 30 pictures/s and 4 Mbit/s, a test pattern with noise all over, made with libopenh264 (the LGPL builds have no libx264) and read at the camera's pace. "Baseline" is the encoder's default, Constrained Baseline with CAVLC; "High" asks for the High profile with CABAC, closer to what a camera sends, and costs about a fifth more to decode. **The "Camera" rows come from a real camera:** 60 s of a P2S's own stream while it printed, recorded as it came (no transcode, 1080p H.264 High at 30 pictures/s and 2.0 Mbit/s), measured with `--input` and deleted afterwards (operator's go-ahead, 2026-12-20). Per cent of one core per stream at 1280 px and 5/s:
+
+  | Machine | Clip | 1 stream | 4 streams, each (whole machine) | 640 px at 2/s | Key frames only |
+  |---|---|---|---|---|---|
+  | Pi 5, 4 cores | **Camera (P2S)** | 29 % | 37 % (37 %) | 21–30 % | 37–38 % (speed 0.97) |
+  | A VM, 4 vCPU x86_64 (QEMU) | **Camera (P2S)** | 7 % | 8 % (8 %) | 5–6 % | 9–10 % (speed 0.97) |
+  | Pi 5, 4 cores | High | 32 % | 32 % (32 %) | 26–32 % | 29 % |
+  | Pi 5, 4 cores | Baseline | 25–28 % | 25 % (25 %) | 19–23 % | 28 % |
+  | A VM, 4 vCPU x86_64 (QEMU) | High | 9 % | 9 % (9 %) | 7–8 % | 7 % |
+  | A VM, 4 vCPU x86_64 (QEMU) | Baseline | 6 % | 7 % (7 %) | 5 % | 6–7 % |
+  | A VM, 8 vCPU x86_64 (QEMU), in the app container | Baseline | 7 % | 8 % (4 %) | – | 8 % |
+  | Mac, Apple M6, in Docker Desktop | High | 27 % | 23 % (8 %) | 18–21 % | – |
+  | Mac, Apple M6, in Docker Desktop | Baseline | 22 % | 19 % (6 %) | 11 % | 15 % |
+
+  Every run of the full and the smaller view kept up (speed 1.00–1.02); the key-frames-only runs on the camera's stream did not quite (0.97). The camera's own stream costs about what the synthetic High clip does, a little more with 4 at once on a Pi 5 (37 % of the machine), so the synthetic numbers held. The Mac's figures are high next to the others, most likely from Docker Desktop's own virtual machine. All of them are far below the estimates in the table above. Not measured: a Pi 4, and the H2 and X1 cameras. From these the operator set the defaults to **6 on a VM or PC and 2 on a Raspberry Pi** (2026-12-20). The key-frames mode saves nothing and is not built.
+- **The smaller view** for remote sign-ins and phones: 640 px at 2 pictures/s. The server gives it to every sign-in from outside the local network; the page asks for it (`small=1`) on a screen narrower than 700 px. A camera watched only by small views is read small (less CPU and less to send); once someone watches it full size it is read full size (the stream starts again, after the small one has closed its camera connection) until the stream stops, and the small views get no more than 2 pictures a second of it.
+- **Width and pace are settings:** `PRINTFARM_CAMERA_LIVE_SIZE` (default `1280x5`) and `PRINTFARM_CAMERA_SMALL_SIZE` (default `640x2`), written `<width>x<pictures a second>`, width 320–1920 and pace 0.5–15; a wrong value is logged once and the default used. The camera add-on's row shows both (docs/operations/configuration.md).
+- **The operations guides** ([docker.md](../operations/docker.md) and [deb.md](../operations/deb.md), "Live view") say: HTTP/2 towards the browsers behind a reverse proxy, no response buffering, and `hidepid=invisible` for `/proc` on the host to hide even the token from other users. `ProtectProc=` in `printfarm.service`, planned above, is not used: it limits what the service sees, not who sees the service (found 2026-12-20).
+- **Not built yet:** a live view in the full-screen camera box (stills there, as decided for tiles and the wall).
+- **Tried on a printer (2026-12-20):** the P2S path, on one P2S of the farm while it printed (firmware with LAN-only liveview on). The adapter's `camera_live` with the RTSP proxy and the pinned ffmpeg, run on its own from a script, not yet through the app and a browser: the first picture after 1.8 s, then 5.0 pictures/s for 20 s, 1280 × 720, about 100 KB each, sharp.
+- **Tried through the app and a browser (2026-12-20, the same P2S, the operator's go-ahead):** a throwaway app with only that printer in an empty database, beside the farm's own. Live in the panel, from the tile's camera picture and in the camera window: 1280 × 720 at 5 pictures/s (61 in 12 s with the start), ffmpeg's command line with the proxy's address and no code. Found there: **Live pressed while the still picture was still being fetched gave the stream no picture.** Fixed: one connection to a camera at a time (`CameraService.lock`, held by a still fetch and by live view until its first picture), and a still asked for while the camera is live is the newest live picture. Tried again after the fix: live after about 4 s when pressed half a second after the picture opened.
+- **Several viewers at once (2026-12-20, the same P2S, idle, the operator's go-ahead):** 5 streams for 25 s, 3 full size and 2 small, through the throwaway app: one ffmpeg and one camera connection for all of them; each full view got 114 pictures (5 a second), each small one 39 (about 1.7 a second, under its 2); the app container used about 20 % CPU.
+- **An H2C (2026-12-20, while it printed, the operator's go-ahead):** through the throwaway app, 115 pictures in 25 s (about 5 a second), 1280 × 822 (the H2 camera's own shape), about 150 KB each; the app container used about 24 % CPU. An H2S tried first rejected the login (the access code in our own printer list was out of date); live view then said "The camera is not answering". Fixed the same day: when the printer has rejected the access code (its connection is "Login rejected"), and when the camera answers the code with a 401, the still and live view say "Login rejected: the printer refused the access code. Correct it under Edit printer." (`camera.err.auth`, as port 6000 already did).
+- **Not tried on a printer yet:** an X1, and P1/A1 (port 6000): the P1S we tried did not answer on the network, and the farm has no other (the operator left it for now). The panel keeps saying "not tried on a printer yet" for P1/A1.
+
 ## What stays, and what is new
 
 | | Today | With the add-on |
 |---|---|---|
-| Camera icon on the tile | A still picture, refreshed every 10 s while open | The same (no live view on tiles or on the wall display) |
+| Camera icon on the tile | A still picture, refreshed every 10 s while open | The still picture as before, with a **Live** button in it (no live picture on the tile itself or on the wall display) |
 | Printer panel | The **Camera** button shows a still picture | Still picture first, with a **Live** button that switches to live view |
 | Camera window | – | **Open in window** on the still picture (in the panel and from the tile's camera icon): the printer's camera in a window of its own, live where the printer has it |
 | X1, H2, P2S | "The server is missing ffmpeg" | Stills and live view; without the add-on, the camera box names it |
@@ -138,7 +171,7 @@ Estimates, to be measured before building (see the test plan):
 ## Decided (operator 2026-12-11)
 
 1. **Who may watch live:** all logged-in users, as stills today, including over remote sign-ins.
-2. **The limit:** 4 at once on a VM and 1 on a Pi as defaults. It stays a setting, and Kvalitet's measurement confirms the numbers before they are fixed.
+2. **The limit:** 4 at once on a VM and 1 on a Pi as defaults. It stays a setting, and Kvalitet's measurement confirms the numbers before they are fixed. Raised to 6 and 2 after the measurements (operator 2026-12-20, "Live view, as built").
 3. **The `.deb`:** `Suggests: ffmpeg`. It is installed only when the add-on line is run (`sudo apt install ffmpeg`), as in Docker.
 4. **The RTSP proxy, stills first** ("Ja, rett det først", after the certificate finding): the stills' part is built now, as its own security fix for 1.0.21, on its own branch. It checks the printer's certificate as for MQTT and port 6000, and keeps the code out of ffmpeg's command line. Live view later uses the same proxy. `ProtectProc` and `hidepid` are extra hardening only.
 5. **Chosen at installation**, like the slicer: the installer and the USB stick ask, and what is chosen is fetched during the installation so the farm works without internet afterwards. `--add camera` stays for later. The default answer is "with" when a person answers; an unattended installation without an answer fetches nothing. The stick carries the ffmpeg file with its licence text and where its source is, not the source itself (operator 2026-12-11, which replaces the earlier «Legg kildekoden på pinnen»).
@@ -148,7 +181,7 @@ Estimates, to be measured before building (see the test plan):
    - The window can be dragged anywhere, to another screen too, and maximized and minimized by the computer like any other window.
    - It shows the live view where the printer has it, otherwise the still picture refreshed every 10 s. The printer's name, state and progress are on top.
    - On a phone it opens as a new tab.
-   - Each window is one live view, counted in the limits above (2 per session, 4 or 1 for the server).
+   - Each window is one live view, counted in the limits above (2 per session, 6 or 2 for the server).
    - When the live view stops after 5 minutes, the window shows the still picture and "Keep watching".
    - The window is an ordinary page of the app (`/printers/<id>/camera`), so the login, the roles and the CSP are the same as for the rest.
 7. **P1/A1 live view from the start** ("Med en gang"): the port 6000 picture stream is offered from the first version, without the add-on, marked as not yet tried on a printer until it has been. The first try, with the operator's go-ahead on a P1S, checks the pictures per second and that Bambu Handy still works beside it.

@@ -87,7 +87,8 @@ def test_the_page_shows_the_line_for_this_machine_and_never_installs(tmp_path, m
         assert "first set up before 1.0.13" in page and "Selected: press Ctrl+C" in page
         assert '<a href="/admin/addons" aria-current="page">Add-ons</a>' in page
         main = page[page.index('class="settings-main"'):]
-        assert 'method="post"' not in main  # nothing to press that runs anything: the person runs the line
+        # nothing to press that runs anything: the person runs the line. The one form is the live view limit, a setting
+        assert main.count('method="post"') == main.count('action="/admin/addons/camera-streams"') == 1
 
 
 # --- the camera add-on: ffmpeg (docs/features/camera-addon.md) --------------------------------------------------

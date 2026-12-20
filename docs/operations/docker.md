@@ -243,7 +243,7 @@ Since 1.0.21 every printfarm knows which slicer version it belongs with (the sli
 - **Update the slicer** (Settings › Slicing, administrators): asks the helper to switch now. It uses an uploaded slicer file, or the image if it is on the machine already, and otherwise fetches it from ghcr.io (needs the network).
 - **How the helper switches:** new slice jobs wait in the queue, and the helper waits until no slicing runs, at most 15 minutes; if one still runs, nothing is changed and it says so. It checks the image ID, keeps the previous file as `compose.yaml.before-slicer`, changes only the slicer's image line, and starts the slicer. If the new slicer has not answered "healthy" with the pinned image within 15 minutes, the previous line comes back and the previous slicer runs again. The previous slicer image is never removed.
 - **Go back to …** (Settings › Slicing, after a switch): switches back to the slicer from before, which is still on the machine. By hand: `cp compose.yaml.before-slicer compose.yaml` and `docker compose up -d slicer`.
-- The result is under Settings › Slicing and in the update's status. A new OrcaSlicer that the new slicer needs is fetched by the slicer at its first start, as when it was added; without internet, put the AppImage named in its `slicer.lock` in `./slicer-data` first, or the new slicer does not become healthy and the helper goes back.
+- The result is under Settings › Slicing and in the update's status. After every update the helper writes it anew, also when the slicer was already the right one, so a message from an earlier run does not stay. A new OrcaSlicer that the new slicer needs is fetched by the slicer at its first start, as when it was added; without internet, put the AppImage named in its `slicer.lock` in `./slicer-data` first, or the new slicer does not become healthy and the helper goes back.
 - **The helper from 1.0.21 is needed**, and it is not replaced by an update: copy `printfarm-update`, `printfarm-update.path` and `printfarm-update.service` from the new Docker folder over the old ones and run `sudo ./printfarm-update install` once. Until then Settings › Slicing says the slicer cannot be switched from there, shows no buttons, and Settings › Update takes no slicer file (the new helper leaves `data/updates/helper.json` to say it can). A request to the helper that is more than an hour old is not carried out late; ask again.
 - **Set up with the Docker line from ghcr.io:** the helper is not used there. Change the slicer's image line in `compose.yaml` to the version Settings › Slicing names, then `docker compose --profile slicer pull` and `docker compose --profile slicer up -d`.
 - A farm from before 1.0.12 (`image: printfarm-slicer:<version>`) is left alone; move it as described above first.
@@ -275,6 +275,20 @@ Camera pictures from X1, H2 and P2S printers need the program ffmpeg; P1 and A1 
 Another file: `PRINTFARM_FFMPEG=<path inside the container>` in `printfarm.env`. When it is set, only that file is used.
 
 **Remove it:** delete `addons/ffmpeg`. The camera box then says what is missing.
+
+### Live view: a reverse proxy, and the process list
+
+Live view ([camera-addon.md](../features/camera-addon.md), "Live view") sends each viewer a stream of JPEG pictures over one HTTP connection that stays open while the view is live (at most 5 minutes at a time).
+
+- **Behind a reverse proxy, use HTTP/2 towards the browsers.** Over HTTP/1.1 a browser opens about six connections to one address, across all its tabs, and every live view holds one of them; the app's own live updates hold another. With HTTP/2 all of them share one connection, and the limit does not apply. Caddy uses HTTP/2 by itself; in nginx it is `http2 on;` (or `listen 443 ssl http2;` in older versions) in the `server` block.
+- **The proxy must not hold the pictures back.** The app sends `X-Accel-Buffering: no`, which nginx follows; another proxy needs its response buffering off for `/api/printers/`. A time limit for a response is no problem as long as it is longer than the gap between two pictures (a second or less); nginx's `proxy_read_timeout` of 60 s is fine.
+- **The process list.** For an X1, H2 or P2S printer, live view runs ffmpeg, which reads the camera through a small proxy inside the app. ffmpeg's command line, which every user on the machine can read in the process list, holds only a local address and a one-time token, never the printer's access code; the proxy takes one connection, ffmpeg's, and only with that token. To hide even that from other users on the machine, mount `/proc` with `hidepid=invisible` (Linux 5.8 or later):
+
+  ```bash
+  echo 'proc /proc proc defaults,hidepid=invisible 0 0' | sudo tee -a /etc/fstab && sudo mount -o remount /proc
+  ```
+
+  In Docker the container's processes are listed on the host too, so this is a setting on the host, not in the container. A setting such as `ProtectProc=` in a systemd unit does not do this: it limits what that service itself sees, not who sees it. On a machine with a desktop, check afterwards that its tools still work (some need the `gid=` option to see processes); on a server without one it is usually fine. Leaving it off is safe: the token is worth nothing once ffmpeg has connected.
 
 ## The full OrcaSlicer in the browser (optional)
 

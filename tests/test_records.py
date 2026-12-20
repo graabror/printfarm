@@ -518,6 +518,9 @@ def test_settings_page_saves_and_refuses_out_of_range(web):
         assert str(rec.records_dir) not in page.text  # no server path
 
 
+RECORDS_SCHEMA = 53  # the migration that brought quality records
+
+
 def _db_at(path, version):
     """A database made by the migrations up to ``version``, as an older printfarm left it."""
     conn = sqlite3.connect(path)
@@ -526,8 +529,8 @@ def _db_at(path, version):
     return conn
 
 
-def test_migration_from_the_previous_schema(tmp_path):
-    _db_at(tmp_path / "a.sqlite3", len(SCHEMA) - 1).close()
+def test_migration_from_the_schema_before_records(tmp_path):
+    _db_at(tmp_path / "a.sqlite3", RECORDS_SCHEMA - 1).close()
     db = Database(tmp_path / "a.sqlite3")
     assert db.one("PRAGMA user_version")[0] == len(SCHEMA)
     assert {r[1] for r in db.all("PRAGMA table_info(jobs)")} >= {"record", "timelapse"}
@@ -537,7 +540,7 @@ def test_migration_from_the_previous_schema(tmp_path):
 
 def test_migration_on_a_database_from_the_contributors_build(tmp_path):
     """The contributor's build made the tables and columns at run time and left the schema number as it was."""
-    conn = _db_at(tmp_path / "b.sqlite3", len(SCHEMA) - 1)
+    conn = _db_at(tmp_path / "b.sqlite3", RECORDS_SCHEMA - 1)
     conn.executescript("ALTER TABLE print_requests ADD COLUMN record INTEGER NOT NULL DEFAULT 0;"
                        "ALTER TABLE jobs ADD COLUMN record INTEGER NOT NULL DEFAULT 0;"
                        "CREATE TABLE quality_records (id INTEGER PRIMARY KEY, job_id INTEGER, printer_id TEXT NOT NULL,"

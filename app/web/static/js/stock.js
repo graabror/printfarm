@@ -167,4 +167,34 @@
     document.getElementById("editWhere").textContent = "· " + d.locName;
     editDlg.showModal();
   });
+
+  // --- "Remove selected…" (feedback farm-50): the count beside the button and in the confirmation --------------
+  var sel = document.getElementById("removeSelForm");
+  if (sel) {
+    var boxes = document.querySelectorAll("input[name=row][form=removeSelForm]");
+    var all = sel.querySelector(".stock-pick-all"), max = parseInt(sel.dataset.max || "500", 10);
+    var out = document.getElementById("stockSelN"), btn2 = sel.querySelector("button[type=submit]");
+    var none = out.textContent;
+    var update = function () {
+      // Rows that still have stock are counted, never summed: parts come in different units
+      var n = 0, stocked = 0;
+      boxes.forEach(function (b) {
+        if (b.checked) { n += 1; if ((parseInt(b.closest("tr").dataset.qty || "0", 10) || 0) > 0) stocked += 1; }
+      });
+      out.textContent = n > max ? sel.dataset.tooMany : (n ? sel.dataset.count.replace("{n}", n) : none);
+      btn2.disabled = !n || n > max;
+      sel.setAttribute("data-confirm", (stocked ? sel.dataset.text : sel.dataset.empty)
+        .replace("{n}", n).replace("{stocked}", stocked));
+      if (all) { all.checked = n > 0 && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; }
+    };
+    if (all) {
+      all.closest("label").hidden = false;
+      all.addEventListener("change", function () {
+        boxes.forEach(function (b) { b.checked = all.checked; });
+        update();
+      });
+    }
+    boxes.forEach(function (b) { b.addEventListener("change", update); });
+    update();
+  }
 })();

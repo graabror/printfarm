@@ -20,6 +20,7 @@
       <li>
         <span><time datetime="{{ b.at }}" data-local="datetime">{{ b.at[:16].replace('T', ' ') }} UTC</time> · {{ b.user|who }} · <b>{{ t('stock.batch.' ~ b.kind) }}</b>
           {% if b.kind == 'import' %}<span class="muted">{{ t('stock.batch_import_sum', new=b.summary.new or 0, changed=b.summary.changed or 0) }}</span>
+          {% elif b.kind == 'remove' %}<span class="muted">{{ t('stock.batch_remove_sum', n=b.summary.rows or 0, stocked=b.summary.stocked) if b.summary.stocked else t('stock.batch_remove_sum_empty', n=b.summary.rows or 0) }}</span>
           {% else %}<span class="muted">{{ b.summary.scope or '' }} · {{ t('stock.batch_count_sum', n=b.summary.rows or 0, changed=b.summary.changed or 0) }}</span>{% endif %}
           {% if b.state == 'undone' %}<span class="chip">{{ t('stock.undone') }}</span>{% endif %}</span>
         {% if can_edit and b.state == 'done' %}

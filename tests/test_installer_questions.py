@@ -79,7 +79,8 @@ def addons(tmp: Path, answers: list[str] | None, *, stick=(), damaged=False, **v
              "WITHOUT": "", "ARCH": "amd64", "KIND": "PC (amd64)", "HERE": here, "BUNDLE": "", "TAG": "1.0.21", "DDIR": "/opt/x",
              "BUNDLE_FROM": "stick" if stick else "net", "DOCKER_FROM": "stick" if stick else "net", "HOST_PORT": "8000",
              "STICK_SLICING": "yes" if "slicer" in stick else "no", "MOVE": "no", "NEED_KB": "500000",
-             "FREE_KB": "90000000", "MEM_KB": "8000000", "FFMPEG_TXT": "", **v}
+             "FREE_KB": "90000000", "MEM_KB": "8000000", "FFMPEG_TXT": "",
+             "ORCA_ROOM_KB": re.search(r"^ORCA_ROOM_KB=(\d+)$", LINUX, re.M).group(1), **v}
     ff = ("FFMPEG_VERSION=9.1\nFFMPEG_RELEASE=https://x/\nFFMPEG_amd64=ff.tar.xz 60000000 " + "a" * 64 + " " + "b" * 64)
     script = ("set -u\n" + SAY + "".join(f"{k}='{x}'\n" for k, x in names.items()) + f"FFMPEG_TXT='{ff}'\n"
               + "".join(_function(f) for f in ("addon_choice", "from_where", "gb", "cam_lock", "yesno"))
@@ -279,7 +280,7 @@ def stick_maker(tmp: Path, answers: list[str], **v) -> str:
     script = ("set -eu\n" + STICK_SAY + _function("ask", STICK) + _function("yesno", STICK) + "TTY=yes\nDOCKER_GUIDE=x\n"
               + "".join(f"{k}={x}\n" for k, x in v.items()) + part
               + 'echo "GOT ${PRINTFARM_STICK_SYSTEM:-all} ${PRINTFARM_STICK_ARCH:-both} $PRINTFARM_STICK_SLICER '
-                '$PRINTFARM_STICK_ORCA $PRINTFARM_STICK_CAMERA DD=${PRINTFARM_STICK_DOCKER_DESKTOP:-}"\n')
+                '$PRINTFARM_STICK_ORCA $PRINTFARM_STICK_CAMERA DD=${PRINTFARM_STICK_DOCKER_DESKTOP:-} DESK=${PRINTFARM_STICK_DESKTOP:-}"\n')
     return at_keyboard(script, answers)
 
 
@@ -289,7 +290,7 @@ def test_the_stick_maker_asks_two_questions_with_clear_defaults(tmp_path):
     out = stick_maker(tmp_path, ["", ""])
     assert "GOT all both yes no yes" in out and out.count("Type a number and press Enter, or press Enter for 1.") == 2, out
     assert "Which computer will run printfarm?" in out
-    assert "1) Linux: include Ubuntu, Debian and Raspberry Pi OS (recommended)" in out
+    assert "1) Any computer: Linux, a Mac or a Windows PC (recommended)" in out
     assert "3) A Mac or a Windows PC with Docker Desktop" in out and "Docker Desktop must be installed there first." in out
     assert "  yes  Automatic slicing" in out and "  yes  Camera add-on" in out and "  no   OrcaSlicer in the browser" in out
     assert "1) Yes, as listed (recommended)" in out and "Type y or n" not in out
@@ -322,20 +323,26 @@ def test_change_the_list_asks_each_add_on_with_y_and_n(tmp_path):
 def test_a_mac_or_a_windows_pc_is_the_third_choice(tmp_path):
     """Operator 2026-12-18: choice 3 gives a stick for Docker Desktop, with the same add-ons and defaults as Linux
     (slicing and camera yes, OrcaSlicer in the browser no), then asks whether to bring Docker Desktop's installer
-    (default no, with Docker's licence terms), and for which computer."""
-    out = stick_maker(tmp_path, ["3", "", ""])
-    assert "GOT desktop both yes no yes" in out and "DD=no" in out, out
+    (default no, with Docker's licence terms). Operator 2026-12-20: it first asks which Mac or Windows PC, and Docker
+    Desktop's installer is then for that one; only "not sure" asks again."""
+    out = stick_maker(tmp_path, ["3", "4", "", ""])
+    assert "GOT desktop both yes no yes" in out and "DD=no DESK=any" in out, out
+    assert "1) A Mac with an Apple chip (M1 or newer)" in out and "4) Not sure, or more than one" in out
     assert "  yes  Camera add-on" in out and "  no   OrcaSlicer in the browser" in out
     assert out.index("Add-ons. The stick will bring:") < out.index("Put the Docker Desktop installer on the stick?")
     assert "Docker's own terms say who may use it for free and who needs a" in out and "https://www.docker.com/legal/docker-subscription-service-agreement/" in out
     assert "250" not in out  # no summary of Docker's terms that sounds complete
     assert "Type y or n and press Enter, or press Enter for no." in out and "Which kind?" not in out
-    out = stick_maker(tmp_path / "b", ["3", "", "y", "3"])
-    assert "GOT desktop both yes no yes" in out and "DD=windows" in out, out
-    out = stick_maker(tmp_path / "c", ["3", "", "y", "1"])
-    assert "DD=mac-arm64" in out, out
+    out = stick_maker(tmp_path / "b", ["3", "3", "", "y"])
+    assert "DD=windows DESK=windows" in out and "Which computer will run Docker Desktop?" not in out, out
+    out = stick_maker(tmp_path / "c", ["3", "1", "", "y"])
+    assert "DD=mac-arm64 DESK=mac-arm64" in out, out
+    out = stick_maker(tmp_path / "e", ["3", "4", "", "y", "3"])
+    assert "DD=windows DESK=any" in out and "Which computer will run Docker Desktop?" in out, out
+    out = stick_maker(tmp_path / "f", ["3", "", "", ""])  # Enter goes back to the first question
+    assert out.count("Which computer will run printfarm?") == 2 and "GOT all both" in out, out
     # change the list: each asked as on Linux, and OrcaSlicer's memory need under Docker Desktop said
-    out = stick_maker(tmp_path / "d", ["3", "2", "n", "", "y", ""])
+    out = stick_maker(tmp_path / "d", ["3", "2", "2", "n", "", "y", ""])
     assert "GOT desktop both no yes yes" in out, out
     assert "On a Mac or a Windows PC it needs about 4 GB of memory for Docker Desktop." in out
 
@@ -578,8 +585,9 @@ def test_the_windows_stick_maker_has_the_same_questions():
     for line in ("if ((Ask 2 1) -eq 1) { $Slicer = 'yes'; $Orca = 'no'; $Camera = 'yes' }",
                  "$Slicer = AskYesNo 'y' 'Include automatic slicing on the stick?'", "$Orca = AskYesNo 'n' 'Include OrcaSlicer in the browser on the stick?'",
                  "$Camera = AskYesNo 'y' 'Include the camera add-on?'",
-                 "if ($q -eq 3) { $System = 'desktop'; break }",
-                 "if ((AskYesNo 'n' 'Put the Docker Desktop installer on the stick?') -eq 'yes') {"):
+                 "$Desktop = @('', 'mac-arm64', 'mac-amd64', 'windows', 'any')[[int]$w]",
+                 "$ddYes = (AskYesNo 'n' 'Put the Docker Desktop installer on the stick?') -eq 'yes'",
+                 "if ($ddYes -and $Desktop -and $Desktop -ne 'any') { $DockerDesktop = $Desktop; $ddYes = $false }"):
         assert line in ps, line
 
 
@@ -774,3 +782,21 @@ def test_on_linux_a_stick_with_no_file_system_is_asked_about_encrypted_data(tmp_
     assert out.index("If this stick holds encrypted data") < out.index("Erase the whole stick and format it") and calls == ""
     out, _ = lpick(tmp_path / "b", ["", "0"])  # the APFS stick: not said
     assert "If this stick holds encrypted data" not in out and "Erase the whole stick and format it" in out
+
+
+def test_the_full_orcaslicer_is_left_out_where_it_does_not_fit(tmp_path):
+    """Install test 2026-12-20: the installer checked no room for the full OrcaSlicer, about 5 GB in Docker. Where it
+    does not fit on top of printfarm and slicing, it is left out, with the reason and how to add it later; the
+    installation goes on."""
+    # 3 GB free: printfarm (0.5 GB) and slicing (2.5 GB) fit, the full OrcaSlicer (5 GB) does not
+    out = addons(tmp_path, ["2", "", "y", ""], stick=ALL, FREE_KB="3200000")
+    assert "GOT yes no yes" in out, out
+    assert "The full OrcaSlicer is left out: with it, printfarm needs about 7.6 GB free, and this machine has 3.1 GB." in out
+    assert "sudo sh printfarm-install-linux.sh --add orca" in out
+    # Room enough: added as chosen
+    out = addons(tmp_path / "b", ["2", "", "y", ""], stick=ALL, FREE_KB="9000000")
+    assert "GOT yes yes yes" in out and "is left out" not in out, out
+    # --add orca afterwards: refused before anything is changed
+    add = _function("add_orca")
+    assert add.index('O_FREE=$(df -Pk /var/lib') < add.index('OTAR="$HERE/third-party/orcaslicer-$ARCH.tar"')
+    assert '"$O_FREE" -lt "$ORCA_ROOM_KB"' in add and "Nothing on the machine has been changed." in add

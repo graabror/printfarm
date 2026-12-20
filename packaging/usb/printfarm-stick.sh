@@ -57,8 +57,8 @@ Make an installer USB stick: printfarm in Docker, for a computer with no interne
 
   sh printfarm-install-linux.sh --stick [FOLDER]
 
-Run it on a Mac or a Linux PC that is online. It asks which computer will run printfarm (press Enter for Linux:
-Ubuntu, Debian and Raspberry Pi OS), and the add-ons as a list (press Enter for automatic slicing and the camera add-on, not OrcaSlicer in
+Run it on a Mac or a Linux PC that is online. It asks which computer will run printfarm (press Enter for any: Linux,
+a Mac or a Windows PC), and the add-ons as a list (press Enter for automatic slicing and the camera add-on, not OrcaSlicer in
 the browser), then fetches what they need, checked against their checksums:
   printfarm-install-linux.sh, printfarm-docker-<version>/   printfarm, from its release page
   docker/        Docker's own packages (and iptables and nftables for Debian)
@@ -71,8 +71,9 @@ of the installer. What it did, file by file, is in printfarm-stick.txt on the st
 
 For a Mac or a Windows PC (choice 3, or PRINTFARM_STICK_SYSTEM=desktop): printfarm runs in Docker Desktop there,
 which must be installed first. The stick gets printfarm and the add-ons, as for Linux, and printfarm-install-mac.command
-and printfarm-install-windows.cmd to double-click. Docker Desktop's installer only when asked
-(PRINTFARM_STICK_DOCKER_DESKTOP: mac-arm64, mac-amd64 or windows).
+and printfarm-install-windows.cmd to double-click. It asks which one (PRINTFARM_STICK_DESKTOP: mac-arm64, mac-amd64,
+windows, or any for all of them), and fetches the add-ons for that computer's processor only. Docker Desktop's
+installer only when asked (PRINTFARM_STICK_DOCKER_DESKTOP: yes for that computer, or mac-arm64, mac-amd64 or windows).
 
 A smaller stick for one kind of computer (about 750 MB): choose "Choose one Linux system to save space", or say which:
   PRINTFARM_STICK_SYSTEM=ubuntu PRINTFARM_STICK_ARCH=amd64 sh printfarm-install-linux.sh --stick
@@ -134,20 +135,21 @@ log "printfarm-stick ${RELEASE_TAG}, started $(date '+%Y-%m-%d %H:%M %Z'), on $(
 # is being fetched now. At the keyboard it is redrawn in place, at most once a second; in a log, a line every 10 %.
 SHOW=no
 if [ -t 1 ]; then SHOW=yes; fi
-P_TOTAL=0 P_DONE=0 P_T0=0 P_LABEL= P_DRAWN=no P_STEP=-1 P_LAST=0
-progress_start() { P_TOTAL=$1 P_DONE=0 P_T0=$(date +%s) P_LABEL=$2 P_STEP=-1 P_LAST=0; }
+P_TOTAL=0 P_DONE=0 P_T0=0 P_LABEL= P_DRAWN=no P_STEP=-1 P_LAST=0 P_BASE=0
+progress_start() { P_TOTAL=$1 P_DONE=0 P_T0=$(date +%s) P_LABEL=$2 P_STEP=-1 P_LAST=0 P_BASE=0; }
 progress_end() { if [ "$P_DRAWN" = yes ]; then printf '\n'; P_DRAWN=no; fi; }
 progress() {  # progress <bytes done> [force]
   PR_NOW=$(date +%s)
   if [ "$SHOW" = yes ]; then
     [ "$PR_NOW" != "$P_LAST" ] || [ "${2:-}" = force ] || return 0
     P_LAST=$PR_NOW
-    PR_LINES=$(awk -v d="$1" -v t="$P_TOTAL" -v e="$((PR_NOW - P_T0))" -v w="$P_LABEL" 'BEGIN {
+    # The time left goes by the speed since P_T0, from P_BASE bytes: both start again when a download does
+    PR_LINES=$(awk -v d="$1" -v t="$P_TOTAL" -v e="$((PR_NOW - P_T0))" -v w="$P_LABEL" -v b="$P_BASE" 'BEGIN {
       G = 1073741824; M = 1048576
       if (t > 0) { p = int(d * 100 / t); if (p > 100) p = 100 } else p = -1
       if (t >= G) a = sprintf("%.1f of %.1f GB", d / G, t / G); else if (t > 0) a = sprintf("%d of %d MB", d / M, t / M); else a = sprintf("%d MB", d / M)
       left = ""
-      if (e >= 10 && d > 0 && t > d) { s = (t - d) * e / d; left = (s < 60) ? "less than a minute left" : sprintf("about %d min left", int((s + 59) / 60)) }
+      if (e >= 10 && d > b && t > d) { s = (t - d) * e / (d - b); left = (s < 60) ? "less than a minute left" : sprintf("about %d min left", int((s + 59) / 60)) }
       bar = ""
       if (p >= 0) { for (i = 0; i < 20; i++) bar = bar ((i < int(p / 5)) ? "\342\226\210" : "\342\226\221"); printf "  %s  %3d %%   %s   %s\n", bar, p, a, left }
       else printf "  %s\n", a
@@ -207,15 +209,47 @@ site() {  # who did not answer, in words
     *) echo "the website" ;;
   esac
 }
-# get <url> <file> [<size>] [<curl options>]: three tries; then, at the keyboard, Enter tries again.
+# again <file> <size>: a download broke off and is tried again. Said on the screen for a big file, always in the
+# log; the time left then goes by the new speed only (install test 2026-12-20: "0 %, about 137581 min left").
+again() {  # again <file> <size> <resume|over>: what the next try does
+  AG_GOT=$(fsize "$1")
+  log "the download of $(basename "$1") stopped at $AG_GOT bytes; trying again ($3)"
+  if [ "$2" -ge 2097152 ] && [ "$AG_GOT" -gt 0 ]; then
+    progress_end
+    # "from where it stopped" only when the next try does so (Kvalitet N2)
+    if [ "$3" = resume ]; then say "The download broke off at $(gb "$AG_GOT") of $(gb "$2"). Trying again, from where it stopped."
+    else say "The download broke off at $(gb "$AG_GOT") of $(gb "$2"). Trying again."; fi
+  fi
+  P_T0=$(date +%s) P_BASE=$P_DONE
+  [ "$3" != resume ] || P_BASE=$((P_DONE + AG_GOT))
+}
+# get <url> <file> [<size>] [<curl options>]: three tries, the second from where the first stopped (curl -C -; the
+# checksum after says whether the whole file is right); then, at the keyboard, Enter tries again. GET_RESUME=no: never
+# from where it stopped, for a file with no checksum at a moving address, where a resume could join two versions
+# (Docker Desktop's installer, Kvalitet N1).
+GET_RESUME=yes
 get() {
+  GT_U=$1 GT_F=$2 GT_Z=${3:-0}
+  shift 2
+  if [ $# -gt 0 ]; then shift; fi
   while :; do
-    if tries dl "$@"; then return 0; fi
-    log "could not fetch $1"
+    dl "$GT_U" "$GT_F" "$GT_Z" "$@" && return 0
+    if [ -s "$GT_F" ] && [ "$GET_RESUME" = yes ]; then
+      again "$GT_F" "$GT_Z" resume; sleep 1
+      dl "$GT_U" "$GT_F" "$GT_Z" "$@" -C - && return 0
+    else
+      again "$GT_F" "$GT_Z" over; sleep 1
+      rm -f "$GT_F"
+      dl "$GT_U" "$GT_F" "$GT_Z" "$@" && return 0
+    fi
+    again "$GT_F" "$GT_Z" over; sleep 1
+    rm -f "$GT_F"
+    dl "$GT_U" "$GT_F" "$GT_Z" "$@" && return 0
+    log "could not fetch $GT_U"
     [ "$TTY" = yes ] || return 1
     progress_end
     say ""
-    say "The download stopped: this computer lost the internet, or $(site "$1") did not answer."
+    say "The download stopped: this computer lost the internet, or $(site "$GT_U") did not answer."
     say "Files already fetched are kept. Check the connection, and press Enter to go on."
     say "Or close this window, and run it again later."
     printf '> '
@@ -296,13 +330,29 @@ if [ "$TTY" = yes ] && [ -z "${PRINTFARM_STICK_SYSTEM:-}" ] && [ -z "${PRINTFARM
     say "Which computer will run printfarm?"
     say "The computer that gets the stick, not this one."
     say ""
-    say "  1) Linux: include Ubuntu, Debian and Raspberry Pi OS (recommended)"
-    say "     You need not know which. The stick brings Docker too."
+    say "  1) Any computer: Linux, a Mac or a Windows PC (recommended)"
+    say "     You need not know which. The stick brings Docker for Linux; a Mac or a Windows PC needs Docker Desktop."
     say "  2) Choose one Linux system to save space"
     say "  3) A Mac or a Windows PC with Docker Desktop"
     say "     Docker Desktop must be installed there first."
     ask 3 1
-    [ "$ANSWER" = 3 ] && { PRINTFARM_STICK_SYSTEM=desktop; break; }
+    if [ "$ANSWER" = 3 ]; then
+      # Which one: the add-ons are then fetched for its processor only (about 450 MB less), and the end names its
+      # installer (operator 2026-12-20)
+      say ""
+      say "Which one?"
+      say "  1) A Mac with an Apple chip (M1 or newer)"
+      say "  2) A Mac with an Intel processor"
+      say "  3) A Windows PC"
+      say "  4) Not sure, or more than one: the stick then works on all of them (about 450 MB more)"
+      ask 4 0 0 "Press Enter to go back."
+      case "$ANSWER" in
+        1) PRINTFARM_STICK_DESKTOP=mac-arm64 ;; 2) PRINTFARM_STICK_DESKTOP=mac-amd64 ;;
+        3) PRINTFARM_STICK_DESKTOP=windows ;; 4) PRINTFARM_STICK_DESKTOP=any ;; *) continue ;;
+      esac
+      PRINTFARM_STICK_SYSTEM=desktop
+      break
+    fi
     [ "$ANSWER" = 2 ] || break
     say ""
     say "Which kind?"
@@ -369,6 +419,10 @@ if [ "${PRINTFARM_STICK_SYSTEM:-}" = desktop ]; then
     say "paid subscription: https://www.docker.com/legal/docker-subscription-service-agreement/"
     yesno n "Put the Docker Desktop installer on the stick?"
     PRINTFARM_STICK_DOCKER_DESKTOP=no
+    case "$ANSWER ${PRINTFARM_STICK_DESKTOP:-any}" in
+      "yes any") ;;
+      yes*) PRINTFARM_STICK_DOCKER_DESKTOP=$PRINTFARM_STICK_DESKTOP; ANSWER=chosen ;;
+    esac
     if [ "$ANSWER" = yes ]; then
       say ""
       say "Which computer will run Docker Desktop?"
@@ -803,7 +857,7 @@ TP=$HERE/third-party
 SL=$HERE/slicer
 note "Writing installer files to $HERE ($(free_mb "$HERE") MB free)."
 say ""
-say "Looking up what to download …"
+say "Fetching printfarm, then looking up what else to download …"
 
 # printfarm in Docker is the only way on the stick (operator 2026-12-11); the .deb has its own installer.
 
@@ -918,6 +972,7 @@ if [ "$RELEASED" = yes ]; then
     progress_start "$TGZ_SIZE" "printfarm"
     release_file "$TGZ" "$TGZ_SIZE"
     progress_end
+    TGZ_GOT=$(fsize "$HERE/$TGZ")
     note "unpacking $TGZ"
     tar -xzf "$HERE/$TGZ" -C "$HERE" || fail "could not unpack $TGZ." "The stick may be full or damaged. Try another USB stick."
   fi
@@ -967,6 +1022,22 @@ case "$SYSTEM" in
   *) fail "PRINTFARM_STICK_SYSTEM must be ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or desktop (got: $SYSTEM)." ;;
 esac
 
+# A Mac or a Windows PC: which one (PRINTFARM_STICK_DESKTOP), or the one Docker Desktop's installer is for, gives
+# the processor. "any" keeps both.
+DESKTOP=
+if [ "$SYSTEM" = desktop ]; then
+  DESKTOP=${PRINTFARM_STICK_DESKTOP:-}
+  case "${PRINTFARM_STICK_DOCKER_DESKTOP:-no}" in yes) DESKTOP=${DESKTOP:-any} ;;
+    no) ;; *) DESKTOP=${DESKTOP:-$PRINTFARM_STICK_DOCKER_DESKTOP} ;; esac
+  DESKTOP=${DESKTOP:-any}
+  case "$DESKTOP" in
+    mac-arm64) DESK_ARCH=arm64 ;; mac-amd64|windows) DESK_ARCH=amd64 ;; any) DESK_ARCH=both ;;
+    *) fail "PRINTFARM_STICK_DESKTOP must be mac-arm64, mac-amd64, windows or any (got: $DESKTOP)." ;;
+  esac
+  [ -n "${PRINTFARM_STICK_ARCH:-}" ] || PRINTFARM_STICK_ARCH=$DESK_ARCH
+fi
+[ "$SYSTEM" = desktop ] || [ -z "${PRINTFARM_STICK_DESKTOP:-}" ] \
+  || fail "PRINTFARM_STICK_DESKTOP is for a stick for a Mac or a Windows PC (PRINTFARM_STICK_SYSTEM=desktop)."
 ARCHS=${PRINTFARM_STICK_ARCH:-both}
 [ "$SYSTEM" = pios ] && ARCHS=arm64
 case "$ARCHS" in
@@ -981,10 +1052,15 @@ case "$SYSTEM $ARCHS" in
   "debian amd64") FOR_TEXT="a PC with Debian" ;;
   "pios arm64") FOR_TEXT="a Raspberry Pi with Raspberry Pi OS" ;;
   "all arm64") FOR_TEXT="a Raspberry Pi with Ubuntu or Debian" ;;
-  "desktop "*) FOR_TEXT="a Mac or a Windows PC with Docker Desktop" ;;
+  "desktop "*) case "$DESKTOP" in
+      mac-arm64) FOR_TEXT="a Mac with an Apple chip, with Docker Desktop" ;;
+      mac-amd64) FOR_TEXT="a Mac with an Intel processor, with Docker Desktop" ;;
+      windows) FOR_TEXT="a Windows PC with Docker Desktop" ;;
+      *) FOR_TEXT="a Mac or a Windows PC with Docker Desktop" ;;
+    esac ;;
   *) FOR_TEXT="Linux: $SYSTEM, $(echo "$ARCHS" | sed 's/amd64/PC/; s/arm64/ARM/; s/ / and /')" ;;
 esac
-note "For: $SYSTEM ($SETS), $ARCHS"
+note "For: $SYSTEM${SETS:+ ($SETS)}${DESKTOP:+ ($DESKTOP)}, $ARCHS"
 for A in $ARCHS; do
   ls "$BUNDLE"/printfarm-*-"$A".tar >/dev/null 2>&1 || {
     note "Note: $(basename "$BUNDLE") has no printfarm image for $A."
@@ -1043,7 +1119,23 @@ if [ "$SYSTEM" = desktop ]; then
       "Use the stick maker of 1.0.22 or newer."
   done
 fi
+# Any computer (operator 2026-12-20): the stick for all of Linux, with both processors, is also a stick for a Mac or a
+# Windows PC. They use the same printfarm folder, slicer/ and third-party/; Docker Desktop's installers leave docker/
+# alone. It only needs the files to double-click at the top.
+UNIVERSAL=no
+if [ "$SYSTEM $ARCHS" = "all amd64 arm64" ]; then
+  UNIVERSAL=yes
+  for F in install-docker.sh install-docker.ps1 printfarm-install-mac.command printfarm-install-windows.cmd; do
+    [ -f "$BUNDLE/$F" ] || UNIVERSAL=no
+  done
+  if [ "$UNIVERSAL" = yes ]; then FOR_TEXT="any computer: Linux (Ubuntu, Debian, Raspberry Pi OS), a Mac or a Windows PC"
+  else FOR_TEXT="Linux: Ubuntu, Debian and Raspberry Pi OS"; note "$(basename "$BUNDLE") has no installers for a Mac or a Windows PC: a stick for Linux only."; fi
+fi
 DD=${PRINTFARM_STICK_DOCKER_DESKTOP:-no}
+if [ "$DD" = yes ]; then
+  [ "$DESKTOP" != any ] || fail "PRINTFARM_STICK_DOCKER_DESKTOP=yes needs PRINTFARM_STICK_DESKTOP: mac-arm64, mac-amd64 or windows."
+  DD=$DESKTOP
+fi
 DD_URL= DD_NAME= DD_KB=0 DD_TODO=no DD_SIZE=0
 case "$DD" in
   no) ;;
@@ -1235,7 +1327,7 @@ if [ "$SLICER" = yes ]; then
   step "Reading what the slicer is made of, from ${SREGISTRY#https://}"
   SREF=${SLICER_IMAGE#ghcr.io/}
   img_plan slicer "$SREGISTRY" "${SREF%:*}" "${SREF##*:}" "$SLICER_IMAGE" "$SL/printfarm-slicer-$SLICER_VERSION"
-  SLICER_TODO=$(cat "$WORK/slicer.todo"); SLICER_KB=$(cat "$WORK/slicer.kb")
+  SLICER_TODO=$(cat "$WORK/slicer.todo"); SLICER_KB=$(cat "$WORK/slicer.kb"); SL_IMG_KB=$SLICER_KB
   for A in $ARCHS; do
     # Only the image this version of printfarm names by its ID (slicer.txt, in the folder's SHA256SUMS): a tag on
     # ghcr.io that now points elsewhere is refused before anything big is fetched.
@@ -1293,7 +1385,8 @@ step "What will be fetched"
 [ "$SLICER_KB" = 0 ] || note "Automatic slicing, $((SLICER_KB / 1024)) MB, to the folders slicer and third-party."
 [ "$CAM_KB" = 0 ] || note "The camera add-on, $((CAM_KB / 1024)) MB, to the folder third-party."
 note "Free space there: $((FREE_KB / 1024)) MB."
-NEED_KB=$((TOTAL_KB + ORCA_KB * 2 + SLICER_KB * 2 + CAM_KB + DD_KB + 10240))
+# Twice the images while they are put together on the stick; the AppImages and the rest once
+NEED_KB=$((TOTAL_KB + ORCA_KB * 2 + SLICER_KB + ${SL_IMG_KB:-0} + CAM_KB + DD_KB + 10240))
 if [ "$INFOLDER" = yes ]; then WHERE_TEXT="this computer"; else WHERE_TEXT=$(basename "$HERE"); fi
 [ "$FREE_KB" -gt "$NEED_KB" ] || fail "there is too little room on $WHERE_TEXT: it needs about $(gb $((NEED_KB * 1024))), and has $(gb $((FREE_KB * 1024))) free." \
   "Use a larger USB stick, fewer add-ons, or \"Choose one Linux system to save space\" (about 750 MB)."
@@ -1308,7 +1401,8 @@ say "  Add-ons:    ${ADDONS_TEXT:-none}"
 [ "$DD" = no ] || say "  Also:       Docker Desktop's installer, for $DD_FOR"
 if [ "$INFOLDER" = yes ]; then say "  Folder:     $HERE"
 else say "  USB stick:  $(basename "$HERE"), $(gb_of "$HERE" 4) GB free"; fi
-say "  Download:   about $(gb "$TOTAL_BYTES")"
+if [ "${TGZ_GOT:-0}" -gt 0 ]; then say "  Download:   about $(gb "$TOTAL_BYTES") more (printfarm itself, $(gb "$TGZ_GOT"), is fetched)"
+else say "  Download:   about $(gb "$TOTAL_BYTES")"; fi
 if [ -z "${PRINTFARM_STICK_YES:-}" ]; then
   [ "$TTY" = yes ] || fail "nobody is at the keyboard, and PRINTFARM_STICK_YES is not set."
   say ""
@@ -1507,7 +1601,9 @@ if [ "$DD_TODO" = yes ]; then
   P_LABEL="Docker Desktop's installer"
   step "Fetching Docker Desktop's installer for $DD_FOR"
   mkdir -p "$TP/docker-desktop"
+  GET_RESUME=no  # no checksum, and a "latest" address: never joined from two downloads (Kvalitet N1)
   get "$DD_URL" "$DD_FILE.part" "$((DD_KB * 1024))" || fail_net "$DD_URL"
+  GET_RESUME=yes
   if [ "$DD_SIZE" -gt 0 ] && [ "$(fsize "$DD_FILE.part")" != "$DD_SIZE" ]; then
     rm -f "$DD_FILE.part"; fail "Docker Desktop's installer came incomplete." "Run this again."
   fi
@@ -1525,7 +1621,7 @@ fi
 progress "$TOTAL_BYTES" force
 progress_end
 # The files to double-click on a Mac or a Windows PC, at the top of the stick
-if [ "$SYSTEM" = desktop ]; then
+if [ "$SYSTEM" = desktop ] || [ "$UNIVERSAL" = yes ]; then
   for F in printfarm-install-mac.command printfarm-install-windows.cmd; do cp "$BUNDLE/$F" "$HERE/$F"; done
   chmod +x "$HERE/printfarm-install-mac.command" 2>/dev/null || true
 fi
@@ -1591,9 +1687,9 @@ if [ "$INFOLDER" = yes ]; then
   say "  1. Copy all files and folders directly onto an exFAT or FAT32 USB stick:"
   say "       $HERE"
   if [ "$SYSTEM" = desktop ]; then
-    say "     printfarm-install-mac.command, printfarm-install-windows.cmd, $(basename "$BUNDLE")$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
+    say "     READ-ME-FIRST.txt, printfarm-install-mac.command, printfarm-install-windows.cmd, $(basename "$BUNDLE")$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
   else
-    say "     $INSTALLER, $(basename "$BUNDLE"), docker$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
+    say "     READ-ME-FIRST.txt, $INSTALLER$([ "$UNIVERSAL" = no ] || printf ', printfarm-install-mac.command, printfarm-install-windows.cmd'), $(basename "$BUNDLE"), docker$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
   fi
   NEXT=2
 else
@@ -1606,20 +1702,71 @@ else
   esac
   NEXT=2
 fi
-if [ "$SYSTEM" = desktop ]; then
-  say "  $NEXT. Put it in the Mac or the Windows PC. Docker Desktop must be installed and running there."
-  [ "$DD" = no ] || say "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
-  say "  $((NEXT + 1)). Double-click printfarm-install-mac.command on the stick (on a Mac),"
-  say "     or printfarm-install-windows.cmd (on a Windows PC)."
-  say ""
-  say "     It asks who must log in, then installs printfarm. It needs no internet."
-else
-  say "  $NEXT. Put it in the Linux computer. Open Terminal there, and type:"
-  say ""
-  say "       sudo sh /media/*/*/$INSTALLER"
-  say ""
-  say "     It asks before it installs anything."
-fi
+# target_steps <first number>: what to do on the printfarm machine, for the computer chosen. On the screen after the
+# first step here, and in READ-ME-FIRST.txt on the stick (operator 2026-12-20: which stick is for which computer).
+target_steps() {
+  TS=$1
+  if [ "$UNIVERSAL" = yes ]; then
+    echo "  $TS. Put it in the computer that will run printfarm. Then:"
+    echo ""
+    echo "     On Linux: open Terminal, and type:"
+    echo "       sudo sh /media/*/*/$INSTALLER"
+    echo "     It asks before it installs anything. It brings Docker too."
+    echo ""
+    echo "     On a Mac: Docker Desktop must be installed and running. Double-click printfarm-install-mac.command."
+    echo ""
+    echo "     On a Windows PC: Docker Desktop must be installed and running. Double-click printfarm-install-windows.cmd."
+    echo ""
+    echo "     It needs no internet. Docker Desktop is not on the stick: get it from docker.com first."
+    return 0
+  fi
+  case "$SYSTEM $DESKTOP" in
+    "desktop mac-"*)
+      echo "  $TS. Put it in the Mac. Docker Desktop must be installed and running there."
+      [ "$DD" = no ] || echo "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
+      echo "  $((TS + 1)). Double-click printfarm-install-mac.command on the stick." ;;
+    "desktop windows")
+      echo "  $TS. Put it in the Windows PC. Docker Desktop must be installed and running there."
+      [ "$DD" = no ] || echo "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
+      echo "  $((TS + 1)). Double-click printfarm-install-windows.cmd on the stick." ;;
+    desktop*)
+      echo "  $TS. Put it in the Mac or the Windows PC. Docker Desktop must be installed and running there."
+      [ "$DD" = no ] || echo "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
+      echo "  $((TS + 1)). Double-click printfarm-install-mac.command on the stick (on a Mac),"
+      echo "     or printfarm-install-windows.cmd (on a Windows PC)." ;;
+    *)
+      echo "  $TS. Put it in the Linux computer. Open Terminal there, and type:"
+      echo ""
+      echo "       sudo sh /media/*/*/$INSTALLER"
+      echo ""
+      echo "     It asks before it installs anything." ;;
+  esac
+  if [ "$SYSTEM" = desktop ]; then
+    echo ""
+    echo "     It asks who must log in, then installs printfarm. It needs no internet."
+  fi
+}
+target_steps "$NEXT" | while IFS= read -r TL; do say "$TL"; done
+# What the stick is for, on the stick itself: a stick in a drawer, or handed to someone else, says which computer it
+# installs on and what to do, and that another computer needs another stick.
+{
+  echo "printfarm ${RELEASE_TAG:-$(basename "$BUNDLE")}: an installer USB stick"
+  echo "Made $(date '+%Y-%m-%d %H:%M') by printfarm-stick."
+  echo ""
+  echo "This stick installs printfarm on: $FOR_TEXT."
+  echo "Add-ons on it: ${ADDONS_TEXT:-none}."
+  if [ "$SYSTEM" = desktop ]; then
+    echo "It is not for a Linux computer$([ "$DESKTOP" = any ] || printf ', or another kind of Mac or PC'). For one, make another stick with printfarm-stick."
+  elif [ "$UNIVERSAL" = no ]; then
+    echo "It is not for a Mac or a Windows PC. For one, make another stick with printfarm-stick (choice 1 or 3)."
+  fi
+  echo ""
+  echo "What to do"
+  target_steps 1
+  echo ""
+  echo "The guide, step by step: $GUIDE"
+  echo "What was downloaded and checked: printfarm-stick.txt"
+} > "$HERE/READ-ME-FIRST.txt" 2>/dev/null || note "could not write READ-ME-FIRST.txt"
 say ""
 say "The guide, step by step: $GUIDE"
 if [ "$LOGHOME" = "$HERE" ]; then

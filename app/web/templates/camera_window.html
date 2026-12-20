@@ -1,0 +1,22 @@
+<!doctype html>
+{# One printer's camera in a window of its own (docs/features/camera-addon.md, decision 6): live where the printer has
+   it, else the still picture every 10 s. An ordinary page of the app: the same login, roles and CSP. #}
+<html lang="{{ lang }}"{% if farm_palette %} data-palette="{{ farm_palette }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ t('camera.window_title', name=printer_name) }} · {{ t('app.title') }}</title>
+  <script src="{{ asset('js/theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+  <script src="{{ asset('js/camview.js') }}" defer></script>
+  <script src="{{ asset('js/camera_window.js') }}" defer></script>
+</head>
+<body class="cam-window" data-pid="{{ pid }}" data-name="{{ printer_name }}" data-live="{{ 1 if live_on else 0 }}" data-untried="{{ 1 if untried else 0 }}">
+  <script type="application/json" id="i18n">{{ bundle | tojson }}</script>
+  <header class="cam-window-head">
+    <h1 id="camName">{{ printer_name }}</h1>
+    <p class="cam-window-state" id="camState" aria-live="polite"></p>
+  </header>
+  <main id="camMain"></main>
+</body>
+</html>

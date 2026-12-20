@@ -168,7 +168,8 @@ slicer_step() {
       return 0
     fi
     if [ "$SNEW" = "$SOLD" ] && is_pinned "$SIMG:$SOLD" "$PIN"; then
-      [ "$mode" = auto ] || sstatus skipped "$SOLD" "$SNEW" "The slicer is already $SNEW."
+      # Also after an app update: a message from an earlier run must not outlive the slicer it was about
+      sstatus skipped "$SOLD" "$SNEW" "The slicer is already $SNEW."
       return 0
     fi
   fi

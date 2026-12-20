@@ -61,6 +61,25 @@
     <dt>{{ t('addons.fetched') }}</dt><dd>{{ t('addons.camera_fetched_deb') if way == 'deb' else t('addons.camera_fetched') }}</dd>
   </dl>
   {% if camera.state == 'down' %}<p class="note">{{ t('addons.camera_broken', path=camera.path) }}</p>{% endif %}
+  {% if streams %}
+  <form method="post" action="/admin/addons/camera-streams" class="addon-streams">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="camStreams">{{ t('addons.camera_streams') }}</label>
+    <p class="muted small" id="camStreamsHelp">{{ t('addons.camera_streams_help') }} {{ t('addons.camera_streams_session') }}
+      {% if streams.source == 'env' %}{{ t('addons.camera_streams_env', n=streams.limit) }}{% else %}{{ t('addons.camera_streams_default', n=streams.default) }}{% endif %}
+      {{ t('addons.camera_streams_now', used=streams.used, limit=streams.limit) }}
+      {{ t('addons.camera_streams_sizes', w=streams.sizes.full[0], fps=dec('%g' % streams.sizes.full[1]), sw=streams.sizes.small[0], sfps=dec('%g' % streams.sizes.small[1])) }}</p>
+    <div class="addon-streams-row">
+      <input type="number" id="camStreams" name="streams" min="0" max="64" step="1" inputmode="numeric"
+             value="{{ streams_typed if streams_typed is defined else (streams.limit if streams.source == 'saved' else '') }}"
+             placeholder="{{ streams.default }}" aria-describedby="camStreamsHelp{% if streams_error %} camStreamsErr{% endif %}"
+             {% if streams_error %}aria-invalid="true"{% endif %} {% if streams.source == 'env' %}disabled{% endif %}>
+      <button type="submit" class="btn" {% if streams.source == 'env' %}disabled{% endif %}>{{ t('act.save') }}</button>
+    </div>
+    {% if streams_error %}<p class="error" id="camStreamsErr" role="alert">{{ t('addons.camera_streams_bad') }}</p>{% endif %}
+    {% if streams_saved %}<p class="muted small" role="status">{{ t('addons.camera_streams_saved') }}</p>{% endif %}
+  </form>
+  {% endif %}
   {% if camera.state != 'ok' %}
   {% set a = add_camera %}
   {% if a.dev or a.by_hand %}

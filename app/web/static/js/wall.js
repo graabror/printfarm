@@ -1896,7 +1896,7 @@
       (canOperate ? '<button type="button" class="btn" data-act="unqueue" data-rid="' + esc(String(p.next_request)) + '" data-file="' + esc(p.next_file || "") + '">' +
       esc(t("detail.unqueue")) + "…</button>" : "") + "</section>" : "";
     var status = '<section class="pd-status">' +
-      (p.thumb && running ? '<span class="jb-img pd-img"><img class="pd-thumb" alt="" src="' + esc(p.thumb) + '">' + modelVisual(p, 28, "jb-model") + "</span>" : "") +
+      (p.thumb && running ? '<img class="pd-thumb" alt="" src="' + esc(p.thumb) + '">' : "") +
       '<div class="pd-status-main"><p class="pd-state">' + esc(stateText(p)) + stageSpan(p) +
       (p.stale ? ' · <span class="stale" title="' + esc(t("tile.stale_help", { time: seenAt(p) })) + '">' + esc(t("tile.seen_at", { time: seenAt(p) })) + "</span>" : "") + "</p>" + job + progress + "</div></section>" + cause;
 
@@ -1986,7 +1986,7 @@
     $drawer.setAttribute("data-printer", p.id);  // feedback: which printer the panel shows
     var camOpen = cam.id === p.id && cam.where === "panel";
     $drawer.innerHTML = head + status + next + actions + (camOpen ? '<div class="pd-cam-slot"></div>' : "") + now + details + danger;
-    if (camOpen) $drawer.querySelector(".pd-cam-slot").appendChild(cam.fig);
+    if (camOpen) { $drawer.querySelector(".pd-cam-slot").appendChild(cam.fig); cam.view.setLiveOn(!!p.live); }
     if (wasOpen) $drawer.querySelector(".pd-details").open = true;
     applyStyles($drawer);
     $drawer.hidden = false;
@@ -2018,54 +2018,21 @@
   }
 
   // --- camera ------------------------------------------------------------------------
-  // One image at a time. Fetched every 10 seconds while it is shown, and not when the tab is hidden. The
-  // server caches the image, so several screens watching the same printer share one fetch.
-  var cam = { id: null, where: null, timer: null, fig: null, img: null, cap: null, dialog: null };
-  (function () {
-    cam.fig = document.createElement("figure");
-    cam.fig.className = "cam";
-    cam.img = document.createElement("img");
-    cam.img.decoding = "async";
-    cam.cap = document.createElement("figcaption");
-    cam.cap.setAttribute("aria-live", "polite");
-    cam.fig.appendChild(cam.img);
-    cam.fig.appendChild(cam.cap);
-    cam.img.addEventListener("load", function () {
-      cam.fig.classList.remove("cam-err");
-      var d = new Date();
-      cam.cap.textContent = t("camera.updated", { time: [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, "0"); }).join(":") });
-    });
-    cam.img.addEventListener("error", function () {
-      if (!cam.id) return;
-      var url = "/api/printers/" + encodeURIComponent(cam.id) + "/camera";
-      fetch(url).then(function (r) { return r.json(); })
-        .then(function (d) { cam.cap.textContent = d.text || t("camera.err"); })
-        .catch(function () { cam.cap.textContent = t("camera.err"); });
-      cam.fig.classList.add("cam-err");
-    });
-  })();
-  function camLoad() {
-    if (!cam.id || document.hidden) return;
-    cam.img.src = "/api/printers/" + encodeURIComponent(cam.id) + "/camera?t=" + Date.now();
-  }
+  // One picture at a time (camview.js): the still picture every 10 seconds, and where the printer has it a Live button
+  // beside it, in the panel and in the picture the tile's camera icon opens (operator 2026-12-20: live only as a
+  // further step once the picture is open, never on the tile itself), with "Open in window".
+  var cam = { id: null, where: null, dialog: null, view: window.PfCamView({ t: t, window: true }) };
+  cam.fig = cam.view.fig;
   function camStart(id, where) {
     camStop();
     var p = tiles[id];
     cam.id = id; cam.where = where;
-    cam.img.alt = t("camera.alt", { name: p ? p.name : id });
-    cam.img.removeAttribute("src");
-    cam.fig.classList.remove("cam-err");
-    cam.cap.textContent = t("camera.loading");
-    camLoad();
-    cam.timer = setInterval(camLoad, 10000);
+    cam.view.start(id, p ? p.name : id, !!(p && p.live), false, !!(p && p.live_untried));
   }
   function camStop() {
-    clearInterval(cam.timer);
-    cam.timer = null; cam.id = null; cam.where = null;
-    cam.img.removeAttribute("src");
-    if (cam.fig.parentNode) cam.fig.parentNode.removeChild(cam.fig);
+    cam.view.stop();
+    cam.id = null; cam.where = null;
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) camLoad(); });
   function camDialog(id) {
     var p = tiles[id];
     if (!p) return;

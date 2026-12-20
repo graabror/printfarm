@@ -20,6 +20,26 @@
         </td>
         {% if can_edit %}<td class="stock-edit-cell"><button type="button" class="btn link stock-edit">{{ t('stock.edit') }}</button></td>{% endif %}
 {% endmacro %}
+{# A tick box for "Remove selected…" (feedback farm-50): in the row, tied to the form above the list by form=. #}
+{% macro pick_cell(r, label) %}
+        {% if can_edit %}<td class="stock-pick"><input type="checkbox" name="row" value="{{ r.item_id }}:{{ r.loc_id }}" form="removeSelForm" aria-label="{{ t('stock.pick', row=label) }}"></td>{% endif %}
+{% endmacro %}
+{% macro pick_head() %}
+        {% if can_edit %}<th class="stock-pick"><span class="visually-hidden">{{ t('stock.pick_col') }}</span></th>{% endif %}
+{% endmacro %}
+{% macro remove_bar() %}
+    {% if can_edit %}
+    <form method="post" action="/stock/remove-selected" id="removeSelForm" class="stock-selbar"
+          data-confirm="{{ t('stock.remove_sel_confirm' ~ ('_part' if tab == 'parts' else ''), n='…', stocked='…') }}" data-confirm-danger data-confirm-ok="{{ t('stock.remove_sel_ok') }}"
+          data-text="{{ t('stock.remove_sel_confirm' ~ ('_part' if tab == 'parts' else '')) }}" data-empty="{{ t('stock.remove_sel_confirm_empty') }}"
+          data-count="{{ t('stock.sel_n') }}" data-max="{{ remove_max }}" data-too-many="{{ t('stock.err.remove_many', n=remove_max) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
+      <label class="check stock-pick-all-label" hidden><input type="checkbox" class="stock-pick-all"> {{ t('stock.pick_all') }}</label>
+      <span class="muted tnum" id="stockSelN" aria-live="polite">{{ t('stock.sel_none') }}</span>
+      <button type="submit" class="btn danger">{{ t('stock.remove_sel') }}</button>
+    </form>
+    {% endif %}
+{% endmacro %}
 {% block main %}
 {% set parts = tab == 'parts' %}
 {% set sfx = '_part' if parts else '' %}
@@ -84,14 +104,15 @@
       {% if flt.low %}<input type="hidden" name="low" value="1">{% endif %}
       <input type="search" name="q" value="{{ flt.q }}" placeholder="{{ t('stock.search' ~ sfx) }}" aria-label="{{ t('stock.search' ~ sfx) }}">
       <button type="button" class="btn stock-filter-btn" aria-expanded="false" aria-controls="stockFacets">{{ t('files.filter') }}{% if data.active %} ({{ data.active }}){% endif %}</button>
-      <span class="muted tnum">{% if parts %}{{ t('stock.sum_part', n=data.count) }}{% else %}{{ t('stock.sum', n=data.spools, kg=dec(('%.1f' % (data.grams / 1000)).replace('.0', ''))) }}{% endif %}</span>
+      <span class="muted tnum">{% if parts %}{% if data.units|length > 1 %}{{ t('stock.sum_lines', n=data.lines) }}{% elif data.units and data.units[0] %}{{ t('stock.sum_unit', n=data.count, unit=data.units[0]) }}{% else %}{{ t('stock.sum_part', n=data.count) }}{% endif %}{% else %}{{ t('stock.sum', n=data.spools, kg=dec(('%.1f' % (data.grams / 1000)).replace('.0', ''))) }}{% endif %}</span>
     </form>
 
+    {% if data.rows %}{{ remove_bar() }}{% endif %}
     {% if data.rows and parts %}
     <div class="table-wrap">
     <table class="table stock-table">
       <thead><tr>
-        <th>{{ t('stock.col.part') }}</th><th>{{ t('stock.col.kind') }}</th><th>{{ t('stock.col.fits') }}</th><th>{{ t('stock.col.part_no') }}</th>
+        {{ pick_head() }}<th>{{ t('stock.col.part') }}</th><th>{{ t('stock.col.kind') }}</th><th>{{ t('stock.col.fits') }}</th><th>{{ t('stock.col.part_no') }}</th>
         <th>{{ t('stock.col.location') }}</th>
         <th class="num">{{ t('stock.col.qty') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('stock.edit_col') }}</span></th>{% endif %}
       </tr></thead>
@@ -103,6 +124,7 @@
           data-kind="{{ kind_text(r.category) }}" data-type="{{ r.type or '' }}" data-supplier="{{ r.supplier or '' }}"
           data-unit="{{ r.unit or '' }}" data-price="{{ '' if r.price is none else dec('%g' % r.price) }}"
           data-top="{{ '' if r.order_up_to is none else r.order_up_to }}">
+        {{ pick_cell(r, r.name ~ ' · ' ~ r.loc_name) }}
         <td class="stock-color"><a href="/stock/i/{{ r.item_id }}">{{ r.name }}</a>{% if r.type %} <span class="muted">· {{ r.type }}</span>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}</td>
         <td class="wide-only">{{ kind_text(r.category) }}</td>
         <td class="wide-only">{% for m in r.fits %}<span class="chip">{{ m }}</span> {% else %}<span class="chip">{{ t('stock.fits_all') }}</span>{% endfor %}</td>
@@ -124,7 +146,7 @@
     <div class="table-wrap">
     <table class="table stock-table">
       <thead><tr>
-        <th>{{ t('stock.col.color') }}</th><th>{{ t('stock.col.maker') }}</th><th>{{ t('stock.col.material') }}</th>
+        {{ pick_head() }}<th>{{ t('stock.col.color') }}</th><th>{{ t('stock.col.maker') }}</th><th>{{ t('stock.col.material') }}</th>
         <th>{{ t('stock.col.spool') }}</th><th>{{ t('stock.col.location') }}</th>
         <th class="num">{{ t('stock.col.qty') }}</th>{% if can_edit %}<th><span class="visually-hidden">{{ t('stock.edit_col') }}</span></th>{% endif %}
       </tr></thead>
@@ -135,6 +157,7 @@
           data-spool="{{ r.spool_g }}" data-low="{{ '' if r.low_below is none else r.low_below }}" data-qty="{{ r.qty }}"
           data-supplier="{{ r.supplier or '' }}" data-part-no="{{ r.part_no or '' }}" data-note="{{ r.note or '' }}"
           data-price="{{ '' if r.price is none else dec('%g' % r.price) }}" data-top="{{ '' if r.order_up_to is none else r.order_up_to }}">
+        {{ pick_cell(r, (r.color_name or t('stock.unknown')) ~ ' · ' ~ r.maker ~ ' · ' ~ r.material ~ ' · ' ~ spool(r.spool_g) ~ ' · ' ~ r.loc_name) }}
         <td class="stock-color">{{ swatch(r.color_hex, true) }} <a href="/stock/i/{{ r.item_id }}">{% if r.color_name %}{{ r.color_name }}{% else %}<span class="muted">{{ t('stock.unknown') }}</span>{% endif %}</a></td>
         <td class="wide-only">{{ r.maker }}</td>
         <td class="wide-only">{{ r.material }}</td>

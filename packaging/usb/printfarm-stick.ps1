@@ -22,7 +22,8 @@
 # without a BOM as ANSI).
 # Settings: -System (ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or desktop, default
 # all), -Arch (amd64, arm64 or both, default both), -Orca (no or yes, default no), -Slicer (yes or no, default yes),
-# -Camera (yes or no, default yes), -DockerDesktop (no, mac-arm64, mac-amd64 or windows, default no), -Dest and -Yes.
+# -Camera (yes or no, default yes), -Desktop (mac-arm64, mac-amd64, windows or any: which Mac or Windows PC, for
+# -System desktop), -DockerDesktop (no, yes for that computer, mac-arm64, mac-amd64 or windows, default no), -Dest and -Yes.
 # For a Mac or a Windows PC (-System desktop, operator 2026-12-18): no Docker packages; the installers of the one-line
 # way and the files to double-click, printfarm-install-mac.command and printfarm-install-windows.cmd, at the top.
 # Keep it in step with printfarm-stick.sh.
@@ -32,6 +33,7 @@ param(
   [string]$Orca = $env:PRINTFARM_STICK_ORCA,
   [string]$Slicer = $env:PRINTFARM_STICK_SLICER,
   [string]$Camera = $env:PRINTFARM_STICK_CAMERA,
+  [string]$Desktop = $env:PRINTFARM_STICK_DESKTOP,
   [string]$DockerDesktop = $env:PRINTFARM_STICK_DOCKER_DESKTOP,
   [string]$Way = $env:PRINTFARM_STICK_WAY,
   [string]$Dest = $env:PRINTFARM_STICK_DEST,
@@ -45,7 +47,8 @@ if ($Help) {
     '',
     '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1',
     '',
-    'Run it on a Windows PC that is online. It asks which computer will run printfarm (press Enter for Linux),',
+    'Run it on a Windows PC that is online. It asks which computer will run printfarm (press Enter for any:',
+    'Linux, a Mac or a Windows PC),',
     'and the add-ons as a list (press Enter for automatic slicing and the camera add-on, not OrcaSlicer in the browser),',
     'then fetches what they need, checked against their checksums:',
     '  printfarm-install-linux.sh, printfarm-docker-<version>\   printfarm, from its release page',
@@ -57,8 +60,9 @@ if ($Help) {
     '',
     'For a Mac or a Windows PC (choice 3, or -System desktop): printfarm runs in Docker Desktop there, which must be',
     'installed first. The stick gets printfarm and the add-ons, as for Linux, and printfarm-install-mac.command and',
-    'printfarm-install-windows.cmd to double-click. Docker Desktop''s installer only when asked',
-    '(-DockerDesktop mac-arm64, mac-amd64 or windows).',
+    'printfarm-install-windows.cmd to double-click. It asks which one (-Desktop mac-arm64, mac-amd64, windows, or any',
+    'for all of them), and fetches the add-ons for that computer''s processor only. Docker Desktop''s installer only',
+    'when asked (-DockerDesktop yes for that computer, or mac-arm64, mac-amd64 or windows).',
     '',
     'A smaller stick for one kind of computer (about 750 MB): choose "Choose one Linux system to save space", or say which, for example',
     '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1 -System ubuntu -Arch amd64',
@@ -137,9 +141,9 @@ Log "printfarm-stick, started $((Get-Date).ToString('yyyy-MM-dd HH:mm zzz')), on
 # One line with the share done, the amount, and the time left once there is a speed to go by, and under it what
 # is being fetched now. At the keyboard it is redrawn in place, at most once a second; in a log, a line every 10 %.
 $script:PTotal = [long]0; $script:PDone = [long]0; $script:PT0 = Get-Date; $script:PLabel = ''
-$script:PDrawn = $false; $script:PStep = -1; $script:PLast = [DateTime]::MinValue; $script:PTop = 0
+$script:PDrawn = $false; $script:PStep = -1; $script:PLast = [DateTime]::MinValue; $script:PTop = 0; $script:PBase = [long]0
 function ProgressStart([long]$Total, [string]$Label) {
-  $script:PTotal = $Total; $script:PDone = 0; $script:PT0 = Get-Date; $script:PLabel = $Label; $script:PStep = -1
+  $script:PTotal = $Total; $script:PDone = 0; $script:PT0 = Get-Date; $script:PLabel = $Label; $script:PStep = -1; $script:PBase = [long]0
 }
 function ProgressEnd { if ($script:PDrawn) { Write-Host ''; $script:PDrawn = $false } }
 function Amount([long]$Done, [long]$Total) {
@@ -157,8 +161,9 @@ function Progress([long]$Done, [switch]$Force) {
     if ($script:PTotal -gt 0) { $pct = [Math]::Min(100, [int][Math]::Floor($Done * 100 / $script:PTotal)) }
     $left = ''
     $e = ($now - $script:PT0).TotalSeconds
-    if ($e -ge 10 -and $Done -gt 0 -and $script:PTotal -gt $Done) {
-      $s = ($script:PTotal - $Done) * $e / $Done
+    # The time left goes by the speed since PT0, from PBase bytes: both start again when a download does
+    if ($e -ge 10 -and $Done -gt $script:PBase -and $script:PTotal -gt $Done) {
+      $s = ($script:PTotal - $Done) * $e / ($Done - $script:PBase)
       if ($s -lt 60) { $left = 'less than a minute left' } else { $left = "about $([Math]::Ceiling($s / 60)) min left" }
     }
     if ($pct -ge 0) {
@@ -179,6 +184,33 @@ function Progress([long]$Done, [switch]$Force) {
     $script:PStep = $st
     Write-Host ('  {0} %  {1}  (now: {2})' -f ($st * 10), (Amount $Done $script:PTotal), $script:PLabel)
   }
+}
+# TargetSteps <first number>: what to do on the printfarm machine, for the computer chosen. On the screen after the
+# first step, and in READ-ME-FIRST.txt on the stick (operator 2026-12-20: which stick is for which computer).
+function TargetSteps([int]$n) {
+  $l = @()
+  if ($Universal) {
+    $l += "  $n. Put it in the computer that will run printfarm. Then:", '', '     On Linux: open Terminal, and type:',
+      '       sudo sh /media/*/*/printfarm-install-linux.sh', '     It asks before it installs anything. It brings Docker too.', '',
+      '     On a Mac: Docker Desktop must be installed and running. Double-click printfarm-install-mac.command.', '',
+      '     On a Windows PC: Docker Desktop must be installed and running. Double-click printfarm-install-windows.cmd.', '',
+      '     It needs no internet. Docker Desktop is not on the stick: get it from docker.com first.'
+    return $l
+  }
+  if ($System -ne 'desktop') {
+    $l += "  $n. Put it in the Linux computer. Open Terminal there, and type:", '', '       sudo sh /media/*/*/printfarm-install-linux.sh', '', '     It asks before it installs anything.'
+    return $l
+  }
+  $where = switch -Wildcard ($Desktop) { 'mac-*' { 'the Mac' } 'windows' { 'the Windows PC' } default { 'the Mac or the Windows PC' } }
+  $l += "  $n. Put it in $where. Docker Desktop must be installed and running there."
+  if ($DdName) { $l += "     Its installer is on the stick: third-party/docker-desktop/$DdName" }
+  switch -Wildcard ($Desktop) {
+    'mac-*' { $l += "  $($n + 1). Double-click printfarm-install-mac.command on the stick." }
+    'windows' { $l += "  $($n + 1). Double-click printfarm-install-windows.cmd on the stick." }
+    default { $l += "  $($n + 1). Double-click printfarm-install-mac.command on the stick (on a Mac),", '     or printfarm-install-windows.cmd (on a Windows PC).' }
+  }
+  $l += '', '     It asks who must log in, then installs printfarm. It needs no internet.'
+  return $l
 }
 function Gb([long]$Bytes) { if ($Bytes -ge 1GB) { return ('{0:0.0} GB' -f ($Bytes / 1GB)) } return "$([Math]::Floor($Bytes / 1MB) + 1) MB" }
 
@@ -229,12 +261,13 @@ $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan  # a big file takes long
 # that brings nothing for 60 s is cancelled, so that a stalled download reaches the wait-and-retry of Download
 # (Kvalitet 2026-12-18); the timer starts again after each part.
 $StallSeconds = 60
-function Save($Res, [string]$Path) {
+function Save($Res, [string]$Path, [long]$From = 0) {
   $in = $Res.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-  $file = [IO.File]::Create($Path)
+  if ($From -gt 0) { $file = New-Object IO.FileStream $Path, ([IO.FileMode]::Append), ([IO.FileAccess]::Write) }
+  else { $file = [IO.File]::Create($Path) }
   try {
     $buf = New-Object byte[] 262144
-    $got = [long]0
+    $got = $From
     while ($true) {
       $cts = New-Object Threading.CancellationTokenSource
       $cts.CancelAfter([TimeSpan]::FromSeconds($StallSeconds))
@@ -248,12 +281,20 @@ function Save($Res, [string]$Path) {
     }
   } finally { $file.Dispose(); $in.Dispose(); $Res.Dispose() }
 }
-function Fetch([string]$Url, [string]$Path) {
-  # Returns $true when the file is fetched. Never throws: the caller says what went wrong.
+function Fetch([string]$Url, [string]$Path, [switch]$Resume) {
+  # Returns $true when the file is fetched. Never throws: the caller says what went wrong. -Resume asks for the rest
+  # of a file begun; a server that sends the whole file instead starts it again (the checksum after says if it is right).
   try {
-    $res = $client.GetAsync($Url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    $req = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::Get), $Url
+    $from = [long]0
+    if ($Resume -and (Test-Path -LiteralPath $Path)) {
+      $from = (Get-Item -LiteralPath $Path).Length
+      if ($from -gt 0) { $req.Headers.Range = New-Object System.Net.Http.Headers.RangeHeaderValue $from, $null }
+    }
+    $res = $client.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
     if (-not $res.IsSuccessStatusCode) { $res.Dispose(); return $false }
-    Save $res $Path
+    if ([int]$res.StatusCode -ne 206) { $from = 0 }
+    Save $res $Path $from
     return $true
   } catch { return $false }
 }
@@ -286,12 +327,34 @@ function FailNet([string]$Url) {
   Fail "the download stopped: this computer lost the internet, or $(Site $Url) did not answer.",
     'Files already fetched are kept. Run this again when the computer is online.'
 }
-# Download: three tries; then, at the keyboard, Enter tries again. $Reg: through the registry (with its token).
-function Download([string]$Url, [string]$Path, [bool]$Reg = $false) {
+# Again: a download broke off and is tried again. Said on the screen for a big file that had begun, always in the
+# log; the time left then goes by the new speed only (install test 2026-12-20: "0 %, about 137581 min left").
+function Again([string]$Path, [bool]$Resume) {  # $Resume: whether the next try goes on from where this one stopped
+  $got = if (Test-Path -LiteralPath $Path) { (Get-Item -LiteralPath $Path).Length } else { [long]0 }
+  Log "the download of $(Split-Path -Leaf $Path) stopped at $got bytes; trying again ($(if ($Resume) { 'resume' } else { 'over' }))"
+  if ($got -gt 0 -and $script:PTotal -ge 2MB) {
+    ProgressEnd
+    # "from where it stopped" only when the next try does so (Kvalitet N2)
+    if ($Resume) { Say "The download broke off at $(Gb $got). Trying again, from where it stopped." }
+    else { Say "The download broke off at $(Gb $got). Trying again." }
+  }
+  $script:PT0 = Get-Date; $script:PBase = $script:PDone
+  if ($Resume) { $script:PBase = $script:PDone + $got }
+}
+# Download: three tries, the second from where the first stopped; then, at the keyboard, Enter tries again. $Reg:
+# through the registry (with its token), never resumed. $NoResume: never from where it stopped, for a file with no
+# checksum at a moving address, where a resume could join two versions (Docker Desktop's installer, Kvalitet N1).
+function Download([string]$Url, [string]$Path, [bool]$Reg = $false, [bool]$NoResume = $false) {
   while ($true) {
     for ($t = 0; $t -lt 3; $t++) {
+      $resume = ($t -eq 1) -and -not $Reg -and -not $NoResume
       if ($Reg) { if (RegSave $Url $Path $false) { return $true } }
-      elseif (Fetch $Url $Path) { return $true }
+      elseif (Fetch $Url $Path -Resume:$resume) { return $true }
+      if ($t -lt 2) {
+        $next = ($t -eq 0) -and -not $Reg -and -not $NoResume
+        Again $Path $next
+        if (-not $next) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
+      }
       Start-Sleep -Seconds 1
     }
     Log "could not fetch $Url"
@@ -385,13 +448,27 @@ if ($Tty -and -not $System -and -not $Arch) {
     Say 'Which computer will run printfarm?'
     Say 'The computer that gets the stick, not this one.'
     Say ''
-    Say '  1) Linux: include Ubuntu, Debian and Raspberry Pi OS (recommended)'
-    Say '     You need not know which. The stick brings Docker too.'
+    Say '  1) Any computer: Linux, a Mac or a Windows PC (recommended)'
+    Say '     You need not know which. The stick brings Docker for Linux; a Mac or a Windows PC needs Docker Desktop.'
     Say '  2) Choose one Linux system to save space'
     Say '  3) A Mac or a Windows PC with Docker Desktop'
     Say '     Docker Desktop must be installed there first.'
     $q = Ask 3 1
-    if ($q -eq 3) { $System = 'desktop'; break }
+    if ($q -eq 3) {
+      # Which one: the add-ons are then fetched for its processor only (about 450 MB less), and the end names its
+      # installer (operator 2026-12-20)
+      Say ''
+      Say 'Which one?'
+      Say '  1) A Mac with an Apple chip (M1 or newer)'
+      Say '  2) A Mac with an Intel processor'
+      Say '  3) A Windows PC'
+      Say '  4) Not sure, or more than one: the stick then works on all of them (about 450 MB more)'
+      $w = Ask 4 0 0 'Press Enter to go back.'
+      if ($w -eq 0) { continue }
+      $Desktop = @('', 'mac-arm64', 'mac-amd64', 'windows', 'any')[[int]$w]
+      $System = 'desktop'
+      break
+    }
     if ($q -ne 2) { break }
     Say ''
     Say 'Which kind?'
@@ -451,7 +528,9 @@ if ($System -eq 'desktop') {
     Say 'Docker Desktop is Docker''s, not printfarm''s. Docker''s own terms say who may use it for free and who needs a'
     Say 'paid subscription: https://www.docker.com/legal/docker-subscription-service-agreement/'
     $DockerDesktop = 'no'
-    if ((AskYesNo 'n' 'Put the Docker Desktop installer on the stick?') -eq 'yes') {
+    $ddYes = (AskYesNo 'n' 'Put the Docker Desktop installer on the stick?') -eq 'yes'
+    if ($ddYes -and $Desktop -and $Desktop -ne 'any') { $DockerDesktop = $Desktop; $ddYes = $false }
+    if ($ddYes) {
       Say ''
       Say 'Which computer will run Docker Desktop?'
       Say '  1) A Mac with an Apple chip (M1 or newer)'
@@ -619,7 +698,7 @@ $InFolder = ($Here -eq $ToolDir) -or -not @(Sticks | Where-Object {
   ($Here.TrimEnd('\') + '\').StartsWith($_.Path.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })
 Note "Writing installer files to $Here ($(FreeMb $Here) MB free)."
 Say ''
-Say "Looking up what to download $Dots"
+Say "Fetching printfarm, then looking up what else to download $Dots"
 
 # --- printfarm in Docker is the only way on the stick (operator 2026-12-11) ------------------------------------
 # The .deb has its own installer, printfarm-deb-installer.sh, which needs no stick tool.
@@ -751,6 +830,7 @@ if ($Released) {
     ProgressStart $tgzSize 'printfarm'
     ReleaseFile $tgz
     ProgressEnd
+    $script:TgzGot = (Get-Item -LiteralPath (Join-Path $Here $tgz)).Length
     Note "unpacking $tgz"
     & tar -xzf (Join-Path $Here $tgz) -C $Here
     if ($LASTEXITCODE -ne 0) { Fail "could not unpack $tgz.", 'The stick may be full or damaged. Try another USB stick.' }
@@ -803,6 +883,17 @@ switch ($System) {
   'desktop' { $Sets = @() }  # Docker Desktop is there already: no Docker packages
   default { Fail "-System must be ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or desktop (got: $System)." }
 }
+# A Mac or a Windows PC: which one (-Desktop), or the one Docker Desktop's installer is for, gives the processor.
+# "any" keeps both.
+if ($System -eq 'desktop') {
+  if (-not $Desktop -and $DockerDesktop -and $DockerDesktop -notin @('no', 'yes')) { $Desktop = $DockerDesktop }
+  if (-not $Desktop) { $Desktop = 'any' }
+  switch ($Desktop) {
+    'mac-arm64' { $deskArch = 'arm64' } 'mac-amd64' { $deskArch = 'amd64' } 'windows' { $deskArch = 'amd64' } 'any' { $deskArch = 'both' }
+    default { Fail "-Desktop must be mac-arm64, mac-amd64, windows or any (got: $Desktop)." }
+  }
+  if (-not $Arch) { $Arch = $deskArch }
+} elseif ($Desktop) { Fail '-Desktop is for a stick for a Mac or a Windows PC (-System desktop).' }
 if ($System -eq 'pios') { $Arch = 'arm64' }
 if (-not $Arch) { $Arch = 'both' }
 switch ($Arch) {
@@ -818,10 +909,15 @@ switch ("$System $Arch") {
   'debian amd64' { $ForText = 'a PC with Debian' }
   'pios arm64' { $ForText = 'a Raspberry Pi with Raspberry Pi OS' }
   'all arm64' { $ForText = 'a Raspberry Pi with Ubuntu or Debian' }
-  { $_ -like 'desktop *' } { $ForText = 'a Mac or a Windows PC with Docker Desktop'; break }
+  { $_ -like 'desktop *' } {
+    $ForText = switch ($Desktop) { 'mac-arm64' { 'a Mac with an Apple chip, with Docker Desktop' } 'mac-amd64' { 'a Mac with an Intel processor, with Docker Desktop' }
+      'windows' { 'a Windows PC with Docker Desktop' } default { 'a Mac or a Windows PC with Docker Desktop' } }
+    break
+  }
   default { $ForText = "Linux: $System, $((($Archs -join ' and ') -replace 'amd64', 'PC') -replace 'arm64', 'ARM')" }
 }
-Note "For: $System ($($Sets -join ' ')), $($Archs -join ' ')"
+$forSets = if ($Sets.Count) { " ($($Sets -join ' '))" } elseif ($Desktop) { " ($Desktop)" } else { '' }
+Note "For: $System$forSets, $($Archs -join ' ')"
 foreach ($a in $Archs) {
   if (-not (Get-ChildItem -LiteralPath $Bundle.FullName -Filter "printfarm-*-$a.tar")) {
     Note "Note: $($Bundle.Name) has no printfarm image for $a."
@@ -838,7 +934,23 @@ if ($System -eq 'desktop') {
     }
   }
 }
+# Any computer (operator 2026-12-20): the stick for all of Linux, with both processors, is also a stick for a Mac or a
+# Windows PC. They use the same printfarm folder, slicer\ and third-party\; Docker Desktop's installers leave docker\
+# alone. It only needs the files to double-click at the top.
+$Universal = $false
+if ("$System $Arch" -eq 'all both') {
+  $Universal = $true
+  foreach ($f in 'install-docker.sh', 'install-docker.ps1', 'printfarm-install-mac.command', 'printfarm-install-windows.cmd') {
+    if (-not (Test-Path -LiteralPath (Join-Path $Bundle.FullName $f))) { $Universal = $false }
+  }
+  if ($Universal) { $ForText = 'any computer: Linux (Ubuntu, Debian, Raspberry Pi OS), a Mac or a Windows PC' }
+  else { Note "$($Bundle.Name) has no installers for a Mac or a Windows PC: a stick for Linux only." }
+}
 if (-not $DockerDesktop) { $DockerDesktop = 'no' }
+if ($DockerDesktop -eq 'yes') {
+  if (-not $Desktop -or $Desktop -eq 'any') { Fail '-DockerDesktop yes needs -Desktop: mac-arm64, mac-amd64 or windows.' }
+  $DockerDesktop = $Desktop
+}
 $DdUrl = ''; $DdName = ''; $DdFor = ''
 switch ($DockerDesktop) {
   'no' { }
@@ -1043,12 +1155,13 @@ try {
   }
   $SlicerTodo = @()
   $AppTodo = @()
-  $slicerBytes = [long]0
+  $slicerBytes = [long]0; $slImgBytes = [long]0
   if ($Slicer -eq 'yes') {
     Step "Reading what the slicer is made of, from $($SRegistry -replace '^https://', '')"
     $sref = $SlicerImage -replace '^ghcr\.io/', ''
     $SlicerTodo = ImgPlan 'slicer' $SRegistry ($sref -replace ':[^:]*$', '') $SlicerVersion $SlicerImage (Join-Path $Sl "printfarm-slicer-$SlicerVersion")
     foreach ($o in $SlicerTodo) { $slicerBytes += $o.Bytes }
+    $slImgBytes = $slicerBytes
     foreach ($a in $Archs) {
       # Only the image this version of printfarm names by its ID (slicer.txt, in the folder's SHA256SUMS).
       $found = ([IO.File]::ReadAllText((Join-Path $Work "slicer.$a.manifest")) | ConvertFrom-Json).config.digest
@@ -1114,7 +1227,8 @@ try {
   if ($slicerBytes -gt 0) { Note "Automatic slicing, $([int]($slicerBytes / 1MB)) MB, to the folders slicer and third-party." }
   if ($camBytes -gt 0) { Note "The camera add-on, $([int]($camBytes / 1MB)) MB, to the folder third-party." }
   Note "Free space there: $([int]($freeBytes / 1MB)) MB."
-  $needBytes = $planBytes + $orcaBytes * 2 + $slicerBytes * 2 + $camBytes + $ddBytes + 10MB
+  # Twice the images while they are put together on the stick; the AppImages and the rest once
+  $needBytes = $planBytes + $orcaBytes * 2 + $slicerBytes + [long]$slImgBytes + $camBytes + $ddBytes + 10MB
   $whereText = if ($InFolder) { 'this computer' } else { $StickName }
   if ($freeBytes -le $needBytes) {
     Fail "there is too little room on ${whereText}: it needs about $(Gb $needBytes), and has $(Gb $freeBytes) free.",
@@ -1131,7 +1245,8 @@ try {
   Say "  Add-ons:    $addonsText"
   if ($DdName) { Say "  Also:       Docker Desktop's installer, for $DdFor" }
   if ($InFolder) { Say "  Folder:     $Here" } else { Say "  USB stick:  $StickName, $(GbOf $Here) GB free" }
-  Say "  Download:   about $(Gb $totalBytes)"
+  if ($script:TgzGot) { Say "  Download:   about $(Gb $totalBytes) more (printfarm itself, $(Gb $script:TgzGot), is fetched)" }
+  else { Say "  Download:   about $(Gb $totalBytes)" }
   if (-not $Yes -and -not $env:PRINTFARM_STICK_YES) {
     if (-not $Tty) { Fail 'nobody is at the keyboard, and -Yes is not given.' }
     Say ''
@@ -1318,7 +1433,8 @@ try {
     $script:PLabel = "Docker Desktop's installer"
     Step "Fetching Docker Desktop's installer for $DdFor"
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $DdFile))
-    if (-not (Download $DdUrl "$DdFile.part")) { FailNet $DdUrl }
+    # No checksum, and a "latest" address: never joined from two downloads (Kvalitet N1)
+    if (-not (Download $DdUrl "$DdFile.part" $false $true)) { FailNet $DdUrl }
     if ($ddSize -gt 0 -and (Get-Item -LiteralPath "$DdFile.part").Length -ne $ddSize) {
       Remove-Item -LiteralPath "$DdFile.part" -Force
       Fail "Docker Desktop's installer came incomplete.", 'Run this again.'
@@ -1336,7 +1452,7 @@ try {
   Progress $totalBytes -Force
   ProgressEnd
   # The files to double-click on a Mac or a Windows PC, at the top of the stick
-  if ($System -eq 'desktop') {
+  if ($System -eq 'desktop' -or $Universal) {
     foreach ($f in 'printfarm-install-mac.command', 'printfarm-install-windows.cmd') {
       Copy-Item -LiteralPath (Join-Path $Bundle.FullName $f) -Destination (Join-Path $Here $f) -Force
     }
@@ -1416,7 +1532,7 @@ try {
     Say 'Next'
     Say '  1. Copy all files and folders directly onto an exFAT or FAT32 USB stick:'
     Say "       $Here"
-    $what = if ($System -eq 'desktop') { "printfarm-install-mac.command, printfarm-install-windows.cmd, $($Bundle.Name)" } else { "printfarm-install-linux.sh, $($Bundle.Name), docker" }
+    $what = if ($System -eq 'desktop') { "READ-ME-FIRST.txt, printfarm-install-mac.command, printfarm-install-windows.cmd, $($Bundle.Name)" } elseif ($Universal) { "READ-ME-FIRST.txt, printfarm-install-linux.sh, printfarm-install-mac.command, printfarm-install-windows.cmd, $($Bundle.Name), docker" } else { "READ-ME-FIRST.txt, printfarm-install-linux.sh, $($Bundle.Name), docker" }
     if (Test-Path -LiteralPath $Sl) { $what += ', slicer' }
     if (Test-Path -LiteralPath $Tp) { $what += ', third-party' }
     Say "     $what"
@@ -1426,20 +1542,18 @@ try {
     Say 'Next'
     Say "  1. Remove $StickName safely (the USB icon at the bottom right) before you pull it out."
   }
-  if ($System -eq 'desktop') {
-    Say '  2. Put it in the Mac or the Windows PC. Docker Desktop must be installed and running there.'
-    if ($DdName) { Say "     Its installer is on the stick: third-party/docker-desktop/$DdName" }
-    Say '  3. Double-click printfarm-install-mac.command on the stick (on a Mac),'
-    Say '     or printfarm-install-windows.cmd (on a Windows PC).'
-    Say ''
-    Say '     It asks who must log in, then installs printfarm. It needs no internet.'
-  } else {
-    Say '  2. Put it in the Linux computer. Open Terminal there, and type:'
-    Say ''
-    Say '       sudo sh /media/*/*/printfarm-install-linux.sh'
-    Say ''
-    Say '     It asks before it installs anything.'
-  }
+  foreach ($l in (TargetSteps 2)) { Say $l }
+  # What the stick is for, on the stick itself: a stick in a drawer, or handed to someone else, says which computer it
+  # installs on and what to do, and that another computer needs another stick.
+  $notFor = if ($Universal) { $null }
+    elseif ($System -ne 'desktop') { 'It is not for a Mac or a Windows PC. For one, make another stick with printfarm-stick (choice 1 or 3).' }
+    elseif ($Desktop -eq 'any') { 'It is not for a Linux computer. For one, make another stick with printfarm-stick.' }
+    else { 'It is not for a Linux computer, or another kind of Mac or PC. For one, make another stick with printfarm-stick.' }
+  $addonsText = if ($addons.Count) { $addons -join ', ' } else { 'none' }
+  $readme = @("printfarm $(if ($Released) { $ReleaseTag } else { $Bundle.Name }): an installer USB stick", "Made $(Get-Date -Format 'yyyy-MM-dd HH:mm') by printfarm-stick.", '',
+    "This stick installs printfarm on: $ForText.", "Add-ons on it: $addonsText.") + @($notFor | Where-Object { $_ }) + @('', 'What to do') + (TargetSteps 1) +
+    @('', "The guide, step by step: $Guide", 'What was downloaded and checked: printfarm-stick.txt')
+  try { WriteText (Join-Path $Here 'READ-ME-FIRST.txt') (($readme -join "`r`n") + "`r`n") } catch { Note 'could not write READ-ME-FIRST.txt' }
   Say ''
   Say "The guide, step by step: $Guide"
   if ($script:LogHome -eq $Here) {

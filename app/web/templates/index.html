@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('wall.title') }} · {{ t('app.title') }}{% endblock %}
-{% block head %}{% if HAS_JOBS and feature('projects') %}<script src="{{ asset('js/projwall.js') }}" defer></script>{% endif %}<script src="{{ asset('js/wall.js') }}" defer></script><script src="{{ asset('js/fullscreen.js') }}" defer></script>{% endblock %}
+{% block head %}{% if HAS_JOBS and feature('projects') %}<script src="{{ asset('js/projwall.js') }}" defer></script>{% endif %}<script src="{{ asset('js/camview.js') }}" defer></script><script src="{{ asset('js/wall.js') }}" defer></script><script src="{{ asset('js/fullscreen.js') }}" defer></script>{% endblock %}
 {% block body_attrs %}data-size="M" data-csrf="{{ csrf }}" data-can-operate="{{ 1 if can_operate else 0 }}" data-has-jobs="{{ 1 if HAS_JOBS else 0 }}" data-floor-map="{{ 1 if feature('floor_map') else 0 }}" data-cam-tiles="{{ 1 if feature('camera_tiles') else 0 }}" data-projects="{{ 1 if HAS_JOBS and feature('projects') else 0 }}"{% endblock %}
 {% block main %}
 <script type="application/json" id="i18n">{{ bundle | tojson }}</script>

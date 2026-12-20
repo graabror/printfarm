@@ -107,6 +107,20 @@ Export the setup:
 sudo printfarm export-config /var/lib/printfarm/setup.json --with-secrets
 ```
 
+## The camera add-on: live view
+
+Live view ([camera-addon.md](../features/camera-addon.md), "Live view") sends each viewer a stream of JPEG pictures over one HTTP connection that stays open while the view is live (at most 5 minutes at a time).
+
+- **Behind a reverse proxy, use HTTP/2 towards the browsers.** Over HTTP/1.1 a browser opens about six connections to one address, across all its tabs, and every live view holds one of them; the app's own live updates hold another. With HTTP/2 all of them share one connection, and the limit does not apply. Caddy uses HTTP/2 by itself; in nginx it is `http2 on;` (or `listen 443 ssl http2;` in older versions) in the `server` block.
+- **The proxy must not hold the pictures back.** The app sends `X-Accel-Buffering: no`, which nginx follows; another proxy needs its response buffering off for `/api/printers/`. A time limit for a response is no problem as long as it is longer than the gap between two pictures (a second or less); nginx's `proxy_read_timeout` of 60 s is fine.
+- **The process list.** For an X1, H2 or P2S printer, live view runs ffmpeg, which reads the camera through a small proxy inside the app. ffmpeg's command line, which every user on the machine can read in the process list, holds only a local address and a one-time token, never the printer's access code; the proxy takes one connection, ffmpeg's, and only with that token. To hide even that from other users on the machine, mount `/proc` with `hidepid=invisible` (Linux 5.8 or later):
+
+  ```bash
+  echo 'proc /proc proc defaults,hidepid=invisible 0 0' | sudo tee -a /etc/fstab && sudo mount -o remount /proc
+  ```
+
+  It is a setting for the whole machine; printfarm runs as its own user, so other users would otherwise see its processes. A setting such as `ProtectProc=` in a systemd unit does not do this: it limits what that service itself sees, not who sees it. On a machine with a desktop, check afterwards that its tools still work (some need the `gid=` option to see processes); on a server without one it is usually fine. Leaving it off is safe: the token is worth nothing once ffmpeg has connected.
+
 ## The clock
 
 printfarm takes the time from the machine. A Raspberry Pi has no clock of its own: with no network it starts with the time saved at the last shutdown (`fake-hwclock`), or one from long ago, so its clock can be behind by as long as it was off.

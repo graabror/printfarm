@@ -91,6 +91,8 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
                              '  "info --format {{.MemTotal}}") echo "${FAKE_MEM:-8000000000}" ;;\n'
                              '  "info --format {{.OperatingSystem}}") echo "${FAKE_OS:-Ubuntu 24.04 LTS}" ;;\n'
                              '  "info --format"*) echo "${FAKE_ARCH:-aarch64}" ;;\n'
+                             # the room where Docker keeps its images, read with df in printfarm's image (FAKE_DF, in KB)
+                             '  *"--entrypoint df"*) [ -z "${FAKE_DF:-}" ] || printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\noverlay 1 1 %s 1%% /\\n" "$FAKE_DF" ;;\n'
                              # the camera add-on: unpacked with the Python in printfarm's image, then run once
                              '  run*python3*) cat > /dev/null; case "$*" in *" bin/ffmpeg") printf "ffmpeg program" ;;'
                              ' *) printf "licence text" ;; esac ;;\n'
@@ -566,7 +568,7 @@ def test_the_docker_installer_installs_from_a_usb_stick_with_no_internet(tmp_pat
         assert f"load -i {stick}/printfarm-docker-9.9.9/printfarm-9.9.9-arm64.tar" in calls
         assert "tag printfarm:9.9.9 ghcr.io/graabror/printfarm:9.9.9" in calls
         assert f"load -i {stick}/slicer/printfarm-slicer-2.0.0-arm64.tar" in calls
-        assert "pull" not in calls and "compose up -d slicer" in calls and "compose up -d printfarm" in calls
+        assert "pull" not in calls.replace("--pull never", "") and "compose up -d slicer" in calls and "compose up -d printfarm" in calls
         assert (folder / "compose.yaml").read_bytes() == (ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_bytes()
         dotenv = (folder / ".env").read_text()
         assert "PRINTFARM_TAG=9.9.9" in dotenv and f"PRINTFARM_HOST_PORT={port}" in dotenv and "COMPOSE_PROFILES=slicer" in dotenv
@@ -631,7 +633,7 @@ def test_the_camera_and_the_full_orcaslicer_from_a_usb_stick_under_docker_deskto
         assert (folder / "addons" / "ffmpeg-LICENSE.txt").read_text() == "licence text"
         assert "LGPL-3.0" in (folder / "addons" / "ffmpeg-SOURCE-CODE.txt").read_text()
         assert f"load -i {stick}/third-party/orcaslicer-arm64.tar" in calls and "ghcr.io/graabror/printfarm:9.9.9" in calls
-        assert "compose up -d orca-gui orca-gate" in calls and "pull" not in calls
+        assert "compose up -d orca-gui orca-gate" in calls and "pull" not in calls.replace("--pull never", "")
         penv = (folder / "printfarm.env").read_text()
         assert re.search(r"^PRINTFARM_ORCA_GATE_KEY=[0-9a-f]{64}$", penv, re.M)
         assert "PRINTFARM_ORCA_GATE_PORT=8443" in penv and "PRINTFARM_ORCA_EXCHANGE=/exchange" in penv
@@ -878,7 +880,7 @@ def test_a_new_install_with_the_line_can_add_automatic_slicing_and_a_failure_nev
 def test_automatic_slicing_is_asked_with_the_linux_installers_words():
     sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
     assert 'note "  Automatic slicing: $SL_DEF. printfarm makes the print file itself from a 3D model."' in sh
-    assert 'note "    Why not: $SL_WHY"' in sh and "-lt 1800000000" in sh and "-lt 2500000" in sh
+    assert 'note "    Why not: $SL_WHY"' in sh and "-lt 1800000000" in sh and "-lt \"$SLICING_ROOM_KB\"" in sh and "SLICING_ROOM_KB=2500000" in sh
     linux = (ROOT / "packaging" / "usb" / "install-linux.sh").read_text()
     assert 'note "  Automatic slicing: $SL_DEF. printfarm makes the print file itself from a 3D model."' in linux
 
@@ -960,3 +962,169 @@ def test_is_pinned_in_every_shell_script(tmp_path):
         assert _is_pinned_run(t / "d", script, INDEX_ID, two) == ["NO", "NO"], script
         assert _is_pinned_run(t / "e", script, INDEX_ID, other) == ["NO", "NO"], script
         assert _is_pinned_run(t / "f", script, INDEX_ID, None) == ["NO", "NO"], script
+
+
+def test_add_ons_that_do_not_fit_in_docker_are_left_out_and_the_installation_is_logged(tmp_path):
+    """Install test 2026-12-20. Under Docker Desktop the room that counts is Docker's own disk, not the folder's drive:
+    it is read inside a container from printfarm's image, before any add-on is loaded. What does not fit is left out
+    and said, the full OrcaSlicer first. What the installation said is kept in install-log.txt in printfarm's folder,
+    without the machine's address."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        stick = tmp_path / "STICK"
+        _stick_bundle(stick, slicer=False, extras=True)
+        r = _run_installer(tmp_path, srv.server_address[1], {"FAKE_DF": "3000000", "FAKE_OS": "Docker Desktop"},
+                           args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        calls = (tmp_path / "docker.log").read_text(encoding="utf-8")
+        assert "--pull never --network none --entrypoint df ghcr.io/graabror/printfarm:9.9.9 -Pk /" in calls
+        assert calls.index("--entrypoint df") < calls.index("compose up -d printfarm")
+        assert "orcaslicer-arm64.tar" not in calls and "compose up -d orca-gui" not in calls
+        assert "The full OrcaSlicer is left out: Docker has 2.9 GB free, and the add-ons chosen need about 4.9 GB." in r.stdout
+        assert "Give Docker Desktop more room under Settings > Resources, then add it with --add orca." in r.stdout
+        folder = tmp_path / "home" / "printfarm"
+        assert (folder / "addons" / "ffmpeg").is_file()  # the camera fits, and is added
+        log = (folder / "install-log.txt").read_text()
+        assert log.startswith("=== printfarm install-docker.sh, ") and ", ended with 0\n" in log.splitlines()[0] + "\n"
+        assert "==> Checking Docker" in log and "The full OrcaSlicer is left out" in log
+        assert "From other devices" not in log
+        # Without the user's name (quality review 2026-12-20, L1): the home folder is ~ in the log
+        home = str(tmp_path / "home")
+        assert home not in log and "~/printfarm" in log and home in r.stdout
+        assert f"The log of this installation: {folder}/install-log.txt" in r.stdout
+        # Room enough: added as before
+        (tmp_path / "b").mkdir()
+        r = _run_installer(tmp_path / "b", srv.server_address[1], {"FAKE_DF": "90000000"}, args=("--from", str(stick)))
+        assert r.returncode == 0 and "is left out" not in r.stdout, r.stdout + r.stderr
+        # A stop is logged too, and still said on stderr
+        (tmp_path / "c").mkdir()
+        r = _run_installer(tmp_path / "c", srv.server_address[1], {"FAKE_COMPOSE": "v2.20.3"})
+        assert r.returncode == 1 and "too old" in r.stderr
+    finally:
+        srv.shutdown()
+    # --add orca: refused when Docker has too little room, before anything is fetched
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+    add = sh[sh.index("add_orca() {"):]
+    assert add.index("have_addon orca || OFREE=$(docker_free_kb)") < add.index("compose --profile orca-gui pull")
+    # ...and the Windows installer does the same: read, not run (no PowerShell where the tests run)
+    ps = (ROOT / "packaging" / "docker" / "install-docker.ps1").read_text()
+    for t in ("Dk run --rm --pull never --network none --entrypoint df (Img-Tag) -Pk /", "function Room-Check", "Room-Check\n  if ($script:WantSlicing)",
+              "$SlicingRoomKb = 2500000; $OrcaRoomKb = 5000000; $CamRoomKb = 100000", "if (-not $script:WantOrca) { $otar = '' }",
+              "Start-Transcript -Path $logTmp", "if ($failed) { throw $failed }",
+              "Join-Path $logDir 'install-log.txt'"):
+        assert t in ps, t
+    assert "Get-PSDrive" not in ps  # the folder's drive is not Docker's
+
+
+def _room_funcs(tmp_path: Path, docker: str, df_kb: str, script: str, have: str = "") -> str:
+    """room_check, have_addon and add_orca's room check from install-docker.sh, with stand-ins for docker and df."""
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+    part = sh[sh.index("SLICING_ROOM_KB="):sh.index("  MEM=$($DOCKER info --format '{{.MemTotal}}' 2>/dev/null || true)\n  case \"$MEM\" in ''|*[!0-9]*) ;; *)\n    if [ \"$MEM\" -lt $((ORCA_MEM_GB")]
+    d = tmp_path / "pf"
+    (d / "addons").mkdir(parents=True)
+    (d / "compose.yaml").write_text("    image: ghcr.io/graabror/printfarm-slicer:1.0.13\n")
+    if "camera" in have:
+        (d / "addons" / "ffmpeg").write_text("x")
+        (d / "addons" / "ffmpeg").chmod(0o755)
+    fake = tmp_path / "docker"
+    fake.write_text("#!/bin/sh\n" + docker)
+    fake.chmod(0o755)
+    body = (f'DOCKER={fake}\nDIR={d}\nnote() {{ echo "NOTE $*"; }}\nimg_tag() {{ echo pf:1; }}\n'
+            f'df() {{ printf "F 1 U A C M\\nx 1 1 {df_kb} 1% /\\n"; }}\n' + part + "\n  }\n" + script)
+    return subprocess.run(["sh", "-c", body], capture_output=True, text=True, timeout=30).stdout
+
+
+def test_only_add_ons_not_in_place_count_for_room(tmp_path):
+    """Quality review 2026-12-20, N2: an add-on already loaded (or ffmpeg already in addons/) takes no new room. And
+    under Docker Desktop, slicing also needs a few hundred MB on the folder's drive for OrcaSlicer's files."""
+    df = 'case "$*" in *"--entrypoint df"*) printf "F 1 U A C M\\nx 1 1 3000000 1% /\\n" ;; ' \
+         '"image inspect lscr.io/linuxserver/orcaslicer:latest") exit 0 ;; *) exit 1 ;; esac\n'
+    run = 'DESKTOP=no WANT_ORCA=yes WANT_SLICING=yes WANT_CAM=yes\nroom_check\necho "W $WANT_ORCA $WANT_SLICING $WANT_CAM"\n'
+    out = _room_funcs(tmp_path / "a", df, "90000000", run)
+    assert "W yes yes yes" in out and "left out" not in out  # the OrcaSlicer image is there: 2.5 GB is enough
+    none = 'case "$*" in *"--entrypoint df"*) printf "F 1 U A C M\\nx 1 1 3000000 1% /\\n" ;; *) exit 1 ;; esac\n'
+    out = _room_funcs(tmp_path / "b", none, "90000000", run)
+    assert "W no yes yes" in out and "The full OrcaSlicer is left out" in out
+    # Docker Desktop with a nearly full folder drive: slicing is left out before Docker's own room is read
+    out = _room_funcs(tmp_path / "c", df, "100000",
+                      'DESKTOP=yes WANT_ORCA=no WANT_SLICING=yes WANT_CAM=yes\nroom_check\necho "W $WANT_SLICING"\n')
+    assert "W no" in out and "Automatic slicing is left out: the drive of" in out and "--add slicing" in out
+    # add_orca reads no room when the image is in place already
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+    assert "OFREE=; have_addon orca || OFREE=$(docker_free_kb)" in sh
+
+
+def test_the_install_log_leaves_out_the_users_and_the_administrators_names(tmp_path):
+    """Quality review 2026-12-20, L1, and its second round: the filter install-log.txt is written through, run on lines
+    like the installation's. The home folder becomes ~, also as Docker Desktop writes it; the administrator's name is
+    replaced, so the log still shows that one was made. The Windows installer writes no log without PowerShell's three
+    markers, and does the same."""
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+    start = sh.index("    PF_ADMIN=$(cat")
+    awk = sh[start:sh.index(' "$LOGDIR/log"', start)]
+    logdir = tmp_path / "logdir"
+    logdir.mkdir()
+    (logdir / "admin").write_text("someadmin\n")
+    src = tmp_path / "in.txt"
+    src.write_text("==> Making the administrator \"someadmin\"\n"
+                   "Administrator \"someadmin\" created.\n"
+                   "    Administrator: someadmin (with the password you chose).\n"
+                   "    Everything is in /Users/some\\one/printfarm. Your data is in /Users/some\\one/printfarm/data: keep it.\n"
+                   "Error: mounts denied: /run/desktop/mnt/host/c/Users/some\\one/printfarm/data\n"
+                   "Error: cannot open /home/some\\one/x and /Users/some\\oneother/y\n"
+                   "Mounted /Users/some\\one. (C:/Users/some\\one)\tand /Users/some\\one,\r\n"
+                   "    From other devices: http://192.0.2.1:8000\n")
+    out = subprocess.run(["sh", "-c", awk + f' "{src}"'], capture_output=True, text=True, timeout=10,
+                         env={**os.environ, "HOME": "/Users/some\\one", "LOGDIR": str(logdir)}).stdout
+    assert "someadmin" not in out and "192.0.2.1" not in out
+    assert "some\\one/" not in out and "/Users/some\\oneother/y" in out  # a segment, not part of another name
+    assert "Everything is in ~/printfarm. Your data is in ~/printfarm/data: keep it." in out
+    assert "/run/desktop/mnt/host/c/Users/~/printfarm/data" in out and "/home/~/x" in out
+    assert "Mounted ~. (C:/Users/~)\tand ~," in out  # the end of a path, before . ) tab , or \\r
+    assert '==> Making the administrator [name left out]' in out and "Administrator [name left out] created." in out
+    assert "Administrator: [name left out] (with the password you chose)." in out
+    assert sh.count("ask_admin_name; keep_admin") == 2  # after each time the name is asked
+    ps = (ROOT / "packaging" / "docker" / "install-docker.ps1").read_text()
+    log = ps[ps.index("$marks = @("):ps.index("if ($failed) { throw $failed }")]
+    assert "if ($marks.Count -ge 3) {" in log and log.index("if ($marks.Count -ge 3) {") < log.index("Add-Content")
+    for t in ("^(Username|RunAs User|Machine|Host Application):", "[regex]::Escape($HOME)", "-replace $homeRx, '~'",
+              "'(?i)([\\\\/]Users[\\\\/])' + [regex]::Escape((Split-Path -Leaf $HOME))", "-replace $leafRx, '$1~'",
+              ".Replace(\"`\"$adminName`\"\", '[name left out]')", "From other devices:"):
+        assert t in log, t
+    assert "[Aa]dministrator" not in log  # the lines are kept, the name replaced
+
+
+def test_the_windows_log_gets_dockers_own_output(tmp_path):
+    """Quality review 2026-12-20, N3: Windows PowerShell 5.1's transcript misses what native commands print, so the
+    docker calls that take long or fail (load, pull) go through Out-Host."""
+    ps = (ROOT / "packaging" / "docker" / "install-docker.ps1").read_text()
+    assert "docker load -i $s.Tar | Out-Host" in ps and "docker load -i $star | Out-Host" in ps
+    assert "docker load -i $archive | Out-Host" in ps
+    assert "docker compose --profile slicer pull slicer | Out-Host" in ps and "docker compose pull printfarm | Out-Host" in ps
+    assert "| Out-Null" not in "".join(l for l in ps.splitlines() if "docker load" in l or " pull " in l)
+
+
+def test_a_stopped_installation_leaves_no_log_folder_behind(tmp_path):
+    """Quality review 2026-12-20, second round L1: Ctrl-C under dash (and ksh) removes the folder with the unfiltered
+    log and the administrator's name, as a normal run does."""
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text()
+    wrap = sh[sh.index("LOGDIR=$(mktemp -d"):]
+    wrap = wrap[:wrap.rindex('main "$@"')]
+    tmp = tmp_path / "t"
+    tmp.mkdir()
+    for shell in ("dash", "ksh"):
+        if not Path(f"/bin/{shell}").exists():
+            continue
+        script = (f'DIR={tmp_path}/pf\nmain() {{ printf "x\\n" > "$LOGDIR/admin"; echo started; sleep 30; }}\n' + wrap)
+        p = subprocess.Popen([f"/bin/{shell}", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={**os.environ, "TMPDIR": str(tmp)}, start_new_session=True)
+        assert p.stdout.readline().strip() == b"started"
+        os.killpg(p.pid, 2)  # Ctrl-C reaches the whole group
+        p.wait(timeout=10)
+        assert p.returncode == 130, shell
+        assert list(tmp.iterdir()) == [], shell
+        # and a normal run ends with the folder gone and its own exit code
+        p = subprocess.run([f"/bin/{shell}", "-c", f'DIR={tmp_path}/pf\nmain() {{ echo ok; }}\n' + wrap],
+                           capture_output=True, env={**os.environ, "TMPDIR": str(tmp)}, timeout=10)
+        assert p.returncode == 0 and list(tmp.iterdir()) == [], shell

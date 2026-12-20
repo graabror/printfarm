@@ -13,9 +13,9 @@ import logging
 import secrets
 import ssl
 import struct
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
-from app.ffmpeg import find as find_ffmpeg
+from app.ffmpeg import find as find_ffmpeg, live_args, read_mpjpeg
 from app.i18n import Msg
 from app.adapters.base import (
     CameraError,
@@ -383,9 +383,10 @@ class BambuLanAdapter(PrinterAdapter):
             raise CameraError("camera.err.auth")
         return struct.pack("<IIII", 0x40, 0x3000, 0, 0) + user.ljust(32, b"\0") + code.ljust(32, b"\0")
 
-    async def _camera_jpeg(self) -> bytes:
-        """The P1/A1 picture over port 6000. Like the RTSPS camera, it never stores a fingerprint: with none from MQTT
-        yet it refuses before it connects, so what answers on port 6000 can never change what MQTT trusts."""
+    async def _open_camera_jpeg(self) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """The P1/A1 picture stream over port 6000, signed in. Like the RTSPS camera, it never stores a fingerprint: with
+        none from MQTT yet it refuses before it connects, so what answers on port 6000 can never change what MQTT
+        trusts."""
         if self._fingerprints.get() is None:
             raise CameraError("camera.err.no_certificate")
         host, _ = split_host(self.config.host or "", DEFAULT_PORT)
@@ -402,6 +403,17 @@ class BambuLanAdapter(PrinterAdapter):
                 raise CameraError("camera.err.certificate") from exc
             writer.write(self.camera_auth_packet())
             await writer.drain()
+        except CameraError:
+            writer.close()
+            raise
+        except (OSError, ssl.SSLError) as exc:
+            writer.close()
+            raise CameraError("camera.err.unreachable") from exc
+        return reader, writer
+
+    async def _read_camera_jpeg(self, reader: asyncio.StreamReader) -> bytes:
+        """One picture of the port 6000 stream: a 16-byte header with the size, then the JPEG."""
+        try:
             header = await asyncio.wait_for(reader.readexactly(16), self.camera_timeout_s)
             size = struct.unpack("<I", header[:4])[0]
             if not 0 < size <= 4 * 1024 * 1024:
@@ -411,11 +423,17 @@ class BambuLanAdapter(PrinterAdapter):
             raise CameraError("camera.err.auth") from exc  # the printer closes on a wrong access code (assumed)
         except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
             raise CameraError("camera.err.unreachable") from exc
-        finally:
-            writer.close()
         if not (data[:2] == b"\xff\xd8" and data[-2:] == b"\xff\xd9"):
             raise CameraError("camera.err.answer")
         return data
+
+    async def _camera_jpeg(self) -> bytes:
+        """One P1/A1 picture over port 6000."""
+        reader, writer = await self._open_camera_jpeg()
+        try:
+            return await self._read_camera_jpeg(reader)
+        finally:
+            writer.close()
 
     async def _open_camera_rtsps(self) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         """The TLS connection to the camera (port 322), with the printer's certificate checked against its stored
@@ -462,11 +480,77 @@ class BambuLanAdapter(PrinterAdapter):
                 proc.kill()
                 await proc.wait()
                 raise CameraError("camera.err.unreachable") from exc
-        if isinstance(proxy.error, CameraError):  # the certificate, or the printer did not answer
+        if isinstance(proxy.error, CameraError):  # the certificate, the access code, or no answer
             raise proxy.error
         if proc.returncode != 0 or out[:2] != b"\xff\xd8":
             raise CameraError("camera.err.unreachable")
         return out
+
+    # --- live view (docs/features/camera-addon.md, "Live view") ------------------------------------------------
+    def camera_live_missing(self) -> Optional[str]:
+        kind = camera_kind("bambu", self.config.model)
+        if kind == CAMERA_JPEG:
+            return None
+        if kind == CAMERA_RTSPS:
+            return None if find_ffmpeg() else "camera.err.no_ffmpeg"
+        return "camera.err.unsupported"
+
+    async def camera_live(self, width: int, fps: float) -> AsyncIterator[bytes]:
+        kind = camera_kind("bambu", self.config.model)
+        if kind == CAMERA_JPEG:
+            source = self._live_jpeg(fps)
+        elif kind == CAMERA_RTSPS:
+            source = self._live_rtsps(width, fps)
+        else:
+            raise NotSupported("Live view is not supported for this printer")
+        try:
+            async for picture in source:
+                yield picture
+        finally:
+            await source.aclose()
+
+    async def _live_jpeg(self, fps: float) -> AsyncIterator[bytes]:
+        """P1/A1: the port 6000 pictures as they come, never more than ``fps`` a second (the rest are left out). No
+        ffmpeg: the printer sends JPEG already. Not yet tried on a printer."""
+        reader, writer = await self._open_camera_jpeg()
+        gap, last = 1.0 / max(0.5, fps), 0.0
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                data = await self._read_camera_jpeg(reader)
+                if loop.time() - last >= gap * 0.9:
+                    last = loop.time()
+                    yield data
+        finally:
+            writer.close()
+
+    async def _live_rtsps(self, width: int, fps: float) -> AsyncIterator[bytes]:
+        """X1, H2, P2S: ffmpeg turns the H.264 into JPEG pictures, reading through the app's RTSP proxy, so the access
+        code is never in its command line, and the printer's certificate is checked as for the stills."""
+        ffmpeg = find_ffmpeg()
+        if not ffmpeg:
+            raise CameraError("camera.err.no_ffmpeg")
+        if self._fingerprints.get() is None:
+            raise CameraError("camera.err.no_certificate")
+        host, _ = split_host(self.config.host or "", DEFAULT_PORT)
+        proxy = RtspProxy(self._open_camera_rtsps, host, self.camera_port_rtsps, USERNAME, self._access_code)
+        async with proxy as url:
+            proc = await asyncio.create_subprocess_exec(
+                *live_args(ffmpeg, url, width, fps),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            try:
+                assert proc.stdout is not None
+                async for picture in read_mpjpeg(proc.stdout, self.camera_timeout_s + 4):
+                    yield picture
+            except (asyncio.TimeoutError, ValueError):
+                pass  # no picture in time, or output that is not ffmpeg's: as a stream that ended
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                await proc.wait()
+        if isinstance(proxy.error, CameraError):  # the certificate, the access code, or no answer
+            raise proxy.error
+        raise CameraError("camera.err.unreachable")  # the stream ended
 
     @property
     def request_topic(self) -> str:

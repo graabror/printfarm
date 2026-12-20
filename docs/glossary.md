@@ -108,6 +108,8 @@ Phase 1 is built ([features/projects.md](features/projects.md)); the design is i
 | setup wizard | oppsettsveiviser | The five skippable steps on a new farm (`/setup`), run again with "Run the setup wizard again" on **Settings › About and setup** (a menu entry until 1.0.16). Called "Setup" until 1.0.13. Not the setup file for a printer (`setupfile.*`), not the setup code, and not "Move the setup to another farm" under Backup, where "the setup" means the farm's settings |
 | setup code | oppsettskode | The one-time code from `printfarm setup-code` that lets you create the first administrator account in a browser; not needed for the very first account, made from the local network |
 | add-on | tillegg | Something installed beside printfarm on its machine (automatic slicing, the camera add-on, OrcaSlicer in the browser), **Settings › Add-ons**. Not a feature, which is switched on or off in the app |
+| live view | direktevisning | The camera as moving pictures (about 5 a second) in the printer's panel or the camera window, for at most 5 minutes at a time. The opposite is the still picture, refreshed every 10 s |
+| camera window | kameravindu | One printer's camera in a browser window of its own (**Open in window**) |
 | camera add-on | kameratillegget | ffmpeg, installed beside printfarm for the camera pictures from X1, H2 and P2S printers (P1 and A1 do not need it). The installers and the stick maker call it this |
 | restore | gjenoppretting, ta inn | |
 | passphrase | passordfrase | Protects the key in a backup |

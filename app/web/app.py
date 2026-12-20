@@ -62,6 +62,8 @@ from app.features import GROUPS as FEATURE_GROUPS, REGISTRY as FEATURE_LIST, Fea
 from app.racks import MAX_LEVEL, RackError, RackRepo
 from app.secretbox import mask_serial
 from app.camera import CameraService
+from app.live_view import LiveService, Refused
+from app import live_view
 from app.temp_history import TempHistory
 from app.web.model_icons import model_mark
 from app.web.page_of import page_of
@@ -234,6 +236,7 @@ def create_app(
 
     firstrun_web.mark_existing(db, printer_total())
     camera = CameraService(manager)
+    live = LiveService(manager, camera, stored_limit=lambda: firstrun_web.setting(db, live_view.SETTING))
     job_thumbs = JobThumbs(manager, feedback_dir.parent / "job-thumbs", on_ready=manager.republish)
     temp_history = TempHistory(manager)  # K6: the last 30 min in memory, for the graph in the panel
     # Automatic slicing (docs/features/slicing.md): client for printfarm-slicer. Off when PRINTFARM_SLICER_URL
@@ -425,6 +428,7 @@ def create_app(
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            await live.close()
             await notifier.close()  # the notifications still being sent (code review 2026-12-09, N3)
             if records is not None:
                 records.close()  # flush and fsync the open recordings
@@ -1222,6 +1226,8 @@ def create_app(
             if t["last_thumb"] is None and seen and seen[0] == lp["job"]:
                 t["last_thumb"] = seen[1]
         t["camera"] = camera.available(pid)
+        t["live"] = t["camera"] and live.available(pid)
+        t["live_untried"] = t["live"] and live.untried(pid)
         if records is not None and records.on_now and pid in records.active:  # from memory (records.py)
             t["badges"] = [{"kind": "rec", "tone": "warn", "text": tr.t("record.tile", lang)}] + list(t["badges"])
         t["queue_text"] = None
@@ -2358,6 +2364,83 @@ def create_app(
             return JSONResponse({"error": snap.error, "text": tr.t(snap.error or "camera.err.unreachable",
                                                                   lang_of(request)), "at": at}, status_code=503)
         return Response(snap.data, media_type=snap.mime, headers={"X-Captured-At": at})
+
+    # --- live view (docs/features/camera-addon.md, "Live view") ---------------------------------
+    def live_key(s: Session) -> Optional[str]:
+        """Whose views count together for the limit of 2: the login. None with login off: devices behind one NAT,
+        proxy or Docker Desktop share an address, so only the limit for the server holds then."""
+        return s.token_hash or None
+
+    def live_state(pid: str, request: Request, s: Session) -> Dict[str, Any]:
+        lang = lang_of(request)
+        refused = live.refusal(pid, live_key(s))
+        reason = refused.key if refused else None
+        used, limit = live.busy(), live.limit()
+        if reason is None and live.error(pid):
+            reason = live.error(pid)
+        params = {"used": used, "limit": limit, "n": live_view.PER_SESSION}
+        return {"live": live.missing(pid) is None and limit > 0, "reason": reason,
+                "text": tr.t(reason, lang, **params) if reason else None, "used": used, "limit": limit,
+                "untried": live.untried(pid)}
+
+    @app.get("/api/printers/{pid}/live")
+    async def printer_live(request: Request, pid: str) -> Response:
+        """The live view as MJPEG (``multipart/x-mixed-replace``). 503 with the reason as JSON when it cannot be given;
+        the page then shows the still picture."""
+        s = require(request)
+        if pid not in manager.configs:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        try:
+            ident = getattr(request.state, "ident", None)
+            small = request.query_params.get("small") == "1" or bool(ident and ident.remote)
+            viewer = live.join(pid, live_key(s), small=small)
+        except Refused as exc:
+            return JSONResponse({"error": exc.key, "text": tr.t(exc.key, lang_of(request), **exc.params)},
+                                status_code=503, headers={"Cache-Control": "no-store"})
+
+        async def body() -> AsyncIterator[bytes]:
+            try:
+                async for picture in live.pictures(viewer):
+                    yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(picture)).encode()
+                           + b"\r\n\r\n" + picture + b"\r\n")
+            finally:
+                live.leave(viewer)
+
+        return StreamingResponse(body(), media_type="multipart/x-mixed-replace; boundary=frame",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/printers/{pid}/live/state")
+    async def printer_live_state(request: Request, pid: str) -> JSONResponse:
+        """Whether the live view can be given now, and if not, the words why. Opens nothing."""
+        s = require(request)
+        if pid not in manager.configs:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        return JSONResponse(live_state(pid, request, s), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/printers/{pid}/brief")
+    async def printer_brief(request: Request, pid: str) -> JSONResponse:
+        """The camera window's top line: the printer's name, state and progress."""
+        require(request)
+        view = next((v for v in manager.views() if v["id"] == pid), None)
+        if view is None:
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        lang = lang_of(request)
+        tile = hub.tile(lang, pid) or tile_for(view, lang)
+        d = tile.get("d") or {}
+        return JSONResponse({"name": tile.get("name"), "cls": tile.get("cls"), "state": d.get("state"),
+                             "progress": d.get("progress"), "remaining": d.get("remaining")},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/printers/{pid}/camera", response_class=HTMLResponse)
+    async def printer_camera_window(request: Request, pid: str) -> Response:
+        """One printer's camera in a window of its own (operator 2026-12-11): live where the printer has it, else the
+        still picture every 10 s."""
+        s = require(request)
+        cfg = manager.configs.get(pid)
+        if cfg is None or not camera.available(pid):
+            return PlainTextResponse("Not found", status_code=404)
+        return render(request, "camera_window.html", s, pid=pid, printer_name=cfg.name,
+                      live_on=live.available(pid), untried=live.untried(pid), bundle=i18n_bundle(lang_of(request)))
 
     # --- remote access -----------------------------------------------------------------------
     hides_addresses = docker_hides_addresses()  # Docker Desktop: everyone can look local
@@ -3817,7 +3900,8 @@ def create_app(
         hits = settings_menu.search(q[:80], cached[1], s.user, features.on, jobs is not None, index=cached[2])
         return JSONResponse({"hits": hits})
 
-    addons_web.register(app, jobs=jobs, require=require, render=render, features=features)
+    addons_web.register(app, jobs=jobs, require=require, render=render, features=features, live=live, db=db,
+                        form_with_csrf=form_with_csrf, audit=audit)
     firstrun_web.register(app, db=db, require=require, render=render, features=features, auth=auth, access=access,
                           printers=lambda: sorted(c.name for c in manager.configs.values()),
                           lang_switch=lang_switch, lang_switch_key=LANG_SWITCH_KEY, form_with_csrf=form_with_csrf,

@@ -77,6 +77,9 @@ ask_admin_name() {
   done
 }
 
+# keep_admin: the administrator's name, for install-log.txt to leave out (the log is written outside main's subshell)
+keep_admin() { [ -z "${LOGDIR:-}" ] || [ -z "$ADMIN" ] || printf '%s\n' "$ADMIN" > "$LOGDIR/admin"; }
+
 # Who must log in, new install only: the same choices and default as the Linux installer
 # (packaging/usb/installer.sh, ask_login). The administrator is made at the end by "printfarm create-admin" in the
 # container, which asks for the password itself, without echo.
@@ -119,7 +122,7 @@ ask_login() {
     if [ "$LOGIN" = all ]; then note "Cannot ask (no keyboard). Using: Login required on the local network."
     else note "Cannot ask (no keyboard). Using: No login on the local network."; fi
   fi
-  [ "$LOGIN" = off ] || ask_admin_name
+  [ "$LOGIN" = off ] || { ask_admin_name; keep_admin; }
   case "$LOGIN" in
     off|remote) note "Chosen: No login. Every device treated as local has full administrator access." ;;
     all) note "Chosen: Login required. Each user's role controls access." ;;
@@ -360,8 +363,75 @@ sys.exit(1)' "$F" < "$FFFILE" > "$T" 2>/dev/null || { rm -f addons/*.part; WHY="
 # add_orca <image archive on the stick, or "" to fetch it>: the full OrcaSlicer for this computer's processor, its
 # gate's key in printfarm.env and the orca-gui profile. It needs about 4 GB of memory in Docker.
 ORCA_MEM_GB=4
+# The room each add-on takes where Docker keeps its images, with the same numbers as printfarm-install-linux.sh.
+# Slicing: the slicer image is about 1.9 GB in Docker once loaded (slicer 1.0.13, measured under Docker's containerd
+# store: 469 MB packed, 1.91 GB on the disk), OrcaSlicer's AppImage about 190 MB, and room for a model and its print
+# file. The full OrcaSlicer: LinuxServer.io's image, about 1.3 GB packed, is about 5 GB on the disk. The camera: ffmpeg.
+SLICING_ROOM_KB=2500000 ORCA_ROOM_KB=5000000 CAM_ROOM_KB=100000
+# docker_free_kb: the free room where Docker keeps its images, seen from inside a container from printfarm's image. On
+# a Mac or a Windows PC that is Docker Desktop's own disk, not the folder's drive. Empty when it cannot be read.
+docker_free_kb() {
+  $DOCKER run --rm --pull never --network none --entrypoint df "$(img_tag)" -Pk / 2>/dev/null | awk 'NR == 2 {print $4}'
+}
+# have_addon <orca|slicing|camera>: in place already, so it takes no new room. The camera is ffmpeg in addons/, on
+# the folder's drive, not in Docker.
+have_addon() {
+  case "$1" in
+    orca) $DOCKER image inspect "${ORCA_GUI_IMAGE:-lscr.io/linuxserver/orcaslicer:latest}" >/dev/null 2>&1 ;;
+    slicing)
+      HA=$(sed -n 's|^ *image: *\(ghcr\.io/graabror/printfarm-slicer:[^ #]*\).*|\1|p' "$DIR/compose.yaml" 2>/dev/null | head -n 1)
+      [ -n "$HA" ] && $DOCKER image inspect "$HA" >/dev/null 2>&1 ;;
+    camera) [ -x "$DIR/addons/ffmpeg" ] ;;
+    *) return 1 ;;
+  esac
+}
+# Under Docker Desktop the slicer also keeps OrcaSlicer's AppImage and its unpacked files in slicer-data, on the
+# folder's drive (a few hundred MB), which is not Docker's disk.
+SLICING_HOST_KB=600000
+# room_check: when printfarm's image is in place, before any add-on is loaded. An add-on that does not fit is left
+# out and said, the full OrcaSlicer first, then slicing, then the camera. Nothing here stops the installation.
+room_check() {
+  if [ "$DESKTOP" = yes ] && [ "$WANT_SLICING" = yes ] && [ ! -d "$DIR/slicer-data/orca" ]; then
+    HFREE=$(df -Pk "$DIR" 2>/dev/null | awk 'NR == 2 {print $4}')
+    case "$HFREE" in ''|*[!0-9]*) ;; *)
+      if [ "$HFREE" -lt "$SLICING_HOST_KB" ]; then
+        WANT_SLICING=no
+        note "Automatic slicing is left out: the drive of $DIR has $(kb_gb "$HFREE") free, and OrcaSlicer's files need about $(kb_gb "$SLICING_HOST_KB") there."
+        note "  With more room, add it later with --add slicing."
+      fi ;;
+    esac
+  fi
+  RFREE=$(docker_free_kb)
+  case "$RFREE" in ''|*[!0-9]*) note "Could not see how much room Docker has, so the add-ons are tried as they are."; return 0 ;; esac
+  for R in orca slicing camera; do
+    RNEED=0
+    # Only what is not in place yet takes new room
+    [ "$WANT_ORCA" != yes ] || have_addon orca || RNEED=$((RNEED + ORCA_ROOM_KB))
+    [ "$WANT_SLICING" != yes ] || have_addon slicing || RNEED=$((RNEED + SLICING_ROOM_KB))
+    [ "$WANT_CAM" != yes ] || have_addon camera || RNEED=$((RNEED + CAM_ROOM_KB))
+    [ "$RNEED" -gt "$RFREE" ] || return 0
+    case "$R" in
+      orca) [ "$WANT_ORCA" = yes ] || continue; WANT_ORCA=no; RWHAT="The full OrcaSlicer"; RADD=orca ;;
+      slicing) [ "$WANT_SLICING" = yes ] || continue; WANT_SLICING=no; RWHAT="Automatic slicing"; RADD=slicing ;;
+      camera) [ "$WANT_CAM" = yes ] || continue; WANT_CAM=no; RWHAT="The camera add-on"; RADD=camera ;;
+    esac
+    note "$RWHAT is left out: Docker has $(kb_gb "$RFREE") free, and the add-ons chosen need about $(kb_gb "$RNEED")."
+    if [ "$DESKTOP" = yes ]; then note "  Give Docker Desktop more room under Settings > Resources, then add it with --add $RADD."
+    else note "  With more room, add it later with --add $RADD."; fi
+  done
+}
+kb_gb() { awk -v k="$1" 'BEGIN { printf "%.1f GB", k / 1048576 }'; }
 add_orca() {
   WHY=
+  # Also for --add orca: the room where Docker keeps its images, before anything is fetched or loaded
+  OFREE=; have_addon orca || OFREE=$(docker_free_kb)
+  case "$OFREE" in ''|*[!0-9]*) ;; *)
+    if [ "$OFREE" -lt "$ORCA_ROOM_KB" ]; then
+      WHY="Docker has $(kb_gb "$OFREE") free, and it needs about $(kb_gb "$ORCA_ROOM_KB")"
+      [ "$DESKTOP" != yes ] || WHY="$WHY (Docker Desktop: Settings > Resources)"
+      return 1
+    fi ;;
+  esac
   MEM=$($DOCKER info --format '{{.MemTotal}}' 2>/dev/null || true)
   case "$MEM" in ''|*[!0-9]*) ;; *)
     if [ "$MEM" -lt $((ORCA_MEM_GB * 1000000000 - 300000000)) ]; then
@@ -445,7 +515,9 @@ ask_addons() {
   FREE_KB=$(df -Pk "$DIR" 2>/dev/null | awk 'NR == 2 {print $4}')
   case "$MEM" in ''|*[!0-9]*) MEM= ;; esac
   case "$FREE_KB" in ''|*[!0-9]*) FREE_KB= ;; esac
-  if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt 2500000 ]; then
+  # Under Docker Desktop the folder's drive is not where Docker keeps its images: room_check sees that one later
+  [ "$DESKTOP" != yes ] || FREE_KB=
+  if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt "$SLICING_ROOM_KB" ]; then
     SL_WHY="it needs about 2.5 GB free, and this machine has $(awk -v k="$FREE_KB" 'BEGIN { printf "%.1f GB", k / 1048576 }')."
   elif [ -n "$MEM" ] && [ "$MEM" -lt 1800000000 ]; then
     SL_WHY="it needs at least 2 GB of memory in Docker, and Docker has $(awk -v b="$MEM" 'BEGIN { printf "%.1f GB", b / 1000000000 }')."
@@ -487,6 +559,7 @@ ask_addons() {
 }
 # After the image is fetched: what ask_addons chose. A problem with an add-on never stops the installation.
 net_extras() {
+  room_check
   if [ "$WANT_SLICING" = yes ]; then
     # add_slicing is the --add slicing of a printfarm already installed: run apart, so that its end or a stop of
     # its own never ends this installation (it says itself what went wrong)
@@ -517,6 +590,8 @@ stick_extras() {
   OTAR=$FROM/third-party/orcaslicer-$ARCH.tar
   [ -n "$FFN" ] && [ -f "$CAMTAR" ] || CAMTAR=
   [ -f "$OTAR" ] || OTAR=
+  [ "$WANT_ORCA" != no ] || OTAR=
+  [ "$WANT_CAM" != no ] || CAMTAR=
   [ -n "$CAMTAR$OTAR" ] || return 0
   if ! put_override; then note "$WHY"; note "The camera add-on and the full OrcaSlicer were not added."; return 0; fi
   if [ -n "$CAMTAR" ]; then
@@ -600,6 +675,12 @@ stick_images() {
   $DOCKER load -i "$ITAR" >/dev/null || fail "Could not load printfarm into Docker from the USB stick." "Nothing was started."
   $DOCKER tag "printfarm:$TAG" "ghcr.io/graabror/printfarm:$TAG" || fail "Could not name the image printfarm $TAG in Docker."
   note "printfarm $TAG is loaded."
+  # What the stick carries for this processor, checked against Docker's room before any of it is loaded
+  WANT_SLICING=no WANT_ORCA=no WANT_CAM=yes
+  [ ! -f "$FROM/slicer/printfarm-slicer-$SV-$ARCH.tar" ] || WANT_SLICING=yes
+  [ ! -f "$FROM/third-party/orcaslicer-$ARCH.tar" ] || WANT_ORCA=yes
+  room_check
+  if [ "$WANT_SLICING" = no ] && [ -f "$FROM/slicer/printfarm-slicer-$SV-$ARCH.tar" ]; then return 0; fi
   # Automatic slicing, when the stick carries it: the image pinned by its ID in slicer.txt, and OrcaSlicer
   STAR=$FROM/slicer/printfarm-slicer-$SV-$ARCH.tar
   SPIN=$(sed -n "s/^SLICER_IMAGE_ID_$ARCH=//p" "$BUNDLE/slicer.txt")
@@ -782,7 +863,7 @@ main() {
       1) HAS_ADMIN=no
          if [ -z "$ADMIN" ]; then
            step "printfarm has no administrator yet"
-           ask_admin_name
+           ask_admin_name; keep_admin
          fi ;;
     esac
   fi
@@ -816,4 +897,60 @@ main() {
   note "Everything is in $DIR. Your data is in $DIR/data: keep it."
 }
 
+# What the installation said goes on the screen and, at the end, into install-log.txt in printfarm's folder, so that
+# it can be read afterwards (install test 2026-12-20: "where do I find the log for what was installed?"). Passwords
+# are never shown, so never in it; the machine's address on the network is left out.
+LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/printfarm-install.XXXXXX" 2>/dev/null) || LOGDIR=
+if [ -n "$LOGDIR" ]; then
+  # A stop with Ctrl-C (dash and ksh too) never leaves the unfiltered log or the administrator's name behind
+  trap 'rm -rf "$LOGDIR"' EXIT; trap 'exit 130' INT TERM HUP
+  # What goes to the screen stays where it went: the output on stdout, the messages of a stop on stderr
+  { { ( main "$@" ); echo "$?" > "$LOGDIR/rc"; } 2>&1 1>&3 3>&- | tee -a "$LOGDIR/log" >&2; } 3>&1 | tee -a "$LOGDIR/log"
+  RC=$(cat "$LOGDIR/rc" 2>/dev/null || echo 1)
+  if [ -d "$DIR" ] && {
+    echo "=== printfarm install-docker.sh, $(date '+%Y-%m-%d %H:%M'), on $(uname -s), ended with $RC"
+    # Without the user's name: the home folder as ~ (in paths and in Docker's messages), and no administrator's name
+    # Docker Desktop writes the home folder its own way (/run/desktop/mnt/host/c/Users/<name>/...), so the folder's
+    # last part is also replaced where it stands as /Users/<name> or /home/<name>. The administrator's name is replaced,
+    # not its lines dropped, so the log still shows whether one was made.
+    PF_ADMIN=$(cat "$LOGDIR/admin" 2>/dev/null || true) awk '
+      function swap(s, x, y,   i, out) {
+        out = ""
+        while ((i = index(s, x)) > 0) { out = out substr(s, 1, i - 1) y; s = substr(s, i + length(x)) }
+        return out s
+      }
+      function ends(c) { return c !~ /[A-Za-z0-9_-]/ }  # anything that cannot be part of a name, or the end
+      # the home folder where it stands as a whole path: not inside a longer one, nor after a drive (C:, Docker Desktop)
+      function home(s, x,   i, b4, out) {
+        out = ""
+        while ((i = index(s, x)) > 0) {
+          b4 = substr(s, i - 1, 1)
+          out = out substr(s, 1, i - 1) ((b4 !~ /[A-Za-z0-9_.:-]/ && ends(substr(s, i + length(x), 1))) ? "~" : x)
+          s = substr(s, i + length(x))
+        }
+        return out s
+      }
+      function seg(s, pre, name,   p, i, out) {
+        p = pre name; out = ""
+        while ((i = index(s, p)) > 0) {
+          out = out substr(s, 1, i - 1) pre (ends(substr(s, i + length(p), 1)) ? "~" : name)
+          s = substr(s, i + length(p))
+        }
+        return out s
+      }
+      BEGIN { h = ENVIRON["HOME"]; a = ENVIRON["PF_ADMIN"]; b = h; sub(/.*\//, "", b) }
+      /From other devices:/ { next }
+      {
+        if (length(h) > 1) $0 = home($0, h)
+        if (b != "") { $0 = seg($0, "/Users/", b); $0 = seg($0, "/home/", b) }
+        if (a != "") { $0 = swap($0, "\"" a "\"", "[name left out]"); $0 = swap($0, "Administrator: " a " ", "Administrator: [name left out] ") }
+        print
+      }' "$LOGDIR/log"
+    echo
+  } >> "$DIR/install-log.txt" 2>/dev/null; then
+    printf '    The log of this installation: %s\n' "$DIR/install-log.txt"
+  fi
+  rm -rf "$LOGDIR"
+  exit "$RC"
+fi
 main "$@"

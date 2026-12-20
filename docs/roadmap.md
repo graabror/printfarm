@@ -42,7 +42,7 @@ Everything else below is open but not prioritized. It is taken up again when ite
 | Multi-filament on Prusa (MMU, INDX) and the XL heads | Multi-filament | M | After the XL tests below |
 | Groups in several levels (site → room → rack → shelf) | "700 printers" 6 | M | When the farm is split into rooms |
 | User settings, part 2: what the tiles show, thresholds and labels on racks | Before beta 7 | S–M | Colours on racks are built (1.0.14) |
-| Camera add-on: ffmpeg as an optional add-on, and live view from the printer cameras (panel, and one camera per window of its own) | Operator 2026-12-11 | M | Plan: [camera-addon.md](features/camera-addon.md), all questions decided. The RTSPS certificate fix comes first; CPU per stream measured before building |
+| Camera add-on: ffmpeg as an optional add-on, and live view from the printer cameras (panel, and one camera per window of its own) | Operator 2026-12-11 | M | Plan: [camera-addon.md](features/camera-addon.md). Stills and the RTSPS certificate fix built; live view built and simulated 2026-12-20, CPU measured on a Pi 5 and a VM. Left: tries on a P2S/H2S and a P1S, the smaller remote view |
 | **I** Camera with local AI (spaghetti, loose part, empty plate) | Roadmap I | L | Hardware or GPU must be measured first |
 | **P4** Fire and safety, new plan | Operator 2026-11-30 | M | **Set aside.** Only if the operator asks. Needs two levels, the printer's own safety codes and a day without false alarms |
 | **P10** Projects, the rest: a trial of the schema step on a copy of a production database, and use on real printers | Design P10 | S | All three phases are built and simulated (1.0.16): [features/projects.md](features/projects.md) |

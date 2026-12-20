@@ -993,6 +993,12 @@ SCHEMA: List[str] = [
     -- the record loop looks for flagged jobs that have no record yet; few jobs carry the flag
     CREATE INDEX IF NOT EXISTS jobs_record ON jobs(id) WHERE record = 1;
     """,
+    # 54: rows removed from stock together, with one Undo (feedback farm-50, operator 2026-12-20). A migration may not
+    # rebuild a table, so the kinds of stock_batches stay 'import' and 'count': a removal is a 'count' (it sets rows
+    # to zero) with action 'remove', which the app shows as its own kind. NULL for every batch before it.
+    """
+    ALTER TABLE stock_batches ADD COLUMN action TEXT;
+    """,
 ]
 
 

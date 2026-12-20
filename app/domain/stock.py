@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from app.auth import now_iso
 from app.db import Database
-from app.i18n import Msg
+from app.i18n import LANGS, Msg, default_translator
 
 HEX_RE = re.compile(r"^#[0-9a-f]{6}$")
 SPOOLS_G = (250, 500, 750, 1000, 2000, 3000, 5000)
@@ -184,6 +184,20 @@ def parse_part(form: Any, category: str = "") -> Part:
 
 def parse_qty(value: Any, *, allow_zero: bool = False) -> int:
     return int(_int(value, 0 if allow_zero else 1, MAX_QTY, "stock.err.qty") or 0)
+
+
+_PIECES: Optional[set] = None
+
+
+def _unit_key(unit: Any) -> str:
+    """A unit as the sum above Parts groups it: no unit and the words for pieces (stock.unit.pcs in every language,
+    and "pcs") are the same, "" (Kvalitet 2, 2026-12-20)."""
+    global _PIECES
+    if _PIECES is None:
+        tr = default_translator()
+        _PIECES = {"pcs", "pc", "piece", "pieces"} | {tr.text(Msg("stock.unit.pcs"), lang).strip().lower() for lang in LANGS}
+    u = str(unit or "").strip().lower()
+    return "" if u in _PIECES else u
 
 
 class StockRepo:
@@ -402,6 +416,53 @@ class StockRepo:
             self.db.execute("DELETE FROM stock_levels WHERE item_id = ? AND location_id = ?", (item["id"], loc["id"]))
             self._drop_orphans()
 
+    REMOVE_MAX = 500  # one form; the web server takes at most 1000 fields
+
+    def remove_rows(self, user: str, rows: Sequence[Tuple[Any, Any]]) -> Tuple[int, int, int]:
+        """Remove rows (item at a location) together, also those with stock left (feedback farm-50, operator
+        2026-12-20). What is left is taken out, logged in History as "Removed", and the rows and the items that are
+        then nowhere are deleted. It is one batch: Undo under History puts the items, rows and counts back, all or
+        nothing. Gives (batch, rows, rows that still had stock): parts are counted in different units, so what was
+        taken out is never summed (quality review 2026-12-20, L2)."""
+        pairs: List[Tuple[int, int]] = []
+        for item_id, loc_id in rows:
+            try:
+                p = (int(item_id), int(loc_id))
+            except (TypeError, ValueError):
+                raise StockError(Msg("stock.err.remove_none")) from None
+            if p not in pairs:
+                pairs.append(p)
+        if not pairs:
+            raise StockError(Msg("stock.err.remove_none"))
+        if len(pairs) > self.REMOVE_MAX:
+            raise StockError(Msg("stock.err.remove_many", n=self.REMOVE_MAX))
+        with self.db.transaction(immediate=True):
+            bid = int(self.db.execute(
+                "INSERT INTO stock_batches (at, user, kind, action, state, summary, data) "
+                "VALUES (?, ?, 'count', 'remove', 'done', '{}', '{}')", (now_iso(), user)).lastrowid)
+            items: Dict[int, Dict[str, Any]] = {}
+            levels, stocked = [], 0
+            for item_id, loc_id in pairs:
+                self._location(loc_id)
+                items.setdefault(item_id, dict(self.db.one("SELECT * FROM stock_items WHERE id = ?", (self._item(item_id)["id"],))))
+                if self.db.one("SELECT 1 FROM stock_levels WHERE item_id = ? AND location_id = ?", (item_id, loc_id)) is None:
+                    raise StockError(Msg("stock.err.remove_gone"))
+                q = self.qty(item_id, loc_id)
+                if q:
+                    self._apply(user, item_id, loc_id, None, q, "out", reason="removed", batch=bid)
+                    stocked += 1
+                self.db.execute("DELETE FROM stock_levels WHERE item_id = ? AND location_id = ?", (item_id, loc_id))
+                levels.append([item_id, loc_id])
+            # The items that are now nowhere: kept in the batch whole, so Undo can make them again with the same id
+            gone = {str(i): it for i, it in items.items()
+                    if not self.db.one("SELECT 1 FROM stock_levels WHERE item_id = ?", (i,))}
+            self._drop_orphans()
+            self.db.execute("UPDATE stock_batches SET summary = ?, data = ? WHERE id = ?",
+                            (json.dumps({"rows": len(levels), "stocked": stocked}),
+                             json.dumps({"moves": self._batch_moves(bid), "levels": levels, "items": gone}), bid))
+        self._went_low = []  # a removal is not news about low stock
+        return bid, len(levels), stocked
+
     def _drop_orphans(self) -> None:
         self.db.execute("DELETE FROM stock_items WHERE id NOT IN (SELECT item_id FROM stock_levels)")
 
@@ -491,7 +552,9 @@ class StockRepo:
             m = self.db.one("SELECT * FROM stock_moves WHERE id = ?", (int(move_id),))
         except (TypeError, ValueError):
             m = None
-        if m is None or m["user"] != user or m["undone"] or m["kind"] == "undo" or (since and m["at"] < since):
+        # A removal's take-outs go back together, with its batch (remove_rows), never one by one
+        if m is None or m["user"] != user or m["undone"] or m["kind"] == "undo" or (since and m["at"] < since) \
+                or m["reason"] == "removed":
             raise StockError(Msg("stock.err.undo"))
         at = datetime.fromisoformat(m["at"].replace("Z", "+00:00"))
         if datetime.now(timezone.utc) - at > UNDO_WINDOW:
@@ -845,10 +908,14 @@ class StockRepo:
                             (now_iso(), json.dumps(summary), json.dumps(undo), bid))
         return counts
 
+    def _has_item_column(self, name: str) -> bool:
+        return any(r["name"] == name for r in self.db.all("PRAGMA table_info(stock_items)"))
+
     def batches(self, limit: int = 20) -> List[Dict[str, Any]]:
         out = []
-        for r in self.db.all("SELECT id, at, user, kind, state, summary FROM stock_batches WHERE state != 'pending' "
-                             "ORDER BY id DESC LIMIT ?", (limit,)):
+        # A removal is stored as a 'count' with action 'remove' (migration 54), and shown as its own kind
+        for r in self.db.all("SELECT id, at, user, COALESCE(action, kind) AS kind, state, summary FROM stock_batches "
+                             "WHERE state != 'pending' ORDER BY id DESC LIMIT ?", (limit,)):
             d = dict(r)
             d["summary"] = json.loads(d["summary"] or "{}")
             out.append(d)
@@ -876,6 +943,18 @@ class StockRepo:
                 # Then the counts cannot go back as they were, so nothing is undone (quality review 2026-12-09).
                 if self._batch_moves(b["id"]) < int(data.get("moves") or 0):
                     raise StockError(Msg("stock.err.batch_changed"))
+                if b["action"] == "remove":
+                    # The items and rows first, as they were (an id taken since by a new item: nothing is undone)
+                    for iid, it in (data.get("items") or {}).items():
+                        if self.db.one("SELECT 1 FROM stock_items WHERE id = ?", (int(iid),)) is not None:
+                            raise StockError(Msg("stock.err.batch_changed"))
+                        cols = [c for c in it if self._has_item_column(c)]
+                        self.db.execute(f"INSERT INTO stock_items ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                                        [it[c] for c in cols])
+                    for item_id, loc_id in data.get("levels") or []:
+                        self._location(loc_id)
+                        self.db.execute("INSERT INTO stock_levels (item_id, location_id, qty) VALUES (?, ?, 0)",
+                                        (item_id, loc_id))
                 for m in self.db.all("""SELECT * FROM stock_moves WHERE batch_id = ? AND undone = 0 AND kind != 'undo'
                                         ORDER BY id DESC""", (b["id"],)):
                     if self.db.one("SELECT 1 FROM stock_items WHERE id = ?", (m["item_id"],)) is None:
@@ -904,7 +983,9 @@ class StockRepo:
         except sqlite3.IntegrityError:
             raise StockError(Msg("stock.err.batch_changed")) from None
         self._went_low = []  # an undo is not news
-        return dict(b)
+        out = dict(b)
+        out["kind"] = b["action"] or b["kind"]
+        return out
 
     def rows(self, *, q: str = "", locs: Sequence[str] = (), materials: Sequence[str] = (),
              makers: Sequence[str] = (), colors: Sequence[str] = (), low: bool = False,
@@ -1018,7 +1099,9 @@ class StockRepo:
                                                                                            e["label"].lower())),
                                           "loc": list(locs_f.values()),
                                           "fits": sorted(models.values(), key=lambda e: e["label"].lower())},
-                "n_low": n_low, "count": sum(r["qty"] for r in shown),
+                # Parts are counted in different units (metres, packs …): summed only when the rows shown share one
+                "n_low": n_low, "count": sum(r["qty"] for r in shown), "lines": len(shown),
+                "units": sorted({_unit_key(r.get("unit")) for r in shown}),
                 "active": len(sel_loc) + len(sel_fit) + len(sel_kind) + (1 if low else 0), "total_rows": len(all_rows)}
 
     def fits_models(self) -> set:

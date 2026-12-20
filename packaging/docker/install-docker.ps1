@@ -187,7 +187,7 @@ function Add-Slicing($source, $dir) {
   if (-not $script:InInstall) { Note 'Adding the slicer restarts printfarm for about a minute. Prints in progress carry on at the printers.' }
   if (-not $have) {
     Note "Fetching the slicer image $img (about 230 MB)"
-    docker compose --profile slicer pull slicer
+    docker compose --profile slicer pull slicer | Out-Host
     if ($LASTEXITCODE -ne 0) { Fail @("Could not fetch the slicer image $img from ghcr.io.", 'Either this machine is not online, or this slicer is not published yet (just after a new version is made, it can take a while): try again later.', 'Nothing was changed.') }
     if (-not (Test-Pinned $img $pin $arch)) {
       Dk-Quiet image rm $img
@@ -286,11 +286,18 @@ function Stick-Files($from, $port) {
 function Stick-Images($s) {
   Step 'Loading printfarm from the USB stick'
   Checked $s.Tar $s.Sums
-  docker load -i $s.Tar | Out-Null
+  docker load -i $s.Tar | Out-Host  # Out-Host: into the log too (PowerShell 5.1's transcript misses native output)
   if ($LASTEXITCODE -ne 0) { Fail @('Could not load printfarm into Docker from the USB stick.', 'Nothing was started.') }
   docker tag "printfarm:$($s.Tag)" "ghcr.io/graabror/printfarm:$($s.Tag)"
   if ($LASTEXITCODE -ne 0) { Fail @("Could not name the image printfarm $($s.Tag) in Docker.") }
   Note "printfarm $($s.Tag) is loaded."
+  # What the stick carries for this processor, checked against Docker's room before any of it is loaded
+  $sliceTar = Join-Path (Join-Path $s.From 'slicer') "printfarm-slicer-$($s.SV)-$($s.Arch).tar"
+  $script:WantSlicing = Test-Path -LiteralPath $sliceTar
+  $script:WantOrca = Test-Path -LiteralPath (Join-Path (Join-Path $s.From 'third-party') "orcaslicer-$($s.Arch).tar")
+  $script:WantCam = $true
+  Room-Check
+  if (-not $script:WantSlicing -and (Test-Path -LiteralPath $sliceTar)) { return $false }
   # Automatic slicing, when the stick carries it: the image pinned by its ID in slicer.txt, and OrcaSlicer
   $a = $s.Arch
   $star = Join-Path (Join-Path $s.From 'slicer') "printfarm-slicer-$($s.SV)-$a.tar"
@@ -310,7 +317,7 @@ function Stick-Images($s) {
     Note 'Automatic slicing on the USB stick is damaged, so it was not added. printfarm is installed without it.'
     return $false
   }
-  docker load -i $star | Out-Null
+  docker load -i $star | Out-Host
   if ($LASTEXITCODE -ne 0) { Note 'Could not load the slicer. printfarm is installed without it.'; return $false }
   $img = $s.Slicer['SLICER_IMAGE']
   if (-not (Test-Pinned $img $spin $a)) {
@@ -343,6 +350,66 @@ function Stick-Images($s) {
 # worked, or why not.
 $OverrideMark = '# The add-ons for printfarm installed with the one-line Docker installer'
 $OrcaMemGb = 4
+# The room each add-on takes where Docker keeps its images, with the same numbers as install-docker.sh and
+# printfarm-install-linux.sh. Slicing: the slicer image is about 1.9 GB in Docker once loaded (slicer 1.0.13, measured
+# under Docker's containerd store: 469 MB packed, 1.91 GB on the disk), OrcaSlicer's AppImage about 190 MB, and room for
+# a model and its print file. The full OrcaSlicer: LinuxServer.io's image, about 1.3 GB packed, is about 5 GB on the
+# disk. The camera: ffmpeg.
+$SlicingRoomKb = 2500000; $OrcaRoomKb = 5000000; $CamRoomKb = 100000
+function KbGb($kb) { return "$([Math]::Round($kb / 1048576, 1)) GB" }
+# The free room where Docker keeps its images, seen from inside a container from printfarm's image: Docker Desktop's
+# own disk, not the folder's drive. $null when it cannot be read.
+function Docker-FreeKb {
+  $o = @(Dk run --rm --pull never --network none --entrypoint df (Img-Tag) -Pk /)
+  if ($o.Count -ge 2) { $f = (("$($o[1])".Trim()) -split '\s+')[3]; if ($f -match '^[0-9]+$') { return [long]$f } }
+  return $null
+}
+# When printfarm's image is in place, before any add-on is loaded: an add-on that does not fit is left out and said,
+# the full OrcaSlicer first, then slicing, then the camera. Nothing here stops the installation.
+# In place already, so it takes no new room. The camera is ffmpeg in addons\, on the folder's drive, not in Docker.
+function Have-Addon($what) {
+  switch ($what) {
+    'orca' { $img = if ($env:ORCA_GUI_IMAGE) { $env:ORCA_GUI_IMAGE } else { 'lscr.io/linuxserver/orcaslicer:latest' }
+             Dk-Quiet image inspect $img; return ($LASTEXITCODE -eq 0) }
+    'slicing' {
+      $line = @(Get-Content -LiteralPath 'compose.yaml' -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*image:\s*(ghcr\.io/graabror/printfarm-slicer:[^\s#]+)' } | Select-Object -First 1)
+      if (-not $line -or $line[0] -notmatch '(ghcr\.io/graabror/printfarm-slicer:[^\s#]+)') { return $false }
+      Dk-Quiet image inspect $Matches[1]; return ($LASTEXITCODE -eq 0) }
+    'camera' { return (Test-Path -LiteralPath (Join-Path 'addons' 'ffmpeg')) }
+  }
+  return $false
+}
+# The slicer also keeps OrcaSlicer's AppImage and its unpacked files in slicer-data, on the folder's drive (a few
+# hundred MB), which is not Docker Desktop's disk.
+$SlicingHostKb = 600000
+function Room-Check {
+  if ($script:WantSlicing -and -not (Test-Path -LiteralPath (Join-Path 'slicer-data' 'orca'))) {
+    try { $hfree = [long]((Get-Item -LiteralPath (Get-Location).Path).PSDrive.Free / 1024) } catch { $hfree = $null }
+    if ($hfree -and $hfree -lt $SlicingHostKb) {
+      $script:WantSlicing = $false
+      Note "Automatic slicing is left out: the drive of $((Get-Location).Path) has $(KbGb $hfree) free, and OrcaSlicer's files need about $(KbGb $SlicingHostKb) there."
+      Note '  With more room, add it later with PRINTFARM_ADD = "slicing".'
+    }
+  }
+  $free = Docker-FreeKb
+  if ($null -eq $free) { Note 'Could not see how much room Docker has, so the add-ons are tried as they are.'; return }
+  foreach ($r in 'orca', 'slicing', 'camera') {
+    $need = [long]0
+    # Only what is not in place yet takes new room
+    if ($script:WantOrca -and -not (Have-Addon 'orca')) { $need += $OrcaRoomKb }
+    if ($script:WantSlicing -and -not (Have-Addon 'slicing')) { $need += $SlicingRoomKb }
+    if ($script:WantCam -and -not (Have-Addon 'camera')) { $need += $CamRoomKb }
+    if ($need -le $free) { return }
+    $what = ''
+    if ($r -eq 'orca' -and $script:WantOrca) { $script:WantOrca = $false; $what = 'The full OrcaSlicer'; $add = 'orca' }
+    elseif ($r -eq 'slicing' -and $script:WantSlicing) { $script:WantSlicing = $false; $what = 'Automatic slicing'; $add = 'slicing' }
+    elseif ($r -eq 'camera' -and $script:WantCam) { $script:WantCam = $false; $what = 'The camera add-on'; $add = 'camera' }
+    if ($what) {
+      Note "$what is left out: Docker has $(KbGb $free) free, and the add-ons chosen need about $(KbGb $need)."
+      Note "  Give Docker Desktop more room under Settings > Resources, then add it with PRINTFARM_ADD = `"$add`"."
+    }
+  }
+}
 function SumOk($stick, $file) {
   $want = Listed $stick.Sums (Split-Path -Leaf $file)
   return ($want -and (Test-Path -LiteralPath $file) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() -eq $want)
@@ -435,6 +502,9 @@ function Add-Camera($source, $stick, $arch, $archive) {
 # Add-Orca: the full OrcaSlicer for this computer's processor, its gate's key in printfarm.env and the orca-gui
 # profile. It needs about 4 GB of memory in Docker.
 function Add-Orca($archive) {
+  # Also for PRINTFARM_ADD = orca: the room where Docker keeps its images, before anything is fetched or loaded
+  $free = if (Have-Addon 'orca') { $null } else { Docker-FreeKb }
+  if ($null -ne $free -and $free -lt $OrcaRoomKb) { return "Docker has $(KbGb $free) free, and it needs about $(KbGb $OrcaRoomKb) (Docker Desktop: Settings > Resources)" }
   $mem = Dk info --format '{{.MemTotal}}'
   if ("$mem" -match '^[0-9]+$' -and [long]$mem -lt ($OrcaMemGb * 1000000000 - 300000000)) {
     Note "Note: the full OrcaSlicer needs about $OrcaMemGb GB of memory in Docker, and Docker has $([Math]::Floor([long]$mem / 1000000000)) GB."
@@ -446,7 +516,7 @@ function Add-Orca($archive) {
     if (Test-Path -LiteralPath $txt) { foreach ($l in Get-Content -LiteralPath $txt) { if ($l -match '^SHA256: ([0-9a-f]{64}) ') { $want = $Matches[1] } } }
     if (-not $want -or (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLower() -ne $want) { return "$(Split-Path -Leaf $archive) on the USB stick does not match its checksum" }
     Note 'Loading the full OrcaSlicer from the USB stick (several minutes)'
-    docker load -i $archive | Out-Null
+    docker load -i $archive | Out-Host
     if ($LASTEXITCODE -ne 0) { return "Docker could not load $(Split-Path -Leaf $archive)" }
   } else {
     Note 'Fetching the full OrcaSlicer from lscr.io (about 1.3 GB)'
@@ -508,6 +578,8 @@ function Stick-Extras($source, $s) {
   if ($cam -and -not (Test-Path -LiteralPath $cam)) { $cam = '' }
   $otar = Join-Path (Join-Path $s.From 'third-party') "orcaslicer-$a.tar"
   if (-not (Test-Path -LiteralPath $otar)) { $otar = '' }
+  if (-not $script:WantOrca) { $otar = '' }
+  if (-not $script:WantCam) { $cam = '' }
   if (-not $cam -and -not $otar) { return $false }
   $why = Put-Override $source $s
   if ($why) { Note $why; Note 'The camera add-on and the full OrcaSlicer were not added.'; return $false }
@@ -538,10 +610,9 @@ function Ask-Addons($dir) {
   # Automatic slicing is the default only where it fits, as on Linux: 2 GB of memory in Docker and 2.5 GB free
   $slWhy = ''
   $mem = Dk info --format '{{.MemTotal}}'
-  $free = $null
-  try { $free = (Get-PSDrive -Name (Split-Path -Qualifier (Resolve-Path $dir).Path).TrimEnd(':') -ErrorAction Stop).Free } catch { }
-  if ($free -and $free -lt 2560000000) { $slWhy = "it needs about 2.5 GB free, and this computer has $([Math]::Round($free / 1GB, 1)) GB." }
-  elseif ("$mem" -match '^[0-9]+$' -and [long]$mem -lt 1800000000) { $slWhy = "it needs at least 2 GB of memory in Docker, and Docker has $([Math]::Round([long]$mem / 1000000000, 1)) GB." }
+  # Room is not judged by the folder's drive: Docker Desktop keeps its images on a disk of its own, which Room-Check
+  # reads when printfarm's image is in place
+  if ("$mem" -match '^[0-9]+$' -and [long]$mem -lt 1800000000) { $slWhy = "it needs at least 2 GB of memory in Docker, and Docker has $([Math]::Round([long]$mem / 1000000000, 1)) GB." }
   $slDef = -not $slWhy
   $script:WantSlicing = $slDef; $script:WantCam = $true; $script:WantOrca = $false
   if ($null -ne $env:PRINTFARM_ADDONS) {
@@ -578,6 +649,7 @@ function Ask-Addons($dir) {
 }
 # After the image is fetched: what Ask-Addons chose. A problem with an add-on never stops the installation.
 function Net-Extras($source, $dir) {
+  Room-Check
   if ($script:WantSlicing) {
     # Add-Slicing is the PRINTFARM_ADD = slicing of a printfarm already installed: a stop of its own (it says what went
     # wrong) never ends this installation
@@ -697,7 +769,7 @@ function Install-Printfarm {
     $orcaAdded = Stick-Extras $source $stick
   } else {
     Step 'Fetching printfarm'
-    docker compose pull printfarm
+    docker compose pull printfarm | Out-Host
     if ($LASTEXITCODE -ne 0) { Fail @('Could not fetch the image from ghcr.io.', 'Is this machine online?') }
     $orcaAdded = Net-Extras $source $dir
   }
@@ -767,4 +839,45 @@ function Install-Printfarm {
   Note "Everything is in $dir. Your data is in $(Join-Path $dir 'data'): keep it."
 }
 
-Install-Printfarm
+# What the installation said goes on the screen and, at the end, into install-log.txt in printfarm's folder, so that
+# it can be read afterwards (install test 2026-12-20: "where do I find the log for what was installed?"). Passwords
+# are never shown, so never in it; PowerShell's own header (user and computer names) and the computer's address on
+# the network are left out.
+$logDir = if ($env:PRINTFARM_DIR) { $env:PRINTFARM_DIR } else { Join-Path $HOME 'printfarm' }
+$logTmp = Join-Path ([IO.Path]::GetTempPath()) ('printfarm-install-' + [Guid]::NewGuid().ToString('N') + '.txt')
+$logOn = $false
+try { Start-Transcript -Path $logTmp -Force | Out-Null; $logOn = $true } catch { }
+$failed = $null
+try { Install-Printfarm } catch { $failed = $_ } finally {
+  if ($logOn) {
+    try { Stop-Transcript | Out-Null } catch { }
+    try {
+      if ((Test-Path -LiteralPath $logDir) -and (Test-Path -LiteralPath $logTmp)) {
+        $all = @(Get-Content -LiteralPath $logTmp)
+        $marks = @(for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -match '^\*{10,}$') { $i } })
+      # Only between PowerShell's header and footer (they hold the user's and the computer's names); without them, no log
+      if ($marks.Count -ge 3) {
+        $first = $marks[1] + 1
+        $last = $marks[2] - 1
+        # The home folder as ~, also as Docker Desktop writes it (C:/Users/<name>, /run/desktop/mnt/host/c/Users/<name>),
+        # and the administrator's name replaced, so the log still shows whether one was made
+        $homeRx = [regex]::Escape($HOME)
+        $leafRx = '(?i)([\\/]Users[\\/])' + [regex]::Escape((Split-Path -Leaf $HOME)) + '(?=[\\/]|\s|$|[":''])'
+        $adminName = "$($script:Admin)"
+        $body = if ($last -ge $first) { @($all[$first..$last] |
+          Where-Object { $_ -notmatch 'From other devices:|^(Username|RunAs User|Machine|Host Application):' } |
+          ForEach-Object {
+            $l = ($_ -replace $homeRx, '~') -replace $leafRx, '$1~'
+            if ($adminName) { $l = $l.Replace("`"$adminName`"", '[name left out]').Replace("Administrator: $adminName ", 'Administrator: [name left out] ') }
+            $l
+          }) } else { @() }
+        $head = "=== printfarm install-docker.ps1, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), on Windows, ended with $(if ($failed) { 1 } else { 0 })"
+        Add-Content -LiteralPath (Join-Path $logDir 'install-log.txt') -Value (@($head) + $body + '') -Encoding UTF8
+        Note "The log of this installation: $(Join-Path $logDir 'install-log.txt')"
+      }
+      }
+    } catch { }
+    Remove-Item -LiteralPath $logTmp -Force -ErrorAction SilentlyContinue
+  }
+}
+if ($failed) { throw $failed }

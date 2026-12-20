@@ -114,6 +114,9 @@ How updates work: [update.md](update.md).
 | Variable | Default | Meaning |
 |---|---|---|
 | `PRINTFARM_FFMPEG` | empty | An ffmpeg program of your own for the camera pictures from X1, H2 and P2S printers. Empty means the camera add-on (`/opt/addons/ffmpeg` in Docker), then `ffmpeg` on the path. When it is set, only that file is used, and Settings › Add-ons says so if it does not run |
+| `PRINTFARM_CAMERA_STREAMS` | empty | How many printer cameras may be shown live at once on this server ([features/camera-addon.md](../features/camera-addon.md), "Live view"). A whole number from 0 to 64; 0 turns live view off. Empty means the number saved on the camera add-on's row under Settings › Add-ons, else 6, or 2 on a Raspberry Pi. When it is set, that row shows it and cannot change it. Past the limit, and past 2 live views in one session, viewers get the still picture refreshed every 10 s |
+| `PRINTFARM_CAMERA_LIVE_SIZE` | `1280x5` | The live view's width in pixels and pictures a second, written `<width>x<pace>` ([features/camera-addon.md](../features/camera-addon.md), "Live view"). Width 320 to 1920, pace 0.5 to 15. A wider or faster view costs more CPU on this server for every camera live (the measured table in camera-addon.md is for 1280x5). A wrong value is logged once and the default used. Shown on the camera add-on's row under Settings › Add-ons |
+| `PRINTFARM_CAMERA_SMALL_SIZE` | `640x2` | The same for the smaller view, given to phones and to sign-ins from outside the local network, written as above. A camera that only smaller views have watched since its stream started is read at this size; once someone has watched it full size it is read full size until the stream stops, and the smaller views get no more than this many pictures a second of it |
 | `PRINTFARM_RECORDS_DIR` | `records` in the data folder | Where quality records are kept, one folder per record ([features/quality-records.md](../features/quality-records.md)). Point it at a bigger disk or a mounted share if you keep many. The app never deletes these folders, and they are not in the backups |
 
 ### Slicing
@@ -224,7 +227,8 @@ The stick maker (`printfarm-install-linux.sh --stick`, `printfarm-stick.sh`, `pr
 | Variable | Values | Question it answers |
 |---|---|---|
 | `PRINTFARM_STICK_SYSTEM` | `ubuntu`, `debian`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `pios`, `all`, `desktop` | "Which computer will run printfarm?", the system (default `all`). `desktop`: a Mac or a Windows PC with Docker Desktop |
-| `PRINTFARM_STICK_DOCKER_DESKTOP` | `no`, `mac-arm64`, `mac-amd64`, `windows` | With `desktop`: Docker Desktop's own installer on the stick, for that computer. Default `no` |
+| `PRINTFARM_STICK_DESKTOP` | `mac-arm64`, `mac-amd64`, `windows`, `any` | With `desktop`: which Mac or Windows PC the stick is for. The add-ons are fetched for its processor only; `any` fetches both. Default: the computer of `PRINTFARM_STICK_DOCKER_DESKTOP`, else `any` |
+| `PRINTFARM_STICK_DOCKER_DESKTOP` | `no`, `yes`, `mac-arm64`, `mac-amd64`, `windows` | With `desktop`: Docker Desktop's own installer on the stick, for that computer (`yes`: the one of `PRINTFARM_STICK_DESKTOP`). Default `no` |
 | `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | The same question, the processor (default `both`) |
 | `PRINTFARM_STICK_DEST` | a folder | Where to write, instead of asking which USB stick |
 | `PRINTFARM_STICK_SLICER` | `yes`, `no` | "Add-on 1: automatic slicing" (the slicer image and OrcaSlicer). Default `yes` |

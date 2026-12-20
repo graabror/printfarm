@@ -451,6 +451,8 @@ def test_stick_tool_fetches_the_newest_packages_and_checks_them(tmp_path):
 
     r = _run_stick(folder, source, PRINTFARM_STICK_SYSTEM="ubuntu-24.04", PRINTFARM_STICK_ARCH="arm64")
     assert r.returncode == 0, r.stdout + r.stderr
+    assert "This stick installs printfarm on: Linux: ubuntu-24.04, ARM." in (folder / "READ-ME-FIRST.txt").read_text()
+    assert "It is not for a Mac or a Windows PC." in (folder / "READ-ME-FIRST.txt").read_text()
     got = folder / "docker" / "ubuntu-noble" / "arm64"
     debs = sorted(p.name for p in got.glob("*.deb"))
     assert len(debs) == 5 and all("29.10.1" in d for d in debs)  # 29.10 is newer than 29.9
@@ -2042,6 +2044,12 @@ def test_the_stick_makers_help_names_the_add_ons_without_questions():
     assert "'The add-ons without questions: -Slicer yes or no, -Orca yes or no, -Camera yes or no.'," in ps
 
 
+def _ctrl_c_on():
+    """For a shell the tests send SIGINT to. A run started in the background (`pytest &` from a script) has SIGINT
+    ignored, and a shell that starts with a signal ignored cannot trap it: the installer's INT trap would never run."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 def _run_move(tmp_path, *, prepare="", bins=None, shell="sh", stdout=subprocess.PIPE, env=None):
     """The installer's own move, from the check of the data to the proof of the same counts, with stand-ins for
     systemd, Docker and the installed printfarm. Returns the run and what systemctl was asked to do."""
@@ -2068,7 +2076,7 @@ def _run_move(tmp_path, *, prepare="", bins=None, shell="sh", stdout=subprocess.
               + says + helpers
               + "old_health() { echo '{\"status\": \"ok\"}'; }\ncounts() { echo '3 12 9'; }\n"
               + prepare + "\n" + move + 'echo "MOVED"\n')
-    r = subprocess.run([shell, "-c", script], stdout=stdout, stderr=subprocess.PIPE, text=True, timeout=60,
+    r = subprocess.run([shell, "-c", script], stdout=stdout, stderr=subprocess.PIPE, text=True, timeout=60, preexec_fn=_ctrl_c_on,
                        env=dict(os.environ, PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}", **(env or {})))
     return r, calls.read_text().splitlines()
 
@@ -2149,7 +2157,8 @@ def test_ctrl_c_waits_for_the_installer_and_keeps_its_messages(tmp_path, shell):
     me = tmp_path / "printfarm-install-linux.sh"
     me.write_text(f'SELF="{me}" LOG="{tmp_path}/log"\n{outer}'
                   "trap 'sleep 0.5; echo went back; exit 1' INT HUP\necho ready\nsleep 30\n")
-    p = subprocess.Popen([shell, str(me)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    p = subprocess.Popen([shell, str(me)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                         preexec_fn=_ctrl_c_on)
     assert p.stdout.readline() == "ready\n"
     time.sleep(0.5)  # until its sleep has started: a signal in between the two is lost
     os.killpg(p.pid, signal.SIGINT)
@@ -2436,3 +2445,144 @@ def test_the_dvd_only_hint_names_the_systems_own_mirror():
         r = subprocess.run(["sh", "-c", f"DREPO={drepo} ARCH={arch} CODE={code}\n{fn}\nmirror_line"],
                            capture_output=True, text=True)
         assert r.stdout.strip() == want, (drepo, arch, r.stdout + r.stderr)
+
+
+def test_a_desktop_stick_names_its_computer_and_says_so_on_the_stick(tmp_path):
+    """Operator 2026-12-20: which stick is for which computer. Choice 3 asks which Mac or Windows PC; the add-ons are
+    then fetched for its processor only, the end names its own installer, and READ-ME-FIRST.txt on the stick says what
+    the stick is for and what to do. Docker Desktop's installer "yes" means that computer."""
+    rel = _fake_release(tmp_path, extra=DESKTOP_FILES)
+    tool, stick = tmp_path / "Downloads", tmp_path / "STICK"
+    _released_tool(tool)
+    stick.mkdir()
+    env = dict(PRINTFARM_STICK_RELEASE=f"file://{rel}", PRINTFARM_STICK_VOLUMES=str(stick), PRINTFARM_STICK_SYSTEM="desktop")
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DESKTOP="mac-arm64")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "For:        a Mac with an Apple chip, with Docker Desktop" in r.screen
+    assert "For: desktop (mac-arm64), arm64" in r.log and "desktop ()" not in r.log
+    assert "Double-click printfarm-install-mac.command on the stick." in r.screen and "windows.cmd" not in r.screen.split("Next")[-1]
+    readme = (stick / "READ-ME-FIRST.txt").read_text()
+    assert "This stick installs printfarm on: a Mac with an Apple chip, with Docker Desktop." in readme
+    assert "  1. Put it in the Mac." in readme and "  2. Double-click printfarm-install-mac.command" in readme
+    assert "It is not for a Linux computer, or another kind of Mac or PC." in readme
+    # A Windows PC: its processor (amd64) and its own file
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DESKTOP="windows")
+    assert "For: desktop (windows), amd64" in r.log and "For:        a Windows PC with Docker Desktop" in r.screen
+    assert "Double-click printfarm-install-windows.cmd on the stick." in (stick / "READ-ME-FIRST.txt").read_text()
+    # Not sure: both processors, both files
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DESKTOP="any")
+    assert r.returncode == 0 and "For: desktop (any), amd64 arm64" in r.log
+    assert "(on a Mac)," in r.screen and "It is not for a Linux computer. For one" in (stick / "READ-ME-FIRST.txt").read_text()
+    # Docker Desktop's installer for an older setting names the computer, and gives its processor
+    dd = tmp_path / "dd"
+    dd.mkdir()
+    (dd / "Docker.dmg").write_bytes(b"d" * 3000)
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DOCKER_DESKTOP="mac-arm64",
+                   PRINTFARM_STICK_DD_URL=f"file://{dd}/Docker.dmg")
+    assert r.returncode == 0 and "For: desktop (mac-arm64), arm64" in r.log
+    # "yes" is the computer chosen; without one it is refused, as is a computer for a Linux stick
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DESKTOP="mac-arm64", PRINTFARM_STICK_DOCKER_DESKTOP="yes",
+                   PRINTFARM_STICK_DD_URL=f"file://{dd}/Docker.dmg")
+    assert r.returncode == 0 and "Also:       Docker Desktop's installer, for a Mac with an Apple chip" in r.screen
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DOCKER_DESKTOP="yes")
+    assert r.returncode == 1 and "needs PRINTFARM_STICK_DESKTOP" in r.stderr
+    r = _run_stick(tool, tmp_path / "nowhere", **env, PRINTFARM_STICK_DESKTOP="linux")
+    assert r.returncode == 1 and "must be mac-arm64, mac-amd64, windows or any" in r.stderr
+    r = _run_stick(tool, tmp_path / "nowhere", PRINTFARM_STICK_RELEASE=f"file://{rel}", PRINTFARM_STICK_VOLUMES=str(stick),
+                   PRINTFARM_STICK_DESKTOP="windows", **ONE_MACHINE)
+    assert r.returncode == 1 and "is for a stick for a Mac or a Windows PC" in r.stderr
+
+
+def test_the_stick_makers_say_a_broken_download_and_count_from_it():
+    """Install test 2026-12-20: a download that broke off was tried again without a word, and the time left then read
+    "about 137581 min". Now the break is said, the second try carries on where the first stopped, and the time left
+    goes by the speed since then. The room needed doubles the slicer image only, not its AppImage."""
+    sh = (USB / "printfarm-stick.sh").read_text()
+    assert 'Trying again, from where it stopped.' in sh and '"$@" -C - && return 0' in sh
+    assert 'e / (d - b)' in sh and 'P_BASE=$((P_DONE + AG_GOT))' in sh
+    assert 'SLICER_KB + ${SL_IMG_KB:-0}' in sh and "SLICER_KB * 2" not in sh
+    assert "Fetching printfarm, then looking up what else to download" in sh
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    assert 'Trying again, from where it stopped.' in ps and "elseif (Fetch $Url $Path -Resume:$resume)" in ps
+    assert "RangeHeaderValue $from, $null" in ps and "[int]$res.StatusCode -ne 206" in ps
+    assert "($Done - $script:PBase)" in ps and "$script:PBase = $script:PDone + $got" in ps
+    assert "$slicerBytes + [long]$slImgBytes" in ps and "$slicerBytes * 2" not in ps
+    assert "Fetching printfarm, then looking up what else to download" in ps
+    # The same choices and texts as the Mac and Linux maker
+    for t in ("A Mac with an Apple chip, with Docker Desktop", "Not sure, or more than one", "READ-ME-FIRST.txt",
+              "It is not for a Linux computer, or another kind of Mac or PC", "needs -Desktop"):
+        assert t.replace(", with Docker", ", with Docker") in ps or t.lower() in ps.lower(), t
+    assert all(b < 128 for b in (USB / "printfarm-stick.ps1").read_bytes())
+
+
+def test_the_recommended_stick_installs_on_any_computer(tmp_path):
+    """Operator 2026-12-20: choice 1 is any computer. The stick for all of Linux with both processors also gets the
+    files to double-click on a Mac or a Windows PC (same printfarm folder, slicer/ and third-party/), and says so at
+    the end and in READ-ME-FIRST.txt. A Docker folder without them gives a stick for Linux, and says so."""
+    sh = (USB / "printfarm-stick.sh").read_text()
+    part = sh[sh.index("# Any computer (operator 2026-12-20)"):sh.index("DD=${PRINTFARM_STICK_DOCKER_DESKTOP:-no}")]
+    steps = sh[sh.index("target_steps() {"):sh.index("target_steps \"$NEXT\"")]
+
+    def run(system, archs, files):
+        b = tmp_path / f"b-{system}-{len(archs)}-{len(files)}"
+        b.mkdir()
+        for f in files:
+            (b / f).write_text("x")
+        script = (f'note() {{ echo "NOTE $*"; }}\nSYSTEM={system}\nARCHS="{archs}"\nBUNDLE={b}\nFOR_TEXT=old\n'
+                  f'INSTALLER=printfarm-install-linux.sh\nDESKTOP=\nDD=no\n{part}{steps}'
+                  'echo "U=$UNIVERSAL FOR=$FOR_TEXT"; target_steps 2\n')
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout
+
+    files = ("install-docker.sh", "install-docker.ps1", "printfarm-install-mac.command", "printfarm-install-windows.cmd")
+    out = run("all", "amd64 arm64", files)
+    assert "U=yes FOR=any computer: Linux (Ubuntu, Debian, Raspberry Pi OS), a Mac or a Windows PC" in out, out
+    assert "sudo sh /media/*/*/printfarm-install-linux.sh" in out and "Double-click printfarm-install-mac.command." in out
+    assert "Double-click printfarm-install-windows.cmd." in out and "Docker Desktop is not on the stick" in out
+    out = run("all", "amd64 arm64", files[:2])
+    assert "U=no FOR=Linux: Ubuntu, Debian and Raspberry Pi OS" in out and "NOTE" in out and "Double-click" not in out, out
+    for system, archs in (("all", "arm64"), ("ubuntu", "amd64 arm64"), ("pios", "arm64")):
+        out = run(system, archs, files)
+        assert "U=no FOR=old" in out and "On a Mac" not in out, out
+    # the files are copied for a universal stick as for a Mac or a Windows PC, and named at the end
+    assert 'if [ "$SYSTEM" = desktop ] || [ "$UNIVERSAL" = yes ]; then\n  for F in printfarm-install-mac.command' in sh
+    assert 'elif [ "$UNIVERSAL" = no ]; then\n    echo "It is not for a Mac or a Windows PC.' in sh
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    for t in ("if (\"$System $Arch\" -eq 'all both') {", "if ($System -eq 'desktop' -or $Universal) {",
+              "'any computer: Linux (Ubuntu, Debian, Raspberry Pi OS), a Mac or a Windows PC'",
+              "Docker Desktop is not on the stick: get it from docker.com first.", "$notFor = if ($Universal) { $null }",
+              "Say '  1) Any computer: Linux, a Mac or a Windows PC (recommended)'"):
+        assert t in ps, t
+
+
+def _get_run(tmp_path, resume: str, fails: int) -> str:
+    """get() from the stick maker with a stand-in for dl: each failing try leaves 3 MB, and logs its curl options."""
+    sh = (USB / "printfarm-stick.sh").read_text()
+    funcs = sh[sh.index("again() {"):sh.index("fail_net() {")]
+    tmp_path.mkdir()
+    f = tmp_path / "file.part"
+    script = (f'say() {{ echo "SAY $*"; }}\nlog() {{ :; }}\nprogress_end() {{ :; }}\nsleep() {{ :; }}\n'
+              f'fsize() {{ wc -c < "$1" 2>/dev/null | tr -d " " || echo 0; }}\ngb() {{ echo "$(($1 / 1048576)) MB"; }}\n'
+              f'site() {{ echo x; }}\nTTY=no P_DONE=0 N=0\n'
+              f'dl() {{ N=$((N + 1)); echo "TRY $N: $*"; [ "$N" -gt {fails} ] && return 0; head -c 3145728 /dev/zero >> "$2"; return 1; }}\n'
+              + funcs + f'GET_RESUME={resume}\nget http://x/f "{f}" 9000000 && echo OK || echo FAILED\n')
+    return subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout
+
+
+def test_a_broken_download_is_said_as_it_is_tried_again(tmp_path):
+    """Kvalitet N2: "from where it stopped" only when the next try does so; Kvalitet N1: Docker Desktop's installer,
+    with no checksum at a moving address, is never resumed, so two versions are never joined."""
+    out = _get_run(tmp_path / "a", "yes", 2)
+    lines = out.splitlines()
+    assert "SAY The download broke off at 3 MB of 8 MB. Trying again, from where it stopped." == lines[1], out
+    assert lines[2].endswith("-C -") and "SAY The download broke off at 6 MB of 8 MB. Trying again." == lines[3], out
+    assert not lines[4].endswith("-C -") and lines[-1] == "OK", out
+    out = _get_run(tmp_path / "b", "no", 2)
+    assert "from where it stopped" not in out and "-C -" not in out and out.count("Trying again.") == 2, out
+    assert out.splitlines()[-1] == "OK"
+    sh = (USB / "printfarm-stick.sh").read_text()
+    assert 'GET_RESUME=no  # no checksum' in sh and sh.index("GET_RESUME=no  #") < sh.index('get "$DD_URL"')
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    assert 'Download $DdUrl "$DdFile.part" $false $true' in ps
+    assert "$resume = ($t -eq 1) -and -not $Reg -and -not $NoResume" in ps
+    assert "$next = ($t -eq 0) -and -not $Reg -and -not $NoResume" in ps and "Again $Path $next" in ps
+    assert "else { Say \"The download broke off at $(Gb $got). Trying again.\" }" in ps

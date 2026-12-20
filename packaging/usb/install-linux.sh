@@ -897,6 +897,10 @@ add_slicing() {
 # browser"). Like --add slicer: the installation is kept as it is, and only the gate's key, the folders and the
 # orca-gui profile are added. The image is loaded from the USB stick (third-party/orcaslicer-<arch>.tar, checked against
 # the checksum written beside it), or else fetched from its own source, which the person asks for by running this line.
+# The room the full OrcaSlicer takes in Docker: LinuxServer.io's image, about 1.3 GB packed, is about 5 GB on the
+# disk once loaded (said to the user since the add-on came, docs/design/orca-gui.md). It is loaded from the stick or
+# fetched straight into Docker, so it needs that room once.
+ORCA_ROOM_KB=5000000
 add_orca() {
   DDIR=/opt/printfarm-docker
   HERE=$(cd "$(dirname "$SELF")" && pwd)
@@ -911,6 +915,11 @@ add_orca() {
   case ",$PROFILES," in
     *,orca-gui,*) note "The full OrcaSlicer is added already. Nothing on the machine has been changed."; exit 0 ;;
   esac
+  O_FREE=$(df -Pk /var/lib 2>/dev/null | awk 'NR == 2 {print $4}')
+  if [ -n "$O_FREE" ] && [ "$O_FREE" -lt "$ORCA_ROOM_KB" ]; then
+    fail "There is too little free space for the full OrcaSlicer ($(gb "$O_FREE") free, needs about $(gb "$ORCA_ROOM_KB"))." \
+      "Delete something you do not need, or use a larger disk. Nothing on the machine has been changed."
+  fi
   OTAR="$HERE/third-party/orcaslicer-$ARCH.tar"
   if [ -f "$OTAR" ]; then
     WANT=$(sed -n 's/^SHA256: \([0-9a-f]\{64\}\) .*/\1/p' "$HERE/third-party/orcaslicer-$ARCH.txt" 2>/dev/null | head -n 1)
@@ -1572,7 +1581,9 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
   elif [ -n "$SIMAGE" ] && [ -n "$SPIN" ] && [ "$OFFLINE" = no ]; then SL_FROM=net
   fi
   # It is the default only where it fits the machine (Kvalitet M1, L1, A2): 2.5 GB free on top of printfarm's own
-  # need, and 2 GB of memory. Otherwise the default is without it, and the reason is told.
+  # need, and 2 GB of memory. The 2.5 GB: the slicer image takes about 1.9 GB in Docker once loaded (measured with
+  # slicer 1.0.13 under Docker's containerd store: 469 MB packed, 1.91 GB on the disk), OrcaSlicer's AppImage about
+  # 190 MB, and slicing itself needs room for a model and its print file. Otherwise the default is without it, and the reason is told.
   SL_WHY=
   SL_NEED=$(( 2500000 + ${NEED_KB:-0} ))
   if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt "$SL_NEED" ]; then
@@ -1702,6 +1713,18 @@ print(n('printers'), n('jobs'), c.execute('PRAGMA user_version').fetchone()[0])"
         CAMERA=no
         [ "$MODE" = check ] || note "No answer given: not added (--with camera adds it)."
       fi
+    fi
+  fi
+
+  # The full OrcaSlicer only where it fits, on top of printfarm and slicing: otherwise left out, and said, with how to
+  # add it later. The installation goes on without it.
+  if [ "$ORCA" = yes ] && [ -n "$FREE_KB" ]; then
+    O_NEED=$(( ${NEED_KB:-0} + ORCA_ROOM_KB ))
+    [ "$SLICER" != yes ] || O_NEED=$(( O_NEED + 2500000 ))
+    if [ "$FREE_KB" -lt "$O_NEED" ]; then
+      note "The full OrcaSlicer is left out: with it, printfarm needs about $(gb "$O_NEED") free, and this machine has $(gb "$FREE_KB")."
+      note "With more room, add it later: sudo sh printfarm-install-linux.sh --add orca"
+      ORCA=no
     fi
   fi
 

@@ -546,7 +546,7 @@ summary { padding-block: 4px; cursor: pointer; }
 .tile-wrap { position: relative; display: grid; min-width: 0; }
 .tile-wrap > .tile { height: 100%; }
 #racks .tile-wrap { min-height: var(--tile-h, 0); }  /* equal height, set by wall.js */
-.cam { margin: 0 0 12px; }
+.cam { position: relative; margin: 0 0 12px; }
 .cam img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--thumb-bg); border-radius: var(--r-ctrl); }
 .cam figcaption { margin-top: 4px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .cam.cam-err img { visibility: hidden; }
@@ -555,6 +555,21 @@ summary { padding-block: 4px; cursor: pointer; }
 .cam-dialog::backdrop { background: var(--scrim); }
 .cam-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .cam-head h3 { margin: 0; }
+/* Live view (docs/features/camera-addon.md): the buttons under the picture, a mark while it is live, the window */
+.cam-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.cam-bar[hidden], .cam-bar .btn[hidden] { display: none; }
+.cam img.cam-live-img { position: absolute; top: 0; left: 0; }  /* over the still picture, the same size */
+.cam.cam-is-live img.cam-live-img { outline: 2px solid var(--error); outline-offset: -2px; }
+.cam.cam-is-live figcaption::before { content: "● "; color: var(--error); }
+.cam-window { margin: 0; padding: 8px 12px 12px; background: var(--bg); color: var(--ink); }
+.cam-window-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.cam-window-head h1 { margin: 0; font-size: var(--fs-l, 1.25rem); }
+.cam-window-state { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cam-window .cam img { max-height: calc(100vh - 120px); }
+.addon-streams { margin: 12px 0; }
+.addon-streams label { font-weight: 600; }
+.addon-streams-row { display: flex; gap: 8px; align-items: center; }
+.addon-streams-row input { width: 7em; }
 /* B4: the card's single action is small and on the right, so it is not taken for the whole card */
 .card-act { justify-content: center; min-width: 88px; }
 .btn.card-act { min-height: 32px; background: var(--panel); }
@@ -723,7 +738,7 @@ body[data-fs] { --muted: var(--muted-wall); }
 /* Image of enclosed Bambu models (operator 2026-11-25): as an icon and, when no file is printing, large on L and XL */
 /* The model image (review 2026-11-25, findings 6 and 20–24): the same tinted box for photo and line drawing.
    S and TV: silhouette in text size. M: 20 px badge. L and XL: in the image box (large when idle, a badge in the corner
-   of the file image while printing). The panel: 48 px by the name and a badge on the file image. */
+   of the file image while printing). The panel: 48 px by the name; no badge on the file image (operator 2026-12-20). */
 .mbadge { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: var(--r-ctrl);
   background: var(--thumb-bg); color: var(--thumb-ink); overflow: hidden; }
 .mbadge img { width: 100%; height: 100%; object-fit: contain; }
@@ -734,7 +749,6 @@ body[data-fs] { --muted: var(--muted-wall); }
 .mbadge[data-px="34"] { width: 34px; height: 34px; }
 .mbadge[data-px="48"] { width: 48px; height: 48px; }
 .pd-model { margin-top: 2px; }
-.pd-img { flex: none; }
 .attn-changed { margin: 0 0 12px; }
 /* Finding 26: the model image and the file image also on Attention, the file page and the plate confirmation */
 .with-mark { display: inline-flex; align-items: center; gap: 8px; }
@@ -1370,6 +1384,11 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .qty { display: inline-flex; align-items: center; gap: 4px; }
 .qty b { min-width: 2.4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .stock-table .chip { margin-right: 6px; }
+.stock-selbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 6px; }
+.stock-selbar .stock-pick-all-label { margin-right: auto; display: inline-flex; gap: 6px; align-items: center; }
+.stock-selbar .stock-pick-all-label[hidden] { display: none; }
+.stock-table .stock-pick { width: 1%; padding-right: 0; }
+.stock-pick input { width: 18px; height: 18px; margin: 0; vertical-align: middle; cursor: pointer; }
 .pf-dialog.stock-dlg { max-width: min(580px, calc(100% - 24px)); width: 100%; }
 .pf-dialog.stock-dlg h3 { margin-bottom: 14px; }
 .pf-dialog.stock-dlg hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
@@ -1402,16 +1421,18 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
   /* Phone: each row becomes two lines (colour and count, then vendor · material · spool · location). */
   .stock-table thead, .stock-table .wide-only { display: none; }
   .stock-table, .stock-table tbody { display: block; }
-  .stock-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "color qty" "meta edit"; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .stock-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pick color qty" "pick meta edit"; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .stock-table td { padding: 0; border: 0; }
   .stock-table .stock-color { grid-area: color; align-self: center; white-space: normal; font-weight: 600; }
   .stock-table .stock-meta { grid-area: meta; display: block; }
   .stock-table td.num { grid-area: qty; }
   .stock-table .stock-edit-cell { grid-area: edit; text-align: right; }
+  .stock-table .stock-pick { grid-area: pick; align-self: center; width: auto; }
 }
 @media (pointer: coarse) {
   .seg-radio span { min-height: 44px; display: inline-flex; align-items: center; }
   .swatch-pick { width: 44px; height: 44px; }
+  .stock-pick input { width: 24px; height: 24px; }
 }
 /* Stock L2: tabs by the heading and "fits" as checkboxes */
 .stock-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -1945,6 +1966,8 @@ details.fil-fold > summary { font-weight: 600; }
 .signins > summary.signins-head::before { content: "▸"; color: var(--muted); width: 1em; flex: none; }
 .signins[open] > summary.signins-head::before { content: "▾"; }
 .signins > summary h3 { margin: 0; }
+/* A heading that stands alone wraps beside the arrow, not below it (375 px) */
+.signins > summary.signins-head > h3:only-child { flex: 1 1 0; min-width: 0; }
 .signins[open] > summary { margin-bottom: 10px; }
 .signins-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 .signins-sum { margin-bottom: 10px; }

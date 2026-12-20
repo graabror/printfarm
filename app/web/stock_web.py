@@ -225,7 +225,7 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
                       locs_json=_json({l["name"].lower(): str(l["id"]) for l in locations}),
                       can_edit=s.user.has_role("operator"), can_admin=s.user.has_role("admin"),
                       options=_json(options_for(lang)), kind_text=lambda c: kind_text(c, lang),
-                      counting=counting(), labels_url="/stock/labels" + (("?" + urlencode(
+                      remove_max=stock.REMOVE_MAX, counting=counting(), labels_url="/stock/labels" + (("?" + urlencode(
                           [(k, v) for k, v in keep if k != "show"])) if keep else ""))
         flt = filters(qp)
         data = data_for(flt)
@@ -354,6 +354,24 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
         except StockError as exc:
             return failed(request, back, exc)
         return done(back, Msg("flash.stock_removed"))
+
+    @app.post("/stock/remove-selected")
+    async def stock_remove_selected(request: Request) -> Response:
+        """Rows ticked in the list, removed together, also with stock left (feedback farm-50). One Undo, in History."""
+        s, form = await form_of(request)
+        back = _back(form.get("back"))
+        rows = []
+        for v in form.getlist("row")[:stock.REMOVE_MAX + 1]:
+            item, _, loc = str(v).partition(":")
+            rows.append((item, loc))
+        try:
+            bid, n, stocked = stock.remove_rows(s.user.username, rows)
+        except StockError as exc:
+            return failed(request, back, exc)
+        audit(request, s, "stock_rows_removed", f"batch {bid}: {n} rows, {stocked} with stock")
+        if not stocked:
+            return done(back, Msg("flash.stock_rows_removed_empty", n=n))
+        return done(back, Msg("flash.stock_rows_removed", n=n, stocked=stocked))
 
     @app.post("/stock/undo")
     async def stock_undo(request: Request) -> Response:

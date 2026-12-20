@@ -686,31 +686,52 @@ def test_an_app_made_for_the_tests_does_not_freeze(services, clock):
     assert gc.get_freeze_count() == before
 
 
-def test_the_load_test_counts_the_block_of_one_request_not_of_three_in_a_row():
-    """Pi load test 2026-12-18: the three calls of a page were one block for the loop watcher (no I/O between them)."""
-    import asyncio
+def test_the_load_test_counts_the_block_of_one_request_not_of_three_in_a_row(monkeypatch):
+    """Pi load test 2026-12-18: the three calls of a page were one block for the loop watcher (no I/O between them).
+
+    Everything runs on a clock of its own: a call moves it by 40 ms, and the event loop moves it to the next timer
+    when it has nothing else to do. So what is measured depends on the order of events, not on how busy the machine
+    is: one call is a block of 30 to 40 ms (the call's 40 ms less the watcher's own 10 ms sleep, plus what had
+    already passed of that sleep when the call began), three in a row would be 110 to 120 ms, and the 20 ms pauses
+    between the calls would make the time 53 ms if they were counted in it."""
     import importlib.util
-    import time as _time
+    import selectors
     from pathlib import Path
     spec = importlib.util.spec_from_file_location("loadtest", Path(__file__).resolve().parent.parent / "scripts" / "loadtest.py")
     lt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lt)
 
+    clock = [0.0]
+    monkeypatch.setattr(lt, "time", type("FakeTime", (), {"perf_counter": staticmethod(lambda: clock[0])}))
+
+    class Idle(selectors.DefaultSelector):  # where the loop would wait, the clock moves on instead
+        def select(self, timeout=None):
+            assert timeout is not None, "the loop would wait for ever"
+            clock[0] += max(0.0, timeout)
+            return super().select(0)
+
+    class Loop(asyncio.SelectorEventLoop):
+        def time(self):
+            return clock[0]
+
     class Slow:  # a call that blocks the loop for 40 ms, as a page build does
         async def get(self, _path):
-            _time.sleep(0.04)
+            clock[0] += 0.04  # no await: the loop gets no turn during the call
             return type("R", (), {"content": b"x" * 2048, "status_code": 200})()
 
     async def run():
         stop, lag = asyncio.Event(), {}
         watcher = asyncio.ensure_future(lt.loop_lag(stop, lag))
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0)  # the watcher takes its first tick before the calls
         got = await lt.timed_get(Slow(), "/x")
-        await asyncio.sleep(0.03)
         stop.set()
         await watcher
         return got, lag["max_ms"]
 
-    got, block = asyncio.run(run())
-    assert 35 <= got["ms"] < 100 and got["first_ms"] >= 35  # the pause between the calls (20 ms) is not in the time
-    assert block < 100  # one call (about 40 ms), not three in a row (about 120 ms)
+    loop = Loop(Idle())
+    try:
+        got, block = loop.run_until_complete(run())
+    finally:
+        loop.close()
+    assert got["ms"] == pytest.approx(40) and got["first_ms"] == pytest.approx(40)  # the pauses are not in the time
+    assert 30 - 1e-6 <= block <= 40 + 1e-6  # one call, not three in a row (110 to 120 ms)

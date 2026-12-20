@@ -27,6 +27,8 @@ import re
 import secrets
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
+from app.adapters.base import CameraError
+
 MAX_HEAD = 16 * 1024
 FIRST_REQUEST_S = 5.0
 MAX_BODY = 256 * 1024
@@ -277,6 +279,8 @@ class RtspProxy:
                     self._to_printer(req, up_w, pending)
                     await up_w.drain()
                     continue
+                if " 401 " in msg.first + " " and self.error is None:
+                    self.error = CameraError("camera.err.auth")  # the printer refused the access code
                 if req is not None:
                     msg.set("CSeq", req.client_cseq)
                 msg.drop("WWW-Authenticate")

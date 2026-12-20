@@ -14,9 +14,10 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from app.adapters.base import AdapterError, CameraError, NotSupported
+from app.domain.status import Connection
 
 REFRESH_S = 10.0
 MAX_PARALLEL = 6
@@ -37,6 +38,10 @@ class CameraService:
         self.clock = clock
         self._cache: Dict[str, tuple] = {}  # pid -> (monotonic, Snapshot)
         self._locks: Dict[str, asyncio.Lock] = {}
+        # Live view's newest picture of a printer, when it is live (set by LiveService). A still asked for then is
+        # that picture: a second connection to a P2S camera while its stream starts gave the stream no picture
+        # (tried 2026-12-20).
+        self.live_picture: Optional[Callable[[str], Optional[bytes]]] = None
         self._sem: Optional[asyncio.Semaphore] = None  # made in the event loop (Python 3.9)
 
     def available(self, pid: str) -> bool:
@@ -49,9 +54,14 @@ class CameraService:
         except Exception:  # noqa: BLE001
             return False
 
-    def _precheck(self, pid: str) -> Optional[str]:
+    def precheck(self, pid: str) -> Optional[str]:
+        """Why the camera cannot be read now, before trying, or None: the printer rejected the access code (the
+        camera takes the same one), or "LAN-only liveview" is off at the printer."""
         try:
-            r = self.manager.snapshot(pid).get("camera_lan")
+            snap = self.manager.snapshot(pid)
+            if getattr(snap, "connection", None) == Connection.AUTH_FAILED:
+                return "camera.err.auth"
+            r = snap.get("camera_lan")
         except Exception:  # noqa: BLE001
             return None
         return "camera.err.liveview_off" if (r.known and r.value is False) else None
@@ -59,8 +69,10 @@ class CameraService:
     async def snapshot(self, pid: str) -> Snapshot:
         if not self.available(pid):
             return Snapshot(None, None, time.time(), "camera.err.unsupported")
-        lock = self._locks.setdefault(pid, asyncio.Lock())
-        async with lock:
+        async with self.lock(pid):
+            live = self.live_picture(pid) if self.live_picture else None
+            if live:
+                return Snapshot(live, "image/jpeg", time.time())
             hit = self._cache.get(pid)
             if hit and self.clock() - hit[0] < self.ttl_s:
                 return hit[1]
@@ -68,8 +80,13 @@ class CameraService:
             self._cache[pid] = (self.clock(), snap)
             return snap
 
+    def lock(self, pid: str) -> asyncio.Lock:
+        """One connection to a printer's camera at a time: held while a still is fetched, and by live view until
+        its first picture."""
+        return self._locks.setdefault(pid, asyncio.Lock())
+
     async def _fetch(self, pid: str) -> Snapshot:
-        pre = self._precheck(pid)
+        pre = self.precheck(pid)
         if pre:
             return Snapshot(None, None, time.time(), pre)
         if self._sem is None:

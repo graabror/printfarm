@@ -7,7 +7,7 @@ gives.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from pathlib import Path
 
@@ -68,6 +68,8 @@ class SimControl:
         self.start_requests: list = []
         self.start_specs: list = []  # StartSpec per request (multi-filament)
         self.control_requests: list = []
+        self.live_opened = 0  # live views of the fake camera running now
+        self.live_asked: list = []  # (width, fps) of every live stream opened
         self.control_mode = "ok"  # ok | reject | lost | ignore (acknowledges without effect)
         # The image of the file (K1): None = make an image from the job name, b"" = no image, otherwise these
         # bytes.
@@ -80,6 +82,11 @@ class SimControl:
         self.current.update(fields)
         if self._queue is not None:
             self._queue.put_nowait(("delta", fields))
+
+    def live_progress(self) -> Optional[float]:
+        """The progress the fake camera draws: the print's, or None (then the part grows with the clock)."""
+        v = self.current.get("progress_pct")
+        return float(v) if isinstance(v, (int, float)) else None
 
     def set_initial(self, **fields: Any) -> None:
         self.initial.update(fields)
@@ -315,6 +322,24 @@ class SimBambuAdapter(_SimAdapter):
             f'<text x="620" y="340" fill="#f2f2f2" font-family="system-ui,sans-serif" font-size="18" '
             f'text-anchor="end">SIM {stamp}</text></svg>')
         return svg.encode(), "image/svg+xml"
+
+    def camera_live_missing(self) -> Optional[str]:
+        return None
+
+    async def camera_live(self, width: int, fps: float) -> AsyncIterator[bytes]:
+        """The fake camera (fake_camera.py): 640 px pictures that move, at ``fps``. Breaks like the printer does when
+        it is made unreachable."""
+        from app.adapters.sim import fake_camera
+        self.control.live_opened += 1
+        self.control.live_asked.append((width, fps))
+        try:
+            while True:
+                if not self.control.reachable:
+                    raise CameraError("camera.err.unreachable")
+                yield fake_camera.frame(progress=self.control.live_progress())
+                await asyncio.sleep(1.0 / max(0.5, fps))
+        finally:
+            self.control.live_opened -= 1
 
     """Delvise meldinger: bare endrede felt sendes."""
 
