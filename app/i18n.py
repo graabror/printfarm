@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import math
 import string
 import threading
 from pathlib import Path
@@ -56,6 +57,35 @@ class Msg:
 
     def __hash__(self) -> int:
         return hash((self.key, tuple(sorted(self.params.items()))))
+
+
+def plural_category(lang: str, n: Any) -> str:
+    """The CLDR plural category of a count: "one" or "other" in English; "one", "few", "many" or "other" in
+    Ukrainian (1, 21 → one; 2–4, 22 → few; 0, 5–20, 25, 111 → many; a fraction such as 2.5 → other)."""
+    if isinstance(n, bool):
+        n = int(n)
+    if isinstance(n, int):  # exact digits for any size of count
+        whole, i = True, abs(n)
+    else:
+        try:
+            x = float(n)
+        except (TypeError, ValueError, OverflowError):
+            return "other"
+        if not math.isfinite(x):
+            return "other"
+        whole, i = x == int(x), abs(int(x))
+    if lang == "uk":
+        if not whole:
+            return "other"
+        if i % 10 == 1 and i % 100 != 11:
+            return "one"
+        if 2 <= i % 10 <= 4 and not 12 <= i % 100 <= 14:
+            return "few"
+        return "many"
+    return "one" if whole and i == 1 else "other"
+
+
+PLURAL = ".#"  # a key ending in ".#" picks "<stem>.<category>" by the count in the parameter n (stock units)
 
 
 class _SafeDict(dict):
@@ -127,7 +157,11 @@ class Translator:
                 text = None
             if text:
                 return text
-        template = self.raw(key, lang)
+        if key.endswith(PLURAL):
+            stem = key[:-1]
+            template = self.raw(stem + plural_category(lang, params.get("n")), lang) or self.raw(stem + "other", lang)
+        else:
+            template = self.raw(key, lang)
         return key if template is None else _format(template, params, lang, self)
 
     def text(self, value: Union[Msg, str, None], lang: str = DEFAULT_LANG) -> str:

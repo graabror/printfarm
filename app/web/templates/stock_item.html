@@ -56,7 +56,7 @@
     <div class="actions"><button type="submit" class="btn primary">{{ t('stock.count_save') }}</button></div>
   </form>
   {% else %}
-  <ul class="kv-list">{% for lv in item.levels %}<li>{{ lv.loc_name }}{% if lv.area %} <span class="muted">· {{ lv.area }}</span>{% endif %}: <b class="tnum">{{ lv.qty }}</b></li>{% else %}<li class="muted">{{ t('stock.item_nowhere') }}</li>{% endfor %}</ul>
+  <ul class="kv-list">{% for lv in item.levels %}<li>{{ lv.loc_name }}{% if lv.area %} <span class="muted">· {{ lv.area }}</span>{% endif %}: <b class="tnum">{{ m(qty_text(lv.qty, item.unit)) if item.kind == 'part' else lv.qty }}</b></li>{% else %}<li class="muted">{{ t('stock.item_nowhere') }}</li>{% endfor %}</ul>
   {% endif %}
 </section>
 {% endif %}

@@ -159,8 +159,9 @@ def test_numbers_success_utilization_problems_and_files(services):
     p1s = next(m for m in d["models"] if m["model"] == "P1S")
     assert (p1s["prints"], p1s["success"], p1s["util"], p1s["fail_per_100h"]) == (4, 67, 60, 16.7)
     assert d["problems"] == [{"id": "p1s", "name": "1-01", "failed": 1, "success": 67, "error": "Filament ran out"}]
-    assert d["errors"] == [{"code": "0700_8010", "text": "Filament ran out", "n": 1, "printers": 1}]
-    assert d["files"] == [{"name": "kube", "prints": 3, "success": 67, "avg_s": 1800.0}]
+    assert d["errors"] == [{"key": "routine", "n": 1, "printers": 1, "routine": True, "more": None,  # a spool ran out
+                            "rows": [{"code": "0700_8010", "text": "Filament ran out", "n": 1, "printers": 1}]}]
+    assert d["files"] == [{"name": "kube", "prints": 3, "success": 67, "avg_s": 1800.0, "objects": None}]
     assert [u["name"] for u in d["utilization"]] == ["1-01", "2-01"]
 
 
@@ -278,3 +279,30 @@ async def test_deleting_and_counting_leave_the_event_loop_free(clock, services, 
     assert batches[0] < batches[1] < batches[2]  # the other task ran between the batches
     assert await st.count() == 1
     assert await st.purge_all("admin") == 1 and await st.count() == 0
+
+
+def test_stat_bar_names_only_the_parts_it_has_on_pointing_and_on_a_tap(services):
+    """Operator 2026-12-21: the colours were not understood; the breakdown shows on pointing (title) and on a tap
+    (a line under the bar), with the parts that are 0 % left out, in the order of the bar."""
+    import re
+    import time
+    from app.features import Features
+    Features(services.db).set("stats", True, "admin")
+    db = services.auth.db
+    now = time.time()
+    _ev(db, now - 4 * 3600, "p1s", "CONNECTED", "log.ev.connection")
+    _ev(db, now - 4 * 3600, "p1s", "PRINTING", "log.ev.state")
+    _ev(db, now - 1 * 3600, "p1s", "IDLE", "log.ev.state")
+    with TestClient(create_app(*_app(services))) as c:
+        login(c)
+        page = c.get("/stats").text
+    # the name is on the summary only; the bar inside is hidden, so a screen reader hears it once
+    m = re.search(r'<details class="stat-bar-fold"><summary title="([^"]*)" aria-label="([^"]*)"><span class="stat-bar" '
+                  r'aria-hidden="true">(.*?)</span></summary><p class="stat-bar-text muted" aria-hidden="true">([^<]*)</p>',
+                  page)
+    assert m, page[page.find("stats-util"):][:1500]
+    title, aria, bar, line = m.groups()
+    assert title == aria == line
+    assert re.fullmatch(r"Printing [\d.]+\u00a0%, Idle [\d.]+\u00a0%", title), title  # % never wraps from its number
+    assert "Error" not in title and "No connection" not in title
+    assert 'class="sb-error"' not in bar and 'class="sb-off"' not in bar

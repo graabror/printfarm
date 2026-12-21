@@ -111,6 +111,18 @@
     if (!r) return "";
     return r.value === "other" ? form.querySelector("input[name=spool_other]").value.trim() : r.value;
   }
+  // The CLDR plural category of a count, as app/i18n.py plural_category: uk one / few / many / other, en one / other
+  function pluralCat(n) {
+    if (!isFinite(n)) return "other";
+    var whole = n === Math.floor(n), i = Math.abs(Math.trunc(n));
+    if ((document.documentElement.lang || "en") === "uk") {
+      if (!whole) return "other";
+      if (i % 10 === 1 && i % 100 !== 11) return "one";
+      if (i % 10 >= 2 && i % 10 <= 4 && !(i % 100 >= 12 && i % 100 <= 14)) return "few";
+      return "many";
+    }
+    return whole && i === 1 ? "one" : "other";
+  }
   function merge() {
     if (!add || !note) return;
     if (!isFilament()) {
@@ -119,7 +131,20 @@
       var ph = ((existingAll.parts || {})[pk] || {})[locId()];
       var pn = parseInt(add.querySelector("[name=qty]").value, 10) || 0;
       note.hidden = ph === undefined;
-      if (!note.hidden) note.textContent = note.getAttribute("data-text").replace("{b}", ph).replace("{a}", ph + pn);
+      if (!note.hidden) {
+        // "2 metres → 6 metres": the unit of the part that is there already ("" = pcs), as the list shows it
+        var u = (existingAll.part_units || {})[pk] || "";
+        // A fixed unit takes the form that fits the count ("2 метри → 5 метрів"); a unit typed freely stays as typed
+        var forms = (existingAll.unit_forms || {})[u.toLowerCase()];
+        var word = function (n) { return forms ? (forms[pluralCat(n)] || forms.other) : u; };
+        // Function replacements throughout: a unit such as "US$&" is text, never a replacement code
+        var put = function (v) { return function () { return String(v); }; };
+        var withUnit = function (n) {
+          return u ? note.getAttribute("data-unit").replace("{n}", put(n)).replace("{u}", put(word(n))) : note.getAttribute("data-pcs").replace("{n}", put(n));
+        };
+        // "2 шт. → 5 шт.": an abbreviation's point also ends the sentence, never two
+        note.textContent = note.getAttribute("data-text").replace("{b}", put(withUnit(ph))).replace("{a}", put(withUnit(ph + pn))).replace(/\.\.$/, ".");
+      }
       return;
     }
     var v = function (n) { return (add.querySelector("[name=" + n + "]").value || "").trim().replace(/\s+/g, " ").toLowerCase(); };

@@ -11,12 +11,13 @@
         <td class="num">
           {% if r.state == 'low' %}<span class="chip busy">{{ t('stock.low') }}</span>{% elif r.state == 'empty' %}<span class="chip bad">{{ t('stock.empty') }}</span>{% endif %}
           {% if can_edit %}
+          {% if tab == 'parts' %}<span class="qty-stack">{% endif %}
           <span class="qty">
             <form method="post" action="/stock/step" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="item" value="{{ r.item_id }}"><input type="hidden" name="loc" value="{{ r.loc_id }}"><input type="hidden" name="d" value="-1"><button class="btn" type="submit" {% if not r.qty %}disabled{% endif %} aria-label="{{ t('stock.take_one' ~ sfx) }}">−</button></form>
             <b>{{ r.qty }}</b>
             <form method="post" action="/stock/step" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="item" value="{{ r.item_id }}"><input type="hidden" name="loc" value="{{ r.loc_id }}"><input type="hidden" name="d" value="1"><button class="btn" type="submit" aria-label="{{ t('stock.add_one' ~ sfx) }}">+</button></form>
-          </span>
-          {% else %}<b class="tnum">{{ r.qty }}</b>{% endif %}
+          </span>{% if tab == 'parts' %}<small class="qty-unit muted">{{ m(unit_text(r.unit, r.qty)) }}</small></span>{% endif %}
+          {% else %}<b class="tnum">{{ m(qty_text(r.qty, r.unit)) if tab == 'parts' else r.qty }}</b>{% endif %}
         </td>
         {% if can_edit %}<td class="stock-edit-cell"><button type="button" class="btn link stock-edit">{{ t('stock.edit') }}</button></td>{% endif %}
 {% endmacro %}
@@ -104,7 +105,7 @@
       {% if flt.low %}<input type="hidden" name="low" value="1">{% endif %}
       <input type="search" name="q" value="{{ flt.q }}" placeholder="{{ t('stock.search' ~ sfx) }}" aria-label="{{ t('stock.search' ~ sfx) }}">
       <button type="button" class="btn stock-filter-btn" aria-expanded="false" aria-controls="stockFacets">{{ t('files.filter') }}{% if data.active %} ({{ data.active }}){% endif %}</button>
-      <span class="muted tnum">{% if parts %}{% if data.units|length > 1 %}{{ t('stock.sum_lines', n=data.lines) }}{% elif data.units and data.units[0] %}{{ t('stock.sum_unit', n=data.count, unit=data.units[0]) }}{% else %}{{ t('stock.sum_part', n=data.count) }}{% endif %}{% else %}{{ t('stock.sum', n=data.spools, kg=dec(('%.1f' % (data.grams / 1000)).replace('.0', ''))) }}{% endif %}</span>
+      <span class="muted tnum">{% if parts %}{% if data.units|length > 1 %}{{ t('stock.sum_lines', n=data.lines) }}{% else %}{{ m(qty_text(data.count, data.units[0] if data.units else '')) }}{% endif %}{% else %}{{ t('stock.sum', n=data.spools, kg=dec(('%.1f' % (data.grams / 1000)).replace('.0', ''))) }}{% endif %}</span>
     </form>
 
     {% if data.rows %}{{ remove_bar() }}{% endif %}
@@ -158,7 +159,7 @@
           data-supplier="{{ r.supplier or '' }}" data-part-no="{{ r.part_no or '' }}" data-note="{{ r.note or '' }}"
           data-price="{{ '' if r.price is none else dec('%g' % r.price) }}" data-top="{{ '' if r.order_up_to is none else r.order_up_to }}">
         {{ pick_cell(r, (r.color_name or t('stock.unknown')) ~ ' · ' ~ r.maker ~ ' · ' ~ r.material ~ ' · ' ~ spool(r.spool_g) ~ ' · ' ~ r.loc_name) }}
-        <td class="stock-color">{{ swatch(r.color_hex, true) }} <a href="/stock/i/{{ r.item_id }}">{% if r.color_name %}{{ r.color_name }}{% else %}<span class="muted">{{ t('stock.unknown') }}</span>{% endif %}</a></td>
+        <td class="stock-color"><span class="stock-sw-name">{{ swatch(r.color_hex, true) }}<a href="/stock/i/{{ r.item_id }}">{% if r.color_name %}{{ r.color_name }}{% else %}<span class="muted">{{ t('stock.unknown') }}</span>{% endif %}</a></span></td>
         <td class="wide-only">{{ r.maker }}</td>
         <td class="wide-only">{{ r.material }}</td>
         <td class="wide-only tnum">{{ spool(r.spool_g) }}</td>
@@ -267,7 +268,7 @@
     <fieldset class="grp grp-filament" {% if parts %}hidden disabled{% endif %}>{{ filament_fields('add', again if not parts else none) }}</fieldset>
     <fieldset class="grp grp-part" {% if not parts %}hidden disabled{% endif %}>{{ part_fields() }}</fieldset>
     {{ common_fields(add=true) }}
-    <p class="note" id="mergeNote" hidden data-text="{{ t('stock.merge_note', before='{b}', after='{a}') }}"></p>
+    <p class="note" id="mergeNote" hidden data-text="{{ t('stock.merge_note', before='{b}', after='{a}') }}" data-unit="{{ t('stock.sum_unit', n='{n}', unit='{u}') }}" data-pcs="{{ t('stock.sum_part', n='{n}') }}"></p>
     <div class="actions">
       <button type="button" class="btn" data-dialog-close>{{ t('dialog.cancel') }}</button>
       <button type="submit" class="btn" name="again" value="1">{{ t('stock.save_again') }}</button>

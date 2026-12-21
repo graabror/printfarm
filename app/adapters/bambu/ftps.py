@@ -392,6 +392,23 @@ def download(host: str, port: int, access_code: str, expected_fingerprint: Optio
 DOWNLOAD_CHUNK = 2 * 1024 * 1024  # progress in the panel for each piece
 
 
+def plate_objects(text: str, plate: Optional[int]) -> Optional[int]:
+    """The objects on the plate in ``Metadata/slice_info.config``: the ``<object>`` elements of the ``<plate>``
+    whose index is ``plate`` (the only one when the plate is not known), without those the slicer skipped. Each
+    copy is an element of its own. None when the file does not say (operator 2026-12-21, statistics). Split by
+    hand, not with one pattern over the whole text, which could backtrack long on a large file."""
+    plates = [part.split("</plate>", 1)[0] for part in text.split("<plate")[1:] if part[:1] in (">", " ", "\t", "\n")]
+    if plate:
+        want = [p for p in plates if re.search(r'key="index"\s+value="%d"' % int(plate), p)]
+    else:
+        want = plates if len(plates) == 1 else []
+    if len(want) != 1:
+        return None
+    # [^<>] and not [^>]: a run of "<object " without ">" was quadratic, 125 s on 2 MB (Kvalitet 2, M1)
+    kept = [o for o in re.findall(r"<object\b[^<>]*>", want[0]) if 'skipped="true"' not in o]
+    return len(kept) or None
+
+
 def fetch_plate_png(
     host: str,
     port: int,
@@ -405,8 +422,28 @@ def fetch_plate_png(
     context: Optional[ssl.SSLContext] = None,
 ) -> Optional[bytes]:
     """PNG for the plate from the 3mf file on the printer, or None. Read only (SIZE and RETR)."""
+    return fetch_plate(host, port, access_code, expected_fingerprint, fingerprint_of, candidates, plate,
+                       timeout_s=timeout_s, context=context)[0]
+
+
+def fetch_plate(
+    host: str,
+    port: int,
+    access_code: str,
+    expected_fingerprint: Optional[str],
+    fingerprint_of: Callable[[bytes], str],
+    candidates: list,
+    plate: Optional[int],
+    *,
+    timeout_s: float = 20.0,
+    context: Optional[ssl.SSLContext] = None,
+) -> Tuple[Optional[bytes], Optional[int]]:
+    """The PNG for the plate and the objects on it (``plate_objects``), each None when the file does not give
+    it. Read only (SIZE and RETR), in one pass: the objects come from ``Metadata/slice_info.config`` in the same
+    ZIP, only when it lies in the last piece, which is read anyway for the table of contents. A printer without
+    REST (P1S) has the whole file read already for the image. So the count never costs a read of its own."""
     if not expected_fingerprint:
-        return None
+        return None, None
     open_ftp = _opener(host, port, access_code, expected_fingerprint, fingerprint_of, context, timeout_s)
     ftp = open_ftp()
     try:
@@ -423,23 +460,38 @@ def fetch_plate_png(
         except Exception:
             ftp.close()
     if found is None:
-        return None
+        return None, None
     remote: Any = _RemoteFile(open_ftp, *found)
+    data: Optional[bytes] = None
+    objects: Optional[int] = None
     try:
         try:
             z = zipfile.ZipFile(remote)
         except _NoRest:
             if found[1] > FULL_MAX:
-                return None
+                return None, None
             remote = io.BytesIO(_read_range(open_ftp, found[0], 0, found[1]))
             z = zipfile.ZipFile(remote)
         with z:
             pngs = sorted(n for n in z.namelist() if re.fullmatch(r"Metadata/plate_\d+\.png", n))
             want = f"Metadata/plate_{plate}.png" if plate else None
             name = want if want in pngs else (pngs[0] if pngs else None)
-            if name is None or z.getinfo(name).file_size > THUMB_MAX:
-                return None
-            data = z.read(name)
+            if name is not None and z.getinfo(name).file_size <= THUMB_MAX:
+                data = z.read(name)
+            # Bambu Studio and OrcaSlicer write slice_info.config last, a few KB before the end: it is in the pieces
+            # already read for the table of contents. Anywhere else it would cost a read of its own, so then it is
+            # left (operator 2026-12-21: no extra read for the count).
+            info = "Metadata/slice_info.config"
+            if info in z.namelist():
+                zi = z.getinfo(info)
+                end = min(found[1], zi.header_offset + 30 + len(info) + 1024 + zi.compress_size)  # header and data
+                read = isinstance(remote, io.BytesIO) or all(
+                    i in remote._blocks for i in range(zi.header_offset // THUMB_CHUNK, (end - 1) // THUMB_CHUNK + 1))
+                if read and zi.file_size <= THUMB_MAX:
+                    try:  # a broken slice_info.config gives no count, and the image stays (Kvalitet 2, L1)
+                        objects = plate_objects(z.read(info).decode("utf-8", "replace"), plate)
+                    except Exception:  # noqa: BLE001 - zlib.error, an unknown compression, MemoryError
+                        objects = None
     except (zipfile.BadZipFile, KeyError, ValueError):
-        return None
-    return data if data[:8] == b"\x89PNG\r\n\x1a\n" else None
+        return (data if data and data[:8] == b"\x89PNG\r\n\x1a\n" else None), None
+    return (data if data and data[:8] == b"\x89PNG\r\n\x1a\n" else None), objects

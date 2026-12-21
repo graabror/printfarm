@@ -236,3 +236,78 @@ def test_attention_names_only_real_users_and_at_most_five(tmp_path, monkeypatch)
         assert "Sign-ins from outside for Worker0 are paused" in page  # the name as the user has it
         assert "Sign-ins from outside are paused for 2 more users as well." in page
         assert "555-0100" not in page
+
+
+# --- 2026-12-21: /healthz does not set off the warning, and an administrator can hide the line ----------
+WARN = "Check the port in compose.yaml"
+HIDE = "/attention/docker-gateway/hide"
+
+
+def test_a_health_check_from_the_gateway_is_not_warned_about(tmp_path, monkeypatch):
+    svc, c = _web(tmp_path, monkeypatch, "172.18.0.1", "172.18.0.1")
+    with c:
+        assert c.get("/healthz").status_code in (200, 503)
+        assert c.app.state.gateway["seen"] is False and _gateway_lines(svc) == []
+        c.post("/healthz")  # a method the route does not allow still counts
+        assert c.app.state.gateway["seen"] is True
+        c.app.state.gateway["seen"] = False
+        c.get("/healthz/", follow_redirects=False)  # and so does any other path: only the exact one is left out
+        assert c.app.state.gateway["seen"] is True
+
+
+def test_another_path_from_the_gateway_is_warned_about(tmp_path, monkeypatch):
+    svc, c = _web(tmp_path, monkeypatch, "172.18.0.1", "172.18.0.1")
+    with c:
+        c.get("/healthz")
+        assert _gateway_lines(svc) == []
+        assert WARN in c.get("/attention").text
+    assert len(_gateway_lines(svc)) == 1
+
+
+def test_an_administrator_hides_the_line_and_the_next_request_shows_it_again(tmp_path, monkeypatch):
+    from tests.conftest import csrf_of, login
+    svc, c = _web(tmp_path, monkeypatch, "172.18.0.1", "172.18.0.1", mode="all")
+    with c:
+        assert login(c).status_code == 303
+        page = c.get("/attention").text
+        # opened on the machine itself: the line comes back at once, so a note stands in place of the button
+        assert WARN in page and HIDE not in page and "opened on this machine itself" in page
+        r = c.post(HIDE, data={"csrf": csrf_of(page)}, follow_redirects=False)
+        assert r.status_code == 303 and c.app.state.gateway["seen"] is False
+        # the redirect target is itself a request from the gateway: it shows the line again, as any later one does
+        assert WARN in c.get("/attention").text
+    assert len(_gateway_lines(svc)) == 2  # the first entry stays, the new request is logged again
+    hidden = [r["detail"] for r in svc.db.all("SELECT detail FROM event_log") if "gateway_line_hidden" in r["detail"]]
+    assert len(hidden) == 1 and "admin" in hidden[0]
+
+
+def test_the_line_stays_hidden_while_no_request_comes_from_the_gateway(tmp_path, monkeypatch):
+    from tests.conftest import csrf_of
+    svc, c = _web(tmp_path, monkeypatch, "172.18.0.1", "192.168.1.50")  # the administrator on the LAN
+    with c:
+        c.app.state.gateway["seen"] = True  # as after a request from the gateway
+        page = c.get("/attention").text
+        assert WARN in page and HIDE in page and "opened on this machine itself" not in page  # the button, no note
+        c.post(HIDE, data={"csrf": csrf_of(page)})
+        assert WARN not in c.get("/attention").text
+        c.get("/healthz")  # nor does a health check bring it back
+        assert WARN not in c.get("/attention").text
+
+
+def test_hiding_needs_csrf_and_an_administrator(tmp_path, monkeypatch):
+    from tests.conftest import VIEWER_PW, csrf_of, login
+    svc, c = _web(tmp_path, monkeypatch, "172.18.0.1", "192.168.1.50", mode="all")
+    with c:
+        c.app.state.gateway["seen"] = True
+        assert login(c, "leser", VIEWER_PW).status_code == 303
+        token = csrf_of(c.get("/").text)
+        assert WARN not in c.get("/attention").text  # the line is for administrators only
+        assert c.post(HIDE, data={"csrf": token}, follow_redirects=False).status_code == 403
+        assert c.app.state.gateway["seen"] is True
+        c.post("/logout", data={"csrf": token})
+        c.cookies.clear()
+        from tests.conftest import ADMIN_PW
+        assert login(c, "admin", ADMIN_PW).status_code == 303
+        assert c.post(HIDE, data={"csrf": "wrong"}, follow_redirects=False).status_code == 403
+        assert c.post(HIDE, data={}, follow_redirects=False).status_code == 403
+        assert c.app.state.gateway["seen"] is True

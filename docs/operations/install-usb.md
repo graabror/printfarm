@@ -63,6 +63,14 @@ The recommended choices use about 1.9 GB on the stick. With the full OrcaSlicer 
 
 **What is checked, and where.** printfarm's files come from printfarm's release page for the tool's own version, Docker's packages from Docker, the slicer from printfarm's image registry, and OrcaSlicer from its own publisher. Every file is checked against its checksum before it is kept, and printfarm's against the release's `SHA256SUMS`. The signature on `SHA256SUMS` is checked where the computer making the stick can (with OpenSSL 3, or else with `ssh-keygen`, which comes with macOS and Windows); where it cannot, it says so, and the installer checks the signature again on the printfarm machine before anything is installed. Docker Desktop's installer is the exception: Docker gives no checksum for it, so only its size is checked, and macOS and Windows check Docker's own signature when you run it.
 
+### Other files on the same stick
+
+printfarm need not have the stick to itself. It can go into a folder of its own, for example `printfarm` inside a course folder: choose that folder instead of the stick (`PRINTFARM_STICK_DEST`, or type `0` and copy the files there later). The installer finds its files beside itself in any folder, and so do the files to double-click on a Mac or Windows PC.
+
+- **Written straight into a folder on the stick:** the end of the stick maker and `READ-ME-FIRST.txt` name that folder. The Linux line becomes `sudo sh /media/*/*/Course/printfarm/printfarm-install-linux.sh`; a folder name with a space is put in quotes, `sudo sh /media/*/*/"3D course/printfarm"/printfarm-install-linux.sh`, and the Mac and Windows steps say "in the folder Course/printfarm on the stick".
+- **Made in a folder on this computer and copied onto a stick later** (a shared course folder, for one): the tool cannot know where the files will end up, so the Linux line is one that finds the installer anywhere on the stick: `sudo sh "$(find /media /run/media -path '*/.Trash*' -prune -o -name printfarm-install-linux.sh -print 2>/dev/null | head -n 1)"` (it skips the stick's trash). It is the same for a folder name it cannot write safely in a line even in quotes (one with `"`, `$`, `` ` ``, `\` or `!`); any other name with a space or a sign such as `&` or `(` is put in quotes. To get the shorter line, say where the folder will be: `PRINTFARM_STICK_SUBDIR=Course/printfarm` (`-SubDir Course\printfarm` on Windows; `/` for the top of the stick).
+- Keep only one copy of printfarm on a stick: with two, the line takes the first it finds, and the installer names the one it uses and its version.
+
 **printfarm without Docker** (the `.deb`, with no add-ons): copy [printfarm-deb-installer.sh](https://github.com/graabror/printfarm/releases/latest/download/printfarm-deb-installer.sh) to the top of a USB stick yourself, and run it with `sudo sh /media/*/*/printfarm-deb-installer.sh` ([deb.md](deb.md)).
 
 ## Install from the stick on Linux

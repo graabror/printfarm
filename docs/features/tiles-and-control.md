@@ -169,7 +169,7 @@ The operator chose one layout per size on 2026-12-09, so every size reads in the
 - **The error** stands on the tile itself: "Paused: <text>" (the state, then the error's text, or `error 0300-8000` when the app has none), cut to two lines on S and three on the others, with the whole text and the codes in its title and in the panel. It replaces the progress. A pause with a cause the printer reports is shown the same way. The button is **Details**.
 - **Paused by a person:** the dot and the bar in the pause colour, the progress kept, and "Paused" where the end time would be.
 - **Spools** (L and XL): the trays carry `unit` and `slot` (`ams:5` is AMS 2, slot 2). The tile shows the four slots of the AMS in use (or the first), each with its colour and material, the one in use framed and named in its title, "–" for an empty slot (every slot the printer reports is kept, an empty one with no type), and "+1 AMS" for the others. Without an AMS, or when the external spool is in use, one slot and "External spool".
-- **Narrow tiles** (phone review 2026-12-09: on a phone a rack with two places per level gives tiles of about 160 px): the name is always one line with "…" and the whole name in its title. Each tile is a size container, so a tile narrower than 220 px puts the bottom line on a row of its own above the buttons, keeps the buttons inside the tile, and on L and XL shows a 32 px plate picture beside the job name, the bar and numbers across the tile, the temperatures as a short list and the spools two by two; XL's columns stack below 420 px. This follows the tile's own width, not the screen's, so it also holds for a rack whose levels keep many columns. S is only as tall as its lines.
+- **Narrow tiles** (phone review 2026-12-09: on a phone a rack with two places per level gives tiles of about 160 px): the name is always one line with "…" and the whole name in its title. Each tile is a size container, so a tile narrower than 220 px puts the bottom line on a row of its own above the buttons, keeps the buttons inside the tile, and on L and XL shows a 32 px plate picture beside the job name, the bar and numbers across the tile, the temperatures as a short list and the spools two by two; XL's columns stack below 420 px. An XL tile under 400 px wide (a phone) with Cancel print … puts it on a row of its own under Pause or Resume, in every language, so the bottom line keeps its Wi-Fi symbol and warning (in Ukrainian the two buttons beside the camera left it 33 px of the 46 it needs). This follows the tile's own width, not the screen's, so it also holds for a rack whose levels keep many columns. S is only as tall as its lines.
 - **The picture:** the plate image from the archive or from the printer (`app/thumbs.py`); on an idle printer the last job's picture, when the app still has it (`last_thumb`: the archive's, or the one seen while that job ran, kept in memory). Otherwise a box.
 
 ## A colour per rack or row (optional)
@@ -244,7 +244,7 @@ the wall names the filters that are on, with a button that clears them and the s
 
 ## What the L and XL tiles show
 
-- The file image on the left (72 px on L, 112 px on XL), also for prints started outside the app: Bambu reads the plate image from the 3mf over FTPS (REST + RETR), Prusa uses `refs.thumbnail`. Fetched once per job into `data/job-thumbs/`.
+- The file image on the left (72 px on L, 112 px on XL), also for prints started outside the app: Bambu reads the plate image from the 3mf over FTPS (REST + RETR), Prusa uses `refs.thumbnail`. Fetched once per job into `data/job-thumbs/`. For Bambu the same read gives the objects on the plate, for Statistics ([statistics.md](statistics.md)).
 - Print stage from Bambu `stg_cur` ("Heating bed"; unknown numbers as "Stage n"), layer "80 / 240", finish time ("finished 23:05", "tomorrow 00:57", always 24 h).
 - Separate fields for nozzle(s), bed and chamber, with a 30-minute graph in the panel (kept in memory only).
 - Print hours counted by the app, with a start value on the printer's settings page. Firmware and error codes are in the panel.
@@ -275,6 +275,17 @@ whole processor core with no one looking. What the app does now:
   once per language and sent to every browser with that language. A browser that falls more than 30 rounds behind
   gets a new picture instead. `/events?only=attention` sends only `id`, `attention` and `attention_text`, which is
   all the Attention page reads.
+- **The Attention page changes in place** (operator 2026-12-21). When the list on the stream changes, the page
+  waits until it has been still for about 2 s, so a code that comes and goes gives one update, then fetches
+  `/attention` and puts its parts marked `data-attn-swap` (the heading and the lists) in place of the old ones,
+  with the scroll position kept and the count in the menu updated; there is no reload. The waiting plates keep
+  their own live update (`projects.js`); when plates appear or go, the page is loaded whole. As before, nothing
+  changes while focus is in the list, a confirmation is open or a form is being sent: then a button "The list has
+  changed – refresh" is shown. Each group's fold (open or folded) is kept in the cookie `pf-attn-fold`
+  (`attn.off:c/app:o`, only the page's own keys, path `/attention`), which the server reads, so the page is drawn
+  with the groups as the person left them and none opens and closes after loading. A group seen for the first
+  time keeps the page's default; after that only a person changes it. Without scripts the page is the same list,
+  drawn fresh on each load.
 - **No long pauses for the event loop.** A full picture (`/api/wall`, `/api/printers`, the Attention page, a new
   stream) is built in slices of 50 tiles with a pause in between, so other pages and static files are answered in
   the meantime.

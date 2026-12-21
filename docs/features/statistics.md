@@ -52,12 +52,45 @@ Approved by the operator 2026-11-30: a page "Statistics" in the menu. The period
   hidden on screen gives them to a screen reader. The bars are counted in one query: the spans joined to the time
   index `prints_ended`.
 
-- **Content:** key figures (prints, success rate, utilisation, cancelled), per model, problem printers, error types, utilisation per printer, and per file.
+- **Content:** key figures (prints, success rate, utilisation, cancelled, objects printed), per model, problem printers, error types, utilisation per printer, and per file.
+- **Objects (operator 2026-12-21):** a print the app sent carries the marker `pf` + 8 hex in its name on the printer; the marker finds the job (`jobs.name_marker`) and its file, and the file gives the objects on the plate (`app/files/settings.py`, as for parts per plate in projects). Bambu `.gcode.3mf`: the `<object>` elements of the plate in `Metadata/slice_info.config`, without those the slicer marked skipped. Prusa `.bgcode` and PrusaSlicer `.gcode`: `objects_info`. OrcaSlicer `.gcode` for Prusa printers: the `M486 A` table at the start. Each copy on the plate is an object of its own. The count is stored in `prints.objects` when the print ends (migration 55), read once per file on a worker thread, never on the event loop; a Bambu file's project settings are not read for it. A print whose file does not say has none: it is not counted, and the page says nothing about it.
+  - **Bambu prints started outside the app** (Bambu Studio, the printer's screen): the app already reads the plate image from the 3MF on the printer's storage, read-only over FTPS (`app/thumbs.py`, `ftps.fetch_plate`). The same pass reads `Metadata/slice_info.config` and counts the `<object>` elements of the plate the printer reports (`plate_idx`), so the print ends with that count. It is never a read of its own: with REST only when `slice_info.config` lies in the pieces already read for the table of contents (Bambu Studio and OrcaSlicer write it last, a few KB before the end); a printer without REST (P1S) has the whole file read for the image already. The count is kept beside the image (`data/job-thumbs/<key>.objects`, the key made from printer, job name, file and plate), so it survives a restart, and a print gets only the count of the file and plate its printer shows: plate 2 of the same project never gets plate 1's. A `slice_info.config` that cannot be read gives no count and the image is kept. The image is fetched when a tile is built, so a print nobody's tile showed has no count. Prusa printers give no file metadata for the running job, and objects skipped at the printer during the print (Bambu `s_obj`) are not subtracted.
+  - **Objects printed** is a key figure beside the other four: the objects in finished prints, and under it the objects **lost** in failed and cancelled prints, with the period before as for the others. It is there only when a print in the period or the one before has a count. **By model** and **By file** then get an **Objects** column (finished prints), blank where nothing is known.
+  - Prints kept from before 1.0.26 get their count once, where the job's file is still on disk. The fill is a task of its own beside the printers' updates, which start at once: steps of at most 0.5 s on a worker thread with a pause between. The last print it looked at is kept (`stats.objects_fill_from`), so a restart goes on from there; `stats.objects_filled` marks it done. Prints rebuilt from the event log have no job name and stay without.
 - **All prints count**, also those started from the screen, Bambu Studio or Bambuddy; the app sees them in the status changes. Each print is stored with its job name in `prints` (migration 29). Prints before 2026-11-30 were rebuilt once from the event log, without job names.
 - **Outcome:** a print starts at PRINTING, PREPARING or PAUSED and ends at FINISHED, FAILED, STOPPED or IDLE. FINISHED is finished; an error code with severity "error" is FAILED; a stop without an error code is CANCELLED. Bambu's leftover code `0300_400C` is not an error. A print without contact stays open until the printer reports again.
 - **Success rate** = finished / (finished + failed). Cancelled is its own number. **Failures per 100 h** = failed prints / printing hours × 100, shown from one printing hour.
 - **Utilisation** from the event log, each period in one category: printing, error or pause, idle (connected), no contact. Time before the first known state does not count. Only the chosen period is read from the log; what each printer was doing when the period began is looked up once per printer.
-- **Error types** are all codes with severity "error" in the period, with the same text as on the tiles.
+- **Utilisation per printer** is a bar in four colours, explained by the legend under the table. Pointing at a bar shows its breakdown as a tooltip ("Printing 62 %, Idle 38 %"); a tap, or Enter on the focused bar, shows the same line under the bar, and a second tap hides it (operator 2026-12-21). Parts that are 0 % are left out, in the order of the bar; a screen reader reads the same text.
+- **Error types** are all codes with severity "error" in the period, with the same text as on the tiles, in
+  categories (operator 2026-12-21; `app/domain/error_categories.py`). Each category is a fold with its total count
+  and number of printers; inside, the codes by count. The fault categories come first, sorted by count: Filament and
+  feeding, AMS, Extruder and nozzle, Print quality, Motion, Temperature and fans, Camera and AI, Plate, door and
+  pauses, Mainboard, storage and network, Other. An empty category is not shown. Last, folded, comes **Routine:
+  loading and changing filament (not faults)**: the prompts a printer gives at every filament change ("Please observe
+  the nozzle…", "Please feed filament into the PTFE tube…", "Please pull out the filament…", "Insert the filament
+  until…") and a spool that ran out (`07FF_8011`, an AMS slot that ran out, PrusaLink's "Filament runout"), unless
+  the text also says something went wrong ("…ran out, and purging the old filament went abnormally" is an AMS fault).
+  A run-out is counted as routine also in the middle of a print: it is the end of a spool, the printer waits for the
+  next one, and nothing is broken. The faults stay open at first; each fold is then remembered on the device (the
+  cookie `pf-stats-fold`, read by the server so nothing opens or closes after loading).
+- **How a code finds its category:** no list of codes is kept and nothing is fetched. Our own word rules are tried on
+  the English text, the first that matches wins (the imported Bambu text in English, whatever the page's language;
+  for PrusaLink and the simulator the message, which also keeps their errors apart in rows of their own). A code from
+  an AMS unit (module `07`, `12` AMS lite, `18` AMS-HT, `2A` AMS 3H, but not `07F_`, `12F_`, `18F_`) is AMS whatever filament words it
+  uses, unless it is routine or about print quality; `07F_`, `12F_` and `18F_` are the spool holder. With no text, the module in the
+  code alone decides: AMS modules AMS, the spool holder Filament and feeding, `0C` Camera and AI, `05` Mainboard, `08` and `1A`
+  Extruder and nozzle. Then what the codes next to it are about (the same guess as the "probably the camera" hint on
+  the tiles), and last Other. Checked against every English text in Bambu Studio's hms files (2026-12-21): about 1 in
+  200 lands in Other (laser and cutting modules, fire extinguisher, codes without text).
+- **The categories are more exact with Bambu's texts imported** (the page Bambu error codes, `/admin/hms`). Without them (a new
+  installation) only the code is there: the routine prompts are still known by their codes (spool holder print errors, `07F_`, `12F_` and `18F_`:
+  `8003`, `8006`, `8007`, `8011`, `801A`, `8030`, `C003`, `C006`, `C008`, `C009`, `C00A`, and an AMS's `8011` and
+  `801A`), spaghetti (`0300_8003`) is Print quality, a foreign object detect timeout (`0300_8046`) Camera and AI, and the rest goes by module, so a motion controller code (`0300`)
+  without text lands in Other.
+- **Long lists:** a category shows its 15 most frequent codes, then one line "More codes: N" with their count and
+  printers. PrusaLink and simulator messages that differ only in their numbers ("Nozzle temperature 231.5…") are one
+  row, shown with the latest message.
 - **Settings › Statistics** (`/settings/statistics`, administrators, only while the feature is on): **Keep for N days** (90 by default, 7–365); older prints are deleted every night after the backup (03:30). **Show what would be deleted** takes a number of days, says how many prints ended before that time, and deletes them only after **Delete N prints**; it is logged. There is no "Delete all" (removed 2026-12-09): switching the feature off does that.
 - **Deleting and counting** (nightly pruning, "Delete older", switching off) run on a worker thread, 5000 prints at a time with a pause between, so a large table does not hold up the other pages; all prints are counted only on the question before switching off.
 - **Large farms:** the page counts in the database and reads on connections of its own, as the Log page does, so building it does not hold up the Status page or the printers' updates.
@@ -74,5 +107,5 @@ Key figures beyond this (availability, MTBF, cost, energy) are P3 in [roadmap.md
 
 ## Verified
 
-- Simulated: `tests/test_stats.py`, `tests/test_stats_period.py`, `tests/test_mcp_printfarm.py`. The picker, the
+- Simulated: `tests/test_stats.py`, `tests/test_stats_period.py`, `tests/test_stats_objects.py`, `tests/test_stats_objects_bambu.py`, `tests/test_mcp_printfarm.py`. The picker, the
   calendar and its keys were tried in the browser against the simulator (2026-12-09).

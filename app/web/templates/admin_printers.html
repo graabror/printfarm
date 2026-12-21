@@ -8,6 +8,7 @@
   <div class="panel-head">
     <h2>{{ t('printers.title') }}</h2>
     <div class="actions">
+      <a class="btn" href="/admin/printer-labels">{{ t('plabels.button') }}</a>
       <a class="btn" href="/admin/printers/import">{{ t('pimport.button') }}</a>
       <a class="btn primary" href="/admin/printers/new">{{ t('printers.add') }}</a>
     </div>
@@ -114,6 +115,7 @@
             <button type="submit" class="btn" name="action" value="move">{{ t('printers.move') }}</button>
           </span>
           <button type="button" class="btn" id="exportOpen" data-needs-selection-show aria-controls="exportBox">{{ t('printers.export_open') }}</button>
+          <button type="submit" class="btn" name="action" value="labels" data-needs-selection-show>{{ t('plabels.button') }}</button>
         </div>
         <button type="submit" class="btn danger" name="action" value="delete" data-needs-selection-show>{{ t('act.delete') }}</button>
         <button type="button" class="btn link" id="selClear" data-needs-selection-show>{{ t('files.clear_selection') }}</button>

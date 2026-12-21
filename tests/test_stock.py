@@ -1,6 +1,7 @@
 """Stock L1 (docs/features/stock.md): filament per location, whole spools, log, undo and access."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -272,7 +273,7 @@ def test_parts_tab_add_and_step(client):
     item = re.search(r'data-item="(\d+)"', page.text).group(1)
     client.post("/stock/step", data={"csrf": csrf, "back": "/stock?tab=parts", "item": item, "loc": loc, "d": "-1"},
                 follow_redirects=False)
-    assert "One out: PEI-plate, now 1." in client.get("/stock?tab=parts").text
+    assert "One out: PEI-plate, now 1 pcs." in client.get("/stock?tab=parts").text
     assert "PEI-plate" not in client.get("/stock").text
 
 
@@ -497,3 +498,149 @@ def test_no_unit_and_pieces_are_summed_as_one_unit(client):
                                         "unit": unit, "loc_id": loc, "qty": qty})
     parts = client.get("/stock?tab=parts").text
     assert ">6 pcs<" in parts and "different units" not in parts
+
+
+def test_qty_text_gives_the_count_with_its_unit():
+    """The operator, 2026-12-21: a part row shows its unit beside the count; no unit or a word for pieces is pcs."""
+    from app.domain.stock import qty_text
+    from app.i18n import default_translator
+    tr = default_translator()
+    assert str(qty_text(5, "m")) == "5 m"
+    assert str(qty_text(5, "  metres ")) == "5 metres"
+    assert str(qty_text(2, None)) == "2 pcs" and str(qty_text(2, "")) == "2 pcs" and str(qty_text(3, "pieces")) == "3 pcs"
+    assert tr.text(qty_text(2, ""), "uk") == "2 шт." and tr.text(qty_text(4, "Pack of 10"), "uk") == "4 Pack of 10"
+    from app.domain.stock import unit_text
+    assert unit_text(" metres ") == "metres" and str(unit_text(None)) == "pcs" and str(unit_text("Pieces")) == "pcs"
+
+
+def test_part_rows_show_their_unit_beside_the_count(client, services):
+    """The row, the item page, the message after − and +, and the message when Add tops up an existing row all
+    show the unit; a row without a unit says pcs; filament rows stay a bare count."""
+    login(client, "op", OP_PW)
+    page = client.get("/stock")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock", "maker": "Prusament", "material": "PETG",
+                                    "color_name": "Rød", "spool_g": "1000", "loc_id": loc, "qty": "2"})
+    for name, unit, qty in (("PTFE tube", "metres", "5"), ("Nozzle", "", "2")):
+        client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": name,
+                                        "unit": unit, "loc_id": loc, "qty": qty})
+    parts = client.get("/stock?tab=parts").text
+    assert '<small class="qty-unit muted">metres</small>' in parts and '<small class="qty-unit muted">pcs</small>' in parts
+    assert parts.count('class="qty-stack"') == 2
+    fil = client.get("/stock").text
+    assert "<b>2</b>" in fil and "2 pcs" not in fil
+    # The Add dialog's "Already here" note gets the unit of the part that is there
+    existing = json.loads(parts.split('id="stockExisting">', 1)[1].split("</script>", 1)[0])
+    assert existing["part_units"] == {"ptfe tube|": "metres", "nozzle|": ""}
+    assert 'data-unit="{n} {u}"' in parts and 'data-pcs="{n} pcs"' in parts
+    # − on the tube: "One out: PTFE tube, now 4 metres."
+    item_id = re.search(r'data-item="(\d+)"[^>]*data-name="PTFE tube"', parts).group(1)
+    r = client.post("/stock/step", data={"csrf": csrf, "back": "/stock?tab=parts", "item": item_id, "loc": loc, "d": "-1"})
+    assert "now 4 metres." in r.text
+    # Add tops up the nozzle row: "Nozzle: 2 pcs → 5 pcs."
+    r = client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": "Nozzle",
+                                        "unit": "", "loc_id": loc, "qty": "3"})
+    assert "2 pcs → 5 pcs." in r.text
+    item = client.get(f"/stock/i/{item_id}").text
+    assert '<b class="tnum">4 metres</b>' in item
+
+
+def test_ukrainian_pieces_at_the_end_of_a_message_has_one_point(client):
+    """uk "шт." ends a sentence with its own point: "тепер 1 шт.", never "1 шт..". """
+    login(client, "op", OP_PW)
+    client.get("/lang/uk")
+    page = client.get("/stock?tab=parts")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": "Nozzle",
+                                    "unit": "", "loc_id": loc, "qty": "2"})
+    item = re.search(r'data-item="(\d+)"[^>]*data-name="Nozzle"', client.get("/stock?tab=parts").text).group(1)
+    r = client.post("/stock/step", data={"csrf": csrf, "back": "/stock?tab=parts", "item": item, "loc": loc, "d": "-1"})
+    assert "тепер 1 шт." in r.text and "шт.." not in r.text
+    js = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "stock.js").read_text()
+    assert 'replace(/\\.\\.$/, ".")' in js
+
+
+def test_add_note_keeps_dollar_codes_in_a_unit_as_text(client):
+    """Kvalitet 2, N1: "$&" in a unit is text in "Already here", never a replacement code ("3 US{b}'x")."""
+    login(client, "op", OP_PW)
+    page = client.get("/stock?tab=parts")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": "Odd",
+                                    "unit": "US$&'x", "loc_id": loc, "qty": "3"})
+    parts = client.get("/stock?tab=parts").text
+    existing = json.loads(parts.split('id="stockExisting">', 1)[1].split("</script>", 1)[0])
+    assert existing["part_units"]["odd|"] == "US$&'x"
+    js = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "stock.js").read_text()
+    note = js[js.index("var withUnit"):js.index("return;", js.index("var withUnit"))]
+    # every placeholder in the note gets a function, so String.replace reads no $ codes
+    assert re.findall(r'\.replace\("\{[nuab]\}", (\w+)\(', note) == ["put"] * 5
+    assert not re.search(r'\.replace\("\{[nuab]\}", (?!put\()', note)
+
+
+def test_ukrainian_units_take_the_form_the_count_needs():
+    """The operator, 2026-12-21: "1 метр", "2 метри", "5 метрів", and "2.5 метра" for a fraction (CLDR one / few /
+    many / other), not "5 метри". English keeps "1 metre", "2 metres"."""
+    from app.domain.stock import qty_text, unit_text
+    from app.i18n import default_translator, plural_category
+    tr = default_translator()
+    want = {0: "many", 1: "one", 2: "few", 4: "few", 5: "many", 11: "many", 12: "many", 14: "many", 21: "one",
+            22: "few", 25: "many", 101: "one", 111: "many", 2.5: "other"}
+    assert {n: plural_category("uk", n) for n in want} == want
+    # Kvalitet 2, N1: no count breaks it; a huge whole count keeps its exact last digits
+    for odd in (float("inf"), float("-inf"), float("nan"), "x", None):
+        assert plural_category("uk", odd) == "other" and plural_category("en", odd) == "other"
+    assert plural_category("uk", 10 ** 400) == "many" and plural_category("uk", 10 ** 400 + 1) == "one"
+    assert plural_category("uk", 10 ** 400 + 3) == "few" and plural_category("en", 10 ** 400) == "other"
+    assert plural_category("uk", "1e400") == "other" and plural_category("uk", "21") == "one"
+    metre = {"one": "метр", "few": "метри", "many": "метрів", "other": "метра"}
+    for n, cat in want.items():
+        # a row added in either language, in any form, reads the same
+        for typed in ("метри", "metres", "Метр", " метрів "):
+            assert tr.text(qty_text(n, typed), "uk") == "%s %s" % (n, metre[cat])
+    assert tr.text(qty_text(1, "рулони"), "uk") == "1 рулон" and tr.text(qty_text(3, "rolls"), "uk") == "3 рулони"
+    assert tr.text(qty_text(7, "упаковки"), "uk") == "7 упаковок" and tr.text(qty_text(12, "літри"), "uk") == "12 літрів"
+    assert tr.text(unit_text("метри", 5), "uk") == "метрів" and tr.text(unit_text("метри", 1), "uk") == "метр"
+    # English
+    assert {n: plural_category("en", n) for n in (0, 1, 2, 2.5, 21)} == {0: "other", 1: "one", 2: "other", 2.5: "other", 21: "other"}
+    assert str(qty_text(1, "metres")) == "1 metre" and str(qty_text(2, "метри")) == "2 metres"
+    assert str(qty_text(1, "packs")) == "1 pack" and str(qty_text(0, "litres")) == "0 litres"
+    assert tr.text(unit_text("metres", 1), "en") == "metre" and unit_text("metres") == "metres"
+    # A unit typed freely is kept as typed, in both languages; kg and pieces as before
+    for lang in ("en", "uk"):
+        assert tr.text(qty_text(5, "Pack of 10"), lang) == "5 Pack of 10"
+        assert tr.text(qty_text(1, "boxes"), lang) == "1 boxes" and tr.text(unit_text("boxes", 1), lang) == "boxes"
+    assert tr.text(qty_text(5, "кг"), "uk") == "5 кг" and tr.text(qty_text(5, "штуки"), "uk") == "5 шт."
+
+
+def test_ukrainian_part_rows_and_messages_use_the_right_form(client):
+    """The row under − and +, the total, the item page, the message after − and the Add note's forms."""
+    login(client, "op", OP_PW)
+    client.get("/lang/uk")
+    page = client.get("/stock?tab=parts")
+    csrf, loc = csrf_of(page.text), _first_loc(page.text)
+    client.post("/stock/add", data={"csrf": csrf, "back": "/stock?tab=parts", "kind": "Consumable", "name": "PTFE tube",
+                                    "unit": "метри", "loc_id": loc, "qty": "5"})
+    parts = client.get("/stock?tab=parts").text
+    assert '<small class="qty-unit muted">метрів</small>' in parts and ">5 метрів<" in parts
+    existing = json.loads(parts.split('id="stockExisting">', 1)[1].split("</script>", 1)[0])
+    assert existing["part_units"]["ptfe tube|"] == "метри"
+    assert existing["unit_forms"]["метри"] == {"one": "метр", "few": "метри", "many": "метрів", "other": "метра"}
+    assert existing["unit_forms"]["metres"] == existing["unit_forms"]["метри"]
+    item_id = re.search(r'data-item="(\d+)"[^>]*data-name="PTFE tube"', parts).group(1)
+    r = client.post("/stock/step", data={"csrf": csrf, "back": "/stock?tab=parts", "item": item_id, "loc": loc, "d": "-1"})
+    assert "тепер 4 метри." in r.text
+    assert '<small class="qty-unit muted">метри</small>' in client.get("/stock?tab=parts").text
+    assert '<b class="tnum">4 метри</b>' in client.get(f"/stock/i/{item_id}").text
+    client.get("/lang/en")
+    parts = client.get("/stock?tab=parts").text
+    assert '<small class="qty-unit muted">metres</small>' in parts and ">4 metres<" in parts
+
+
+def test_add_note_picks_the_unit_form_by_the_count():
+    """No node here: the Add note's plural rule is checked in the source, against the server's rule."""
+    js = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "stock.js").read_text()
+    fn = js[js.index("function pluralCat"):js.index("function merge")]
+    assert 'i % 10 === 1 && i % 100 !== 11) return "one"' in fn
+    assert 'i % 10 >= 2 && i % 10 <= 4 && !(i % 100 >= 12 && i % 100 <= 14)) return "few"' in fn
+    assert 'if (!isFinite(n)) return "other"' in fn and 'if (!whole) return "other"' in fn and 'return "many"' in fn and 'whole && i === 1 ? "one" : "other"' in fn
+    assert 'replace("{u}", put(word(n)))' in js and "existingAll.unit_forms" in js

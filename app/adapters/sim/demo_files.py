@@ -2,7 +2,9 @@
 
 A fleet file (``config/demo-fleet.json``) may list them under ``"archive"``:
 
-    {"name": "bracket_petg.gcode.3mf", "model": "P1S", "materials": ["PETG"], "minutes": 45}
+    {"name": "bracket_petg.gcode.3mf", "model": "P1S", "materials": ["PETG"], "minutes": 45, "objects": 4}
+
+``objects`` (default 1) is the number of objects on the plate, which Statistics counts.
 
 The files are made here, synthetic and small, with the structure the archive reads (the printer model key, the
 nozzle, the materials and the time), and a coloured ball as the picture. They are added once, to an archive with
@@ -40,12 +42,13 @@ def write_demo_file(folder: Path, entry: Dict[str, Any]) -> Path:
         raise ValueError(f"unknown model in the demo archive: {entry['model']}")
     materials = list(entry.get("materials") or ["PETG"])
     minutes = int(entry.get("minutes", 30))
+    objects = max(1, int(entry.get("objects", 1)))
     path = folder / name
     if name.endswith(".gcode.3mf"):
         sides = list(entry.get("sides") or []) if profile.nozzles >= 2 else []
-        _bambu_3mf(path, profile.file_key, materials, minutes, sides)
+        _bambu_3mf(path, profile.file_key, materials, minutes, sides, objects)
     elif name.endswith(".bgcode"):
-        _bgcode(path, profile.file_key, materials[0], minutes)
+        _bgcode(path, profile.file_key, materials[0], minutes, objects)
     else:
         raise ValueError(f"the demo archive makes .gcode.3mf and .bgcode files, not {name}")
     return path
@@ -72,7 +75,8 @@ def seed_archive(archive: Any, fleet_path: Path) -> int:
     return added
 
 
-def _bambu_3mf(path: Path, key: str, materials: List[str], minutes: int, sides: List[str] = ()) -> None:
+def _bambu_3mf(path: Path, key: str, materials: List[str], minutes: int, sides: List[str] = (),
+               objects: int = 1) -> None:
     """``sides`` ("left"/"right" per material) makes a file for two extruders, as Bambu Studio writes it for H2C:
     two nozzle diameters, ``filament_maps`` and a tool change for each filament in the G-code."""
     colours = ("#00AE42", "#F72323", "#1F6FEB", "#E5E5E5")
@@ -90,7 +94,9 @@ def _bambu_3mf(path: Path, key: str, materials: List[str], minutes: int, sides: 
     info = ('<?xml version="1.0" encoding="UTF-8"?><config><plate><metadata key="index" value="1"/>'
             f'<metadata key="printer_model_id" value="{key}"/>'
             f'<metadata key="nozzle_diameters" value="{"0.4,0.4" if sides else "0.4"}"/>'
-            f'<metadata key="prediction" value="{minutes * 60}"/>{extra}{fil}</plate></config>')
+            f'<metadata key="prediction" value="{minutes * 60}"/>{extra}{fil}'
+            + "".join(f'<object identify_id="{i + 1}" name="part {i + 1}" skipped="false"/>' for i in range(objects))
+            + "</plate></config>")
     gcode = "; simulated demo file\nG28\n" + ("".join(f"T{i}\nG1 X10\n" for i in range(len(materials))) if sides else "")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("Metadata/slice_info.config", info)
@@ -110,10 +116,12 @@ def _block(btype: int, data: bytes, compress: bool = False) -> bytes:
     return hdr + params + body + struct.pack("<I", zlib.crc32(hdr + params + body) & 0xFFFFFFFF)
 
 
-def _bgcode(path: Path, key: str, material: str, minutes: int) -> None:
+def _bgcode(path: Path, key: str, material: str, minutes: int, objects: int = 1) -> None:
     """Prusa's binary G-code with the blocks the archive reads: file, printer and print metadata, and G-code."""
     when = f"estimated printing time (normal mode)={minutes // 60}h {minutes % 60}m 0s\n"
     meta = f"printer_model={key}\nfilament_type={material}\nnozzle_diameter=0.4\nfilament used [g]=12.0\n{when}"
+    meta += "objects_info=" + json.dumps({"objects": [{"name": f"part {i + 1}", "polygon": []}
+                                                      for i in range(objects)]}) + "\n"
     path.write_bytes(b"GCDE" + struct.pack("<I", 1) + struct.pack("<H", 1)
                      + _block(0, b"Producer=printfarm demo\n") + _block(3, meta.encode())
                      + _block(4, when.encode(), compress=True) + _block(1, b"G28\n" * 20, compress=True))

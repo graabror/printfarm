@@ -127,6 +127,8 @@ class BambuLanAdapter(PrinterAdapter):
         self._send: Optional[Callable[[dict], "asyncio.Future"]] = None
         self._pending: Dict[str, "asyncio.Future[dict]"] = {}
         self._start_seq = 0
+        # The objects on the plate of the last files read for their image (statistics, operator 2026-12-21)
+        self._plate_objects: Dict[Tuple[Optional[str], Optional[str], Optional[int]], Optional[int]] = {}
 
     def capabilities(self) -> Capabilities:
         return Capabilities(
@@ -361,10 +363,18 @@ class BambuLanAdapter(PrinterAdapter):
         if not candidates:
             return None
         host, _ = split_host(self.config.host or "", DEFAULT_PORT)
-        return await asyncio.to_thread(
-            ftps.fetch_plate_png, host, self.ftps_port, self._access_code, self._fingerprints.get(), fingerprint,
+        png, objects = await asyncio.to_thread(
+            ftps.fetch_plate, host, self.ftps_port, self._access_code, self._fingerprints.get(), fingerprint,
             candidates, plate, context=self._ftps_context,
         )
+        if len(self._plate_objects) >= 16:
+            self._plate_objects.pop(next(iter(self._plate_objects)))
+        self._plate_objects[(job_file, job_name, plate)] = objects
+        return png
+
+    def job_objects(self, job_file: Optional[str], job_name: Optional[str], plate: Optional[int]) -> Optional[int]:
+        """The objects on the plate, read with the image by ``job_thumbnail`` (no read of its own)."""
+        return self._plate_objects.get((job_file, job_name, plate))
 
     async def camera_snapshot(self) -> Tuple[bytes, str]:
         kind = camera_kind("bambu", self.config.model)

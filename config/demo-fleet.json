@@ -1066,6 +1066,7 @@
  "archive": [
   {
    "name": "bracket_petg.gcode.3mf",
+   "objects": 4,
    "model": "P1S",
    "materials": [
     "PETG"
@@ -1074,6 +1075,7 @@
   },
   {
    "name": "cable_clips_pla.gcode.3mf",
+   "objects": 12,
    "model": "P1S",
    "materials": [
     "PLA"
@@ -1112,6 +1114,7 @@
   },
   {
    "name": "spacer_set_petg.gcode.3mf",
+   "objects": 8,
    "model": "H2S",
    "materials": [
     "PETG"
@@ -1128,6 +1131,7 @@
   },
   {
    "name": "hinge_pla.bgcode",
+   "objects": 2,
    "model": "CORE One",
    "materials": [
     "PLA"
@@ -1136,6 +1140,7 @@
   },
   {
    "name": "knob_petg.bgcode",
+   "objects": 6,
    "model": "CORE One",
    "materials": [
     "PETG"

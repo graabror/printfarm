@@ -10,6 +10,9 @@ Applies to all printers, also read-only ones (operator 2026-11-24): the app only
 anything. One fetch per job. If it fails, it is tried again at the earliest after ``RETRY_S``. The images are
 stored on disk with a key made from printer, job name, file and plate, so they survive a restart and are
 shared by everyone watching the wall.
+
+Bambu also gives the objects on the plate in the same read (``slice_info.config``): kept beside the image as
+``<key>.objects``, for Statistics to count a print started outside the app (operator 2026-12-21).
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import hashlib
 import logging
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional, Set, Tuple
 
 from app.adapters.base import AdapterError, NotSupported
 
@@ -29,6 +32,7 @@ MAX_PARALLEL = 3
 MAX_BYTES = 2 * 1024 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 WITH_JOB = ("PREPARING", "PRINTING", "PAUSED", "FINISHED")
+OBJECTS_KEPT = 2000
 
 
 class JobThumbs:
@@ -42,6 +46,11 @@ class JobThumbs:
         self._running: Set[str] = set()
         self._have: Set[str] = set()  # images known to be on disk: no file check per tile (performance review N2)
         self._sem: Optional[asyncio.Semaphore] = None
+        # Objects on the plate per image key (printer, job name, file and plate), and the key each printer
+        # shows now: plate 2 of the same project never gets the count of plate 1 (Kvalitet 2, L2)
+        self._objects: Dict[str, int] = {}
+        self._current: Dict[str, Tuple[str, str]] = {}  # printer → (job name, key)
+        self._objects_read: Set[str] = set()  # keys whose .objects file has been looked for
 
     @staticmethod
     def _value(view: Dict[str, Any], name: str) -> Any:
@@ -68,8 +77,15 @@ class JobThumbs:
         k = self.key(view)
         if k is None:
             return None
+        self._current[view["id"]] = (self._value(view, "job_name") or "", k)
         if k in self._have or self.path(k).exists():
             self._have.add(k)
+            if k not in self._objects_read:  # after a restart: the count read with the image
+                self._objects_read.add(k)
+                try:
+                    self._remember(k, int(self._objects_path(k).read_text()))
+                except (OSError, ValueError):
+                    pass
             return f"/api/printers/{view['id']}/job-thumb.png?k={k}"
         self._schedule(view, k)
         return None
@@ -87,16 +103,37 @@ class JobThumbs:
         loop.create_task(self._fetch(view["id"], k, self._value(view, "job_file"), self._value(view, "job_name"),
                                      self._value(view, "plate")))
 
+    def _objects_path(self, key: str) -> Path:
+        return self.dir / f"{key}.objects"
+
+    def _remember(self, key: str, n: Optional[int]) -> None:
+        if not n or n < 1:
+            return
+        if len(self._objects) >= OBJECTS_KEPT:
+            self._objects.pop(next(iter(self._objects)))
+        self._objects[key] = n
+
+    def objects_for(self, pid: str, job_name: Optional[str]) -> Optional[int]:
+        """The objects on the plate of the print ``pid`` shows as ``job_name``, when the file on the printer said
+        (Statistics, for a print started outside the app). Only for the file and plate the printer showed last:
+        a count from another plate or file with the same name is not used. Reads nothing from the printer."""
+        cur = self._current.get(pid)
+        if cur is None or not job_name or cur[0] != job_name:
+            return None
+        return self._objects.get(cur[1])
+
     async def _fetch(self, pid: str, k: str, job_file: Optional[str], job_name: Optional[str],
                      plate: Optional[int]) -> None:
         if self._sem is None:
             self._sem = asyncio.Semaphore(MAX_PARALLEL)
         data: Optional[bytes] = None
+        objects: Optional[int] = None
         try:
             async with self._sem:
                 adapter = self.manager.adapters.get(pid)
                 if adapter is not None:
                     data = await adapter.job_thumbnail(job_file, job_name, plate)
+                    objects = adapter.job_objects(job_file, job_name, plate)
         except NotSupported:
             data = None
         except (AdapterError, OSError, asyncio.TimeoutError) as exc:
@@ -107,6 +144,14 @@ class JobThumbs:
             data = None
         finally:
             self._running.discard(k)
+        if objects:
+            self._remember(k, objects)
+            self._objects_read.add(k)
+            try:
+                self.dir.mkdir(parents=True, exist_ok=True)
+                self._objects_path(k).write_text(str(int(objects)))
+            except OSError:
+                pass
         if not data or data[:8] != PNG_MAGIC or len(data) > MAX_BYTES:
             self._failed[k] = self.clock()
             return
@@ -124,9 +169,10 @@ class JobThumbs:
         """
         n = 0
         self._have.clear()
+        self._objects_read.clear()  # looked for again when a tile asks (Kvalitet 2, N1)
         cutoff = time.time() - max_age_s
         if self.dir.is_dir():
-            for p in self.dir.glob("*.png"):
+            for p in [*self.dir.glob("*.png"), *self.dir.glob("*.objects")]:
                 try:
                     if p.stat().st_mtime < cutoff:
                         p.unlink()

@@ -1077,6 +1077,18 @@ body[data-size="S"] .tile .nm1, body[data-size="S"] .tile .err, body[data-size="
   body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools, body:is([data-size="L"], [data-size="XL"]) #racks .tile .spools.one { display: grid; }
 }
 @container (max-width: 420px) { .t-cols { grid-template-columns: minmax(0, 1fr); } }
+/* XL on a phone (the tile under 400 px): Cancel print … takes a row of its own under Pause and Resume, in every
+   language. In Ukrainian "Продовжити" and "Скасувати друк…" beside the camera left 33 px of a 46 px bottom line, so the
+   Wi-Fi symbol and the warning were cut (tileFit, XL at 360 px). The break is a zero-height item between them; the
+   bottom line keeps its own width and the buttons take the rest. */
+@container (min-width: 221px) and (max-width: 400px) {
+  body[data-size="XL"] #racks .tile-wrap:has(.card-stop) .t-foot { flex-shrink: 0; }
+  body[data-size="XL"] #racks .tile-wrap:has(.card-stop) .t-acts { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end;
+    row-gap: 0; }
+  body[data-size="XL"] #racks .tile-wrap:has(.card-stop) .t-acts::after { content: ""; order: 1; flex: 0 0 100%; height: 0; }
+  body[data-size="XL"] #racks .tile-wrap:has(.card-stop) .t-acts .card-stop { order: 2; margin-top: 12px; }
+  body[data-size="XL"] .tile-wrap.has-btns:has(.card-stop) > .tile { padding-bottom: calc(16px + 32px + 12px + 32px); }
+}
 /* XL on a phone: with two buttons or more the footer has room for the nozzle only, so the muted line goes (it read
    "0.4 · F" beside Pause and Cancel print); the Wi-Fi symbol stays, and the full tile has it all (Kvalitet N2) */
 /* Feedback 10: the search field on Files gets a sensible width, and "Upload" is in the toolbar. */
@@ -1215,11 +1227,38 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table .bad { color: var(--error); font-weight: 600; }
 .table .code { font-size: var(--fs-s); }
+/* Error types in categories (operator 2026-12-21): a header line, then one fold per category with its rows. The
+   summary and the rows share the two number columns. */
+.err-cats { --err-n: 5.5rem; }
+@media (max-width: 600px) { .err-cats { --err-n: 4.4rem; } .err-line > .num, .err-rows td.num { padding-inline: 4px; } }
+.err-line { display: grid; grid-template-columns: minmax(0, 1fr) var(--err-n) var(--err-n); align-items: baseline; }
+.err-line > span { padding: 7px 8px; }
+.err-line > .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.err-head { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); }
+.err-head > span { font-size: var(--fs-s); }
+.err-cat > summary { list-style: none; cursor: pointer; font-weight: 600; border-bottom: 1px solid var(--line); padding-block: 0; }
+.err-cat > summary::-webkit-details-marker { display: none; }
+.err-cat > summary:hover { background: var(--hover); }
+.err-line > .err-name { padding-left: calc(8px + 1.1em); text-indent: -1.1em; }  /* a long name wraps under itself, not the arrow */
+.err-name::before { content: "▸"; display: inline-block; width: 1.1em; text-indent: 0; color: var(--muted); font-weight: 400; }
+.err-cat[open] > summary .err-name::before { content: "▾"; }
+.err-routine > summary { font-weight: 500; color: var(--muted); }
+.err-rows { table-layout: fixed; }
+.err-rows col.err-n { width: var(--err-n); }
+.err-rows td:first-child { padding-left: calc(8px + 1.1em); overflow-wrap: break-word; word-break: normal; }
+.err-rows thead.err-sr th { padding: 0; height: 0; border: 0; }  /* the headings are for screen readers only */
 .stats-file { max-width: 0; width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stats-util td:nth-child(2) { width: 60%; }
 .stat-bar { display: flex; height: 10px; border-radius: var(--r-ctrl); overflow: hidden; background: var(--hover); min-width: 120px; }
 .stat-bar i, .stats-legend i { display: block; height: 100%; }
 .sb-print { background: var(--print); } .sb-idle { background: var(--idle); } .sb-error { background: var(--error); } .sb-off { background: var(--off); }
+/* The bar's breakdown: the title on pointing, a line under the bar on a tap or Enter (operator 2026-12-21) */
+.stat-bar-fold > summary { list-style: none; display: flex; align-items: center; min-height: 24px; padding-block: 0; }
+.stat-bar-fold > summary::-webkit-details-marker { display: none; }
+.stat-bar-fold > summary .stat-bar { flex: 1; }
+.stat-bar-fold > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-ctrl); }
+.stat-bar-text { margin: 2px 0 0; font-size: var(--fs-s); }
+@media (pointer: coarse) { .stat-bar-fold > summary { min-height: 44px; } }
 .stats-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--fs-s); margin: 8px 0 0; }
 .stats-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .stats-legend i { width: 10px; height: 10px; border-radius: var(--r-ctrl); }
@@ -1377,12 +1416,33 @@ body.pf-file-drag .page-drop { display: grid; place-items: center; position: fix
 .stock-toolbar input[type=search] { flex: 1 1 220px; min-width: 0; min-height: var(--ctrl-h); padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); }
 .btn.stock-filter-btn { display: none; }
 .stock-table td { vertical-align: middle; }
-.stock-color { white-space: nowrap; }
+/* The colour or name may take two lines: on one line a Ukrainian name ("Вольфрамовий сірий") pushed Edit out of the
+   box at 1024 px. A long heading word ("постачальника") may be hyphenated, a part number may break anywhere, and Edit
+   stays whole, so both tabs fit beside the filter at 1024 px in English and Ukrainian. A row that is still too wide
+   scrolls inside .table-wrap, never the page. */
+.stock-color { white-space: normal; min-width: 7em; }
+.stock-sw-name { display: inline-flex; align-items: flex-start; gap: 6px; }  /* the swatch beside the name, never above it */
+.stock-sw-name .sw.big { vertical-align: 0; }
+/* Only words of 10 letters or more are hyphenated: "Котушка" stays whole, "Вольфрамовий" may split */
+.stock-table th, .stock-table .stock-color { -webkit-hyphens: auto; hyphens: auto; hyphenate-limit-chars: 10 4 4; }
+.stock-table td.mono { overflow-wrap: anywhere; }
+.stock-table .stock-edit-cell, .stock-table .chip { white-space: nowrap; }
+/* The count cell may break between the chip and − 0 +, so "Порожньо" goes above the count where the column is tight
+   (it made Quantity 221 px at 1024 px); − 0 + stays one line (.qty is inline-flex). */
+.stock-table td.num { white-space: normal; }
+/* At table width the chip always has a line of its own above the count, so the rows of a column never alternate
+   with the length of the word ("Empty" went above, "Low" stayed beside). A phone's card keeps it beside the count.
+   The read-only count ("5 metres") never breaks between the number and the unit. */
+@media (min-width: 761px) { .stock-table td.num .chip { display: table; margin: 0 0 4px auto; } }
+.stock-table td.num > b.tnum { white-space: nowrap; }
 .stock-table .stock-meta { display: none; }
 .sw { width: 14px; height: 14px; flex: none; vertical-align: -2px; color: var(--ink); }
 .sw.big { width: 20px; height: 20px; vertical-align: -5px; }
 .qty { display: inline-flex; align-items: center; gap: 4px; }
 .qty b { min-width: 2.4ch; text-align: center; font-variant-numeric: tabular-nums; }
+/* A part's unit under its − and + ("metres", 2026-12-21): below, so the column is no wider than before. */
+.qty-stack { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; }
+.qty-unit { line-height: 1.2; margin-top: 2px; text-align: center; overflow-wrap: break-word; }
 .stock-table .chip { margin-right: 6px; }
 .stock-selbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 6px; }
 .stock-selbar .stock-pick-all-label { margin-right: auto; display: inline-flex; gap: 6px; align-items: center; }

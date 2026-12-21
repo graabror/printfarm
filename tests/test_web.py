@@ -326,6 +326,58 @@ def test_attention_groups_fold_with_their_count_and_a_large_no_contact_group_sta
     assert 'var KEY = "pf-attn-fold"' in js and 'else folds[k] = d.open ? "open" : "closed";' in js
 
 
+def test_attention_draws_each_groups_fold_from_its_cookie(clock, services):
+    """Operator 2026-12-21: the folds attention.js saves come back in a cookie, and the server draws the groups with
+    them, so nothing opens and closes after the page loads. A group with no saved fold keeps the page's default;
+    keys that are not the page's own, and values other than o/c, are ignored."""
+    from app.domain.status import Connection
+    from app.printers import PrinterConfig
+    many = [PrinterConfig(id=f"x{i}", name=f"X{i}", vendor="bambu", model="P1S", transport="sim", stale_after_s=30)
+            for i in range(7)]
+    from tests.conftest import P1S, CORE
+    m, f = make_manager(clock, [P1S, CORE] + many)
+    for p in many:
+        m.snapshot(p.id).set_connection(Connection.DISCONNECTED, "")
+    m.snapshot("core").set_connection(Connection.AUTH_FAILED, DETAIL_AUTH)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    fold_re = r'<details class="attn-fold" data-fold="([^"]*)"( open)?>'
+
+    def folds(c):
+        return {k: bool(o) for k, o in re.findall(fold_re, c.get("/attention").text)}
+    with TestClient(app) as c:
+        login(c)
+        assert folds(c) == {"attn.off": False, "attn.conn_auth_failed": True}  # no cookie: the defaults
+        c.cookies.set("pf-attn-fold", "attn.off:o/attn.conn_auth_failed:c", path="/attention")
+        assert folds(c) == {"attn.off": True, "attn.conn_auth_failed": False}
+        c.cookies.set("pf-attn-fold", "attn.off:o", path="/attention")  # only one saved: the other keeps its default
+        assert folds(c) == {"attn.off": True, "attn.conn_auth_failed": True}
+        c.cookies.set("pf-attn-fold", "attn.off:x/Attn.conn_auth_failed:c/<b>:o/attn.off", path="/attention")
+        assert folds(c) == {"attn.off": False, "attn.conn_auth_failed": True}
+        page = c.get("/attention").text
+    # The parts attention.js draws again in place, and the plates (their own script) outside them
+    assert page.count('data-attn-swap="head"') == 1 and page.count('data-attn-swap="lists"') == 1
+    assert page.index('data-attn-swap="head"') < page.index('data-attn-swap="lists"') < page.index('data-fold="attn.off"')
+
+
+def test_attention_updates_in_place_after_a_wait_and_never_reloads_for_a_change():
+    """Operator 2026-12-21: no reload when the list changes; the page waits about 2 s after the last change, then
+    fetches itself and swaps its parts, keeping the scroll and the menu count; folds in the cookie (source check,
+    as for the other scripts without node)."""
+    js = (STATIC / "static" / "js" / "attention.js").read_text()
+    assert "DELAY = 2000" in js and "timer = setTimeout(update, DELAY)" in js and "clearTimeout(timer)" in js
+    # the timer restarts only when the list itself changed, so a steady stream of updates cannot hold it off
+    assert "if (s !== last || !timer)" in js
+    assert 'fetch("/attention"' in js and "[data-attn-swap]" in js and "el.replaceWith(" in js
+    assert "var y = window.scrollY;" in js and "window.scrollTo(window.scrollX, y);" in js
+    assert 'getElementById("navAttn")' in js and "wireFolds();" in js
+    # not while someone is in the list, a confirmation is open or a form is being sent
+    assert 'document.querySelector("form[data-busy], dialog[open]")' in js and "main.contains(a)" in js
+    assert "if (!e.defaultPrevented)" in js  # a form waiting in its confirmation does not hold the page
+    # a reload is the fallback for the unexpected only, never the answer to a change
+    assert js.count("location.reload()") == 1 and '.catch(function () { location.reload(); });' in js
+    assert 'document.cookie = KEY + "=" + v + "; path=/attention' in js and "localStorage.setItem" not in js
+
+
 def test_attention_reasons_never_share_a_text():
     """Attention groups printers by the reason's text, so two attn.* keys may never read the same in any language
     (quality review of review-attention-files, N3)."""

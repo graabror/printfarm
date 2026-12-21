@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from app import qr
 from app.auth import csrf_ok, now_iso
 from app.domain.stock import (CATEGORIES, OPTION_FIELDS, REASONS, StockError, StockRepo, category_of, iter_ids,
-                               parse_filament, parse_part, parse_qty)
+                               parse_filament, parse_part, parse_qty, qty_text, unit_forms)
 from app.i18n import LANGS, Msg, Translator
 from app.web.flash import set_flash
 
@@ -102,6 +102,18 @@ COLUMNS = {
 }
 NEEDED = {"filament": ("maker", "material", "color_name", "spool_g", "where", "qty"),
           "parts": ("name", "where", "qty")}
+
+
+def qr_base_ok(base: str, host_allowed: Callable[[str], bool]) -> bool:
+    """"Address in QR codes" (the Stock and the printer labels): only an address of this app: http(s), a host the
+    app answers to (access.host_allowed, so an IP, a local name or PRINTFARM_ALLOWED_HOSTS), an optional port and
+    no path, query or user part. A QR label must never send whoever scans it to another site."""
+    m = re.fullmatch(r"(https?)://([A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?", base)
+    if not m or len(base) > 200:
+        return False
+    if m.group(3) and not 0 < int(m.group(3)[1:]) < 65536:
+        return False
+    return bool(host_allowed(m.group(2) + (m.group(3) or "")))
 
 
 def _uncell(v: str) -> str:
@@ -247,7 +259,10 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
         fits_used = stock.fits_models()
         common.update(palette=PALETTE, spools=(250, 1000, 2000, 5000),
                       models=sorted(set(models()) | fits_used, key=str.lower),
-                      existing=_json({"filament": stock.existing(), "parts": stock.existing_parts()}))
+                      existing=_json({"filament": stock.existing(), "parts": stock.existing_parts(),
+                                     "part_units": stock.existing_part_units(),
+                                     # "2 метри → 5 метрів": the forms of the fixed units in the page's language
+                                     "unit_forms": unit_forms(lang)}))
         if flt["tab"] == "parts":  # everything that is not filament
             again = {k: qp.get("a_" + k, "") for k in ("loc_id", "kind")} if qp.get("again") else None
             if again:
@@ -270,7 +285,7 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
             if hasattr(obj, "spool_g"):
                 _, move, before = stock.add_filament(s.user.username, obj, loc, qty)
             else:
-                _, move, before = stock.add_part(s.user.username, obj, loc, qty)
+                item_id, move, before = stock.add_part(s.user.username, obj, loc, qty)
         except StockError as exc:
             return failed(request, back, exc)
         loc_id = stock.location_by_name(form.get("where")) if form.get("where") else form.get("loc_id", "")
@@ -281,7 +296,12 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
                                          "a_spool_g": obj.spool_g, "a_loc_id": loc_id or ""})
             else:
                 back += sep + urlencode({"again": "1", "a_loc_id": loc_id or "", "a_kind": obj.category})
-        msg = Msg("flash.stock_added_more", item=obj.text(), before=before, after=before + qty) if before else \
+        if before and not hasattr(obj, "spool_g"):  # a part: "2 metres → 6 metres", in the stored row's unit
+            unit = stock.item(item_id).get("unit")
+            msg = Msg("flash.stock_added_more", item=obj.text(), before=qty_text(before, unit).to_json(),
+                      after=qty_text(before + qty, unit).to_json())
+        else:
+            msg = Msg("flash.stock_added_more", item=obj.text(), before=before, after=before + qty) if before else \
             Msg("flash.stock_added", item=obj.text(), n=qty)
         return done(back, msg, move)
 
@@ -299,6 +319,9 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
         key = "flash.stock_in" if delta > 0 else "flash.stock_out"
         if stock.kind_of(m["item_id"]) == "part":
             key += "_part"
+            # "now 5 metres": the unit as the row shows it (a nested message, translated with the flash)
+            now = qty_text(n, stock.item(m["item_id"]).get("unit")).to_json()
+            return done(back, Msg(key, item=m["item_text"], n=now), move)
         return done(back, Msg(key, item=m["item_text"], n=n), move)
 
     @app.post("/stock/edit")
@@ -821,15 +844,7 @@ def register(app: FastAPI, *, db: Any, require: Callable[..., Any], render: Call
                       batches=stock.batches(5))
 
     def label_base_ok(base: str) -> bool:
-        """Only an address of this app: http(s), a host the app answers to (access.host_allowed, so an IP, a local
-        name or PRINTFARM_ALLOWED_HOSTS), an optional port and no path, query or user part. A QR label must never
-        send whoever scans it to another site."""
-        m = re.fullmatch(r"(https?)://([A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?", base)
-        if not m or len(base) > 200:
-            return False
-        if m.group(3) and not 0 < int(m.group(3)[1:]) < 65536:
-            return False
-        return bool(host_allowed(m.group(2) + (m.group(3) or "")))
+        return qr_base_ok(base, host_allowed)
 
     @app.post("/stock/settings")
     async def stock_settings_save(request: Request) -> Response:

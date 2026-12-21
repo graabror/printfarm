@@ -91,12 +91,12 @@ def _objects_info(text: Optional[str]) -> Optional[int]:
     return len(objs) if isinstance(objs, list) else None
 
 
-def _read_3mf(path: Path) -> Dict[str, Any]:
+def _read_3mf(path: Path, settings: bool = True) -> Dict[str, Any]:
     cfg: Dict[str, Any] = {}
     objects = None
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
-        if "Metadata/project_settings.config" in names and \
+        if settings and "Metadata/project_settings.config" in names and \
                 z.getinfo("Metadata/project_settings.config").file_size <= MAX_TEXT:
             try:
                 cfg = json.loads(z.read("Metadata/project_settings.config").decode("utf-8", "replace"))
@@ -104,7 +104,8 @@ def _read_3mf(path: Path) -> Dict[str, Any]:
                 cfg = {}
         if "Metadata/slice_info.config" in names and z.getinfo("Metadata/slice_info.config").file_size <= MAX_TEXT:
             si = z.read("Metadata/slice_info.config").decode("utf-8", "replace")
-            objs = re.findall(r"<object\b[^>]*>", si)
+            # [^<>] and not [^>]: a long run of "<object " without ">" was quadratic (Kvalitet 2, M1, 2026-12-21)
+            objs = re.findall(r"<object\b[^<>]*>", si)
             kept = [o for o in objs if 'skipped="true"' not in o]
             objects = len(kept) or None
     return _normalise(cfg if isinstance(cfg, dict) else {}, objects)
@@ -193,6 +194,16 @@ def _m486_objects(head: bytes) -> Optional[int]:
     names = {line[6:].strip() for line in _short_lines(head.decode("utf-8", "replace"))
              if line.startswith("M486 A") and line[6:].strip()}
     return len(names) or None
+
+
+def read_objects(path: Path, fmt: Optional[str]) -> Optional[int]:
+    """Only the objects on the plate (Statistics): a Bambu file's project settings are not read."""
+    try:
+        if fmt == "bambu_3mf":
+            return _read_3mf(path, settings=False)["objects"]
+    except (OSError, zipfile.BadZipFile, ValueError):
+        return None
+    return read_settings(path, fmt)["objects"]
 
 
 def read_settings(path: Path, fmt: Optional[str]) -> Dict[str, Any]:

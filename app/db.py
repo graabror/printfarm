@@ -999,6 +999,11 @@ SCHEMA: List[str] = [
     """
     ALTER TABLE stock_batches ADD COLUMN action TEXT;
     """,
+    # 55: the objects a print made, from its file (operator 2026-12-21, docs/features/statistics.md). NULL when the
+    # file does not say or the print was not sent from the app: such prints are not counted.
+    """
+    ALTER TABLE prints ADD COLUMN objects INTEGER;
+    """,
 ]
 
 

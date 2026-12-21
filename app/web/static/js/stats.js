@@ -232,3 +232,26 @@
   to.addEventListener("change", typed);
   draw(false);
 })();
+
+// Error types in categories (operator 2026-12-21): each category's fold is remembered on this device, in a small
+// cookie the server reads, so the page is drawn with it. A category seen for the first time keeps the state the
+// page gave it (the faults open, the routine prompts folded). Only the categories' keys: "routine:c/ams:o".
+(function () {
+  "use strict";
+  var KEY = "pf-stats-fold", OK_KEY = /^[a-z]{2,20}$/;
+  var folds = {};
+  (document.cookie.split("; ").filter(function (c) { return c.indexOf(KEY + "=") === 0; })[0] || "")
+    .slice(KEY.length + 1).split("/").forEach(function (part) {
+      var i = part.lastIndexOf(":"), k = part.slice(0, i), v = part.slice(i + 1);
+      if (OK_KEY.test(k) && (v === "o" || v === "c")) folds[k] = v;
+    });
+  function save() {
+    var v = Object.keys(folds).slice(0, 20).map(function (k) { return k + ":" + folds[k]; }).join("/");
+    document.cookie = KEY + "=" + v + "; path=/stats; max-age=31536000; samesite=lax";
+  }
+  document.querySelectorAll("details.err-cat[data-fold]").forEach(function (d) {
+    var k = d.getAttribute("data-fold");
+    if (!OK_KEY.test(k)) return;
+    d.addEventListener("toggle", function () { folds[k] = d.open ? "o" : "c"; save(); });
+  });
+})();

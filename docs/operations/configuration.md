@@ -231,12 +231,13 @@ The stick maker (`printfarm-install-linux.sh --stick`, `printfarm-stick.sh`, `pr
 | `PRINTFARM_STICK_DOCKER_DESKTOP` | `no`, `yes`, `mac-arm64`, `mac-amd64`, `windows` | With `desktop`: Docker Desktop's own installer on the stick, for that computer (`yes`: the one of `PRINTFARM_STICK_DESKTOP`). Default `no` |
 | `PRINTFARM_STICK_ARCH` | `amd64`, `arm64`, `both` | The same question, the processor (default `both`) |
 | `PRINTFARM_STICK_DEST` | a folder | Where to write, instead of asking which USB stick |
+| `PRINTFARM_STICK_SUBDIR` | a folder on the stick, `Course/printfarm`; `/` for the top | Where the folder will be on the stick, for the steps it writes, when it is made on this computer and copied onto a stick later. Written straight to a stick, the tool finds it by itself. Without it, the Linux line finds the installer anywhere on the stick ([install-usb.md](install-usb.md), "Other files on the same stick") |
 | `PRINTFARM_STICK_SLICER` | `yes`, `no` | "Add-on 1: automatic slicing" (the slicer image and OrcaSlicer). Default `yes` |
 | `PRINTFARM_STICK_ORCA` | `yes`, `no` | "Add-on 2: the full OrcaSlicer in the browser". Default `no` |
 | `PRINTFARM_STICK_CAMERA` | `yes`, `no` | "Add-on 3: the camera" (ffmpeg). Default `yes` |
 | `PRINTFARM_STICK_YES` | `1` | Go ahead without asking for confirmation |
 
-In PowerShell: `-System`, `-Arch`, `-Dest`, `-Slicer yes|no`, `-Orca yes|no`, `-DockerDesktop` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
+In PowerShell: `-System`, `-Arch`, `-Dest`, `-SubDir`, `-Slicer yes|no`, `-Orca yes|no`, `-DockerDesktop` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
 
 The whole USB procedure: [usb.md](usb.md).
 

@@ -29,7 +29,7 @@
 # Settings: PRINTFARM_STICK_SYSTEM (ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or
 # desktop, default all), PRINTFARM_STICK_ARCH (amd64, arm64 or both, default both), PRINTFARM_STICK_SLICER (yes or no, default
 # yes), PRINTFARM_STICK_ORCA (no or yes, default no), PRINTFARM_STICK_CAMERA (yes or no, default yes),
-# PRINTFARM_STICK_DEST and PRINTFARM_STICK_YES=1. "--stick --help" says what it does.
+# PRINTFARM_STICK_DEST, PRINTFARM_STICK_SUBDIR and PRINTFARM_STICK_YES=1. "--stick --help" says what it does.
 # Keep it in step with printfarm-stick.ps1.
 set -eu
 
@@ -80,6 +80,10 @@ A smaller stick for one kind of computer (about 750 MB): choose "Choose one Linu
 PRINTFARM_STICK_SYSTEM: ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or desktop
 (default all).
 PRINTFARM_STICK_ARCH: amd64 (an ordinary PC), arm64 (a Raspberry Pi) or both (default both).
+Other files on the same stick: printfarm may go into a folder of its own on the stick. The steps it writes then
+name that folder; it finds the folder by itself when it writes to the stick. For a folder made on this computer and
+copied onto a stick later, say where it will be: PRINTFARM_STICK_SUBDIR=printfarm (or Course/printfarm; / for the
+top). Without it, the steps work wherever on the stick the files are copied.
 The add-ons without questions: --with slicer,orca,camera and --without slicer,orca,camera (or
 PRINTFARM_STICK_SLICER, PRINTFARM_STICK_ORCA and PRINTFARM_STICK_CAMERA, yes or no). Without a keyboard: also --yes
 (PRINTFARM_STICK_YES=1); then it never waits, and never formats a stick.
@@ -852,6 +856,24 @@ if [ "$HERE" != "$TOOLDIR" ]; then
 $(removable)
 EOF
 fi
+# Where the folder is on the stick (operator 2026-12-20: printfarm in a subfolder of a course folder on a stick with
+# other documents). STICK_SUB is its path from the top of the stick ('' at the top), SUB_KNOWN=no when it cannot be
+# told: a folder on this computer, to be copied onto a stick later. PRINTFARM_STICK_SUBDIR says it outright.
+# V_ROOT: the stick itself, for its name.
+SUB_KNOWN=no STICK_SUB= V_ROOT=$HERE
+HERE_P=$(cd "$HERE" && pwd -P)
+while read -r V; do
+  [ -n "$V" ] && V_P=$(cd "$V" 2>/dev/null && pwd -P) || continue
+  [ "$V_P" != / ] || continue
+  case "$HERE_P/" in "${V_P%/}"/*) SUB_KNOWN=yes V_ROOT=$V STICK_SUB=${HERE_P#"${V_P%/}"} STICK_SUB=${STICK_SUB#/} ;; esac
+done <<EOF
+$(removable)
+EOF
+if [ -n "${PRINTFARM_STICK_SUBDIR+x}" ]; then
+  SUB_KNOWN=yes
+  STICK_SUB=$(printf '%s' "$PRINTFARM_STICK_SUBDIR" | tr '\\' / | sed 's|^[A-Za-z]:||; s|//*|/|g; s|^/||; s|/$||; s|^\./||; s|^\.$||')
+fi
+[ -z "$STICK_SUB" ] || note "The folder on the stick: $STICK_SUB"
 OUT=$HERE/docker
 TP=$HERE/third-party
 SL=$HERE/slicer
@@ -1387,7 +1409,7 @@ step "What will be fetched"
 note "Free space there: $((FREE_KB / 1024)) MB."
 # Twice the images while they are put together on the stick; the AppImages and the rest once
 NEED_KB=$((TOTAL_KB + ORCA_KB * 2 + SLICER_KB + ${SL_IMG_KB:-0} + CAM_KB + DD_KB + 10240))
-if [ "$INFOLDER" = yes ]; then WHERE_TEXT="this computer"; else WHERE_TEXT=$(basename "$HERE"); fi
+if [ "$INFOLDER" = yes ]; then WHERE_TEXT="this computer"; else WHERE_TEXT=$(basename "$V_ROOT"); fi
 [ "$FREE_KB" -gt "$NEED_KB" ] || fail "there is too little room on $WHERE_TEXT: it needs about $(gb $((NEED_KB * 1024))), and has $(gb $((FREE_KB * 1024))) free." \
   "Use a larger USB stick, fewer add-ons, or \"Choose one Linux system to save space\" (about 750 MB)."
 ADDONS_TEXT=
@@ -1400,7 +1422,10 @@ say "  For:        $FOR_TEXT"
 say "  Add-ons:    ${ADDONS_TEXT:-none}"
 [ "$DD" = no ] || say "  Also:       Docker Desktop's installer, for $DD_FOR"
 if [ "$INFOLDER" = yes ]; then say "  Folder:     $HERE"
-else say "  USB stick:  $(basename "$HERE"), $(gb_of "$HERE" 4) GB free"; fi
+else
+  say "  USB stick:  $(basename "$V_ROOT"), $(gb_of "$HERE" 4) GB free"
+  [ -z "$STICK_SUB" ] || say "  Folder:     $STICK_SUB, on the stick"
+fi
 if [ "${TGZ_GOT:-0}" -gt 0 ]; then say "  Download:   about $(gb "$TOTAL_BYTES") more (printfarm itself, $(gb "$TGZ_GOT"), is fetched)"
 else say "  Download:   about $(gb "$TOTAL_BYTES")"; fi
 if [ -z "${PRINTFARM_STICK_YES:-}" ]; then
@@ -1684,7 +1709,13 @@ if [ "$INFOLDER" = yes ]; then
   say "Done. The files are ready in a folder: $(gb $((STICK_KB * 1024))), checked. $TOOK"
   say ""
   say "Next"
-  say "  1. Copy all files and folders directly onto an exFAT or FAT32 USB stick:"
+  if [ "$SUB_KNOWN" = yes ] && [ -n "$STICK_SUB" ]; then
+    say "  1. Copy all files and folders into the folder $STICK_SUB on an exFAT or FAT32 USB stick:"
+  elif [ "$SUB_KNOWN" = yes ]; then
+    say "  1. Copy all files and folders directly onto an exFAT or FAT32 USB stick (at its top):"
+  else
+    say "  1. Copy all files and folders onto an exFAT or FAT32 USB stick (to its top, or into a folder of their own):"
+  fi
   say "       $HERE"
   if [ "$SYSTEM" = desktop ]; then
     say "     READ-ME-FIRST.txt, printfarm-install-mac.command, printfarm-install-windows.cmd, $(basename "$BUNDLE")$([ -d "$SL" ] && printf ', slicer')$([ -d "$TP" ] && printf ', third-party')"
@@ -1697,11 +1728,41 @@ else
   say ""
   say "Next"
   case "$(uname -s)" in
-    Darwin) say "  1. Eject $(basename "$HERE") in Finder before you pull it out." ;;
-    *) say "  1. Eject $(basename "$HERE") in the file manager before you pull it out." ;;
+    Darwin) say "  1. Eject $(basename "$V_ROOT") in Finder before you pull it out." ;;
+    *) say "  1. Eject $(basename "$V_ROOT") in the file manager before you pull it out." ;;
   esac
   NEXT=2
 fi
+# Where the files are on the stick, for the steps below (operator 2026-12-20: printfarm in a subfolder of a course
+# folder). linux_line: the line to type; at the top it is the same line as always. A folder name of letters, digits
+# and ._/+,:@%- only (any non-ASCII letter too) is written bare; another is put in double quotes, unless it has one of
+# " $ ` \ ! or a control character; that one, or a folder not known, gets a line that finds the installer wherever it
+# is on the stick, never in a trash folder (Kvalitet 2 L1, L2). So does a name with a space or an invisible
+# character that is not ASCII (a no-break space, a zero-width space, a byte order mark): a person types an ordinary
+# space there, and quotes do not help (Kvalitet 2 N2). The control characters are looked for in the name itself, with
+# a sentinel, since $(...) drops a newline at the end (Kvalitet 2 N1). on_stick <slash>: "on the stick", or "in the folder X
+# on the stick".
+linux_line() {
+  if [ "$SUB_KNOWN" = yes ] && [ -z "$STICK_SUB" ]; then echo "sudo sh /media/*/*/$INSTALLER"; return 0; fi
+  if [ "$SUB_KNOWN" = yes ] \
+    && [ "$(printf '%s' "$STICK_SUB" | LC_ALL=C tr -d -c '\001-\037\177'; echo x)" = x ] \
+    && ! printf '%s\n' "$STICK_SUB" | LC_ALL=C grep -Eq "$(printf '\302\240|\342\200[\200-\217\250\251\257]|\342\201[\237\240]|\343\200\200|\357\273\277')"; then
+    LL_REST=$(printf '%s' "$STICK_SUB" | LC_ALL=C tr -d 'A-Za-z0-9._/+,:@%-' | LC_ALL=C tr -d '\200-\377')
+    if [ -z "$LL_REST" ]; then echo "sudo sh /media/*/*/$STICK_SUB/$INSTALLER"; return 0; fi
+    case "$LL_REST" in
+      *[\"\$\`\\!]*) ;;
+      *) echo "sudo sh /media/*/*/\"$STICK_SUB\"/$INSTALLER"; return 0 ;;
+    esac
+  fi
+  echo "sudo sh \"\$(find /media /run/media -path '*/.Trash*' -prune -o -name $INSTALLER -print 2>/dev/null | head -n 1)\""
+}
+on_stick() {
+  if [ "$SUB_KNOWN" = yes ] && [ -z "$STICK_SUB" ]; then echo "on the stick"
+  elif [ "$SUB_KNOWN" = yes ]; then
+    if [ "$1" = win ]; then echo "in the folder $(printf '%s' "$STICK_SUB" | tr / '\\') on the stick"
+    else echo "in the folder $STICK_SUB on the stick"; fi
+  else echo "on the stick, in the same folder as READ-ME-FIRST.txt"; fi
+}
 # target_steps <first number>: what to do on the printfarm machine, for the computer chosen. On the screen after the
 # first step here, and in READ-ME-FIRST.txt on the stick (operator 2026-12-20: which stick is for which computer).
 target_steps() {
@@ -1710,12 +1771,15 @@ target_steps() {
     echo "  $TS. Put it in the computer that will run printfarm. Then:"
     echo ""
     echo "     On Linux: open Terminal, and type:"
-    echo "       sudo sh /media/*/*/$INSTALLER"
+    echo "       $(linux_line)"
     echo "     It asks before it installs anything. It brings Docker too."
     echo ""
-    echo "     On a Mac: Docker Desktop must be installed and running. Double-click printfarm-install-mac.command."
+    echo "     On a Mac: Docker Desktop must be installed and running. Double-click printfarm-install-mac.command"
+    echo "     $(on_stick /)."
     echo ""
-    echo "     On a Windows PC: Docker Desktop must be installed and running. Double-click printfarm-install-windows.cmd."
+    echo "     On a Windows PC: Docker Desktop must be installed and running. Double-click printfarm-install-windows.cmd"
+    echo "     $(on_stick win)."
+
     echo ""
     echo "     It needs no internet. Docker Desktop is not on the stick: get it from docker.com first."
     return 0
@@ -1724,20 +1788,20 @@ target_steps() {
     "desktop mac-"*)
       echo "  $TS. Put it in the Mac. Docker Desktop must be installed and running there."
       [ "$DD" = no ] || echo "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
-      echo "  $((TS + 1)). Double-click printfarm-install-mac.command on the stick." ;;
+      echo "  $((TS + 1)). Double-click printfarm-install-mac.command $(on_stick /)." ;;
     "desktop windows")
       echo "  $TS. Put it in the Windows PC. Docker Desktop must be installed and running there."
       [ "$DD" = no ] || echo "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
-      echo "  $((TS + 1)). Double-click printfarm-install-windows.cmd on the stick." ;;
+      echo "  $((TS + 1)). Double-click printfarm-install-windows.cmd $(on_stick win)." ;;
     desktop*)
       echo "  $TS. Put it in the Mac or the Windows PC. Docker Desktop must be installed and running there."
       [ "$DD" = no ] || echo "     Its installer is on the stick: third-party/docker-desktop/$DD_NAME"
-      echo "  $((TS + 1)). Double-click printfarm-install-mac.command on the stick (on a Mac),"
+      echo "  $((TS + 1)). Double-click printfarm-install-mac.command $(on_stick /) (on a Mac),"
       echo "     or printfarm-install-windows.cmd (on a Windows PC)." ;;
     *)
       echo "  $TS. Put it in the Linux computer. Open Terminal there, and type:"
       echo ""
-      echo "       sudo sh /media/*/*/$INSTALLER"
+      echo "       $(linux_line)"
       echo ""
       echo "     It asks before it installs anything." ;;
   esac
@@ -1771,5 +1835,5 @@ say ""
 say "The guide, step by step: $GUIDE"
 if [ "$LOGHOME" = "$HERE" ]; then
   if [ "$INFOLDER" = yes ]; then say "What was downloaded and checked: printfarm-stick.txt in that folder"
-  else say "What was downloaded and checked: printfarm-stick.txt on the stick"; fi
+  else say "What was downloaded and checked: printfarm-stick.txt $(on_stick /)"; fi
 fi

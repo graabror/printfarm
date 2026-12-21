@@ -19,6 +19,7 @@
     <dt>{{ t('printers.firmware') }}</dt><dd>{{ facts.firmware or t('ui.unknown') }}</dd>
     <dt>{{ t('printers.secret_bambu') if vendor == 'bambu' else t('printers.secret_prusa') }}</dt><dd>{{ t('printers.secret_stored') if facts.has_secret else t('printers.secret_missing') }}</dd>
   </dl>
+  {% if printer.enabled %}<p><a class="btn" href="/admin/printer-labels?pick=some&amp;p={{ printer.id | urlencode }}">{{ t('plabels.one') }}</a></p>{% endif %}
   {% endif %}
   {% if editing and vendor == 'bambu' %}
   {# The certificate state, and the way to accept a new one, also here where Attention leads (operator 2026-12-09) #}

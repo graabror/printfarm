@@ -503,7 +503,7 @@ def test_review_2026_11_25_accessibility_and_coherence():
         assert "model_mark(" in T(n), n
     common = J("common.js")
     assert 'opts.error ? "alert" : "status"' in common and 'el.matches(":hover")' in common
-    assert "setBackgroundInert(modal)" in J("wall.js") and "location.reload(); return;" in J("attention.js")
+    assert "setBackgroundInert(modal)" in J("wall.js") and "{ refresh(); return; }" in J("attention.js")
     # The file panel is modal on a narrow screen too, and both panels make every level behind them inert.
     assert 'setModal(matchMedia("(max-width: 480px)").matches)' in J("files.js") and "setModal(false)" in J("files.js")
     for n in ("wall.js", "files.js"):

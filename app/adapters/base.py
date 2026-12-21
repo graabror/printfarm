@@ -225,6 +225,11 @@ class PrinterAdapter(abc.ABC):
         """
         raise NotSupported("The file image is not supported for this printer")
 
+    def job_objects(self, job_file: Optional[str], job_name: Optional[str], plate: Optional[int]) -> Optional[int]:
+        """The objects on the plate of the file ``job_thumbnail`` read last for this job, or None. Never reads
+        anything of its own (statistics, operator 2026-12-21)."""
+        return None
+
     async def camera_snapshot(self) -> Tuple[bytes, str]:
         """One still image from the camera: (data, MIME type). Raises ``CameraError`` or ``NotSupported``."""
         raise NotSupported("Camera is not supported for this printer")

@@ -4,6 +4,8 @@
 {% macro pct(v) %}{% if v is none %}<span class="muted">{{ t('ui.unknown') }}</span>{% else %}{{ v }} %{% endif %}{% endmacro %}
 {# B5 (operator 2026-12-10): what each number was in the period before, and the change, green when it is better #}
 {% macro delta(cur, old, when, unit='', dir=1) %}{% if cur is not none and old is not none %}{% set d = cur - old %}{% set n = ((d if d > 0 else -d) ~ '') if lang == 'en' else ((d if d > 0 else -d) ~ '') | replace('.', ',') %}{% set mark = ('<span class="' ~ ('better' if d * dir > 0 else ('worse' if d * dir < 0 else '')) ~ '">' ~ ('+' ~ n if d > 0 else ('−' ~ n if d < 0 else '±0')) ~ '</span>') | safe %}<small class="stats-delta">{{ t('stats.vs', when=when, v=(dec(old) ~ unit), d='@@D@@') | e | replace('@@D@@', mark) }}</small>{% endif %}{% endmacro %}
+{# A long code breaks only after an underscore, never inside a group (Kvalitet N1) #}
+{% macro code_wrap(c) %}{% for part in c.split('_') %}{{ part }}{% if not loop.last %}_<wbr>{% endif %}{% endfor %}{% endmacro %}
 {% macro day(iso) %}<time datetime="{{ iso }}" data-day>{{ iso }}</time>{% endmacro %}
 {% macro span(a, b) %}{% if a == b %}{{ day(a) }}{% else %}{{ day(a) }} – {{ day(b) }}{% endif %}{% endmacro %}
 {% block head %}<script src="{{ asset('js/stats.js') }}" defer></script>{% endblock %}
@@ -58,6 +60,8 @@
   <div class="stats-kpi"><span>{{ t('stats.success') }}</span><b>{{ pct(st.success) }}</b><small>{{ t('stats.success_detail', f=st.finished, b=st.failed) }}</small>{{ delta(st.success, before.success, when_before, ' %') }}</div>
   <div class="stats-kpi"><span>{{ t('stats.util') }}</span><b>{{ pct(st.util) }}</b><small>{{ t('stats.util_detail') }}</small>{{ delta(st.util, before.util, when_before, ' %') }}</div>
   <div class="stats-kpi"><span>{{ t('stats.cancelled') }}</span><b>{{ st.cancelled }}</b><small>{{ t('stats.cancelled_detail') }}</small>{% if before and before.prints %}{{ delta(st.cancelled, before.cancelled, when_before, '', -1) }}{% endif %}</div>
+  {# Objects (operator 2026-12-21): only prints whose file says how many; nothing is said about the others #}
+  {% if st.objects_known or (before and before.objects_known) %}<div class="stats-kpi"><span>{{ t('stats.objects') }}</span><b>{{ st.objects }}</b><small>{{ t('stats.objects_lost', n=st.objects_lost) }}</small>{% if st.objects_known and before and before.objects_known %}{{ delta(st.objects, before.objects, when_before) }}{% endif %}</div>{% endif %}
 </div>
 
 {% if chart %}{% set top = [1] + chart | map(attribute='n') | list + chart | rejectattr('before', 'none') | map(attribute='before') | list %}{% set top = top | max %}{% set step = ((chart | length) / 12) | round(0, 'ceil') | int %}
@@ -83,10 +87,10 @@
   {% if st.models %}
   <div class="table-wrap"><table class="table">
     <thead><tr><th>{{ t('stats.col.model') }}</th><th class="num">{{ t('stats.col.printers') }}</th><th class="num">{{ t('stats.col.prints') }}</th>
-      <th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.util') }}</th><th class="num">{{ t('stats.col.fail_100h') }}</th></tr></thead>
+      <th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.util') }}</th><th class="num">{{ t('stats.col.fail_100h') }}</th>{% if st.objects_known %}<th class="num">{{ t('stats.col.objects') }}</th>{% endif %}</tr></thead>
     <tbody>{% for m in st.models %}<tr><td>{{ m.model }}</td><td class="num">{{ m.printers }}</td><td class="num">{{ m.prints }}</td>
       <td class="num{% if m.success is not none and m.success < 70 %} bad{% endif %}">{{ pct(m.success) }}</td><td class="num">{{ pct(m.util) }}</td>
-      <td class="num">{% if m.fail_per_100h is none %}<span class="muted">–</span>{% else %}{{ dec(m.fail_per_100h) }}{% endif %}</td></tr>{% endfor %}</tbody>
+      <td class="num">{% if m.fail_per_100h is none %}<span class="muted">–</span>{% else %}{{ dec(m.fail_per_100h) }}{% endif %}</td>{% if st.objects_known %}<td class="num">{{ '' if m.objects is none else m.objects }}</td>{% endif %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="empty">{{ t('stats.none') }}</p>{% endif %}
 </section>
@@ -104,11 +108,23 @@
 </section>
 <section class="panel">
   <h3>{{ t('stats.errors') }}</h3>
+  {# In categories (operator 2026-12-21): the faults by count, open; the routine prompts of a filament change last,
+     folded. Each fold is remembered on this device (stats.js, the cookie pf-stats-fold). #}
   {% if st.errors %}
-  <table class="table">
-    <thead><tr><th>{{ t('stats.col.error') }}</th><th class="num">{{ t('stats.col.count') }}</th><th class="num">{{ t('stats.col.printers') }}</th></tr></thead>
-    <tbody>{% for e in st.errors %}<tr><td>{{ e.text or e.code }}{% if e.text %} <span class="muted code">{{ e.code }}</span>{% endif %}</td><td class="num">{{ e.n }}</td><td class="num">{{ e.printers }}</td></tr>{% endfor %}</tbody>
-  </table>
+  <div class="err-cats">
+    <div class="err-line err-head" aria-hidden="true"><span>{{ t('stats.col.error') }}</span><span class="num">{{ t('stats.col.count') }}</span><span class="num">{{ t('stats.col.printers') }}</span></div>
+    {% for g in st.errors %}{% set name = t('stats.errcat.' ~ g.key) %}
+    <details class="err-cat{% if g.routine %} err-routine{% endif %}" data-fold="{{ g.key }}"{% if err_fold.get(g.key, not g.routine) %} open{% endif %}>
+      <summary class="err-line"><span class="err-name">{{ name }}</span><span class="num tnum"><span class="visually-hidden">{{ t('stats.col.count') }} </span>{{ g.n }}</span><span class="num tnum"><span class="visually-hidden">{{ t('stats.col.printers') }} </span>{{ g.printers }}</span></summary>
+      <table class="table err-rows" aria-label="{{ name }}">
+        <colgroup><col><col class="err-n"><col class="err-n"></colgroup>
+        <thead class="err-sr"><tr><th><span class="visually-hidden">{{ t('stats.col.error') }}</span></th><th class="num"><span class="visually-hidden">{{ t('stats.col.count') }}</span></th><th class="num"><span class="visually-hidden">{{ t('stats.col.printers') }}</span></th></tr></thead>
+        <tbody>{% for e in g.rows %}<tr><td>{% if e.text %}{{ e.text }} <span class="muted code">{{ code_wrap(e.code) }}</span>{% else %}{{ code_wrap(e.code) }}{% endif %}</td><td class="num">{{ e.n }}</td><td class="num">{{ e.printers }}</td></tr>{% endfor %}
+          {% if g.more %}<tr class="err-more"><td class="muted">{{ t('stats.err_more', n=g.more.codes) }}</td><td class="num">{{ g.more.n }}</td><td class="num">{{ g.more.printers }}</td></tr>{% endif %}</tbody>
+      </table>
+    </details>
+    {% endfor %}
+  </div>
   {% else %}<p class="empty">{{ t('stats.no_errors') }}</p>{% endif %}
 </section>
 </div>
@@ -119,7 +135,8 @@
   <table class="table stats-util">
     <thead><tr><th>{{ t('stats.col.printer') }}</th><th>{{ t('stats.col.share') }}</th><th class="num">{{ t('stats.col.printing') }}</th></tr></thead>
     <tbody>{% for u in st.utilization %}<tr><td>{{ u.name }}</td>
-      <td><span class="stat-bar" role="img" aria-label="{{ t('stats.bar_label', p=u.pct.print, i=u.pct.idle, e=u.pct.error, o=u.pct.off) }}">{% for k in ('print', 'idle', 'error', 'off') %}{% if u.pct[k] %}<i class="sb-{{ k }}" data-w="{{ u.pct[k] }}"></i>{% endif %}{% endfor %}</span></td>
+      {%- set parts = [] %}{% for k in ('print', 'idle', 'error', 'off') if u.pct[k] %}{% set v = u.pct[k] | int if u.pct[k] == u.pct[k] | int else u.pct[k] %}{% set _ = parts.append(t('stats.legend.' ~ k) ~ ' ' ~ dec(v) ~ ' %') %}{% endfor %}{% set label = parts | join(', ') %}
+      <td><details class="stat-bar-fold"><summary title="{{ label }}" aria-label="{{ label }}"><span class="stat-bar" aria-hidden="true">{% for k in ('print', 'idle', 'error', 'off') %}{% if u.pct[k] %}<i class="sb-{{ k }}" data-w="{{ u.pct[k] }}"></i>{% endif %}{% endfor %}</span></summary><p class="stat-bar-text muted" aria-hidden="true">{{ label }}</p></details></td>
       <td class="num">{{ u.print }} %</td></tr>{% endfor %}</tbody>
   </table>
   <p class="stats-legend muted"><span><i class="sb-print"></i>{{ t('stats.legend.print') }}</span><span><i class="sb-idle"></i>{{ t('stats.legend.idle') }}</span><span><i class="sb-error"></i>{{ t('stats.legend.error') }}</span><span><i class="sb-off"></i>{{ t('stats.legend.off') }}</span></p>
@@ -130,10 +147,10 @@
   <h3>{{ t('stats.by_file') }}{% if st.files_since %} <span class="muted stats-since">{{ t('stats.since') }} <time datetime="{{ st.files_since }}" data-local="datetime">{{ st.files_since[:16].replace('T', ' ') }} UTC</time></span>{% endif %}</h3>
   {% if st.files %}
   <table class="table">
-    <thead><tr><th>{{ t('stats.col.file') }}</th><th class="num">{{ t('stats.col.prints') }}</th><th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.avg_time') }}</th></tr></thead>
+    <thead><tr><th>{{ t('stats.col.file') }}</th><th class="num">{{ t('stats.col.prints') }}</th><th class="num">{{ t('stats.col.success') }}</th><th class="num">{{ t('stats.col.avg_time') }}</th>{% if st.objects_known %}<th class="num">{{ t('stats.col.objects') }}</th>{% endif %}</tr></thead>
     <tbody>{% for f in st.files %}<tr><td class="stats-file" title="{{ f.name }}">{{ f.name }}</td><td class="num">{{ f.prints }}</td>
       <td class="num{% if f.success is not none and f.success < 70 %} bad{% endif %}">{{ pct(f.success) }}</td>
-      <td class="num">{% if f.avg_s %}{{ dur(f.avg_s) }}{% else %}<span class="muted">–</span>{% endif %}</td></tr>{% endfor %}</tbody>
+      <td class="num">{% if f.avg_s %}{{ dur(f.avg_s) }}{% else %}<span class="muted">–</span>{% endif %}</td>{% if st.objects_known %}<td class="num">{{ '' if f.objects is none else f.objects }}</td>{% endif %}</tr>{% endfor %}</tbody>
   </table>
   {% else %}<p class="empty">{{ t('stats.no_files') }}</p>{% endif %}
 </section>

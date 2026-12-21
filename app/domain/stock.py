@@ -187,17 +187,80 @@ def parse_qty(value: Any, *, allow_zero: bool = False) -> int:
 
 
 _PIECES: Optional[set] = None
+# The fixed units offered in Count in whose word changes with the count ("1 metre", "5 metres"; uk "5 метрів").
+# Pieces are shown as pcs and kg never changes, so neither is here.
+PLURAL_UNITS = ("pack", "m", "l", "roll")
+PLURAL_CATS = ("one", "few", "many", "other")
+_FIXED: Optional[Dict[str, str]] = None
+
+
+def _unit_words() -> Dict[str, str]:
+    """Every word for a fixed unit, in every language and form (lower case) → its key: "metres", "метри", "метрів"
+    → "m". A unit is stored as typed, so a row added in Ukrainian says "метри" and one added in English "metres"."""
+    global _FIXED
+    if _FIXED is None:
+        tr = default_translator()
+        words: Dict[str, str] = {}
+        for k in PLURAL_UNITS:
+            for lang in LANGS:
+                for key in ["stock.unit." + k] + ["stock.unit.%s.%s" % (k, c) for c in PLURAL_CATS]:
+                    w = tr.t(key, lang).strip().lower()
+                    if w and w != key:
+                        words.setdefault(w, k)
+        _FIXED = words
+    return _FIXED
+
+
+def fixed_unit(unit: Any) -> str:
+    """The key of a fixed unit ("m") for its word in any language or form, or "" for a unit typed freely."""
+    return _unit_words().get(" ".join(str(unit or "").split()).lower(), "")
+
+
+def unit_forms(lang: str) -> Dict[str, Dict[str, str]]:
+    """For the Add note in the browser: every word for a fixed unit → its forms in ``lang`` by plural category."""
+    tr = default_translator()
+    forms = {k: {c: tr.t("stock.unit.%s.%s" % (k, c), lang) for c in PLURAL_CATS} for k in PLURAL_UNITS}
+    return {w: forms[k] for w, k in _unit_words().items()}
 
 
 def _unit_key(unit: Any) -> str:
     """A unit as the sum above Parts groups it: no unit and the words for pieces (stock.unit.pcs in every language,
-    and "pcs") are the same, "" (Kvalitet 2, 2026-12-20)."""
+    and "pcs") are the same, "" (Kvalitet 2, 2026-12-20); every word for a fixed unit is that unit's English word
+    ("метри", "метрів" and "metres" are "metres")."""
     global _PIECES
     if _PIECES is None:
         tr = default_translator()
         _PIECES = {"pcs", "pc", "piece", "pieces"} | {tr.text(Msg("stock.unit.pcs"), lang).strip().lower() for lang in LANGS}
-    u = str(unit or "").strip().lower()
-    return "" if u in _PIECES else u
+    u = " ".join(str(unit or "").split()).lower()
+    if u in _PIECES:
+        return ""
+    k = fixed_unit(u)
+    return default_translator().t("stock.unit.%s.other" % k, "en").lower() if k else u
+
+
+def _unit_msg(n: Any, unit: str) -> Any:
+    """The unit word for a count: a fixed unit in the form the count takes in the shown language ("1 метр",
+    "2 метри", "5 метрів", "2.5 метра"), stored as a message; a unit typed freely as typed."""
+    k = fixed_unit(unit)
+    return Msg("stock.unit.%s.#" % k, n=n).to_json() if k else unit
+
+
+def qty_text(n: Any, unit: Any) -> Msg:
+    """A part row's count with its unit, as the sum above Parts shows it: "5 metres", and "2 pcs" for no unit or a
+    word for pieces (the operator, 2026-12-21). A fixed unit takes the form that fits the count, in the language
+    the message is shown in; a unit typed freely is shown as typed."""
+    u = " ".join(str(unit or "").split())
+    return Msg("stock.sum_unit", n=n, unit=_unit_msg(n, u)) if _unit_key(u) else Msg("stock.sum_part", n=n)
+
+
+def unit_text(unit: Any, n: Any = None) -> Any:
+    """The unit alone, under a part row's − and +: the form that fits the count ``n`` beside it for a fixed unit,
+    the row's own text for a unit typed freely, or pcs (a message) for none or pieces."""
+    u = " ".join(str(unit or "").split())
+    if not _unit_key(u):
+        return Msg("stock.unit_pcs_short")
+    k = fixed_unit(u)
+    return Msg("stock.unit.%s.#" % k, n=n) if k and n is not None else u
 
 
 class StockRepo:
@@ -1120,6 +1183,15 @@ class StockRepo:
                                 JOIN stock_levels s ON s.item_id = i.id WHERE i.kind = 'part'"""):
             k = "|".join((" ".join(r["name"].split()).lower(), (r["part_no"] or "").lower()))
             out.setdefault(k, {})[str(r["location_id"])] = r["qty"]
+        return out
+
+    def existing_part_units(self) -> Dict[str, str]:
+        """The unit of each part (the same keys as ``existing_parts``), so Add can say "2 metres → 6 metres";
+        "" for no unit or pieces, which the page shows as pcs."""
+        out: Dict[str, str] = {}
+        for r in self.db.all("SELECT name, part_no, unit FROM stock_items WHERE kind = 'part'"):
+            u = " ".join(str(r["unit"] or "").split())
+            out["|".join((" ".join(r["name"].split()).lower(), (r["part_no"] or "").lower()))] = u if _unit_key(u) else ""
         return out
 
     def get_move(self, move_id: int) -> Dict[str, Any]:

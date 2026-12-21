@@ -75,6 +75,7 @@ class SimControl:
         # bytes.
         self.job_thumb: Optional[bytes] = None
         self.thumb_requests: list = []
+        self.job_objects: Optional[int] = None  # the objects the simulated file gives with its image
 
     # --- styring ------------------------------------------------------------
     def push(self, **fields: Any) -> None:
@@ -296,6 +297,9 @@ class _SimAdapter(PrinterAdapter):
         if self.control.job_thumb is not None:
             return self.control.job_thumb or None
         return sim_png(job_name) if job_name else None
+
+    def job_objects(self, job_file: Optional[str], job_name: Optional[str], plate: Optional[int]) -> Optional[int]:
+        return self.control.job_objects
 
     def _stopped_fields(self) -> Dict[str, Any]:
         return {"state": PrintState.STOPPED, "raw_state": "STOPPED"}

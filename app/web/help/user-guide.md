@@ -27,7 +27,7 @@ The menu always has Status, Attention, Files, Jobs, Help and Settings. Projects,
 | **Jobs** | What is waiting, what is printing and what has finished |
 | **Projects** | Orders with parts and counts, made by printers that pull one plate at a time |
 | **Stock** | Filament, printer parts, consumables and tools |
-| **Statistics** | How much the farm has printed |
+| **Statistics** | How much the farm has printed, and how many objects, where the file says |
 | **Help** | This guide, inside the app. It needs no internet, and it opens at the part about the page you are on |
 | **Settings** | Everything you set up once |
 
@@ -91,6 +91,8 @@ Access codes and passwords are stored encrypted and are never shown again. Only 
 **A printer that gets a new address:** only an administrator can change the address under **Edit**. Enter the access code or password again in the same form: a new address never keeps the stored code, so that it is not sent to whatever answers there. Saved without the code, the printer shows the code as missing until you enter it. The change is recorded in the log with the old and the new address. An operator can edit everything else about a printer.
 
 **Many printers at once:** press **Import from file** on the same page. Download the template (Excel or CSV), fill in one printer per row and upload it. Every row is shown as New, Update, Unchanged or Error before anything is saved; **Save** saves the rows without errors. A printer that is already here is updated, and an empty cell keeps what it has, except the code of a printer whose address changes: give it in the row, or it is removed and the check says so. The link **Printers already in printfarm (.xlsx)** (or CSV) gives the template filled with your printers, for changing many at once. Delete the file when you are done: it holds the access codes.
+
+**Labels for the printers:** **Print labels** on the same page makes a sheet of labels to stick on the printers: the name, the model, the place in the rack, the nozzle and a QR code that opens the printer in printfarm on a phone. Choose all printers, a rack, a row or some of them (also from the ticked printers under **Actions**, or **Print label** on a printer's Edit page), tick what goes on the label (a colour band per rack or per model too), and choose A4 or a label printer size, or your own size in mm. The serial number and address are off unless you tick them; the access code is never printed. In the print dialog choose 100 % scale, no margins and no headers. More in [features/printer-labels.md](../../../docs/features/printer-labels.md).
 
 **Finding printers:** the list has one line per printer: name, model, place, connection and last contact. Above it:
 
@@ -331,7 +333,7 @@ The app does not push plates to the printers. A printer pulls the next plate whe
 
 **Stock** has two tabs, **Filament** and **Parts and supplies**. Add what you have with "+ Add…": choose the **Kind** (Filament, Printer part, Consumable, Tool or equipment, or type your own), the part's name, where it is and how many there are. Only the name and the kind are needed; supplier, the supplier's part number, price per piece, "Warn when fewer than" and "Order up to" can wait. The fields with a list (kind, type, unit, supplier, manufacturer, material, where) suggest what you have used before, the most used first, and narrow as you type; if nothing fits, choose "+ Use «…» as new" and it is offered next time. Below the warn level an item is marked **Low**, and shows in **Attention**. A long list shows 200 lines at a time; search or filter to find an item, or press "Show 200 more" under the list. To clear out several rows at once, tick them ("Select all rows shown" above the list ticks every row on the page) and press **Remove selected…**: what is still in them is taken out and logged, and the removal can be undone under History.
 
-The ⋯ button holds **History**, **Print labels** (a sheet with a QR code per item that opens the item on a phone; A4 or a label printer), **Download CSV**, **Import** (a CSV file with the same columns; you see "12 new, 30 changed" before anything is saved, and the import can be undone in History) and **Stock settings** (locations and shelves, the lists in the form, labels, warnings, and counting mode). With counting mode on, a **Count** button lets you choose a shelf or everything, type what you find or scan a label, and see the differences before saving. More in [features/stock.md](../../../docs/features/stock.md).
+The ⋯ button holds **History**, **Print labels** (a sheet with a QR code per item that opens the item on a phone; A4 or a label printer; the address in the codes is the same as on the printer labels), **Download CSV**, **Import** (a CSV file with the same columns; you see "12 new, 30 changed" before anything is saved, and the import can be undone in History) and **Stock settings** (locations and shelves, the lists in the form, labels, warnings, and counting mode). With counting mode on, a **Count** button lets you choose a shelf or everything, type what you find or scan a label, and see the differences before saving. More in [features/stock.md](../../../docs/features/stock.md).
 
 ## 9. Keeping printfarm running
 

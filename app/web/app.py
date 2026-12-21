@@ -46,6 +46,7 @@ from app.domain.projects import ProjectError
 from app.domain.manager import StatusManager
 from app.domain.status import Connection
 from app.hms import HmsCatalog, HmsImportError, device_of
+from app.domain.stock import qty_text as stock_qty_text, unit_text as stock_unit_text
 from app.i18n import DEFAULT_LANG, LANGS, Msg, Translator, pick_lang
 from app.models import BY_MODEL, PROFILES, READ_ONLY, display_model, model_labels, read_only_model
 from app.printers import (
@@ -91,6 +92,7 @@ from app.firmware import LATEST as FW_LATEST, FirmwareStore, guess as fw_guess, 
 from app.domain.eventlog import SOURCES as LOG_SOURCES, EventLog
 from app.domain import remote_signins as rsi
 from app.domain.stats import KEEP_RANGE as STAT_KEEP_RANGE, PrintStats, compute_range as compute_stats, finished_between, board_figures, ended_prints
+from app.domain.error_categories import CATEGORIES as ERROR_CATEGORIES, ROUTINE as ERROR_ROUTINE
 from app.domain import stats_period
 from app.web.tiles import last_print_for_tile, tile as build_tile
 
@@ -238,6 +240,7 @@ def create_app(
     camera = CameraService(manager)
     live = LiveService(manager, camera, stored_limit=lambda: firstrun_web.setting(db, live_view.SETTING))
     job_thumbs = JobThumbs(manager, feedback_dir.parent / "job-thumbs", on_ready=manager.republish)
+    stats.outside_objects = job_thumbs.objects_for  # Bambu: the objects read with the image (statistics)
     temp_history = TempHistory(manager)  # K6: the last 30 min in memory, for the graph in the panel
     # Automatic slicing (docs/features/slicing.md): client for printfarm-slicer. Off when PRINTFARM_SLICER_URL
     # is missing.
@@ -469,6 +472,8 @@ def create_app(
     templates.env.globals["two_extruders"] = lambda m: getattr(BY_MODEL.get(m), "nozzles", 1) >= 2
     templates.env.globals["display_model"] = display_model
     templates.env.globals["model_mark"] = model_mark  # finding 26: the model image outside the wall too
+    templates.env.globals["qty_text"] = stock_qty_text  # a part's count with its unit, for m() (2026-12-21)
+    templates.env.globals["unit_text"] = stock_unit_text  # the unit alone, under − and +
 
     # B5: "device:tdSost" is the system's own name for a device without login. Shown as "this device" or
     # "device tdSost" in the user's language.
@@ -542,12 +547,18 @@ def create_app(
     # anywhere, handed on by Docker, when compose.yaml publishes "8000:8000" (security review 2026-12-10, M3). The
     # address is classified as before; the first such request after start-up goes to the log and, for
     # administrators, to Attention. Never on Docker Desktop, where every device comes that way (docker_gateway).
+    # A health check on /healthz from the machine itself (Docker, monitoring, curl after an install) is not counted:
+    # it is the usual way the gateway is seen, and it shows nothing a visitor could use. Every other address is.
+    # An administrator can hide the line ("Seen, hide"); the next request from the gateway after that shows it and
+    # logs it again, so a visitor who comes later is never hidden by an earlier press (2026-12-21).
     gateway = {"ip": docker_gateway(), "seen": False}
     app.state.gateway = gateway
 
     def note_gateway(request: Request) -> None:
         peer = request.client.host if request.client else ""
         if gateway["seen"] or peer != gateway["ip"] or access._trusted_proxy(peer):
+            return
+        if request.url.path == "/healthz" and request.method == "GET":  # the route's own method only
             return
         gateway["seen"] = True
         eventlog.add("warning", "app", Msg("log.ev.docker_gateway", ip=peer))
@@ -815,7 +826,10 @@ def create_app(
         f = read_flash(request)
         if f is None:
             return None
-        return {"text": tr.text(f["msg"], lang), "undo_restore": f["undo_restore"], "undo_stock": f["undo_stock"]}
+        text = tr.text(f["msg"], lang)
+        if text.endswith(".."):  # "now 2 шт.": an abbreviation's point also ends the sentence
+            text = text[:-1]
+        return {"text": text, "undo_restore": f["undo_restore"], "undo_stock": f["undo_stock"]}
 
     # --- language ----------------------------------------------------------------
     def lang_switch() -> list:
@@ -1587,6 +1601,17 @@ def create_app(
         return JSONResponse([{**by_id[v["id"]], "fields": v["fields"], "connection": v["connection"],
                               "freshness": v["freshness"], "session": v["session"]} for v in views if v["id"] in by_id])
 
+    @app.post("/attention/docker-gateway/hide")
+    async def attention_docker_gateway_hide(request: Request) -> Response:
+        """Hide the Docker-gateway line on Attention. Administrators only. The log entry stays; the next request from
+        the gateway shows the line and logs it again (security review 2026-12-10, M3; 2026-12-21)."""
+        s = require(request, "admin")
+        await form_with_csrf(request, s)
+        if gateway["seen"]:
+            gateway["seen"] = False
+            eventlog.add("info", "app", Msg("log.ev.gateway_line_hidden", user=s.user.username))
+        return RedirectResponse("/attention", status_code=303)
+
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
         """For Docker and systemd: 503 when the monitoring of the printers has stalled (watchdog, step 5b).
@@ -2158,12 +2183,27 @@ def create_app(
 
     # --- attention: what needs a person, on its own page ------------------------------------
     def attention_sig(tiles: List[Dict[str, Any]]) -> str:
-        """The same as attention.js computes: if the list changes, the page is reloaded."""
+        """The same as attention.js computes: if the list changes, the page's lists are drawn again."""
         return ";".join(sorted(t["id"] + ":" + "|".join(t["attention_text"]) for t in tiles if t["attention"]))
+
+    # Each group's fold, as attention.js saves it in a small cookie, so the page is drawn with the groups already
+    # open or folded and they do not open and close again after the page loads (operator 2026-12-21). Only the
+    # reasons' keys (attn.*, count.attention) and the page's own groups; anything else in it is ignored.
+    FOLD_KEY_RE = re.compile(r"^(?:attn\.[a-z0-9_.]{1,60}|count\.attention|plates|stock|app|projects)$")
+
+    def attention_folds(request: Request) -> Dict[str, bool]:
+        raw = request.cookies.get("pf-attn-fold", "")[:2000]
+        out: Dict[str, bool] = {}
+        for part in raw.split("/")[:60]:
+            key, _, v = part.partition(":")
+            if FOLD_KEY_RE.match(key) and v in ("o", "c"):
+                out[key] = v == "o"
+        return out
 
     @app.get("/attention", response_class=HTMLResponse)
     async def attention_page(request: Request) -> HTMLResponse:
         s = require(request)
+        folds = attention_folds(request)
         lang = lang_of(request)
         kept = await hub.kept(lang)
         if kept is None:
@@ -2204,8 +2244,14 @@ def create_app(
             app_lines.append({"text": tr.t("attention.remote_forced_off", lang), "href": "/admin/remote"})
         if s.user.has_role("admin"):  # names whose sign-ins from outside wait after many wrong passwords (M2b)
             app_lines.extend(paused_lines(lang))
-        if gateway["seen"] and s.user.has_role("admin"):  # until the next start (security review 2026-12-10, M3)
-            app_lines.append({"text": tr.t("attention.docker_gateway", lang), "href": "/log?level=warning"})
+        if gateway["seen"] and s.user.has_role("admin"):  # until hidden or the next start (security review 2026-12-10, M3)
+            # Seen from the gateway itself (printfarm opened on this machine), the line comes back at once: a note
+            # in place of the button, so the button never looks broken (security review of this change, Nit)
+            peer = request.client.host if request.client else ""
+            own = peer == gateway["ip"] and not access._trusted_proxy(peer)  # as note_gateway counts it
+            app_lines.append({"text": tr.t("attention.docker_gateway", lang), "href": "/log?level=warning",
+                              **({"note": tr.t("attention.gateway_hide_here", lang)} if own
+                                 else {"hide": "/attention/docker-gateway/hide"})})
         # Stock below the warn level (docs/features/stock.md, "Warnings"), when Stock is on and the setting is on
         stock_lines = app.state.stock_attention(lang) if features.on("stock") else []
         record_lines = []  # Quality records: records to inspect, and recordings that stopped
@@ -2221,7 +2267,8 @@ def create_app(
         return render(request, "attention.html", s, circuit_full=circuit_full, groups=list(groups.items()), fold_keys=fold_keys, total=len(tiles),  # the same number as the badge in the menu (design review L8)
                       rack_names=rk, sig=sig, can_operate=s.user.has_role("operator"),
                       cleared=request.query_params.get("cleared"), plates=plates, project_lines=project_lines,
-                      app_lines=app_lines, stock_lines=stock_lines, record_lines=record_lines)
+                      app_lines=app_lines, stock_lines=stock_lines, record_lines=record_lines,
+                      fold_open=lambda key, default=True: folds.get(key, default))
 
     # --- power relays (P4b, administrator only) ---------------------------------------------
     async def relay_rows() -> List[Dict[str, Any]]:
@@ -3087,6 +3134,9 @@ def create_app(
         lang = lang_of(request)
         if action == "export":
             return await export_chosen(request, s, r, form, chosen)
+        if action == "labels" and chosen:  # docs/features/printer-labels.md
+            return RedirectResponse("/admin/printer-labels?" + urlencode(
+                [("pick", "some")] + [("p", pid) for pid in chosen[:500]]), status_code=303)
         if action == "delete_confirmed":
             prune_deletes()
             item = pending_deletes.pop(form.get("delete_key", ""), None)
@@ -3940,6 +3990,12 @@ def create_app(
                        audit=audit, models=lambda: sorted({c.model for c in manager.configs.values() if c.model}),
                        notify_low=stock_went_low, host_allowed=access.host_allowed)
 
+    from app.web import printer_labels_web
+    printer_labels_web.register(app, db=db, manager=manager, racks=racks, require=require, render=render,
+                                forbidden=Forbidden, tr=tr, lang_of=lang_of, audit=audit,
+                                farm_name=lambda: firstrun_web.setting(db, firstrun_web.FARM_NAME_KEY) or "",
+                                base_ok=lambda b: stock_web.qr_base_ok(b, access.host_allowed))
+
     notify_web.register(app, notifier=notifier, require=require, render=render, forbidden=Forbidden, tr=tr,
                         lang_of=lang_of, audit=audit)
 
@@ -4088,6 +4144,16 @@ def create_app(
         return JSONResponse({"ok": True, **layout})
 
     # --- statistics (operator 2026-11-30) ------------------------------------------------------
+    # Error types (operator 2026-12-21): each category's fold, as stats.js saves it in a small cookie, so the page is
+    # drawn with it. Only the categories' keys; anything else in the cookie is ignored.
+    def _err_folds(raw: str) -> Dict[str, bool]:
+        out: Dict[str, bool] = {}
+        for part in raw[:400].split("/")[:20]:
+            key, _, v = part.partition(":")
+            if (key in ERROR_CATEGORIES or key == ERROR_ROUTINE) and v in ("o", "c"):
+                out[key] = v == "o"
+        return out
+
     @app.get("/stats", response_class=HTMLResponse)
     async def stats_page(request: Request) -> HTMLResponse:
         s = require(request)
@@ -4104,10 +4170,15 @@ def create_app(
         def text_for(code: str, pid: Optional[str]) -> Optional[str]:
             return hms.text(code, lang, tr, device=hms_device(pid)) if hms is not None and code else None
 
+        def text_en(code: str, pid: Optional[str]) -> Optional[str]:  # the error categories are found from English
+            return hms.text(code, "en", tr, device=hms_device(pid)) if hms is not None and code else None
+
         purged_at = stats.purged_at()
         # B5 (operator 2026-12-10): a graph of the prints in the period beside the period before
         unit, buckets = stats_period.chart_buckets(per, tz)
-        data = await asyncio.to_thread(compute_stats, db, per.since, per.until, text_for=text_for, purged=purged_at,
+        data = await asyncio.to_thread(compute_stats, db, per.since, per.until, text_for=text_for,
+                                       rule_text_for=text_en, purged=purged_at,
+                                       families_for=lambda c, p: hms.families(c, hms_device(p)) if hms is not None else (),
                                        printer_names=names, compare=(per.prev_since, per.prev_until), chart=buckets)
         clock = time.time()
         for bar, (_at, span, _before) in zip(data["chart"] or [], buckets):
@@ -4128,7 +4199,7 @@ def create_app(
         return render(request, "stats.html", s, st=data, before=data["before"], per=pd,
                       buttons=stats_period.BUTTONS, presets=stats_period.PRESETS, max_days=stats_period.MAX_DAYS,
                       tz_used=tz_name, keep_days=keep, keep_from=keep_from, cut=cut, chart=data["chart"] or [],
-                      chart_unit=unit)
+                      chart_unit=unit, err_fold=_err_folds(request.cookies.get("pf-stats-fold", "")))
 
     # Settings › Statistics (operator 2026-12-09, items 13 and 24): how long the statistics are kept, and deleting
     # those older than a number of days. No "delete all": switching the feature off does that, after a question.

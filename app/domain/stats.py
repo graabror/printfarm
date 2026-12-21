@@ -16,13 +16,18 @@
   and switching it off deletes every statistic after a confirmation (operator 2026-12-09).
 - The statistics are kept for ``stats.keep_days`` days (default 90, 7–365), pruned every night after the backup.
   The administrator can delete those older than a number of days; there is no "delete all" button.
+- Objects (operator 2026-12-21): a print sent from the app (the marker pf + 8 hex in its name) carries the number
+  of objects on its plate, read from the file (app/files/settings.py). A file that does not say, and a print
+  started elsewhere, gives NULL and is not counted; the page says nothing about them.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import re
 import sqlite3
+import threading
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -30,13 +35,26 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from app.domain.error_categories import ROUTINE, category as error_category
+from app.i18n import Msg
+
 log = logging.getLogger(__name__)
 
 RUNNING = {"PRINTING", "PREPARING", "PAUSED"}
 ENDED = {"FINISHED", "FAILED", "STOPPED", "IDLE"}
+ERROR_ROWS = 15  # rows shown per error category; the rest are one line "N more codes"
+_NUMBERS = re.compile(r"\d+(?:\.\d+)?")
 LEFTOVER_CANCEL = "0300_400C"  # Bambu reports this after a cancel; it is not an error in itself
 KEEP_KEY = "stats.keep_days"
 BACKFILL_KEY = "stats.backfilled"
+OBJECTS_KEY = "stats.objects_filled"  # the prints kept from before objects were counted have been given theirs
+_MARKER = re.compile(r"pf[0-9a-f]{8}")  # as app.domain.jobs.MARKER_RE (not imported: jobs imports much)
+OBJECTS_FROM_KEY = "stats.objects_fill_from"  # the last print the fill has looked at (Kvalitet 2, N1)
+OBJECTS_CACHE = 512
+_UNREAD = object()  # a marker not in the cache (None in it means: read, the file does not say)
+OBJECTS_BATCH = 5000
+FILL_BUDGET_S = 0.5  # one step of the fill on its worker thread, then a pause (Kvalitet 2, M2)
+FILL_PAUSE_S = 0.5
 DEFAULT_KEEP = 90
 KEEP_RANGE = (7, 365)
 DELETE_BATCH = 5000  # prints per delete; the event loop gets a pause between batches
@@ -77,6 +95,13 @@ class PrintStats:
         self.on = on  # the feature (Settings › Features): off = nothing is collected
         self._open: Dict[str, Dict[str, Any]] = {}
         self._seen: Set[str] = set()
+        self._objects: Dict[str, Optional[int]] = {}
+        # The fill and the counts at the end of a print use the cache from worker threads at the same time
+        # (Kvalitet 2, L1 on 934c6557): the lock covers the look-up, the eviction and the insert, not the read
+        self._objects_lock = threading.Lock()
+        self._tasks: Set["asyncio.Task[Any]"] = set()  # the fill and the counts read off the event loop
+        # A print started outside the app: the objects the printer's own file gave with its image (app/thumbs.py)
+        self.outside_objects: Optional[Callable[[str, Optional[str]], Optional[int]]] = None
 
     # --- innstillinger --------------------------------------------------------------------------
     def keep_days(self) -> int:
@@ -128,7 +153,12 @@ class PrintStats:
             elif state in ENDED and cur is not None:
                 real = cur["real"] or any(_real(e["code"], e.get("severity")) for e in errs)
                 codes = cur["codes"] | {e["code"] for e in errs if state != "IDLE" and _real(e["code"], e.get("severity"))}
-                self._insert(pid, v, cur["job"] or job, cur["started"], now, outcome_of(state, real), codes, "live")
+                name = cur["job"] or job
+                objects, later = self._objects_now(pid, name)
+                row = self._insert(pid, v, name, cur["started"], now, outcome_of(state, real), codes, "live",
+                                   objects=objects)
+                if later:
+                    self._count_later(row, name)
                 del self._open[pid]
 
     def _last_start(self, pid: str) -> Optional[float]:
@@ -146,12 +176,141 @@ class PrintStats:
 
     def _insert(self, pid: str, view: Optional[Dict[str, Any]], job: Optional[str], started: Optional[float],
                 ended: float, outcome: str, codes: Iterable[str], source: str,
-                name: Optional[str] = None, model: Optional[str] = None) -> None:
-        self.db.execute(
+                name: Optional[str] = None, model: Optional[str] = None, objects: Optional[int] = None) -> int:
+        return self.db.execute(
             "INSERT INTO prints (printer_id, printer_name, model, job_name, started_at, ended_at, outcome, error_codes, "
-            "source) VALUES (?,?,?,?,?,?,?,?,?)",
+            "source, objects) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (pid, name or (view or {}).get("name") or pid, model or (view or {}).get("model") or "?", job,
-             _iso(started) if started else None, _iso(ended), outcome, json.dumps(sorted(codes)), source))
+             _iso(started) if started else None, _iso(ended), outcome, json.dumps(sorted(codes)), source, objects)).lastrowid
+
+    # --- objects ------------------------------------------------------------------------------------
+    def _objects_now(self, pid: str, job_name: Optional[str]) -> Tuple[Optional[int], bool]:
+        """The count when it is known without reading a file, and whether the file must be read for it. A print
+        without the app's marker: what the printer's own file gave with its image, if anything (in memory)."""
+        m = _MARKER.search(job_name or "")
+        if not m:
+            if job_name and self.outside_objects is not None:
+                return self.outside_objects(pid, job_name), False
+            return None, False
+        with self._objects_lock:
+            got = self._objects.get(m.group(0), _UNREAD)
+        if got is _UNREAD:
+            return None, True
+        return got, False  # type: ignore[return-value]
+
+    def _count_later(self, row: int, job_name: Optional[str]) -> None:
+        """Reads the file on a worker thread, not on the event loop (Kvalitet 2, L1: an odd bgcode took 267 ms),
+        and gives the print its count when it is read. Without a running loop (tests, scripts) at once."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self._set_objects(row, self.objects_of(job_name))
+            return
+
+        async def count() -> None:
+            try:
+                self._set_objects(row, await asyncio.to_thread(self.objects_of, job_name))
+            except Exception:  # noqa: BLE001 - a count is extra; it must never stop the statistics
+                log.warning("The objects of a print could not be counted", exc_info=True)
+
+        task = asyncio.ensure_future(count())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _set_objects(self, row: int, n: Optional[int]) -> None:
+        if n:
+            self.db.execute("UPDATE prints SET objects = ? WHERE id = ?", (n, row))
+
+    def objects_of(self, job_name: Optional[str]) -> Optional[int]:
+        """The objects on the plate of the file the app sent, found by the marker in the name the printer
+        reports; None when the name has no marker or the file does not say. Read once per marker: a Bambu 3MF
+        reads one small entry of the ZIP, a G-code at most 1 MB."""
+        m = _MARKER.search(job_name or "")
+        if not m:
+            return None
+        mk = m.group(0)
+        with self._objects_lock:
+            got = self._objects.get(mk, _UNREAD)
+        if got is not _UNREAD:
+            return got  # type: ignore[return-value]
+        n = self._read_objects(mk)  # outside the lock: a file read must not hold up the other threads
+        with self._objects_lock:
+            while len(self._objects) >= OBJECTS_CACHE:
+                self._objects.pop(next(iter(self._objects)))
+            self._objects[mk] = n
+        return n
+
+    def _read_objects(self, marker: str) -> Optional[int]:
+        from app.files.settings import read_objects  # noqa: PLC0415
+        r = self.db.one("SELECT j.stored_path AS path, j.profile AS profile, f.stored_path AS fpath FROM jobs AS j "
+                        "LEFT JOIN files AS f ON f.id = j.file_id WHERE j.name_marker = ? ORDER BY j.id DESC LIMIT 1",
+                        (marker,))
+        if r is None:
+            return None
+        try:
+            fmt = (json.loads(r["profile"] or "{}") or {}).get("format")
+        except (ValueError, AttributeError):
+            return None
+        for p in (r["path"], r["fpath"]):
+            try:
+                if p and Path(p).is_file():
+                    n = read_objects(Path(p), fmt)
+                    return int(n) if n else None
+            except Exception:  # noqa: BLE001 - MemoryError too; a file that cannot be read gives no count
+                return None
+        return None
+
+    def fill_step(self, budget_s: float = FILL_BUDGET_S) -> Optional[int]:
+        """One step of the fill: the prints kept from before objects were counted get theirs, where the job's file
+        is still there. Goes on from the last print looked at (kept in settings, so a restart does not begin
+        again, Kvalitet 2, N1) and stops after ``budget_s``. Returns how many got a count, or None when it is
+        done."""
+        if self.db.one("SELECT 1 FROM settings WHERE key = ?", (OBJECTS_KEY,)):
+            return None
+        r = self.db.one("SELECT value FROM settings WHERE key = ?", (OBJECTS_FROM_KEY,))
+        try:
+            last = int(r["value"]) if r else 0
+        except (TypeError, ValueError):
+            last = 0
+        rows = self.db.all("SELECT id, job_name FROM prints WHERE id > ? AND source = 'live' AND objects IS NULL "
+                           "AND job_name IS NOT NULL ORDER BY id LIMIT ?", (last, OBJECTS_BATCH))
+        if not rows:
+            self._set(OBJECTS_KEY, _iso(self.clock()), "system")
+            return None
+        until = time.monotonic() + budget_s
+        got = []
+        for r in rows:
+            c = self.objects_of(r["job_name"])
+            if c:
+                got.append((c, r["id"]))
+            last = r["id"]
+            if time.monotonic() >= until:
+                break
+        if got:
+            self.db.executemany("UPDATE prints SET objects = ? WHERE id = ?", got)
+        self._set(OBJECTS_FROM_KEY, str(last), "system")
+        return len(got)
+
+    def fill_objects(self) -> int:
+        """The whole fill at once (tests and scripts); the app runs it a step at a time (``_fill``)."""
+        n = 0
+        while (got := self.fill_step()) is not None:
+            n += got
+        return n
+
+    async def _fill(self) -> None:
+        """The fill as a task of its own beside the printers' updates (Kvalitet 2, M2): each step on a worker
+        thread, with a pause between."""
+        n = 0
+        try:
+            while (got := await asyncio.to_thread(self.fill_step)) is not None:
+                n += got
+                await asyncio.sleep(FILL_PAUSE_S)
+        except Exception:  # noqa: BLE001
+            log.warning("The objects of earlier prints could not be counted", exc_info=True)
+            return
+        if n:
+            log.info("Statistics: objects counted for %d earlier prints", n)
 
     # --- the prints before the recording started (once) -----------------------------------------
     def backfill(self) -> int:
@@ -251,12 +410,19 @@ class PrintStats:
                     log.info("Statistics: %d earlier prints added from the log", n)
             except Exception:  # noqa: BLE001
                 log.warning("The statistics could not be built from the log", exc_info=True)
-        while True:
-            try:
-                self.observe()
-            except Exception:  # noqa: BLE001
-                log.warning("The statistics could not be updated", exc_info=True)
-            await asyncio.sleep(POLL_S)
+            task = asyncio.ensure_future(self._fill())  # beside the updates, not before them (Kvalitet 2, M2)
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        try:
+            while True:
+                try:
+                    self.observe()
+                except Exception:  # noqa: BLE001
+                    log.warning("The statistics could not be updated", exc_info=True)
+                await asyncio.sleep(POLL_S)
+        finally:
+            for t in list(self._tasks):
+                t.cancel()
 
 
 # --- beregninger --------------------------------------------------------------------------------------
@@ -348,7 +514,8 @@ def _bounds(since: float, until: float) -> Tuple[str, str]:
 # The parts of the page read the same rows in different ways. Each is read on a read-only connection of its own,
 # at the same time (SQLite lets go of Python's lock while it reads), so a year with 1000 printers takes as long
 # as the slowest part, not the sum (measured 2026-12-09: 5.7 s down to about 1.5 s, docs/features/statistics.md).
-_GROUPS = ("SELECT printer_id, model, outcome, COUNT(*) AS n, MIN(ended_at) AS first, printer_name "
+_GROUPS = ("SELECT printer_id, model, outcome, COUNT(*) AS n, MIN(ended_at) AS first, printer_name, "
+           "SUM(objects) AS obj, COUNT(objects) AS objn "
            "FROM prints INDEXED BY prints_ended WHERE ended_at >= ? AND ended_at < ? "
            "GROUP BY printer_id, model, outcome ORDER BY first")
 # Pinned to the time index: on a large table the planner may otherwise skip through the printer index, three
@@ -356,11 +523,12 @@ _GROUPS = ("SELECT printer_id, model, outcome, COUNT(*) AS n, MIN(ended_at) AS f
 _CODES = ("SELECT printer_id, error_codes, COUNT(*) AS n FROM prints INDEXED BY prints_ended WHERE ended_at >= ? "
           "AND ended_at < ? AND outcome = 'FAILED' AND error_codes IS NOT NULL AND error_codes != '[]' "
           "GROUP BY printer_id, error_codes ORDER BY MIN(ended_at)")
-_ERRORS = ("SELECT printer_id, code FROM event_log WHERE source = 'printer' AND level = 'error' AND at >= ? "
+_ERRORS = ("SELECT printer_id, code, detail, at FROM event_log WHERE source = 'printer' AND level = 'error' AND at >= ? "
            "AND at < ? AND detail LIKE '%\"log.ev.error_code\"%'")
 # The time a print took is worked out once per row (julianday), not four times.
 _FILES = ("SELECT job_name, outcome, COUNT(*) AS n, MIN(ended_at) AS first, SUM(CASE WHEN d > 0 THEN d END) AS dur_s, "
-          "COUNT(CASE WHEN d > 0 THEN 1 END) AS dur_n FROM (SELECT job_name, outcome, ended_at, CASE WHEN outcome = "
+          "COUNT(CASE WHEN d > 0 THEN 1 END) AS dur_n, SUM(objects) AS obj, COUNT(objects) AS objn FROM (SELECT job_name, "
+          "outcome, ended_at, objects, CASE WHEN outcome = "
           "'FINISHED' AND started_at IS NOT NULL THEN ROUND((julianday(ended_at) - julianday(started_at)) * 86400.0) END AS d "
           "FROM prints INDEXED BY prints_ended WHERE ended_at >= ? AND ended_at < ? AND job_name IS NOT NULL "
           "AND job_name != '') GROUP BY job_name, outcome ORDER BY first")
@@ -409,11 +577,20 @@ def _in_parallel(db: Any, parts: Dict[str, Callable[[Any], Any]]) -> Dict[str, A
         return {k: fut.result() for k, fut in futures.items()}
 
 
+def _count_into(by: Counter, r: Any) -> None:
+    """A group's prints by outcome, and its objects: "o:<outcome>" the objects in the prints whose file says,
+    "known" how many prints that was."""
+    by[r["outcome"]] += r["n"]
+    by["o:" + r["outcome"]] += r["obj"] or 0
+    by["known"] += r["objn"] or 0
+
+
 def _outcomes(db: Any, since: float, until: float) -> Counter:
     by: Counter = Counter()
-    for r in getattr(db, "read_all", db.all)("SELECT outcome, COUNT(*) AS n FROM prints INDEXED BY prints_ended "
-                         "WHERE ended_at >= ? AND ended_at < ? GROUP BY outcome", _bounds(since, until)):
-        by[r["outcome"]] += r["n"]
+    for r in getattr(db, "read_all", db.all)("SELECT outcome, COUNT(*) AS n, SUM(objects) AS obj, COUNT(objects) "
+                         "AS objn FROM prints INDEXED BY prints_ended WHERE ended_at >= ? AND ended_at < ? "
+                         "GROUP BY outcome", _bounds(since, until)):
+        _count_into(by, r)
     return by
 
 
@@ -455,7 +632,10 @@ def _figures(by: Counter, util: Dict[str, Dict[str, float]], since: float, until
     known = sum(sum(u.values()) for u in util.values())
     days = max((until - since) / 86400.0, 1.0)
     return {"prints": f + bad + canc, "per_day": round((f + bad + canc) / days, 1), "finished": f, "failed": bad,
-            "cancelled": canc, "success": _rate(f, bad), "util": round(100.0 * printing / known) if known else None}
+            "cancelled": canc, "success": _rate(f, bad), "util": round(100.0 * printing / known) if known else None,
+            # objects: made in finished prints, lost in failed and cancelled ones (operator 2026-12-21)
+            "objects": by["o:FINISHED"], "objects_lost": by["o:FAILED"] + by["o:CANCELLED"],
+            "objects_known": by["known"]}
 
 
 def chart_counts(db: Any, buckets: List[Tuple[str, Tuple[float, float], Optional[Tuple[float, float]]]]) -> List[Dict[str, Any]]:
@@ -494,12 +674,16 @@ def key_figures(db: Any, since: float, until: float, purged: Optional[float] = N
 
 
 def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[str, Optional[str]], Optional[str]],
+                  rule_text_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None,
+                  families_for: Optional[Callable[[str, Optional[str]], Tuple[str, ...]]] = None,
                   purged: Optional[float] = None, printer_names: Optional[Dict[str, Tuple[str, str]]] = None,
                   compare: Optional[Tuple[float, float]] = None,
                   chart: Optional[List[Tuple[str, Tuple[float, float], Optional[Tuple[float, float]]]]] = None) -> Dict[str, Any]:
     """Everything on the page for since <= t < until; with ``compare``, also the four numbers for that period
     (``before``); with ``chart``, the bars of the graph (``chart``, see chart_counts). Each query is bounded on both sides by an indexed time (prints.ended_at, event_log.at), so a
-    long range reads only its own rows."""
+    long range reads only its own rows. ``rule_text_for`` gives the English text the error categories are found
+    from (text_for, in the viewer's language, when it is not given); ``families_for`` what the codes next to a code
+    without text are about (HmsCatalog.families), the last guess before "other"."""
     now = until
     frm = _bounds(since, until)
     parts: Dict[str, Callable[[Any], Any]] = {
@@ -524,30 +708,36 @@ def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[st
         names.setdefault(g["printer_id"], (g["printer_name"], g["model"]))
     by: Counter = Counter()
     for g in groups:
-        by[g["outcome"]] += g["n"]
+        _count_into(by, g)
     util = got["util"]
     figures = _figures(by, util, since, until)
 
     # per modell
     models: Dict[str, Dict[str, Any]] = {}
     for pid, (name, model) in names.items():
-        m = models.setdefault(model, {"model": model, "printers": set(), "F": 0, "B": 0, "C": 0, "print": 0.0, "known": 0.0})
+        m = models.setdefault(model, {"model": model, "printers": set(), "F": 0, "B": 0, "C": 0, "print": 0.0, "known": 0.0,
+                                         "O": 0, "K": 0})
         m["printers"].add(pid)
         u = util.get(pid)
         if u:
             m["print"] += u["print"]
             m["known"] += sum(u.values())
     for g in groups:
-        m = models.setdefault(g["model"], {"model": g["model"], "printers": set(), "F": 0, "B": 0, "C": 0, "print": 0.0, "known": 0.0})
+        m = models.setdefault(g["model"], {"model": g["model"], "printers": set(), "F": 0, "B": 0, "C": 0, "print": 0.0, "known": 0.0,
+                                               "O": 0, "K": 0})
         m["printers"].add(g["printer_id"])
         m[{"FINISHED": "F", "FAILED": "B", "CANCELLED": "C"}[g["outcome"]]] += g["n"]
+        if g["outcome"] == "FINISHED":
+            m["O"] += g["obj"] or 0
+        m["K"] += g["objn"] or 0
     model_rows = []
     for m in sorted(models.values(), key=lambda x: (-(x["F"] + x["B"] + x["C"]), x["model"])):
         hours = m["print"] / 3600.0
         model_rows.append({"model": m["model"], "printers": len(m["printers"]), "prints": m["F"] + m["B"] + m["C"],
                            "success": _rate(m["F"], m["B"]),
                            "util": round(100.0 * m["print"] / m["known"]) if m["known"] else None,
-                           "fail_per_100h": round(100.0 * m["B"] / hours, 1) if hours >= 1 else None})
+                           "fail_per_100h": round(100.0 * m["B"] / hours, 1) if hours >= 1 else None,
+                           "objects": m["O"] if m["K"] else None})
 
     # problemskrivere
     per: Dict[str, Dict[str, Any]] = {}
@@ -571,18 +761,43 @@ def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[st
         if len(problems) == 8:
             break
 
-    # error types (all error codes the printers reported in the period, not only those that stopped a print)
-    errs: Dict[str, Dict[str, Any]] = {}
+    # error types (all error codes the printers reported in the period, not only those that stopped a print), in
+    # categories (operator 2026-12-21): the fault categories by count, the routine prompts of a filament change last.
+    # PrusaLink and the simulator give no code of their own, so their message tells the rows apart, with the numbers
+    # in it left out ("Nozzle 231.5 °C" and "Nozzle 240 °C" are one row, shown with the latest words; Kvalitet L1).
+    errs: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for r in got["errors"]:
         if str(r["code"]).endswith(LEFTOVER_CANCEL):
             continue
-        e = errs.setdefault(r["code"], {"code": r["code"], "n": 0, "printers": set()})
+        msg = Msg.parse(r["detail"])
+        message = str(msg.params.get("message") or "").strip()[:300] if isinstance(msg, Msg) else ""
+        e = errs.setdefault((r["code"], _NUMBERS.sub("#", message)),
+                            {"code": r["code"], "message": message, "at": "", "n": 0, "printers": set()})
+        if (r["at"] or "") >= e["at"]:
+            e["at"], e["message"] = r["at"] or "", message
         e["n"] += 1
         e["printers"].add(r["printer_id"])
-    error_rows = []
-    for e in sorted(errs.values(), key=lambda x: (-x["n"], x["code"]))[:10]:
+    rule_text = rule_text_for or text_for
+    cats: Dict[str, Dict[str, Any]] = {}
+    for e in sorted(errs.values(), key=lambda x: (-x["n"], x["code"], x["message"])):
         pid = next(iter(sorted(e["printers"])))
-        error_rows.append({"code": e["code"], "text": text_for(e["code"], pid), "n": e["n"], "printers": len(e["printers"])})
+        words = rule_text(e["code"], pid) or e["message"] or None
+        cat = error_category(e["code"], words, families=families_for(e["code"], pid) if families_for and not words else ())
+        g = cats.setdefault(cat, {"key": cat, "n": 0, "printers": set(), "rows": [], "more": None})
+        g["n"] += e["n"]
+        g["printers"] |= e["printers"]
+        if len(g["rows"]) < ERROR_ROWS:
+            g["rows"].append({"code": e["code"], "text": text_for(e["code"], pid) or e["message"] or None, "n": e["n"],
+                              "printers": len(e["printers"])})
+        else:  # the rest of a long category in one line: how many codes, how often, on how many printers
+            m = g["more"] = g["more"] or {"codes": 0, "n": 0, "printers": set()}
+            m["codes"] += 1
+            m["n"] += e["n"]
+            m["printers"] |= e["printers"]
+    error_rows = []
+    for g in sorted(cats.values(), key=lambda g: (g["key"] == ROUTINE, -g["n"], g["key"])):
+        more = g["more"] and {**g["more"], "printers": len(g["more"]["printers"])}
+        error_rows.append({**g, "printers": len(g["printers"]), "routine": g["key"] == ROUTINE, "more": more})
 
     # utilisation per printer, lowest first is least useful; sorted by name as on the wall
     util_rows = []
@@ -599,12 +814,15 @@ def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[st
     files: Dict[str, Dict[str, Any]] = {}
     for r in got["files"]:
         k = clean_name(r["job_name"])
-        x = files.setdefault(k, {"name": k, "F": 0, "B": 0, "C": 0, "dur_s": 0.0, "dur_n": 0})
+        x = files.setdefault(k, {"name": k, "F": 0, "B": 0, "C": 0, "dur_s": 0.0, "dur_n": 0, "O": 0, "K": 0})
+        if r["outcome"] == "FINISHED":
+            x["O"] += r["obj"] or 0
+        x["K"] += r["objn"] or 0
         x[{"FINISHED": "F", "FAILED": "B", "CANCELLED": "C"}[r["outcome"]]] += r["n"]
         x["dur_s"] += r["dur_s"] or 0
         x["dur_n"] += r["dur_n"]
     file_rows = [{"name": x["name"], "prints": x["F"] + x["B"] + x["C"], "success": _rate(x["F"], x["B"]),
-                  "avg_s": x["dur_s"] / x["dur_n"] if x["dur_n"] else None}
+                  "avg_s": x["dur_s"] / x["dur_n"] if x["dur_n"] else None, "objects": x["O"] if x["K"] else None}
                  for x in sorted(files.values(), key=lambda x: -(x["F"] + x["B"] + x["C"]))[:15]]
     first_live = got["first_live"]
     before = _figures(got["before_by"], got["before_util"], compare[0], compare[1]) if compare else None

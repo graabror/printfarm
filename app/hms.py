@@ -178,6 +178,7 @@ class HmsCatalog:
         else:
             pool = {c: t for (c, l), t in self._cache.items() if l == DEFAULT_LANG and c != code and t}
         parts = code.split("_")
+        texts: list = []  # a code with too few groups (PRUSALINK) has no neighbours
         # The wider cut only for HMS_ codes: for PRINT_ERROR_0300_400C it would be PRINT_ERROR_, every print
         # error on the model (Kvalitet L4).
         for cut in ((1, 2) if code.startswith("HMS_") else (1,)):

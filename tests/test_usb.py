@@ -1157,7 +1157,7 @@ def test_the_stick_maker_says_a_folder_is_ready_when_it_wrote_to_a_folder(tmp_pa
                    PRINTFARM_STICK_VOLUMES="", **ONE_MACHINE)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Done. The files are ready in a folder" in r.screen and "USB stick is ready" not in r.screen
-    assert "Eject" not in r.screen and "Copy all files and folders directly onto" in r.screen
+    assert "Eject" not in r.screen and "Copy all files and folders onto an exFAT or FAT32 USB stick" in r.screen
     assert "printfarm-stick.txt in that folder" in r.screen and (out / "printfarm-install-linux.sh").exists()
     # A folder on the stick: the stick
     (stick / "sub").mkdir(parents=True)
@@ -1211,7 +1211,7 @@ def test_the_stick_maker_never_picks_a_disk_by_itself_among_several_and_falls_ba
     assert not (a / "printfarm-install-linux.sh").exists() and not (b / "printfarm-install-linux.sh").exists()
     r = _run_stick(tool, source, PRINTFARM_STICK_VOLUMES="", **env)
     assert r.returncode == 0 and "No USB stick found. Saving files to" in r.screen
-    assert (tool / "printfarm-install-linux.sh").exists() and "Copy all files and folders directly onto an exFAT or FAT32 USB stick" in r.screen
+    assert (tool / "printfarm-install-linux.sh").exists() and "Copy all files and folders onto an exFAT or FAT32 USB stick" in r.screen
     assert "printfarm-stick.txt in that folder" in r.screen and (tool / "printfarm-stick.txt").exists()
 
 
@@ -2521,7 +2521,7 @@ def test_the_recommended_stick_installs_on_any_computer(tmp_path):
     the end and in READ-ME-FIRST.txt. A Docker folder without them gives a stick for Linux, and says so."""
     sh = (USB / "printfarm-stick.sh").read_text()
     part = sh[sh.index("# Any computer (operator 2026-12-20)"):sh.index("DD=${PRINTFARM_STICK_DOCKER_DESKTOP:-no}")]
-    steps = sh[sh.index("target_steps() {"):sh.index("target_steps \"$NEXT\"")]
+    steps = sh[sh.index("linux_line() {"):sh.index("target_steps \"$NEXT\"")]
 
     def run(system, archs, files):
         b = tmp_path / f"b-{system}-{len(archs)}-{len(files)}"
@@ -2529,15 +2529,15 @@ def test_the_recommended_stick_installs_on_any_computer(tmp_path):
         for f in files:
             (b / f).write_text("x")
         script = (f'note() {{ echo "NOTE $*"; }}\nSYSTEM={system}\nARCHS="{archs}"\nBUNDLE={b}\nFOR_TEXT=old\n'
-                  f'INSTALLER=printfarm-install-linux.sh\nDESKTOP=\nDD=no\n{part}{steps}'
+                  f'INSTALLER=printfarm-install-linux.sh\nDESKTOP=\nDD=no\nSUB_KNOWN=yes\nSTICK_SUB=\n{part}{steps}'
                   'echo "U=$UNIVERSAL FOR=$FOR_TEXT"; target_steps 2\n')
         return subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout
 
     files = ("install-docker.sh", "install-docker.ps1", "printfarm-install-mac.command", "printfarm-install-windows.cmd")
     out = run("all", "amd64 arm64", files)
     assert "U=yes FOR=any computer: Linux (Ubuntu, Debian, Raspberry Pi OS), a Mac or a Windows PC" in out, out
-    assert "sudo sh /media/*/*/printfarm-install-linux.sh" in out and "Double-click printfarm-install-mac.command." in out
-    assert "Double-click printfarm-install-windows.cmd." in out and "Docker Desktop is not on the stick" in out
+    assert "sudo sh /media/*/*/printfarm-install-linux.sh" in out and "Double-click printfarm-install-mac.command\n     on the stick." in out
+    assert "Double-click printfarm-install-windows.cmd\n     on the stick." in out and "Docker Desktop is not on the stick" in out
     out = run("all", "amd64 arm64", files[:2])
     assert "U=no FOR=Linux: Ubuntu, Debian and Raspberry Pi OS" in out and "NOTE" in out and "Double-click" not in out, out
     for system, archs in (("all", "arm64"), ("ubuntu", "amd64 arm64"), ("pios", "arm64")):
@@ -2586,3 +2586,141 @@ def test_a_broken_download_is_said_as_it_is_tried_again(tmp_path):
     assert "$resume = ($t -eq 1) -and -not $Reg -and -not $NoResume" in ps
     assert "$next = ($t -eq 0) -and -not $Reg -and -not $NoResume" in ps and "Again $Path $next" in ps
     assert "else { Say \"The download broke off at $(Gb $got). Trying again.\" }" in ps
+
+
+FIND_LINE = ('sudo sh "$(find /media /run/media -path \'*/.Trash*\' -prune -o -name printfarm-install-linux.sh -print '
+             '2>/dev/null | head -n 1)"')
+
+
+def test_the_steps_name_the_folder_when_printfarm_is_in_a_folder_on_the_stick(tmp_path):
+    """Operator 2026-12-20: for a school, printfarm went into a folder of a course folder on a stick with other
+    documents, and the Linux line pointed at the top of the stick. At the top the line is as always; in a folder on the
+    stick it names the folder (quoted where it has a space); a folder made on this computer, to be copied later, gets a
+    line that finds the installer anywhere on the stick, unless PRINTFARM_STICK_SUBDIR says where it goes."""
+    rel = _fake_release(tmp_path)
+    tool, stick = tmp_path / "Downloads", tmp_path / "STICK"
+    _released_tool(tool)
+    source = _one_docker_source(tmp_path)
+    env = dict(PRINTFARM_STICK_RELEASE=f"file://{rel}", PRINTFARM_STICK_VOLUMES=str(stick), **ONE_MACHINE)
+
+    def readme(folder):
+        return (folder / "READ-ME-FIRST.txt").read_text()
+
+    # At the top of the stick: the line as always
+    stick.mkdir()
+    r = _run_stick(tool, source, **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "       sudo sh /media/*/*/printfarm-install-linux.sh\n" in readme(stick)
+    assert "       sudo sh /media/*/*/printfarm-install-linux.sh\n" in r.screen and "Folder:     " not in r.screen
+    # In a folder of a folder on the stick: named in the line, on the screen and in READ-ME-FIRST.txt
+    sub = stick / "Course" / "printfarm"
+    sub.mkdir(parents=True)
+    r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(sub), **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "       sudo sh /media/*/*/Course/printfarm/printfarm-install-linux.sh\n" in readme(sub)
+    assert "sudo sh /media/*/*/Course/printfarm/printfarm-install-linux.sh" in r.screen
+    assert "USB stick:  STICK," in r.screen and "Folder:     Course/printfarm, on the stick" in r.screen
+    assert "Eject STICK in" in r.screen and "printfarm-stick.txt in the folder Course/printfarm on the stick" in r.screen
+    # A space in a name: the folder is quoted, the wildcards are not
+    spaced = stick / "3D course" / "printfarm"
+    spaced.mkdir(parents=True)
+    r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(spaced), **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert 'sudo sh /media/*/*/"3D course/printfarm"/printfarm-install-linux.sh\n' in readme(spaced)
+    # A quote that double quotes keep safe
+    odd = stick / "Bob's" / "printfarm"
+    odd.mkdir(parents=True)
+    r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(odd), **env)
+    assert 'sudo sh /media/*/*/"Bob\'s/printfarm"/printfarm-install-linux.sh' in readme(odd)
+    # Signs the shell would act on (& runs part in the background, ( is a syntax error): in quotes; " $ ` \\ ! cannot
+    # be quoted safely, so the line that finds it
+    for name, want in (("Kurs&Co", '/media/*/*/"Kurs&Co/printfarm"/'), ("Kurs(2024)", '/media/*/*/"Kurs(2024)/printfarm"/'),
+                       ("x{1,2}", '/media/*/*/"x{1,2}/printfarm"/'), ("Курс-3D", "/media/*/*/Курс-3D/printfarm/"),
+                       ("a$b", FIND_LINE), ("Hi!", FIND_LINE)):
+        f = stick / name / "printfarm"
+        f.mkdir(parents=True)
+        r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(f), **env)
+        assert r.returncode == 0 and want in readme(f), (name, r.stdout + r.stderr)
+    # A folder on this computer: the line that works wherever the files are copied, and the double-click steps say
+    # where to look
+    out = tmp_path / "share" / "printfarm"
+    out.mkdir(parents=True)
+    env["PRINTFARM_STICK_VOLUMES"] = ""
+    r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(out), **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert FIND_LINE in readme(out)
+    assert "(to its top, or into a folder of their own)" in r.screen
+    # ... and with PRINTFARM_STICK_SUBDIR, the folder it will be in (a Windows path too); / is the top
+    r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(out), PRINTFARM_STICK_SUBDIR="\\Course\\printfarm\\", **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "sudo sh /media/*/*/Course/printfarm/printfarm-install-linux.sh\n" in readme(out)
+    assert "Copy all files and folders into the folder Course/printfarm on an exFAT or FAT32 USB stick" in r.screen
+    r = _run_stick(tool, source, PRINTFARM_STICK_DEST=str(out), PRINTFARM_STICK_SUBDIR="/", **env)
+    assert "       sudo sh /media/*/*/printfarm-install-linux.sh\n" in readme(out)
+    assert "Copy all files and folders directly onto an exFAT or FAT32 USB stick (at its top):" in r.screen
+    assert "into a folder of their own" not in r.screen
+
+
+def test_the_line_that_finds_the_installer_skips_the_trash(tmp_path):
+    """Kvalitet 2 L2: an old copy in the stick's trash (.Trash-1000 on Linux, .Trashes on a Mac) is never the one run,
+    whatever order the stick lists its folders in; with no stick the line says nothing of find's own."""
+    assert FIND_LINE in (USB / "printfarm-stick.sh").read_text().replace("$INSTALLER", "printfarm-install-linux.sh").replace('\\"', '"').replace("\\$", "$")
+    media = tmp_path / "media" / "user" / "STICK"
+    for trash in (".Trash-1000/files/printfarm", ".Trashes/501/printfarm", "a/.Trash-1000/files"):
+        (media / trash).mkdir(parents=True)
+        (media / trash / "printfarm-install-linux.sh").write_text("old")
+    (media / "Course" / "printfarm").mkdir(parents=True)
+    (media / "Course" / "printfarm" / "printfarm-install-linux.sh").write_text("new")
+    inner = FIND_LINE[len('sudo sh "$('):-len(')"')].replace("/media /run/media", f"{tmp_path / 'media'} {tmp_path / 'run'}")
+    r = subprocess.run(["sh", "-c", inner], capture_output=True, text=True)
+    assert r.stdout.strip() == str(media / "Course" / "printfarm" / "printfarm-install-linux.sh") and r.stderr == "", r
+
+
+def test_the_double_click_steps_name_the_folder_on_the_stick(tmp_path):
+    """The Mac and Windows steps of the same change: the files to double-click find printfarm beside themselves, so
+    only the steps change. Both makers carry the same texts."""
+    sh = (USB / "printfarm-stick.sh").read_text()
+    steps = sh[sh.index("linux_line() {"):sh.index("target_steps \"$NEXT\"")]
+
+    def run(known, sub, desktop="windows"):
+        script = (f'SYSTEM=desktop\nUNIVERSAL=no\nDESKTOP={desktop}\nDD=no\nINSTALLER=printfarm-install-linux.sh\n'
+                  f'SUB_KNOWN={known}\nSTICK_SUB="{sub}"\n{steps}target_steps 1\n')
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout
+
+    assert "Double-click printfarm-install-windows.cmd on the stick." in run("yes", "")
+    assert "Double-click printfarm-install-windows.cmd in the folder Course\\printfarm on the stick." in run("yes", "Course/printfarm")
+    assert "Double-click printfarm-install-mac.command in the folder Course/printfarm on the stick." in run("yes", "Course/printfarm", "mac-arm64")
+    assert "on the stick, in the same folder as READ-ME-FIRST.txt." in run("no", "")
+    # The files to double-click find their files beside themselves, in any folder
+    assert 'HERE=$(cd "$(dirname "$0")" && pwd)' in (USB / "printfarm-install-mac.command").read_text()
+    assert 'set "PFDIR=%~dp0."' in (USB / "printfarm-install-windows.cmd").read_text()
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    for t in ("[string]$SubDir = $env:PRINTFARM_STICK_SUBDIR", "function LinuxLine", "function OnStick",
+              "'sudo sh /media/*/*/printfarm-install-linux.sh'", "sudo sh /media/*/*/$StickSub/printfarm-install-linux.sh",
+              FIND_LINE.replace("'", "''"), "-cmatch '^[A-Za-z0-9._/+,:@%\\u0080-\\uFFFF-]+\\z'",
+              "-notmatch '[\"$`\\\\!\\x00-\\x1f\\x7f]'", "elseif ($SubKnown) { Say '  1. Copy all files and folders directly onto",
+              "on the stick, in the same folder as READ-ME-FIRST.txt", "$StickName = $OnVol.Label",
+              "Copy all files and folders into the folder"):
+        assert t in ps, t
+    assert "sudo sh /media/*/*/printfarm-install-linux.sh'," not in ps  # every line goes through LinuxLine
+
+
+@pytest.mark.parametrize("name", ["nl\nx", "nl\n", "a\u00a0b", "a\u200bb", "a\u2028b", "a\u202fb", "a\u205fb", "a\u3000b", "\ufeffa"])
+def test_a_folder_name_with_a_newline_or_an_odd_space_gets_the_line_that_finds_it(name):
+    """Kvalitet 2 N1 and N2 on 43d00242: a newline at the end was dropped by $(...), and a no-break or zero-width space
+    counted as a letter, so the name was written bare, and a person types an ordinary space there. Both now get the
+    line that finds the installer. Other names that are not ASCII stay bare."""
+    sh = (USB / "printfarm-stick.sh").read_text()
+    fn = sh[sh.index("linux_line() {"):sh.index("on_stick() {")]
+
+    def line(sub):
+        r = subprocess.run(["sh", "-c", f'INSTALLER=printfarm-install-linux.sh\nSUB_KNOWN=yes\nSTICK_SUB="$1"\n{fn}linux_line', "sh", sub],
+                           capture_output=True, text=True)
+        return r.stdout
+
+    assert line(name) == FIND_LINE + "\n", (name, line(name))
+    assert line("Курс-3D/printfarm") == "sudo sh /media/*/*/Курс-3D/printfarm/printfarm-install-linux.sh\n"
+    assert line("3D course") == 'sudo sh /media/*/*/"3D course"/printfarm-install-linux.sh\n'
+    ps = (USB / "printfarm-stick.ps1").read_text()
+    assert "-notmatch '[\\u00A0\\u2000-\\u200F\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF]'" in ps
+    assert "-cmatch '^[A-Za-z0-9._/+,:@%\\u0080-\\uFFFF-]+\\z'" in ps and "-]+$'" not in ps

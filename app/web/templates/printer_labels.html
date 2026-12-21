@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t('plabels.title') }} · {{ t('app.title') }}</title>
+  {# A page of its own (docs/features/printer-labels.md): the choices above, the sheets below as they print. The QR
+     codes are drawn by the server (app/qr.py); the page and label size come from /admin/printer-labels.css for
+     the saved choices. #}
+  <link rel="stylesheet" href="{{ asset('css/printer-labels.css') }}">
+  <link rel="stylesheet" href="/admin/printer-labels.css?v={{ css_v }}">
+  <script src="{{ asset('js/printer-labels.js') }}" defer></script>
+</head>
+<body>
+  <form method="post" action="/admin/printer-labels" class="bar" id="labelForm">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="bar-head">
+      <a href="/admin/printers">{{ t('plabels.back') }}</a>
+      <h1>{{ t('plabels.title') }}</h1>
+      <button type="button" id="printBtn" class="primary"{% if not count %} disabled{% endif %}>{{ t('plabels.print', n=count) }}</button>
+    </div>
+    {% if flash %}<p class="flash" role="alert">{{ flash.text }}</p>{% endif %}
+    <div class="groups">
+      <fieldset>
+        <legend>{{ t('plabels.printers') }}</legend>
+        <label>{{ t('plabels.which') }}
+          <select name="pick" id="pick" data-auto>
+            <option value="all"{% if pick == 'all' %} selected{% endif %}>{{ t('plabels.pick_all', n=all_p | length) }}</option>
+            {% if racks_list %}<optgroup label="{{ t('plabels.racks') }}">{% for r in racks_list %}<option value="rack:{{ r.id }}"{% if pick == 'rack:' ~ r.id %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</optgroup>{% endif %}
+            {% if rows_list %}<optgroup label="{{ t('plabels.rows') }}">{% for w in rows_list %}<option value="row:{{ w.id }}"{% if pick == 'row:' ~ w.id %} selected{% endif %}>{{ w.name }}</option>{% endfor %}</optgroup>{% endif %}
+            <option value="some"{% if pick == 'some' %} selected{% endif %}>{{ t('plabels.pick_some', n=picked | length if pick == 'some' else 0) }}</option>
+          </select></label>
+        <details class="some" id="someBox"{% if pick == 'some' %} open{% endif %}>
+          <summary>{{ t('plabels.choose') }}</summary>
+          <div class="plist">
+            {% for p in all_p %}<label><input type="checkbox" name="p" value="{{ p.cfg.id }}" data-auto-some{% if pick == 'some' and p.cfg.id in picked %} checked{% endif %}> {{ p.cfg.name }}{% if p.rack %} <small>{{ p.rack.name }}</small>{% endif %}</label>{% endfor %}
+          </div>
+          <button type="submit">{{ t('plabels.apply') }}</button>
+        </details>
+        <label>{{ t('plabels.copies') }} <input type="number" name="n" min="1" max="{{ max_copies }}" value="{{ copies }}" data-auto></label>
+        {% if not single %}<label>{{ t('plabels.start') }} <input type="number" name="start" min="1" max="{{ per_page }}" value="{{ start }}" data-auto><small>{{ t('plabels.start_help') }}</small></label>{% endif %}
+      </fieldset>
+      <fieldset>
+        <legend>{{ t('plabels.fields') }}</legend>
+        {% for f in fields %}<label class="check"><input type="checkbox" name="f" value="{{ f }}" data-auto{% if c.fields[f] %} checked{% endif %}> {{ t('plabels.f.' ~ f) }}{% if f in ('serial', 'farm', 'read_only', 'nozzle') %}<small>{{ t('plabels.f.' ~ f ~ '_help') }}</small>{% endif %}</label>{% endfor %}
+      </fieldset>
+      <fieldset>
+        <legend>{{ t('plabels.size') }}</legend>
+        <label>{{ t('plabels.size') }}
+          <select name="size" id="size" data-auto>
+            {% for k, l in presets.items() %}<option value="{{ k }}"{% if c.size == k %} selected{% endif %}>{{ t('plabels.sheet', w=dec('%g' % l.width), h=dec('%g' % l.height), cols=l.cols, rows=l.rows) if not l.single else t('plabels.single', w=dec('%g' % l.width), h=dec('%g' % l.height)) }}</option>{% endfor %}
+            <option value="custom"{% if c.size == 'custom' %} selected{% endif %}>{{ t('plabels.custom') }}</option>
+          </select></label>
+        {% set cl = c.custom or c.layout %}
+        <div class="custom" id="customBox"{% if c.size != 'custom' %} data-hide{% endif %}>
+          <label>{{ t('plabels.c.page') }} <select name="c_page">{% for pg in ('a4', 'letter', 'label') %}<option value="{{ pg }}"{% if cl.page == pg %} selected{% endif %}>{{ t('plabels.page.' ~ pg) }}</option>{% endfor %}</select></label>
+          {% for k in ('width', 'height', 'cols', 'rows', 'top', 'left', 'gap_x', 'gap_y') %}<label>{{ t('plabels.c.' ~ k) }} <input type="text" inputmode="decimal" name="c_{{ k }}" value="{{ dec('%g' % cl[k]) }}" size="5"></label>{% endfor %}
+          <button type="submit">{{ t('plabels.apply') }}</button>
+          <small>{{ t('plabels.custom_help') }}</small>
+        </div>
+        <label>{{ t('plabels.text') }}
+          <select name="text" data-auto>{% for k in text_sizes %}<option value="{{ k }}"{% if c.text == k %} selected{% endif %}>{{ t('plabels.text.' ~ k) }}</option>{% endfor %}</select></label>
+        <label>{{ t('plabels.band') }}
+          <select name="band" data-auto>{% for k in bands %}<option value="{{ k }}"{% if c.band == k %} selected{% endif %}>{{ t('plabels.band.' ~ k) }}</option>{% endfor %}</select>
+          <small>{{ t('plabels.band_help') }}</small></label>
+        {% if single %}{% if c.cut %}<input type="hidden" name="cut" value="1">{% endif %}{% else %}<label class="check"><input type="checkbox" name="cut" value="1" data-auto{% if c.cut %} checked{% endif %}> {{ t('plabels.cut') }}</label>{% endif %}
+      </fieldset>
+      <fieldset>
+        <legend>{{ t('plabels.qr') }}</legend>
+        <label>{{ t('stock.label_base') }} <input name="base" value="{{ base_set }}" maxlength="200" inputmode="url" autocomplete="off" placeholder="{{ t('stock.label_base_ph') }}"></label>
+        <small>{{ t('plabels.base_help') }}</small>
+        <p class="hint">{{ t('stock.labels_address', url=base) }}</p>
+      </fieldset>
+    </div>
+    <button type="submit" class="nojs">{{ t('plabels.apply') }}</button>
+    <p class="hint">{{ t('plabels.print_help') }}{% if more %} {{ t('plabels.more') }}{% endif %}</p>
+  </form>
+  {% if pages %}
+  <main class="sheets">
+    {% for page in pages %}
+    <section class="sheet" aria-label="{{ t('plabels.page_n', n=loop.index, of=loop.length) }}">
+      <div class="grid">
+        {% for l in page %}
+        {% if l is none %}<div class="label blank" aria-hidden="true"></div>{% else %}
+        <div class="label{% if l.band %} has-band grp-{{ l.band }}{% endif %}">
+          {% if l.band %}<span class="band" aria-hidden="true"></span>{% endif %}
+          <div class="txt">
+            {% for k in l.keep if k != 'qr' and (k not in ('help', 'date') or 'qr' not in l.keep) %}
+            {% if k == 'short' %}<b class="short">{{ l.v.short }}</b>
+            {% elif k == 'name' %}<b class="name">{{ l.v.name }}</b>
+            {% else %}<span class="{{ k }}">{{ l.v[k] }}</span>{% endif %}
+            {% endfor %}
+          </div>
+          {% if 'qr' in l.keep %}<div class="qrcol">{{ l.qr | safe }}{% if 'help' in l.keep %}<span class="help">{{ l.v.help }}</span>{% endif %}{% if 'date' in l.keep %}<span class="date">{{ l.v.date }}</span>{% endif %}</div>{% endif %}
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </main>
+  {% else %}
+  <p class="empty">{{ t('plabels.none') }}</p>
+  {% endif %}
+</body>
+</html>

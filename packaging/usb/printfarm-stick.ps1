@@ -23,7 +23,8 @@
 # Settings: -System (ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or desktop, default
 # all), -Arch (amd64, arm64 or both, default both), -Orca (no or yes, default no), -Slicer (yes or no, default yes),
 # -Camera (yes or no, default yes), -Desktop (mac-arm64, mac-amd64, windows or any: which Mac or Windows PC, for
-# -System desktop), -DockerDesktop (no, yes for that computer, mac-arm64, mac-amd64 or windows, default no), -Dest and -Yes.
+# -System desktop), -DockerDesktop (no, yes for that computer, mac-arm64, mac-amd64 or windows, default no), -Dest,
+# -SubDir (the folder's place on the stick, when it is copied onto one later) and -Yes.
 # For a Mac or a Windows PC (-System desktop, operator 2026-12-18): no Docker packages; the installers of the one-line
 # way and the files to double-click, printfarm-install-mac.command and printfarm-install-windows.cmd, at the top.
 # Keep it in step with printfarm-stick.sh.
@@ -37,6 +38,7 @@ param(
   [string]$DockerDesktop = $env:PRINTFARM_STICK_DOCKER_DESKTOP,
   [string]$Way = $env:PRINTFARM_STICK_WAY,
   [string]$Dest = $env:PRINTFARM_STICK_DEST,
+  [string]$SubDir = $env:PRINTFARM_STICK_SUBDIR,
   [switch]$Yes,
   [switch]$Help
 )
@@ -68,6 +70,10 @@ if ($Help) {
     '  powershell -ExecutionPolicy Bypass -File printfarm-stick.ps1 -System ubuntu -Arch amd64',
     '-System: ubuntu, debian, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, pios, all or desktop (default all).',
     '-Arch: amd64 (an ordinary PC), arm64 (a Raspberry Pi) or both (default both).',
+    'Other files on the same stick: printfarm may go into a folder of its own on the stick. The steps it writes then',
+    'name that folder; it finds the folder by itself when it writes to the stick. For a folder made on this computer and',
+    'copied onto a stick later, say where it will be: -SubDir printfarm (or Course\printfarm; \ for the top). Without',
+    'it, the steps work wherever on the stick the files are copied.',
     'The add-ons without questions: -Slicer yes or no, -Orca yes or no, -Camera yes or no.',
     'Without a keyboard: also -Yes; then it never waits, and never formats a stick.'
   ) | ForEach-Object { Write-Host $_ }
@@ -187,27 +193,50 @@ function Progress([long]$Done, [switch]$Force) {
 }
 # TargetSteps <first number>: what to do on the printfarm machine, for the computer chosen. On the screen after the
 # first step, and in READ-ME-FIRST.txt on the stick (operator 2026-12-20: which stick is for which computer).
+# Where the files are on the stick (operator 2026-12-20: printfarm in a subfolder of a course folder). LinuxLine: the
+# line to type; at the top it is the same line as always. A folder name of letters, digits and ._/+,:@%- only (any
+# non-ASCII letter too) is written bare; another is put in double quotes, unless it has one of " $ ` \ ! or a control
+# character; that one, or a folder not known, gets a line that finds the installer wherever it is on the stick, never
+# in a trash folder (Kvalitet 2 L1, L2). So does a name with a space or an invisible character that is not ASCII (a
+# no-break space, a zero-width space, a byte order mark): a person types an ordinary space there (Kvalitet 2 N2).
+# \z, not $, which .NET lets match before a newline at the end (Kvalitet 2 N1). OnStick: "on the stick", or "in the folder X on the stick", with / or \.
+# Keep it in step with printfarm-stick.sh.
+function LinuxLine {
+  if ($SubKnown -and -not $StickSub) { return 'sudo sh /media/*/*/printfarm-install-linux.sh' }
+  if ($SubKnown -and $StickSub -notmatch '[\u00A0\u2000-\u200F\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF]') {
+    if ($StickSub -cmatch '^[A-Za-z0-9._/+,:@%\u0080-\uFFFF-]+\z') { return "sudo sh /media/*/*/$StickSub/printfarm-install-linux.sh" }
+    if ($StickSub -notmatch '["$`\\!\x00-\x1f\x7f]') { return "sudo sh /media/*/*/`"$StickSub`"/printfarm-install-linux.sh" }
+  }
+  return 'sudo sh "$(find /media /run/media -path ''*/.Trash*'' -prune -o -name printfarm-install-linux.sh -print 2>/dev/null | head -n 1)"'
+}
+function OnStick([string]$Sep) {
+  if ($SubKnown -and -not $StickSub) { return 'on the stick' }
+  if ($SubKnown) { return "in the folder $($StickSub.Replace('/', $Sep)) on the stick" }
+  return 'on the stick, in the same folder as READ-ME-FIRST.txt'
+}
 function TargetSteps([int]$n) {
   $l = @()
   if ($Universal) {
     $l += "  $n. Put it in the computer that will run printfarm. Then:", '', '     On Linux: open Terminal, and type:',
-      '       sudo sh /media/*/*/printfarm-install-linux.sh', '     It asks before it installs anything. It brings Docker too.', '',
-      '     On a Mac: Docker Desktop must be installed and running. Double-click printfarm-install-mac.command.', '',
-      '     On a Windows PC: Docker Desktop must be installed and running. Double-click printfarm-install-windows.cmd.', '',
+      "       $(LinuxLine)", '     It asks before it installs anything. It brings Docker too.', '',
+      '     On a Mac: Docker Desktop must be installed and running. Double-click printfarm-install-mac.command',
+      "     $(OnStick '/').", '',
+      '     On a Windows PC: Docker Desktop must be installed and running. Double-click printfarm-install-windows.cmd',
+      "     $(OnStick '\').", '',
       '     It needs no internet. Docker Desktop is not on the stick: get it from docker.com first.'
     return $l
   }
   if ($System -ne 'desktop') {
-    $l += "  $n. Put it in the Linux computer. Open Terminal there, and type:", '', '       sudo sh /media/*/*/printfarm-install-linux.sh', '', '     It asks before it installs anything.'
+    $l += "  $n. Put it in the Linux computer. Open Terminal there, and type:", '', "       $(LinuxLine)", '', '     It asks before it installs anything.'
     return $l
   }
   $where = switch -Wildcard ($Desktop) { 'mac-*' { 'the Mac' } 'windows' { 'the Windows PC' } default { 'the Mac or the Windows PC' } }
   $l += "  $n. Put it in $where. Docker Desktop must be installed and running there."
   if ($DdName) { $l += "     Its installer is on the stick: third-party/docker-desktop/$DdName" }
   switch -Wildcard ($Desktop) {
-    'mac-*' { $l += "  $($n + 1). Double-click printfarm-install-mac.command on the stick." }
-    'windows' { $l += "  $($n + 1). Double-click printfarm-install-windows.cmd on the stick." }
-    default { $l += "  $($n + 1). Double-click printfarm-install-mac.command on the stick (on a Mac),", '     or printfarm-install-windows.cmd (on a Windows PC).' }
+    'mac-*' { $l += "  $($n + 1). Double-click printfarm-install-mac.command $(OnStick '/')." }
+    'windows' { $l += "  $($n + 1). Double-click printfarm-install-windows.cmd $(OnStick '\')." }
+    default { $l += "  $($n + 1). Double-click printfarm-install-mac.command $(OnStick '/') (on a Mac),", '     or printfarm-install-windows.cmd (on a Windows PC).' }
   }
   $l += '', '     It asks who must log in, then installs printfarm. It needs no internet.'
   return $l
@@ -694,8 +723,25 @@ $Sl = Join-Path $Here 'slicer'
 $StickName = if ($Chosen) { $Chosen.Label } else { Split-Path -Leaf $Here }
 # A folder on this computer, or a stick: this tool's own folder, and any folder on no removable volume, are said to be
 # a folder, so the end does not tell anyone to remove a stick that is not there (install test 2026-12-20)
-$InFolder = ($Here -eq $ToolDir) -or -not @(Sticks | Where-Object {
-  ($Here.TrimEnd('\') + '\').StartsWith($_.Path.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })
+$OnVol = @(Sticks | Where-Object {
+  ($Here.TrimEnd('\') + '\').StartsWith($_.Path.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+$InFolder = ($Here -eq $ToolDir) -or -not $OnVol
+# Where the folder is on the stick (operator 2026-12-20): its path from the top of the stick, with /, '' at the top.
+# Not known for a folder on this computer, to be copied onto a stick later, unless -SubDir says it.
+$SubKnown = $false
+$StickSub = ''
+if ($OnVol) {
+  $SubKnown = $true
+  $StickName = $OnVol.Label
+  $StickSub = $Here.Substring($OnVol.Path.TrimEnd('\').Length).Trim('\').Replace('\', '/')
+}
+if ($PSBoundParameters.ContainsKey('SubDir') -or $null -ne $env:PRINTFARM_STICK_SUBDIR) {
+  $SubKnown = $true
+  $StickSub = (($SubDir -replace '^[A-Za-z]:', '').Replace('\', '/') -replace '/+', '/').Trim('/')
+  if ($StickSub -eq '.') { $StickSub = '' }
+  $StickSub = $StickSub -replace '^\./', ''
+}
+if ($StickSub) { Note "The folder on the stick: $StickSub" }
 Note "Writing installer files to $Here ($(FreeMb $Here) MB free)."
 Say ''
 Say "Fetching printfarm, then looking up what else to download $Dots"
@@ -1244,7 +1290,10 @@ try {
   Say "  For:        $ForText"
   Say "  Add-ons:    $addonsText"
   if ($DdName) { Say "  Also:       Docker Desktop's installer, for $DdFor" }
-  if ($InFolder) { Say "  Folder:     $Here" } else { Say "  USB stick:  $StickName, $(GbOf $Here) GB free" }
+  if ($InFolder) { Say "  Folder:     $Here" } else {
+    Say "  USB stick:  $StickName, $(GbOf $Here) GB free"
+    if ($StickSub) { Say "  Folder:     $($StickSub.Replace('/', '\')), on the stick" }
+  }
   if ($script:TgzGot) { Say "  Download:   about $(Gb $totalBytes) more (printfarm itself, $(Gb $script:TgzGot), is fetched)" }
   else { Say "  Download:   about $(Gb $totalBytes)" }
   if (-not $Yes -and -not $env:PRINTFARM_STICK_YES) {
@@ -1530,7 +1579,9 @@ try {
     Say "Done. The files are ready in a folder: $(Gb $stickBytes), checked. $took"
     Say ''
     Say 'Next'
-    Say '  1. Copy all files and folders directly onto an exFAT or FAT32 USB stick:'
+    if ($SubKnown -and $StickSub) { Say "  1. Copy all files and folders into the folder $($StickSub.Replace('/', '\')) on an exFAT or FAT32 USB stick:" }
+    elseif ($SubKnown) { Say '  1. Copy all files and folders directly onto an exFAT or FAT32 USB stick (at its top):' }
+    else { Say '  1. Copy all files and folders onto an exFAT or FAT32 USB stick (to its top, or into a folder of their own):' }
     Say "       $Here"
     $what = if ($System -eq 'desktop') { "READ-ME-FIRST.txt, printfarm-install-mac.command, printfarm-install-windows.cmd, $($Bundle.Name)" } elseif ($Universal) { "READ-ME-FIRST.txt, printfarm-install-linux.sh, printfarm-install-mac.command, printfarm-install-windows.cmd, $($Bundle.Name), docker" } else { "READ-ME-FIRST.txt, printfarm-install-linux.sh, $($Bundle.Name), docker" }
     if (Test-Path -LiteralPath $Sl) { $what += ', slicer' }
@@ -1558,7 +1609,7 @@ try {
   Say "The guide, step by step: $Guide"
   if ($script:LogHome -eq $Here) {
     if ($InFolder) { Say 'What was downloaded and checked: printfarm-stick.txt in that folder' }
-    else { Say 'What was downloaded and checked: printfarm-stick.txt on the stick' }
+    else { Say "What was downloaded and checked: printfarm-stick.txt $(OnStick '\')" }
   }
 } finally {
   $client.Dispose()
