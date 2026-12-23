@@ -859,6 +859,12 @@ def test_ctrl_c_before_the_image_is_in_place_leaves_env_as_it_was(tmp_path):
         if p.poll() is None:
             os.killpg(p.pid, signal.SIGKILL)
     assert p.returncode != 0
+    # dash (Ubuntu's sh) ends the outer shell on its trap at once, without waiting for main, whose own trap then puts
+    # .env back a moment later (public CI, 1.0.27); bash waits. So the test waits for main, not for the shell.
+    for _ in range(100):
+        if not (folder / ".env.before-install").exists():
+            break
+        time.sleep(0.1)
     assert (folder / ".env").read_text() == before and not (folder / ".env.before-install").exists()
 
 

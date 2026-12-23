@@ -404,9 +404,18 @@ def test_helper_says_plainly_when_docker_is_not_found(tmp_path):
         "/usr/local/bin:/opt/homebrew/bin:", "/nonexistent/a:/nonexistent/b:").replace(
         "/Applications/Docker.app/Contents/Resources/bin", "/nonexistent/c"))
     (d / "data" / "updates" / "approved" / "request.json").write_text("{}")
-    e = {"PATH": f"{bin_}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(tmp_path / "home"), "LOG": str(tmp_path / "log"),
+    # The system's tools without docker, and no system folder on PATH: a machine with docker in /usr/bin (the public
+    # CI's Ubuntu runner) otherwise found it (1.0.27)
+    sysbin = tmp_path / "sysbin"
+    sysbin.mkdir()
+    for folder in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+        for tool in (Path(folder).iterdir() if Path(folder).is_dir() else ()):
+            if tool.name != "docker" and not (sysbin / tool.name).exists() and os.access(tool, os.X_OK):
+                (sysbin / tool.name).symlink_to(tool)
+    e = {"PATH": f"{bin_}:{sysbin}", "HOME": str(tmp_path / "home"), "LOG": str(tmp_path / "log"),
          "STATE": str(state), "PRINTFARM_DIR": str(d)}
-    p = subprocess.run(["sh", str(d / "printfarm-update-desktop")], env=e, capture_output=True, text=True, timeout=60)
+    p = subprocess.run([str(sysbin / "sh"), str(d / "printfarm-update-desktop")], env=e, capture_output=True,
+                       text=True, timeout=60)
     assert p.returncode == 1
     st = json.loads((d / "data" / "updates" / "status.json").read_text())
     assert st["state"] == "failed" and "found no docker command" in st["detail"]
