@@ -56,9 +56,26 @@ WANT_SLICING=no WANT_CAM=no WANT_ORCA=no
 
 step() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
-fail() { printf '\n!!  %s\n' "$1" >&2; shift; for l in "$@"; do printf '    %s\n' "$l" >&2; done; exit 1; }
+# .env as it was before this run, until the new image is in place (Kvalitet 2 L1, 2026-12-22): on a stop and on
+# Ctrl-C (the trap set where the copy is made)
+restore_env() {
+  if [ -n "${ENV_KEEP:-}" ] && [ -f "$ENV_KEEP" ]; then mv -f "$ENV_KEEP" "${ENV_KEEP%.before-install}"; fi
+  ENV_KEEP=
+}
+fail() {
+  restore_env
+  printf '\n!!  %s\n' "$1" >&2; shift; for l in "$@"; do printf '    %s\n' "$l" >&2; done; exit 1
+}
+# The new image is in place: .env stays as this run made it, and a hold it took out is named.
+env_done() {
+  trap - INT TERM HUP
+  [ -z "${ENV_KEEP:-}" ] || rm -f "$ENV_KEEP"
+  ENV_KEEP=
+  [ -z "${OLD_TAG_GONE:-}" ] || note "Removed PRINTFARM_TAG=$OLD_TAG_GONE from .env: printfarm is no longer held at version $OLD_TAG_GONE."
+}
 
 LOGIN= ADMIN= ADMIN_OK=no HAVE_TTY=no
+ENV_KEEP= OLD_TAG_GONE=  # never from the caller's environment (Kvalitet 2 N1)
 # "curl ... | sh" reads the script from the pipe: the questions are read from the terminal when there is one.
 ( : < /dev/tty ) 2>/dev/null && HAVE_TTY=yes
 
@@ -614,6 +631,35 @@ new_env() {
   fi
 }
 
+# The update helper on a Mac (printfarm-update-desktop, docs/operations/update.md): with it, Settings › Update takes a
+# signed update file from a USB stick or an upload, as on Linux. A LaunchAgent for this user; no root. From the stick,
+# checked against its list, or fetched beside compose.yaml. A problem with it never stops the installation.
+setup_helper() {
+  [ "$(uname -s)" = Darwin ] || return 0
+  step "Setting up the update helper"
+  HFAIL="Could not set up the update helper. Settings › Update shows docker compose pull instead; run this again to add it."
+  if [ -n "$FROM" ]; then
+    W=$(listed "$BUNDLE/SHA256SUMS" printfarm-update-desktop 2>/dev/null) || W=
+    if [ -z "$W" ] || [ "$(sha "$BUNDLE/printfarm-update-desktop" 2>/dev/null || true)" != "$W" ]; then
+      note "The USB stick has no update helper (it is from before 1.0.27). Settings › Update shows docker compose pull instead."
+      return 0
+    fi
+    cp "$BUNDLE/printfarm-update-desktop" printfarm-update-desktop.part || { rm -f printfarm-update-desktop.part; note "$HFAIL"; return 0; }
+  elif ! curl -fsSL "$SOURCE/files/printfarm-update-desktop" -o printfarm-update-desktop.part; then
+    rm -f printfarm-update-desktop.part
+    note "Could not fetch the update helper. Settings › Update shows docker compose pull instead; run this again to add it."
+    return 0
+  fi
+  # printfarm runs already: a failure from here on is only a note, never a stop (set -e)
+  chmod 0755 printfarm-update-desktop.part || { rm -f printfarm-update-desktop.part; note "$HFAIL"; return 0; }
+  mv printfarm-update-desktop.part printfarm-update-desktop || { rm -f printfarm-update-desktop.part; note "$HFAIL"; return 0; }
+  if sh ./printfarm-update-desktop install >/dev/null 2>&1; then
+    note "Settings › Update can now install an update file from a USB stick or an upload."
+  else
+    note "Could not set up the update helper. Do it later: sh $DIR/printfarm-update-desktop install"
+  fi
+}
+
 # --- from a USB stick (--from): the files and images printfarm-stick put there, checked against their lists ------
 # Is the local image the pinned slicer? The pin is the image's config ID. Docker's classic image store gives that as
 # the image's ID; the containerd image store (Docker Desktop, and new installs of Docker Engine 29) gives the ID of the
@@ -664,8 +710,9 @@ stick_files() {
     A=$(sed -n 's/^SLICER_IMAGE_ID_amd64=//p' "$BUNDLE/slicer.txt"); B=$(sed -n 's/^SLICER_IMAGE_ID_arm64=//p' "$BUNDLE/slicer.txt")
     printf '{\n "version": "%s",\n "images": {\n  "amd64": "%s",\n  "arm64": "%s"\n }\n}\n' "$SV" "$A" "$B" > slicer.version
   fi
-  # The version on the stick, so that compose.yaml names the image loaded from it
-  { grep -v '^PRINTFARM_TAG=\|^PRINTFARM_HOST_PORT=' .env 2>/dev/null || true; echo "PRINTFARM_TAG=$TAG"
+  # No PRINTFARM_TAG: the image from the stick is also named "latest" (stick_images), so compose.yaml finds it, and a
+  # later update over the internet brings the newest printfarm (operator 2026-12-22). An old hold is gone (main).
+  { grep -v '^PRINTFARM_TAG=\|^PRINTFARM_HOST_PORT=' .env 2>/dev/null || true
     [ "$PORT" = 8000 ] || echo "PRINTFARM_HOST_PORT=$PORT"; } > .env.part
   mv .env.part .env
 }
@@ -674,6 +721,7 @@ stick_images() {
   checked "$ITAR" "$BUNDLE/SHA256SUMS"
   $DOCKER load -i "$ITAR" >/dev/null || fail "Could not load printfarm into Docker from the USB stick." "Nothing was started."
   $DOCKER tag "printfarm:$TAG" "ghcr.io/graabror/printfarm:$TAG" || fail "Could not name the image printfarm $TAG in Docker."
+  $DOCKER tag "printfarm:$TAG" "ghcr.io/graabror/printfarm:latest" || fail "Could not name the image printfarm $TAG in Docker."
   note "printfarm $TAG is loaded."
   # What the stick carries for this processor, checked against Docker's room before any of it is loaded
   WANT_SLICING=no WANT_ORCA=no WANT_CAM=yes
@@ -773,6 +821,30 @@ main() {
       "To update that one, use PRINTFARM_DIR=$ELSEWHERE, or Settings > Update in the app if it was installed from files."
   fi
   mkdir -p data
+  # A port set in .env stays when none is given here, and the health check uses it (Kvalitet 2 L1); the last
+  # PRINTFARM_HOST_PORT line counts, as for Docker Compose, and one that is not a number stops the run here.
+  if [ -z "${PRINTFARM_HOST_PORT:-}" ]; then
+    P=$(sed -n 's/^PRINTFARM_HOST_PORT=//p' .env 2>/dev/null | tail -n 1)
+    case "$P" in
+      '') ;;
+      *[!0-9]*) fail "PRINTFARM_HOST_PORT in .env is not a number: $P." "Correct it and run this again." "Nothing was changed." ;;
+      *) PORT=$P ;;
+    esac
+  fi
+  # .env is kept as it was until the new image is in place: fail puts it back (Kvalitet 2 L1).
+  ENV_KEEP= OLD_TAG_GONE=
+  if [ -f .env ]; then
+    cp .env .env.before-install; ENV_KEEP="$(pwd)/.env.before-install"
+    trap 'restore_env; exit 130' INT TERM HUP
+  fi
+  # A version hold (PRINTFARM_TAG) this run was not given is taken out (operator 2026-12-22), so the newest is
+  # fetched; env_done names it once the image is in place.
+  OLD_TAG=$(sed -n 's/^PRINTFARM_TAG=//p' .env 2>/dev/null | tail -n 1)
+  if [ -n "$OLD_TAG" ] && { [ -n "$FROM" ] || [ -z "${PRINTFARM_TAG:-}" ]; }; then
+    { grep -v '^PRINTFARM_TAG=' .env || true; } > .env.part
+    mv .env.part .env
+    OLD_TAG_GONE=$OLD_TAG
+  fi
   # A new install is one without printfarm.env: only then is the login asked, before anything is fetched.
   if [ ! -f printfarm.env ]; then ask_login; [ -n "$FROM" ] || ask_addons; fi
   [ -z "$FROM" ] || stick_files
@@ -824,10 +896,12 @@ main() {
 
   if [ -n "$FROM" ]; then
     stick_images
+    env_done
     stick_extras
   else
     step "Fetching printfarm"
     $DOCKER compose pull printfarm || fail "Could not fetch the image from ghcr.io." "Is this machine online?"
+    env_done
     net_extras
   fi
 
@@ -889,6 +963,7 @@ main() {
   else
     ADDR=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
   fi
+  setup_helper
   step "printfarm is running"
   note "On this machine:         http://localhost:$PORT"
   [ -z "$ADDR" ] || note "From other devices:      http://$ADDR:$PORT"

@@ -33,7 +33,7 @@ Not part of this: the tile on the wall and the Attention page. They already show
 ## Build order
 
 1. Store the reason on the job: code, text key and source (Bambu code, PrusaLink message, refusal), from the window after the event. Used for all four moments.
-2. Headline and text on the job page; short reason in the job list and the hold message. Texts in en, nb and uk.
+2. Headline and text on the job page; short reason in the job list and the hold message. Texts in en and uk (nb too until Norwegian was dropped, 2026-12-18).
 3. The simulator gets the cases: filament runout, cancelled from the screen, missing or wrong plate, file refused at the start, and an error with no code.
 
 Built: `REASON_NOTES`, `_set_reason`, `_grow_reason` and `why` in `app/domain/jobs.py`; the error text through `Translator.dynamic["reason.error"]` (`app/web/app.py`); the simulator scenarios `start_failures` and `start_failures_prusa` (`app/adapters/sim/scenarios.py`, printers `sim-p2s-fails` and `sim-coreone-fails` in `config/sim-fleet.json`); tests in `tests/test_start_failure_reason.py`.

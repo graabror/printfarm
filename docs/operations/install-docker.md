@@ -74,6 +74,7 @@ The first visit (after logging in, if you must) opens the setup wizard: the lang
 - Asks the questions above, on a new install only.
 - Downloads the image `ghcr.io/graabror/printfarm` and starts it. The image is public: there is nothing to log in to.
 - Waits until printfarm answers, makes the administrator, and prints the address and who must log in.
+- On a Mac or a Windows PC: sets up the small update helper, so that Settings › Update can also install a signed update file from a USB stick or an upload ([update.md](update.md), "A Mac or a Windows PC with Docker Desktop"). A problem with it never stops the installation; the end says so.
 - Keeps what it said in `install-log.txt` in printfarm's folder (added to at every run), and names the file at the end. Passwords are never shown, so never in it; the machine's address on the network and (on Windows) PowerShell's header with the user's and the computer's names are left out; the administrator's name shows as `[name left out]`, so the log still says whether one was made; and the home folder is written as `~`, also where Docker Desktop writes it its own way (`/run/desktop/mnt/host/c/Users/~/…`). On Windows the log holds the installer's own lines and what `docker load` and `docker pull` print; Windows PowerShell 5.1 does not keep the rest of Docker's output, and no log is written when its header cannot be found.
 
 The line never changes files that are already in the folder. If login is on and printfarm has no administrator yet (one was skipped, or a first run stopped half-way, for example because the port was in use), each run asks for one again (press Enter to skip it) and says who must log in. It stops without doing anything if the folder holds a printfarm installed from files, or if Docker already runs a printfarm from another folder.
@@ -81,6 +82,8 @@ The line never changes files that are already in the folder. If login is on and 
 ## Update
 
 Paste the same line again. It downloads the newest image and starts it; your settings and data are kept, and printfarm takes a copy of the database before it changes it. By hand, in the folder: `docker compose pull && docker compose up -d`.
+
+On a Mac or a Windows PC without internet: put the signed update file on a USB stick and press "Check USB stick" under Settings › Update. Nothing holds the version afterwards: the line above still brings the newest ([update.md](update.md), "A Mac or a Windows PC with Docker Desktop").
 
 ## Other choices
 
@@ -94,9 +97,9 @@ In PowerShell, on a line of its own first: `$env:PRINTFARM_HOST_PORT = "8080"`.
 
 | Setting | What | Default |
 |---|---|---|
-| `PRINTFARM_HOST_PORT` | the port on this machine | `8000` |
+| `PRINTFARM_HOST_PORT` | the port on this machine; a port in `.env` that is not a number stops the line before it changes anything | `8000`, or the port already in `.env` |
 | `PRINTFARM_DIR` | the folder | `printfarm` in your home folder |
-| `PRINTFARM_TAG` | a specific version | the newest |
+| `PRINTFARM_TAG` | a specific version; a version held in `.env` is taken out, with a line that says so, when the line runs without it | the newest |
 | `PRINTFARM_INSTALL_LOGIN` | who must log in on a new install, answered ahead: `off` or `remote` (no login on the local network) or `all` (login required) | asked; without a keyboard `off` on Linux, `all` under Docker Desktop |
 | `PRINTFARM_INSTALL_ADMIN` | the first administrator's user name, without a keyboard (letters, digits, `.`, `-`, `_` and `@`) | none |
 | `PRINTFARM_ADDONS` | the add-ons on a new install, answered ahead: `none`, or any of `slicing`, `camera` and `orca` joined by commas | asked; without a keyboard `slicing,camera` (slicing only where it fits) |
@@ -124,7 +127,7 @@ With `sudo docker` it is passed on to Docker by name; it is never written to a f
 - **A PC or a Mac that sleeps stops printfarm.** For a farm that runs all day, use a machine that stays on, preferably with Linux.
 - **Without internet on the machine,** Docker can run printfarm from files instead: [docker.md](docker.md), or the USB stick with the Docker folder ([usb.md](usb.md)). On a Mac or a Windows PC with Docker Desktop, the stick maker's third choice makes a stick to double-click: [install-usb.md](install-usb.md), "Install from the stick on a Mac or Windows PC". It runs this same installer with the stick as its source (`--from <folder>`, or `PRINTFARM_INSTALL_FROM` in PowerShell): the image is loaded from the stick instead of downloaded, and named as on ghcr.io, so a later run of the line updates it.
 - **Add-ons later:** `--add slicing`, `--add camera` and `--add orca` ([docker.md](docker.md)), under Docker Desktop too; the full OrcaSlicer needs about 4 GB of memory in Docker. An add-on that cannot be added never stops the installation. **Automatic slicing** is an optional extra container: [ghcr.md](ghcr.md), "The slicer".
-- **What has been tried.** On a Mac with Docker Desktop (2026-12-07). The Linux line is the same script and is tried against a stand-in for Docker, not yet on a Linux machine. The Windows line is written to do the same, but nobody has run it on a Windows machine yet. The add-on question and the install from a USB stick are only simulated so far, with a stand-in for Docker.
+- **What has been tried.** The line on a Mac with Docker Desktop (2026-12-07). The install from a USB stick, which runs these same installers with the stick as their source, on a real Mac and on a real Windows PC (2026-12-20): installed to the end, opened in the browser, and the printers visible on both. The Linux line is the same script and is tried against a stand-in for Docker, not yet on a Linux machine. The Windows line over the internet has not been run on its own on a Windows PC. The add-on question of the line is only simulated so far, with a stand-in for Docker.
 
 ## Afterwards
 

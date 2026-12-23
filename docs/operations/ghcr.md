@@ -8,7 +8,7 @@ Both ways exist side by side:
 |---|---|---|
 | Compose file | `compose.yaml` | `compose.ghcr.yaml` |
 | Fetching | `docker load -i …` | `docker compose pull` |
-| Update | signed package under Settings › Update | `docker compose pull && docker compose up -d` |
+| Update | signed package under Settings › Update | `docker compose pull && docker compose up -d`; on a Mac or Windows PC also the signed package, from 1.0.27 |
 | Network | never | only when the image is fetched |
 
 ## One-time setup for the person who publishes: tool and token
@@ -67,9 +67,9 @@ Needs Docker Engine with Docker Compose 2.24 or newer (`docker compose version`)
 
 The app answers on port 8000. The update page shows that this installation is updated with `docker compose pull` (`PRINTFARM_UPDATE_MODE=pull` in the compose file), and it does not accept packages. The app backs up the database before changing it at start-up, as with an update from a package.
 
-**A specific version** instead of the newest: set `PRINTFARM_TAG=<version>` in `.env` next to the compose file. The versions are listed on the package's page on GitHub.
+**A specific version** instead of the newest: set `PRINTFARM_TAG=<version>` in `.env` next to the compose file. The install line, run again without `PRINTFARM_TAG`, takes it out and says so. The versions are listed on the package's page on GitHub.
 
-**The update helper** (`printfarm-update` with systemd) is not used here. It is for packages.
+**The update helper** (`printfarm-update` with systemd) is not used here. It is for packages. On a Mac or a Windows PC, the installer sets up a helper of its own (`printfarm-update-desktop`), and Settings › Update then also takes the signed update file from a USB stick or an upload; nothing holds the version afterwards ([update.md](update.md), "A Mac or a Windows PC with Docker Desktop").
 
 ## The slicer
 

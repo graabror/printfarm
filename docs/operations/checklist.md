@@ -7,6 +7,7 @@ The tests on real printers and machines, collected from the test list in [roadma
 - **Partial:** tested on a real printer, but something remains (stated in the result).
 - **Simulated:** built and tested against the simulator. Not tried on a real printer yet.
 - **Open:** not tested yet, or waiting for something (stated in the result).
+- **Removed:** the feature was taken out of the app. The row is kept so that the numbers stay the same.
 
 Prints are only started on the test printers below, and only after the operator's go-ahead for each start. The
 same names are used in [visit-plan.md](visit-plan.md).
@@ -31,7 +32,7 @@ same names are used in [visit-plan.md](visit-plan.md).
 | 2 | PrusaLink gives the file image | CORE One test and test 2 | Verified | 2026-11-26: the image is fetched for both during a print |
 | 3 | **Camera over port 6000**: an image is shown | P1S test printer | Verified | Observed in use (2026-11-29: camera image fetched). 2026-11-26: JPEG 1280 × 720 in 1.9 s during a print. The certificate was checked against the stored MQTT certificate (otherwise no image comes). Remaining: that Bambu Handy shows an image at the same time |
 | 4 | **H2S**: message that local camera view is off, then an image after "LAN-only liveview" is switched on | H2S test printer | Partial | 2026-11-26: the message is shown. Remaining: switch on "LAN-only liveview" and fetch an image (needs ffmpeg, see 5) |
-| 5 | **Camera over RTSPS** with ffmpeg on the server | P2S | Open | 2026-11-26: the P2S test printer has "LAN-only liveview" off, and the app says so correctly. ffmpeg is not on the development machine. To be tested on the Ubuntu server, or after ffmpeg is installed |
+| 5 | **Camera over RTSPS** with ffmpeg on the server | P2S | Open | 2026-11-26: the P2S test printer has "LAN-only liveview" off, and the app says so correctly. Remaining: an image over RTSPS with ffmpeg from the camera add-on (Settings › Add-ons, [camera-addon.md](../features/camera-addon.md)) and "LAN-only liveview" on |
 | 6 | CORE One: is there a local camera image? | CORE One test | Verified | 2026-11-26: no. `GET /api/v1/cameras` gives 404 on both CORE One (fw 6.8.1). The app shows "no camera", which is correct |
 | 7 | Camera on read-only printers | – | Open | Switched on only after 3–5 |
 | 8 | **K3 print stage**: the card (L) shows "Heating the bed", "Levelling the bed" etc. before "Printing" | Bambu test printer | Verified | Seen in operation (operator 2026-12-11: what is seen in operation counts as tested): the print stage on the tile during the farm's prints. Seen at new starts on the farm. In the middle of a print, all Bambu printers show no stage, as expected |
@@ -59,7 +60,7 @@ same names are used in [visit-plan.md](visit-plan.md).
 | 20 | "To maintenance" with a print in progress: it continues, and a new start is blocked | Any test printer | Verified | Observed in use (2026-11-24 on CORE One test 2: maintenance on and off). |
 | 21 | Clear an error from the app: Bambu `clean_print_error` and Prusa acknowledgement (attempt, not documented) | P2S test printer, CORE One test 2 | Open | |
 | 22 | Prusa "To idle" (end job): does it exist in PrusaLink? (R9) | CORE One test 2 | Open | |
-| 23 | Safety alarm: pause is sent, the alarm bar is shown on the TV, no false alarms over a day | Test printer and the farm | Simulated | |
+| 23 | Safety alarm: pause is sent, the alarm bar is shown on the TV, no false alarms over a day | – | Removed | The alarm was removed from the app 2026-11-28 and is reconsidered in the roadmap |
 | 24 | Upload of a real firmware file (Bambu over 1 GB and Prusa .bbf), and download again | – | Simulated | |
 
 ## Card proposals K7–K12 (built 2026-11-26)
@@ -79,7 +80,7 @@ same names are used in [visit-plan.md](visit-plan.md).
 | # | Test | What | Status | Result |
 |---|---|---|---|---|
 | 25 | Shelly relay: status, off and on, digest login, without internet | Shelly on site | Simulated | |
-| 26 | The smoke detector contact gives an alarm, and "cut power on alarm" cuts the power | Shelly and test printer | Open | Switched on only after this test |
+| 26 | The smoke detector contact gives an alarm, and "cut power on alarm" cuts the power | – | Removed | The smoke input and "cut power on alarm" were removed from the app 2026-11-28 and are reconsidered in the roadmap. The relays can still be read and switched (test 25) |
 | 27 | Local notifications: test notification and one real notification when a test printer finishes | ntfy, Gotify or Home Assistant in the farm | Simulated | Tried against a local receiver on the development machine |
 | 28 | Watchdog: pull the power to the server. After 45 s the wall turns grey with the time of the last contact | The server and the TV | Partial | Tried against the simulator. Remaining: pull the power to the server on the farm. |
 | 29 | Remote access over VPN: login is required, logged, and the switch closes at once | VPN when chosen | Open | VPN solution not chosen |

@@ -4,7 +4,7 @@ How a file with several filaments is mapped to AMS slots on Bambu printers. Star
 
 ## Scope
 
-- Bambu P1S, P2S and H2S with an AMS. Files with one filament are handled as before, with one feeder.
+- Bambu P1S, P2S, H2S and H2C with an AMS, and the H2D, H2D Pro and X2D (assumed, not tried on a printer). Files with one filament are handled as before, with one feeder.
 - Not included: Prusa (MMU/INDX), remaining amount in the AMS, consumption per filament in the stock, and re-slicing to change colours.
 
 ## The file
@@ -36,7 +36,7 @@ The printer **fits** when every filament is `exact`. A colour deviation, an unkn
 ## The start command
 
 - `use_ams` is true when at least one filament comes from the AMS. `ams_mapping` has one value per filament in the file in `id` order: the slot number 0–15 (an AMS HT: its unit id, 128–135), `-1` for unused filaments, and for the external spool in a mixed job `254` on P1S and P2S.
-- **H2S and H2C** (and the read-only H2D) get Bambu Studio's form, also with one filament (operator 2026-12-11, after the H2C test): `ams_mapping` has `-1` for the external spool, and `ams_mapping2` (`[{"ams_id", "slot_id"}]`) says which: AMS slot N becomes unit N // 4, slot N % 4; the external spool becomes `ams_id` 255 (H2S, and the right spool on H2C) or 254 (the left spool on H2C), slot 0; unused filaments become 255/255. Verified on H2C 2026-12-11; on H2S not yet. P1S and P2S send only `ams_mapping`. The form is one switch, `STUDIO_FORM_MODELS` in `app/domain/slots.py`: if the first H2S starts on the farm stop at the first filament change, taking H2S out of it brings back exactly the H2S start commands from before (254 for the external spool, -1/-1 for unused filaments in `ams_mapping2`, no `ams_mapping2` with a single feeder); a test holds them byte for byte. H2C, H2D and H2D Pro need the form and stay in it.
+- **H2S and H2C** (and the H2D, H2D Pro and X2D, assumed since 2026-12-22) get Bambu Studio's form, also with one filament (operator 2026-12-11, after the H2C test): `ams_mapping` has `-1` for the external spool, and `ams_mapping2` (`[{"ams_id", "slot_id"}]`) says which: AMS slot N becomes unit N // 4, slot N % 4; the external spool becomes `ams_id` 255 (H2S, and the right spool on H2C) or 254 (the left spool on H2C), slot 0; unused filaments become 255/255. Verified on H2C 2026-12-11; on H2S not yet. P1S and P2S send only `ams_mapping`. The form is one switch, `STUDIO_FORM_MODELS` in `app/domain/slots.py`: if the first H2S starts on the farm stop at the first filament change, taking H2S out of it brings back exactly the H2S start commands from before (254 for the external spool, -1/-1 for unused filaments in `ams_mapping2`, no `ams_mapping2` with a single feeder); a test holds them byte for byte. H2C, H2D, H2D Pro and X2D need the form and stay in it.
 - **Two extruders** (H2C): each filament is fed from the side of its extruder, and the right extruder gets the printer's nozzle mapping first: [two-extruders.md](two-extruders.md).
 - A confirmed transfer is not a confirmed start. If the printer starts with another slot than chosen, the job is not cancelled; the deviation is shown on the tile and the job page.
 
@@ -47,4 +47,4 @@ The printer **fits** when every filament is `exact`. A colour deviation, an unkn
 ## Verified
 
 - Simulated: mapping, colour deviation, no match, two filaments with the same material, unknown colour, no AMS, unused filaments, `ams_mapping`/`ams_mapping2`, the stop when slots change, and that an empty slot is never chosen or offered (`tests/test_slots.py`).
-- Verified on printer: not yet. Open tests and questions are in [roadmap.md](../roadmap.md): the value for the external spool (254 or 255, P2S and H2S report 255), whether `-1` is accepted, whether H2S accepts `ams_mapping2`, whether Bambu allows one slot for two filaments, and the ΔE limit.
+- Verified on printer: the H2C start form with `ams_mapping2` (2026-12-11, see "The start command"); not yet on P1S, P2S or H2S. Open tests and questions are in [roadmap.md](../roadmap.md): the value for the external spool (254 or 255, P2S and H2S report 255), whether `-1` is accepted, whether H2S accepts `ams_mapping2`, whether Bambu allows one slot for two filaments, and the ΔE limit.

@@ -27,7 +27,11 @@ from app.web.orca import gate_on, gate_port
 def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Callable[..., HTMLResponse],
              forbidden: Callable[[], Exception], tr: Translator, lang_of: Callable[[Request], str],
              slicer_store: Any = None, audit: Callable[..., None] = lambda *a, **k: None,
-             pull_mode: bool = False) -> None:
+             pull_mode: Any = False) -> None:
+    # pull_mode: a bool or a function giving it (installed from ghcr.io, without the helper for Docker Desktop)
+    def pulled() -> bool:
+        return bool(pull_mode()) if callable(pull_mode) else bool(pull_mode)
+
     def svc() -> Any:
         return getattr(jobs, "slicing", None)
 
@@ -71,7 +75,7 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
         """The slicer in use against the one this printfarm belongs with, and what the update helper is doing
         (app/slicer_update.py)."""
         want = slicer_update.pin()
-        docker_files = slicer_store is not None and not pull_mode and updates.installed()["kind"] == "docker"
+        docker_files = slicer_store is not None and not pulled() and updates.installed()["kind"] == "docker"
         running = str((health or {}).get("version") or "") or None
         req = slicer_store.request() if slicer_store is not None else None
         stale = False
@@ -87,7 +91,7 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
                 "staged": slicer_store.staged_file() if slicer_store is not None else None,
                 "request": req, "stale": stale,
                 "status": local_at(slicer_store.status() if slicer_store is not None else None),
-                "pull_mode": pull_mode}
+                "pull_mode": pulled()}
 
     async def page(request: Request, s: Any, *, error: str = "", status_code: int = 200,
                    gui_typed: Any = None) -> HTMLResponse:
@@ -144,7 +148,7 @@ def register(app: FastAPI, *, jobs: Any, require: Callable[..., Any], render: Ca
         action = str(form.get("action", ""))
         if slicer_store is None or action not in slicer_update.ACTIONS:
             raise forbidden()
-        if pull_mode or updates.installed()["kind"] != "docker":
+        if pulled() or updates.installed()["kind"] != "docker":
             return set_flash(RedirectResponse("/admin/slicer", status_code=303), Msg("slicer.up.not_here"))
         if not slicer_store.helper_can():
             return set_flash(RedirectResponse("/admin/slicer", status_code=303), Msg("slicer.up.old_helper"))

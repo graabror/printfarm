@@ -77,7 +77,7 @@ def _fake(bin_dir: Path, name: str, body: str) -> None:
     p.chmod(p.stat().st_mode | stat.S_IXUSR)
 
 
-def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subprocess.CompletedProcess:
+def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=(), start=False):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "docker.log"
@@ -103,6 +103,8 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
                              '  "image rm"*) rm -f "$FAKE_IMAGE" "$FAKE_IMAGE.save" ;;\n'
                              '  "compose --profile slicer pull slicer") echo "$FAKE_PULL_ID" > "$FAKE_IMAGE"\n'
                              '    [ -z "${FAKE_PULL_SAVE:-}" ] || cp "$FAKE_PULL_SAVE" "$FAKE_IMAGE.save" ;;\n'
+                             '  "compose pull printfarm") [ -z "${FAKE_PULL_HANG:-}" ] || { : > "$FAKE_PULL_HANG"; sleep 60; }\n'
+                             '    exit "${FAKE_PULL_FAIL:-0}" ;;\n'
                              '  "ps -a"*) [ -z "${FAKE_ELSEWHERE:-}" ] || echo "$FAKE_ELSEWHERE" ;; esac\n')
     # sudo: drops the environment as the real one does, except what --preserve-env names; runs docker, logs the rest
     _fake(bin_dir, "sudo", f'echo "sudo $*" >> "{log}"\n'
@@ -114,12 +116,22 @@ def _run_installer(tmp_path: Path, port: int, extra_env: dict, args=()) -> subpr
         _fake(bin_dir, "stat", 'echo 10001\n')
     else:  # a Mac with Docker Desktop, also when the tests run on Linux (the public CI)
         _fake(bin_dir, "uname", '[ "$1" = -s ] && echo Darwin || /usr/bin/uname "$@"\n')
+    # The update helper's LaunchAgent: never the real launchd of the machine the tests run on
+    lclog = tmp_path / "launchctl.log"
+    _fake(bin_dir, "launchctl", f'echo "launchctl $*" >> "{lclog}"\n')
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path / "home"),
            "PRINTFARM_INSTALL_SOURCE": (ROOT / "packaging" / "docker").as_uri(),
            "PRINTFARM_ADDONS": "none",  # a test never fetches ffmpeg or OrcaSlicer from the internet
            "PRINTFARM_HOST_PORT": str(port), **extra_env}
+    env = {k: v for k, v in env.items() if v is not None}  # None in extra_env: not set at all
     (tmp_path / "home").mkdir(exist_ok=True)
     script = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text(encoding="utf-8")
+    if start:  # running, in a process group of its own, as a terminal would start it (for Ctrl-C)
+        p = subprocess.Popen(["sh", "-s", "--", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env=env, text=True, start_new_session=True)
+        p.stdin.write(script)
+        p.stdin.close()
+        return p
     return subprocess.run(["sh", "-s", "--", *args], input=script, env=env, capture_output=True, text=True, timeout=180)
 
 
@@ -567,11 +579,13 @@ def test_the_docker_installer_installs_from_a_usb_stick_with_no_internet(tmp_pat
         calls = (tmp_path / "docker.log").read_text(encoding="utf-8")
         assert f"load -i {stick}/printfarm-docker-9.9.9/printfarm-9.9.9-arm64.tar" in calls
         assert "tag printfarm:9.9.9 ghcr.io/graabror/printfarm:9.9.9" in calls
+        assert "tag printfarm:9.9.9 ghcr.io/graabror/printfarm:latest" in calls  # found by compose.yaml without a tag
         assert f"load -i {stick}/slicer/printfarm-slicer-2.0.0-arm64.tar" in calls
         assert "pull" not in calls.replace("--pull never", "") and "compose up -d slicer" in calls and "compose up -d printfarm" in calls
         assert (folder / "compose.yaml").read_bytes() == (ROOT / "packaging" / "docker" / "compose.ghcr.yaml").read_bytes()
         dotenv = (folder / ".env").read_text()
-        assert "PRINTFARM_TAG=9.9.9" in dotenv and f"PRINTFARM_HOST_PORT={port}" in dotenv and "COMPOSE_PROFILES=slicer" in dotenv
+        # No hold on the stick's version (operator 2026-12-22): a later update over the internet brings the newest
+        assert "PRINTFARM_TAG" not in dotenv and f"PRINTFARM_HOST_PORT={port}" in dotenv and "COMPOSE_PROFILES=slicer" in dotenv
         penv = (folder / "printfarm.env").read_text()
         assert "PRINTFARM_REQUIRE_LOGIN=all" in penv and "PRINTFARM_SLICER_URL=http://slicer:8091" in penv
         assert re.search(r"^PRINTFARM_SLICER_KEY=[0-9a-f]{64}$", penv, re.M)
@@ -728,7 +742,7 @@ def test_the_add_ons_file_is_the_bundles_orcaslicer_for_the_line():
 def test_a_second_install_from_a_newer_stick_moves_to_its_version(tmp_path):
     import hashlib
     """Kvalitet M1: a second --from found compose.yaml there already and died on an unset variable. Now it goes on,
-    and .env names the newer stick's version."""
+    and the newer stick's image is the one compose.yaml finds ("latest"); an old PRINTFARM_TAG hold is taken out."""
     srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -737,7 +751,8 @@ def test_a_second_install_from_a_newer_stick_moves_to_its_version(tmp_path):
         r = _run_installer(tmp_path, srv.server_address[1], {}, args=("--from", str(stick)))
         assert r.returncode == 0, r.stdout + r.stderr
         folder = tmp_path / "home" / "printfarm"
-        assert "PRINTFARM_TAG=9.9.9" in (folder / ".env").read_text()
+        assert "PRINTFARM_TAG" not in (folder / ".env").read_text()
+        (folder / ".env").write_text((folder / ".env").read_text() + "PRINTFARM_TAG=9.9.9\n")  # an old hold
         b = next(stick.glob("printfarm-docker-*"))
         for f in b.iterdir():  # the same stick, made again for version 9.9.10
             if f.is_file() and f.suffix in (".yaml", ".txt", "") and f.name != "SHA256SUMS":
@@ -754,10 +769,114 @@ def test_a_second_install_from_a_newer_stick_moves_to_its_version(tmp_path):
         b.rename(stick / "printfarm-docker-9.9.10")
         r = _run_installer(tmp_path, srv.server_address[1], {}, args=("--from", str(stick)))
         assert r.returncode == 0, r.stdout + r.stderr
-        assert "unbound" not in r.stderr and "PRINTFARM_TAG=9.9.10" in (folder / ".env").read_text()
+        assert "unbound" not in r.stderr and "PRINTFARM_TAG" not in (folder / ".env").read_text()  # the hold is gone
+        assert "tag printfarm:9.9.10 ghcr.io/graabror/printfarm:latest" in (tmp_path / "docker.log").read_text()
         assert "compose.yaml is here already and is left as it is." in r.stdout
     finally:
         srv.shutdown()
+
+
+def test_a_rerun_with_no_port_keeps_the_port_in_env_and_drops_an_old_hold(tmp_path):
+    """Kvalitet 2 M1, L1 (2026-12-22): run with no PRINTFARM_HOST_PORT, the line and the stick kept a pre-1.0.27
+    PRINTFARM_TAG (so "docker compose pull" fetched the old version again), and the stick moved printfarm to port 8000.
+    Now the port in .env stays and is checked, and a hold the run was not given is taken out with one line."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        r = _run_installer(tmp_path, port, {})
+        assert r.returncode == 0, r.stdout + r.stderr
+        folder = tmp_path / "home" / "printfarm"
+        (folder / ".env").write_text(f"PRINTFARM_HOST_PORT={port}\nPRINTFARM_TAG=1.0.26\nCOMPOSE_PROFILES=slicer\n")
+        r = _run_installer(tmp_path, port, {"PRINTFARM_HOST_PORT": None})  # the line, pasted again as it is
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (folder / ".env").read_text() == f"PRINTFARM_HOST_PORT={port}\nCOMPOSE_PROFILES=slicer\n"
+        assert "Removed PRINTFARM_TAG=1.0.26 from .env" in r.stdout and f"http://localhost:{port}" in r.stdout
+        (folder / ".env").write_text(f"PRINTFARM_TAG=1.0.20\nPRINTFARM_HOST_PORT={port}\n")
+        r = _run_installer(tmp_path, port, {"PRINTFARM_HOST_PORT": None, "PRINTFARM_TAG": "1.0.20"})  # asked for
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "PRINTFARM_TAG=1.0.20" in (folder / ".env").read_text() and "Removed" not in r.stdout
+
+        stick = tmp_path / "STICK"
+        _stick_bundle(stick, slicer=False)
+        r = _run_installer(tmp_path, port, {"PRINTFARM_HOST_PORT": None}, args=("--from", str(stick)))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (folder / ".env").read_text().splitlines() == [f"PRINTFARM_HOST_PORT={port}"]
+        assert "Removed PRINTFARM_TAG=1.0.20 from .env" in r.stdout and f"http://localhost:{port}" in r.stdout
+    finally:
+        srv.shutdown()
+
+
+def test_a_failed_run_leaves_env_as_it_was_and_a_bad_port_in_env_stops_it(tmp_path):
+    """Kvalitet 2 L1, N1 (2026-12-22): a hold taken out of .env before a damaged stick or a failed pull left an offline
+    machine with no image to start; .env now goes back as it was. A port in .env that is not a number stops the run
+    before anything changes, for the line and the stick alike (the last PRINTFARM_HOST_PORT line counts)."""
+    folder = tmp_path / "home" / "printfarm"
+    folder.mkdir(parents=True)
+    (folder / "printfarm.env").write_text("PRINTFARM_REQUIRE_LOGIN=all\n")
+    before = "PRINTFARM_HOST_PORT=8123\nPRINTFARM_TAG=1.0.26\n"
+    (folder / ".env").write_text(before)
+    r = _run_installer(tmp_path, 0, {"PRINTFARM_HOST_PORT": None, "FAKE_PULL_FAIL": "1"})  # the line, offline
+    assert r.returncode != 0 and "Could not fetch the image" in r.stderr
+    assert (folder / ".env").read_text() == before and not (folder / ".env.before-install").exists()
+    assert "Removed" not in r.stdout
+    stick = tmp_path / "STICK"
+    _stick_bundle(stick, slicer=False)
+    (stick / "printfarm-docker-9.9.9" / "printfarm.env").write_text("changed\n")  # a damaged stick
+    r = _run_installer(tmp_path, 0, {"PRINTFARM_HOST_PORT": None}, args=("--from", str(stick)))
+    assert r.returncode != 0 and "missing or damaged" in r.stderr
+    assert (folder / ".env").read_text() == before and not (folder / ".env.before-install").exists()
+
+    bad = "PRINTFARM_HOST_PORT=8123\nPRINTFARM_HOST_PORT=80 80\nPRINTFARM_TAG=1.0.26\n"
+    (folder / ".env").write_text(bad)
+    for args in ((), ("--from", str(stick))):
+        r = _run_installer(tmp_path, 0, {"PRINTFARM_HOST_PORT": None}, args=args)
+        assert r.returncode != 0 and "PRINTFARM_HOST_PORT in .env is not a number: 80 80." in r.stderr, r.stderr
+        assert (folder / ".env").read_text() == bad and "load" not in (tmp_path / "docker.log").read_text()
+
+
+def test_ctrl_c_before_the_image_is_in_place_leaves_env_as_it_was(tmp_path):
+    """Kvalitet 2 L1 (2026-12-22): Ctrl-C during the pull left .env without its hold and no image to start."""
+    import signal
+    import time
+    folder = tmp_path / "home" / "printfarm"
+    folder.mkdir(parents=True)
+    (folder / "printfarm.env").write_text("PRINTFARM_REQUIRE_LOGIN=all\n")
+    before = "PRINTFARM_HOST_PORT=8123\nPRINTFARM_TAG=1.0.26\n"
+    (folder / ".env").write_text(before)
+    hang = tmp_path / "pulling"
+    p = _run_installer(tmp_path, 0, {"PRINTFARM_HOST_PORT": None, "FAKE_PULL_HANG": str(hang)}, start=True)
+    try:
+        for _ in range(300):
+            if hang.exists():
+                break
+            time.sleep(0.1)
+        assert hang.exists(), p.stderr.read() if p.poll() is not None else "the pull never started"
+        assert "PRINTFARM_TAG" not in (folder / ".env").read_text()  # taken out for the pull
+        os.killpg(p.pid, signal.SIGINT)
+        p.wait(timeout=90)
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+    assert p.returncode != 0
+    assert (folder / ".env").read_text() == before and not (folder / ".env.before-install").exists()
+
+
+def test_the_windows_line_keeps_the_port_and_drops_an_old_hold_as_the_mac_line_does():
+    """The same two rules in install-docker.ps1 (no PowerShell on the test machine: read only)."""
+    ps1 = (ROOT / "packaging" / "docker" / "install-docker.ps1").read_text(encoding="utf-8")
+    sh = (ROOT / "packaging" / "docker" / "install-docker.sh").read_text(encoding="utf-8")
+    keep = ps1.index("if (-not $env:PRINTFARM_HOST_PORT)")
+    assert keep < ps1.index("$stick = Stick-Files $from $port")
+    assert "PRINTFARM_HOST_PORT in .env is not a number: $v." in ps1 and "is not a number: $P." in sh
+    assert "if ($l -and ($from -or -not $env:PRINTFARM_TAG))" in ps1
+    assert "finally {\n  Restore-Env" in ps1 and "trap 'restore_env; exit 130' INT TERM HUP" in sh
+    assert "\nENV_KEEP= OLD_TAG_GONE=" in sh
+    for words in ("Removed PRINTFARM_TAG=", "from .env: printfarm is no longer held at version", ".before-install"):
+        assert words in ps1 and words in sh
+    # .env goes back on a failure until the image is in place: after the stick's image and after the pull
+    assert ps1.index("$slicerAdded = Stick-Images $stick\n    Env-Done") and "'Is this machine online?') }\n    Env-Done" in ps1
+    assert "    stick_images\n    env_done" in sh and '"Is this machine online?"\n    env_done' in sh
 
 
 def test_docker_desktop_for_linux_gets_login_required_too(tmp_path):
@@ -978,7 +1097,7 @@ def test_add_ons_that_do_not_fit_in_docker_are_left_out_and_the_installation_is_
                            args=("--from", str(stick)))
         assert r.returncode == 0, r.stdout + r.stderr
         calls = (tmp_path / "docker.log").read_text(encoding="utf-8")
-        assert "--pull never --network none --entrypoint df ghcr.io/graabror/printfarm:9.9.9 -Pk /" in calls
+        assert "--pull never --network none --entrypoint df ghcr.io/graabror/printfarm:latest -Pk /" in calls  # the stick image, named "latest" too
         assert calls.index("--entrypoint df") < calls.index("compose up -d printfarm")
         assert "orcaslicer-arm64.tar" not in calls and "compose up -d orca-gui" not in calls
         assert "The full OrcaSlicer is left out: Docker has 2.9 GB free, and the add-ons chosen need about 4.9 GB." in r.stdout

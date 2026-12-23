@@ -143,6 +143,7 @@ docker compose up -d</code></pre>
     <button type="submit" class="btn">{{ t('update.usb') }}</button>
   </form>
   {% else %}<p class="muted small">{{ t('update.usb_off') }}</p>{% endif %}
+  {% if desktop %}<p class="muted small">{{ t('update.desktop_pin') }}</p>{% endif %}
   {% if found %}
   <ul>{% for f in found %}<li><code>{{ f.file }}</code>{% if f.error %} <span class="chip bad">{{ f.error }}</span>{% else %} <span class="chip ok">{{ t('update.signed') }}</span>{% endif %}</li>{% endfor %}</ul>
   {% endif %}

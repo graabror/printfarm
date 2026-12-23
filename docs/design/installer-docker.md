@@ -177,6 +177,14 @@ the stick, as its terms do not allow it to be passed on (S5); the first account 
 changed (S7); Windows keeps the data in a Docker volume (S8); the old file names stay for one release (S9); no code
 signing for now (S10); the order is Linux, Mac, Windows (S11).
 
+**Status 2026-12-22.** The table and the decisions above are the plan of 2026-12-11; some of it changed later. The
+Mac and Windows installers were built in 1.0.22–1.0.26, and a stick install has been run on a real Mac and a real
+Windows PC. Login is two questions, from outside and on the local network, with Login required by default under
+Docker Desktop (1.0.22). The installers offer the camera add-on, also under Docker Desktop (1.0.22). Docker Desktop's
+own installer can go on a stick for one Mac or Windows PC when asked (default no); the stick for any computer has none
+(1.0.25). `printfarm-installer.sh` is kept, not dropped after one release. The steps as they are now:
+[install-usb.md](../operations/install-usb.md) and [install-linux.md](../operations/install-linux.md).
+
 The stick keeps the layout the stick tool writes (`printfarm-docker-<version>/`, `docker/`, `slicer/`,
 `third-party/`), so that the checks the installer already makes on it are reused. The stick tool asks which
 machines the stick is for (all by default), and then for the add-ons.

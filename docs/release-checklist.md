@@ -23,7 +23,7 @@ Done in the same commit as the change, not afterwards.
 
 | Change | Update |
 |---|---|
-| A page, button or menu name (`app/web/i18n/en.json`, templates) | `app/web/help/user-guide.md`; the feature document; `packaging/usb/guide.html` if it names it; `nb.json` and `uk.json` in the translation round before the release |
+| A page, button or menu name (`app/web/i18n/en.json`, templates) | `app/web/help/user-guide.md`; the feature document; `packaging/usb/guide.html` if it names it; `uk.json` in the translation round before the release |
 | What a function does (start, queue, hold, files, stock …) | The feature document; `app/web/help/user-guide.md` if a user notices; `glossary.md` if a word changes meaning; a changelog fragment (`changelog.d/`) |
 | Something is removed | Every document that names it (search for the name); unused texts in the language files; the feature document says "Removed" with the date |
 | A setting (environment variable) is added, removed or gets a new default | `operations/configuration.md`; both `printfarm.env` examples (`packaging/docker/`, `packaging/deb/files/`); `docker.md` or `deb.md` when they show it |
@@ -57,7 +57,7 @@ These run with every test run, so a mismatch is found when it is made:
 
 - **`tests/test_docs_consistency.py`:** every setting in the code is in `configuration.md` and the other way round; every "Settings › X" in the current documents is a page in the settings menu; every bold name in the user guide is a text the app has; the version is the same in the app, the package, the README and the changelog.
 - **`tests/test_docs_links.py`:** every relative link points at a file that exists.
-- **`tests/test_design.py`:** the design rules, the 24-hour clock, help texts of at most 140 characters, and the three language files have the same keys.
+- **`tests/test_design.py`:** the design rules, the 24-hour clock, help texts of at most 140 characters, and every key in `uk.json` is also in `en.json`.
 
 What no test can check is whether a text is easy to understand. That is the list for a person below.
 
@@ -125,7 +125,7 @@ Everything above, and:
 - [ ] Walk through every page in the simulator with the user guide next to it, on a PC and on a phone (the design test)
 - [ ] Install from the built packages the way the guides say: `printfarm-install-linux.sh` online and from a USB stick it made (option 2), `printfarm-deb-installer.sh`, and `docker compose` from the image file. The stick without a network
 - [ ] Update from the previous public version with the signed package, and restore a backup from it
-- [ ] The release page has the 20 files: `printfarm-install-linux.sh`, `printfarm-installer.sh` (the same file under its old name, for one release), `printfarm-deb-installer.sh`, `Printfarm-guide.pdf`, `printfarm-stick.sh`, `printfarm-stick.ps1`, `printfarm-stick-mac.zip`, `printfarm-stick-windows.zip`, `SHA256SUMS`, `SHA256SUMS.sig`, `SHA256SUMS.sshsig`, the four `printfarm-update-…` files, the two `.deb` with their `.sha256`, and `printfarm-docker-<version>.tar.gz` (the README and the guide link to the stick zips)
+- [ ] The release page has the 20 files: `printfarm-install-linux.sh`, `printfarm-installer.sh` (the same file under its old name, kept so that old links and printed guides still work), `printfarm-deb-installer.sh`, `Printfarm-guide.pdf`, `printfarm-stick.sh`, `printfarm-stick.ps1`, `printfarm-stick-mac.zip`, `printfarm-stick-windows.zip`, `SHA256SUMS`, `SHA256SUMS.sig`, `SHA256SUMS.sshsig`, the four `printfarm-update-…` files, the two `.deb` with their `.sha256`, and `printfarm-docker-<version>.tar.gz` (the README and the guide link to the stick zips)
 - [ ] `SHA256SUMS` on the release page is signed: `python3 packaging/release.py sign-sums upload/SHA256SUMS` made `SHA256SUMS.sig` and `SHA256SUMS.sshsig`, and `python3 packaging/release.py verify-sums upload/SHA256SUMS` says OK for every file
 - [ ] `compat-matrix.md` and `release-1.0.md` say what is tested on real printers, what is assumed and what is read-only
 - [ ] `THIRD_PARTY.md` matches the locked dependencies and the images; no third-party image is inside our packages

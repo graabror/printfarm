@@ -15,10 +15,18 @@ writes ``updates/approved/request.json``. A helper outside the app (``printfarm-
 Docker, ``printfarm-updater.service`` for .deb) checks the package again with ``printfarm update-verify``,
 installs, waits for the app to answer, and rolls back to the previous version and the copy if it does not. The
 result is written to ``updates/status.json``, which the app shows.
+
+Docker Desktop on a Mac or a Windows PC (``printfarm-update-desktop`` and ``.ps1``, set up by the installers): the
+container sees no USB stick there, so "Check USB stick" writes ``updates/approved/usb.json`` with an id, and the
+helper copies the update files for this processor from the sticks into ``updates/usb/`` and answers in
+``updates/usb/done.json`` with the same id. The helper says it is there in ``updates/helper.json``
+(``{"desktop": 1}``); only then does an installation set up from ghcr.io (``PRINTFARM_UPDATE_MODE=pull``) take
+packages.
 """
 from __future__ import annotations
 
 import base64
+import calendar
 import io
 import hashlib
 import json
@@ -109,6 +117,10 @@ def public_key() -> Any:
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(PUBLIC_KEY))
 
 
+MAX_MEMBERS = 16  # release.json, release.sig and the payloads: a package has three
+MAX_META = 1 << 20  # release.json and release.sig
+
+
 def inspect(path: Path, key: Any = None) -> Dict[str, Any]:
     """Checks the signature and checksums. Gives the content of ``release.json``. Raises ``UpdateError``."""
     from cryptography.exceptions import InvalidSignature
@@ -120,12 +132,15 @@ def inspect(path: Path, key: Any = None) -> Dict[str, Any]:
     except (OSError, tarfile.TarError):
         raise UpdateError(Msg("update.err.format")) from None
     with t:
+        # Read before the signature is checked, so bounded: a few plain members, small metadata (second opinion G7)
         members = {}
-        for m in t.getmembers():
-            if not m.isfile() or not NAME.match(m.name) or m.name in members:
+        for m in t:
+            if (len(members) >= MAX_MEMBERS or not m.isfile() or m.sparse is not None or not NAME.match(m.name)
+                    or m.name in members):
                 raise UpdateError(Msg("update.err.format"))
             members[m.name] = m
-        if "release.json" not in members or "release.sig" not in members:
+        if "release.json" not in members or "release.sig" not in members \
+                or members["release.json"].size > MAX_META or members["release.sig"].size > MAX_META:
             raise UpdateError(Msg("update.err.format"))
         raw = t.extractfile(members["release.json"]).read()  # type: ignore[union-attr]
         sig = t.extractfile(members["release.sig"]).read()  # type: ignore[union-attr]
@@ -192,6 +207,74 @@ class UpdateStore:
         # before installation (update-verify --request).
         self._inspected: Dict[str, Tuple[Tuple[int, int], Any]] = {}
 
+    # --- Docker Desktop (Mac, Windows): the helper on the computer reads the USB stick ------------------------
+    def desktop(self) -> bool:
+        """Has the helper for Docker Desktop said that it is there (``updates/helper.json``)?"""
+        try:
+            d = json.loads((self.root / "helper.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(d, dict) and isinstance(d.get("desktop"), int) and d["desktop"] >= 1
+
+    @property
+    def usb_in(self) -> Path:
+        return self.root / "usb"
+
+    def ask_usb(self, user: str) -> str:
+        """Asks the helper to copy the update files from the USB sticks into ``updates/usb``. Returns the id the
+        helper answers with."""
+        self._mk()
+        rid = os.urandom(8).hex()
+        req = {"id": rid, "by": user, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        tmp = self.approved / "usb.json.part"
+        tmp.write_text(json.dumps(req), encoding="utf-8")
+        os.replace(tmp, self.approved / "usb.json")
+        return rid
+
+    def usb_answer(self, rid: str) -> Optional[Dict[str, Any]]:
+        """The helper's answer to the request ``rid``, or None while it has not answered."""
+        try:
+            d = json.loads((self.usb_in / "done.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return d if isinstance(d, dict) and d.get("id") == rid else None
+
+    def cancel_usb(self, rid: str) -> None:
+        """Withdraws the request ``rid``, but not a newer one that took its place (a second click, another admin)."""
+        req = self.approved / "usb.json"
+        try:
+            d = json.loads(req.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(d, dict) and d.get("id") == rid:
+            req.unlink(missing_ok=True)
+
+    def installing(self, max_age_s: float = 1800.0) -> bool:
+        """True while the helper says an install runs (status.json "running", written within ``max_age_s``): it
+        then reads no USB stick until it is done. An older "running" is from a helper that was stopped."""
+        st = self.status() or {}
+        if st.get("state") != "running":
+            return False
+        try:
+            at = calendar.timegm(time.strptime(str(st.get("at")), "%Y-%m-%dT%H:%M:%SZ"))
+        except (TypeError, ValueError):
+            return False
+        return time.time() - at < max_age_s
+
+    def take_usb(self, key: Any = None) -> List[Dict[str, Any]]:
+        """Checks what the helper copied from the stick, like a stick on Linux, and empties ``updates/usb``."""
+        try:
+            return self.scan_usb(key, dirs=[self.usb_in])
+        finally:
+            # The helper empties the folder at its next copy too, so a file the app may not remove is no harm
+            if self.usb_in.is_dir() and not self.usb_in.is_symlink():
+                for p in self.usb_in.iterdir():
+                    if p.is_file() or p.is_symlink():
+                        try:
+                            p.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
     def _mk(self) -> None:
         for d in (self.staged, self.approved):
             d.mkdir(parents=True, exist_ok=True)
@@ -214,10 +297,10 @@ class UpdateStore:
         os.replace(tmp, dest)
         return {**info, "file": name}
 
-    def scan_usb(self, key: Any = None) -> List[Dict[str, Any]]:
+    def scan_usb(self, key: Any = None, dirs: Optional[Iterable[Path]] = None) -> List[Dict[str, Any]]:
         """Looks for ``printfarm-update/*.tar`` (or packages directly in the folder) on mounted USB sticks."""
         found: List[Dict[str, Any]] = []
-        for base in self.usb_dirs:
+        for base in (self.usb_dirs if dirs is None else list(dirs)):
             cands: List[Path] = []
             for pattern in ("printfarm-update-*.tar", "*/printfarm-update-*.tar", "*/printfarm-update/printfarm-update-*.tar",
                             "*/*/printfarm-update/printfarm-update-*.tar", "printfarm-update/printfarm-update-*.tar"):

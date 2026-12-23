@@ -438,6 +438,10 @@ def bundle_files(folder: Path, tag: str) -> None:
     for name in ("printfarm-update", "printfarm-update.path", "printfarm-update.service"):
         shutil.copy2(HERE / ("files" if name == "printfarm-update" else "systemd") / name, folder / name)
     (folder / "printfarm-update").chmod(0o755)
+    # The update helper for Docker Desktop, which install-docker.sh and .ps1 set up from here (docs/operations/update.md)
+    for name in ("printfarm-update-desktop", "printfarm-update-desktop.ps1"):
+        shutil.copy2(HERE / "files" / name, folder / name)
+    (folder / "printfarm-update-desktop").chmod(0o755)
     (folder / "slicer.txt").write_text(slicer_txt(), encoding="utf-8")
     (folder / "ffmpeg.txt").write_text(ffmpeg_txt(), encoding="utf-8")
     sums = [f"{deb.sha256(p)}  {p.name}" for p in sorted(folder.iterdir())

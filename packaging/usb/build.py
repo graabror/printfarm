@@ -8,7 +8,7 @@ The result goes to ``dist/usb-<version>/``:
 | File | What |
 |---|---|
 | ``printfarm-install-linux.sh`` | printfarm in Docker on Linux, with the stick maker inside (option 2) |
-| ``printfarm-installer.sh`` | the same file under its old name, for one release (old links and guides) |
+| ``printfarm-installer.sh`` | the same file under its old name, kept so that old links and guides work |
 | ``printfarm-deb-installer.sh`` | printfarm without Docker: the .deb for amd64 and arm64 inside |
 | ``Printfarm-guide.pdf`` | the guide, to read or print (made with Google Chrome if it is installed) |
 | ``Printfarm-guide.html`` | the same guide as a web page |
@@ -43,7 +43,7 @@ MARKER = b"__PAYLOAD_BELOW__\n"
 STICK_MARKER = "__STICK_TOOL_BELOW__\n"
 LINUX = "printfarm-install-linux.sh"
 DEB = "printfarm-deb-installer.sh"
-# The old name, kept for one release so that old links ("releases/latest/download/printfarm-installer.sh") and printed
+# The old name, kept (operator 2026-12-22) so that old links ("releases/latest/download/printfarm-installer.sh") and printed
 # guides still work: the same bytes as printfarm-install-linux.sh, which accepts the old options.
 OLD = "printfarm-installer.sh"
 CHROME = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser")

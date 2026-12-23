@@ -37,7 +37,7 @@ Found while making them:
 
 - **Nozzles:** the farm reports only 0.6 mm on P1S and P2S, so there are no 0.4 mm variants for them. The nozzle on each test printer is checked before the first start.
 - **Material:** the two-colour files are PLA in both slots. Step 4.3 (two materials on the H2S) uses the H2S file with whatever two materials are loaded; the app's material check then says what does not match.
-- **XL 2T:** OrcaSlicer has no profile for it. From the version after beta.10.237 the app slices it with the XL 5T profile, using head 1. When that version is on the VM, the cube is sliced for XL 2T and step 6.4 gets one more line: a file the app has sliced.
+- **XL 2T:** OrcaSlicer has no profile for it, so the app slices it with the XL 5T profile, using head 1. Before the visit, slice the cube for XL 2T in the app that runs the farm, so step 6.4 gets one more line: a file the app has sliced.
 
 ## Order of the day
 

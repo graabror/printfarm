@@ -1,4 +1,4 @@
-<!-- translated from docs/operations/install-linux.md at a60b95dccca6 -->
+<!-- translated from docs/operations/install-linux.md at 2689a0e944ff -->
 # Встановлення на Linux: комп'ютер printfarm має інтернет
 
 **Для:** ПК або Raspberry Pi 4 чи 5 з інтернетом, на якому працюватиме printfarm.
@@ -83,7 +83,7 @@
 
 До наступного випуску той самий файл є на сторінці випуску й під старою назвою `printfarm-installer.sh`, тож старі посилання й надруковані посібники ще працюють.
 
-**Без Docker:** `printfarm-deb-installer.sh` установлює printfarm з пакета `.deb`, нічого не завантажує й не має доповнень ([deb.md](../../operations/deb.md)).
+**Без Docker:** `printfarm-deb-installer.sh` установлює printfarm з пакета `.deb`, нічого не завантажує й не має доповнень ([deb.md](../../operations/deb.md)). Для зображень камери з принтерів X1, H2 і P2S додайте потім ffmpeg командою `sudo apt install ffmpeg` ([deb.md](../../operations/deb.md), «The camera add-on»).
 
 ## Подальші дії
 

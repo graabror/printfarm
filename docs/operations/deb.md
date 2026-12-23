@@ -7,13 +7,13 @@ The package is available for **amd64** (ordinary PCs and servers) and **arm64** 
 Made for:
 - Ubuntu 24.04 and 26.04
 - Debian 12 and 13
-- Raspberry Pi OS 64-bit (bookworm)
+- Raspberry Pi OS 64-bit, bookworm or newer (based on Debian 12 or 13)
 
 The package needs glibc 2.28 or newer. 32-bit Pi OS is not supported.
 
 ## Install with printfarm-deb-installer.sh
 
-`printfarm-deb-installer.sh` is on the release page: a shell script with the `.deb` packages for amd64 and arm64 inside. It installs printfarm, or updates it, and fetches nothing from the network. It has no add-ons: automatic slicing needs printfarm in Docker. For a machine without internet, copy it to the top of a USB stick yourself; the stick maker makes only sticks for printfarm in Docker.
+`printfarm-deb-installer.sh` is on the release page: a shell script with the `.deb` packages for amd64 and arm64 inside. It installs printfarm, or updates it, and fetches nothing from the network. It has no add-ons: automatic slicing needs printfarm in Docker, and for the camera pictures from X1, H2 and P2S printers you add ffmpeg yourself ("The camera add-on" below). For a machine without internet, copy it to the top of a USB stick yourself; the stick maker makes only sticks for printfarm in Docker.
 
 ```bash
 sudo sh /media/*/*/printfarm-deb-installer.sh
@@ -107,7 +107,15 @@ Export the setup:
 sudo printfarm export-config /var/lib/printfarm/setup.json --with-secrets
 ```
 
-## The camera add-on: live view
+## The camera add-on: ffmpeg and live view
+
+The camera pictures from X1, H2 and P2S printers need the program ffmpeg; P1 and A1 printers do not. The `.deb` does not bring it. On a machine with internet, install Linux's own package, which Linux's updates keep up to date:
+
+```bash
+sudo apt install ffmpeg
+```
+
+Without internet, put an ffmpeg file on the machine by hand and point `PRINTFARM_FFMPEG` in `/etc/printfarm/printfarm.env` at it, then restart. The app uses `PRINTFARM_FFMPEG` when it is set, and otherwise `ffmpeg` on the path. Settings › Add-ons shows whether it found one, and its version ([camera-addon.md](../features/camera-addon.md)).
 
 Live view ([camera-addon.md](../features/camera-addon.md), "Live view") sends each viewer a stream of JPEG pictures over one HTTP connection that stays open while the view is live (at most 5 minutes at a time).
 
@@ -139,6 +147,8 @@ sudo apt install ./printfarm_<new version>_<architecture>.deb
 ```
 
 Keep the previous `.deb`. You need it if you have to roll back.
+
+An update can also be installed from the app, Settings › Update, with the signed update file ([update.md](update.md), "Update from the app"). "Check USB stick" there is off until you remove the `#` in front of `PRINTFARM_UPDATE_DIRS=/media` in `/etc/printfarm/printfarm.env` and restart.
 
 ## Roll back
 

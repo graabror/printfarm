@@ -1,0 +1,583 @@
+#!/bin/sh
+# Update helper for printfarm in Docker Desktop on a Mac (docs/operations/update.md, "A Mac or a Windows PC").
+# The Windows PC has the same in printfarm-update-desktop.ps1. install-docker.sh sets it up in printfarm's folder
+# (~/printfarm) and runs "printfarm-update-desktop install", which adds a LaunchAgent for this user: launchd starts
+# this file when the app writes a request under data/updates/approved, and every 30 seconds. It runs as the user,
+# who runs Docker Desktop anyway; it needs neither root nor sudo.
+#
+# What the app asks for (app/updates.py):
+# - approved/usb.json: "Check USB stick". The container sees no USB stick on a Mac, so this copies the update file
+#   for this processor (printfarm-update/printfarm-update-<version>-docker-<arch>.tar) from each stick under /Volumes
+#   into data/updates/usb/, and answers in data/updates/usb/done.json. A slicer file on the stick (slicer/ or
+#   printfarm-update/, printfarm-slicer-<version>-<arch>.tar) is kept beside this file in .update-work/, where the
+#   app cannot write, for the slicer switch after the update, and the OrcaSlicer AppImage beside it goes to
+#   slicer-data/. The app then checks the update file's signature, as for an upload.
+# - approved/request.json: "Install", as printfarm-update on Linux:
+#   1. Asks the running app which package was approved: printfarm update-verify --request
+#   2. Copies the package into .update-work/ and has a new container from the image that runs, without a network,
+#      check that copy (signature, checksum, setup, processor, version)
+#   3. Loads the new image, names it ghcr.io/graabror/printfarm:<tag> and :latest (the image the one before had
+#      is kept as :previous), takes a PRINTFARM_TAG out of .env, and restarts printfarm. Nothing holds the version
+#      afterwards: docker compose pull and the install line bring the newest, as after an install from a stick
+#   4. Waits up to 2 minutes for the new container to become "healthy"
+#   5. Otherwise: :latest back on the previous image, the previous .env, and a restore from the copy the app took
+#      before the approval
+#   Then the slicer, as on Linux: switched to the one the new version is pinned to, from the stick's slicer file.
+# - approved/slicer.json: "Update the slicer" or "Go back" under Settings › Slicing.
+# The results go to data/updates/status.json and slicer-status.json, which the app shows.
+#
+# Everything under data/ can be written by the app, so nothing there is trusted: the answer from the app is read as
+# plain values, links are refused, and the package that is installed is the copy that was checked.
+set -eu
+# Docker Desktop puts docker in /usr/local/bin, or in ~/.docker/bin with its "User" install of the command line tools
+PATH="$PATH:/usr/local/bin:/opt/homebrew/bin:${HOME:-/nonexistent}/.docker/bin:/Applications/Docker.app/Contents/Resources/bin"
+export PATH
+DIR="${PRINTFARM_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+cd "$DIR"
+REALDIR=$(pwd -P)  # printfarm's folder as it really is; the app cannot write it
+# mv onto a link to a folder renames over the link, never into the folder: -h on macOS, -T with GNU (the tests)
+case "$(uname -s)" in Darwin) MVT=-h ;; *) MVT=-T ;; esac
+LABEL=printfarm.update
+IMG=ghcr.io/graabror/printfarm
+SIMG=ghcr.io/graabror/printfarm-slicer
+VOLUMES=${PRINTFARM_USB_ROOT:-/Volumes}  # another folder only for the tests
+WORK="$DIR/.update-work"
+
+if [ "${1:-}" = install ]; then
+  # One-time setup, by install-docker.sh: a LaunchAgent for this user. A second run replaces it.
+  [ "$(uname -s)" = Darwin ] || { echo "printfarm-update-desktop: install is for a Mac. Linux uses printfarm-update." >&2; exit 1; }
+  mkdir -p "$HOME/Library/LaunchAgents" "$DIR/data/updates/approved"
+  PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+  cat > "$PLIST.part" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/sh</string><string>$DIR/printfarm-update-desktop</string></array>
+  <key>EnvironmentVariables</key><dict><key>PRINTFARM_DIR</key><string>$DIR</string></dict>
+  <key>WatchPaths</key><array><string>$DIR/data/updates/approved</string></array>
+  <key>StartInterval</key><integer>30</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$DIR/update-helper.log</string>
+  <key>StandardErrorPath</key><string>$DIR/update-helper.log</string>
+</dict>
+</plist>
+EOF
+  mv "$PLIST.part" "$PLIST"
+  launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  echo "printfarm-update-desktop: set up for $DIR"
+  exit 0
+fi
+if [ "${1:-}" = uninstall ]; then
+  launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
+  rm -f "$HOME/Library/LaunchAgents/$LABEL.plist"
+  echo "printfarm-update-desktop: removed"
+  exit 0
+fi
+
+UPD=data/updates
+# Everything under data/ can be swapped by the app at any time, a folder for a link included. So every write and
+# delete there goes through in_dir: it goes into the folder, checks that it is the real one inside printfarm's folder
+# (pwd -P), and works with names relative to it from then on; a swap after that no longer changes where it writes.
+in_dir() {  # in_dir <folder under printfarm's folder> <command...>
+  _d=$1; shift
+  ( cd "$_d" 2>/dev/null && [ "$(pwd -P)" = "$REALDIR/$_d" ] && "$@" )
+}
+put() {  # put <name> <text>: written in .update-work, where the app cannot reach, then renamed over <name>
+  [ ! -L "$1" ] || rm -f "$1"  # a link is removed, never followed
+  [ ! -d "$1" ] || return 1
+  _t=$(mktemp "$WORK/put.XXXXXX") || return 1
+  printf '%s\n' "$2" > "$_t" && chmod 0644 "$_t" && mv -f $MVT "$_t" "$1" || { rm -f "$_t"; return 1; }
+}
+rm_req() { in_dir "$UPD/approved" rm -f "$1" || true; }  # rm_req <name under approved/>
+# A request is read only when it is a plain file, only its first 4 KiB, and for at most 2 seconds: the app could put
+# something that never ends (a FIFO) there after the check
+read_req() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 0
+  _o=$(mktemp "$WORK/req.XXXXXX") || return 0
+  head -c 4096 "$1" > "$_o" 2>/dev/null &
+  _p=$!
+  ( /bin/sleep 2; kill "$_p" 2>/dev/null ) >/dev/null 2>&1 &
+  _w=$!
+  wait "$_p" 2>/dev/null || true
+  kill "$_w" 2>/dev/null || true
+  cat "$_o"; rm -f "$_o"
+}
+REQ="$UPD/approved/request.json"
+SLREQ="$UPD/approved/slicer.json"
+USBREQ="$UPD/approved/usb.json"
+for p in data "$UPD" "$UPD/approved" "$REQ" "$SLREQ" "$USBREQ" "$UPD/staged" "$UPD/slicer-hold" "$UPD/usb"; do
+  if [ -L "$p" ]; then
+    echo "printfarm-update-desktop: $DIR/$p is a link. Nothing is done." >&2
+    exit 1
+  fi
+done
+[ -d "$UPD" ] || exit 0
+
+# Tells the app what this helper can do (data/updates/helper.json). Written at every run, not read: the app could put
+# something there that never ends (a FIFO).
+mark_helper() {
+  in_dir "$UPD" put helper.json '{"slicer": 1, "desktop": 1}' || true
+}
+mkdir -p "$WORK" && chmod 0755 "$WORK"  # put and read_req work in it
+mark_helper
+[ -f "$REQ" ] || [ -f "$SLREQ" ] || [ -f "$USBREQ" ] || exit 0
+
+# One at a time: a lock beside this file, where the app cannot write. One left by a run that was stopped is taken over.
+LOCK="$DIR/.update-lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then exit 0; fi
+  rm -rf "$LOCK"
+  mkdir "$LOCK" 2>/dev/null || exit 0
+fi
+echo $$ > "$LOCK/pid"
+STAGE=""
+trap 'rm -rf "$LOCK"; [ -z "$STAGE" ] || rm -rf "$STAGE"' EXIT
+mkdir -p "$WORK"
+chmod 0755 "$WORK"
+
+VERSION=unknown
+# Without docker nothing can be installed, so say so where the app shows it; a stick can still be read (uname)
+if ! command -v docker >/dev/null 2>&1; then
+  NODOCKER="The update helper found no docker command (looked in $PATH). Is Docker Desktop installed with its command line tools? Nothing has been changed."
+  echo "printfarm-update-desktop: $NODOCKER" >&2
+else
+  NODOCKER=""
+fi
+case "$(docker info --format '{{.Architecture}}' 2>/dev/null || uname -m)" in
+  x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) ARCH=unknown ;;
+esac
+
+json_write() { in_dir "$UPD" put "$1" "$2" || true; }  # json_write <name under data/updates> <json>
+clean() { printf '%s' "$1" | tr -d '"\\' | tr '\n' ' ' | cut -c1-400; }
+
+status() {
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  echo "printfarm-update-desktop: $1 $VERSION $2"
+  json_write status.json "{\"state\": \"$1\", \"version\": \"$VERSION\", \"at\": \"$at\", \"detail\": \"$(clean "$2")\"}"
+}
+
+# Copies a file the app can write into .update-work, which the app cannot reach. GNU dd opens it without following a
+# link (O_NOFOLLOW); the dd of macOS cannot, so there the file is refused when it is a link before or after the copy.
+# Nothing over 2 GiB. What is copied is what is checked and installed, whatever the file was.
+safe_copy() {
+  rm -f "$2"
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  if dd if=/dev/null of=/dev/null iflag=nofollow status=none 2>/dev/null; then
+    dd if="$1" of="$2" iflag=nofollow bs=1M count=2049 status=none 2>/dev/null || return 1
+  else
+    dd if="$1" of="$2" bs=1048576 count=2049 2>/dev/null || return 1
+  fi
+  [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  [ "$(wc -c < "$2")" -le 2147483648 ] || return 1
+  chmod 0644 "$2"
+}
+
+private_dir() { d=$(mktemp -d "$WORK/$1.XXXXXX") || return 1; chmod 0755 "$d"; printf '%s\n' "$d"; }
+
+# --- "Check USB stick" -------------------------------------------------------------------------------------------
+# Limits for one check, before any signature is checked: a stick cannot fill the disk (operator 2026-12-23)
+USB_MAX_FILES=4 USB_MAX_OTHER=20 ROOM_SPARE_MB=2048
+room_for() {  # room_for <file>: is there room for it and 2 GiB more on printfarm's disk?
+  _mb=$(( $(wc -c < "$1") / 1048576 + ROOM_SPARE_MB ))
+  _free=$(df -Pk "$REALDIR" 2>/dev/null | awk 'NR == 2 {print int($4 / 1024)}')
+  [ -n "$_free" ] && [ "$_free" -gt "$_mb" ]
+}
+usb_scan() {
+  RID=$(read_req "$USBREQ" | sed -n 's/.*"id": *"\([0-9a-f]\{1,64\}\)".*/\1/p' | head -n 1)
+  rm_req usb.json
+  [ -n "$RID" ] || return 0
+  if [ -e "$UPD/usb" ] && { [ -L "$UPD/usb" ] || [ ! -d "$UPD/usb" ]; }; then return 0; fi
+  mkdir -p "$UPD/usb" 2>/dev/null || return 0
+  # Nothing is deleted there: the app empties the folder when it has read it (UpdateStore.take_usb)
+  sticks=0 files=0 nother=0 other="" slicer="" detail=""
+  for vol in "$VOLUMES"/*; do
+    # The Mac's own disk is a link under /Volumes; a stick is a folder
+    [ -d "$vol" ] && [ ! -L "$vol" ] || continue
+    sticks=$((sticks + 1))
+    for f in "$vol"/printfarm-update/printfarm-update-*.tar "$vol"/printfarm-update-*.tar; do
+      [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "$(dirname "$f")" ] || continue
+      n=$(basename "$f")
+      case "$n" in *[!A-Za-z0-9._+~-]*) continue ;; esac
+      case "$n" in
+        printfarm-update-*-docker-"$ARCH".tar) ;;
+        *) nother=$((nother + 1)); [ "$nother" -gt "$USB_MAX_OTHER" ] || other="$other $n"; continue ;;
+      esac
+      if [ "$files" -ge "$USB_MAX_FILES" ]; then detail="Only the first $USB_MAX_FILES update files were taken."; continue; fi
+      if ! room_for "$f"; then detail="Not enough free room on this computer's disk for $n."; continue; fi
+      # Into .update-work first, then moved into the app's folder: a move replaces a link there instead of following it
+      if safe_copy "$f" "$WORK/usb.part" && in_dir "$UPD/usb" mv -f $MVT "$WORK/usb.part" "./$n"; then
+        files=$((files + 1))
+      else
+        rm -f "$WORK/usb.part"
+        detail="Could not copy $n from the USB stick."
+      fi
+    done
+    for f in "$vol"/slicer/printfarm-slicer-*-"$ARCH".tar "$vol"/printfarm-update/printfarm-slicer-*-"$ARCH".tar; do
+      [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "$(dirname "$f")" ] && [ -z "$slicer" ] || continue
+      n=$(basename "$f")
+      case "$n" in *[!A-Za-z0-9._+~-]*) continue ;; esac
+      room_for "$f" || { detail="Not enough free room on this computer's disk for $n."; continue; }
+      mkdir -p "$WORK/slicer"
+      if safe_copy "$f" "$WORK/slicer/$n.part"; then
+        for old in "$WORK"/slicer/printfarm-slicer-*.tar "$WORK"/slicer/*.AppImage; do
+          [ ! -f "$old" ] || [ "$(basename "$old")" = "$n" ] || rm -f "$old"
+        done
+        mv -f "$WORK/slicer/$n.part" "$WORK/slicer/$n"
+        slicer=$n
+        # The OrcaSlicer the slicer needs, for a computer without internet: one, kept beside the slicer file where the
+        # app cannot reach, and put in slicer-data only when the pinned slicer is switched to (slicer_step); that
+        # slicer checks it against its lock
+        for a in "$vol"/third-party/OrcaSlicer*.AppImage; do
+          [ -f "$a" ] && [ ! -L "$a" ] && [ ! -L "$(dirname "$a")" ] || continue
+          an=$(basename "$a")
+          case "$an" in *[!A-Za-z0-9._+~-]*) continue ;; esac
+          room_for "$a" || break
+          if safe_copy "$a" "$WORK/slicer/$an.part"; then mv -f "$WORK/slicer/$an.part" "$WORK/slicer/$an"; else rm -f "$WORK/slicer/$an.part"; fi
+          break
+        done
+      else
+        rm -f "$WORK/slicer/$n.part"
+      fi
+    done
+  done
+  other=$(printf '%s' "$other" | sed 's/^ //')
+  in_dir "$UPD/usb" put done.json "{\"id\": \"$RID\", \"sticks\": $sticks, \"files\": $files, \"other\": \"$(clean "$other")\", \"slicer\": \"$(clean "$slicer")\", \"detail\": \"$(clean "$detail")\"}" \
+    || echo "printfarm-update-desktop: $DIR/$UPD/usb is no longer the real folder. Nothing is written there." >&2
+  echo "printfarm-update-desktop: USB sticks $sticks, update files $files${slicer:+, slicer $slicer}"
+}
+
+# --- the slicer ---------------------------------------------------------------------------------------------------
+SLNOTE=""
+sstatus() {  # state, from, to, detail
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  echo "printfarm-update-desktop: slicer $1 $2 -> $3 $4"
+  json_write slicer-status.json "{\"state\": \"$1\", \"from\": \"$2\", \"to\": \"$3\", \"at\": \"$at\", \"detail\": \"$(clean "$4")\"}"
+  SLNOTE=" $(clean "$4")"
+}
+hold_here() { rm -f slicer-hold; if [ "$1" = on ]; then ( set -C; : > slicer-hold ) 2>/dev/null || true; fi; }
+hold() { in_dir "$UPD" hold_here "$1" || true; }  # on|off: while on, the app sends no new slice jobs (app/slicer_update.py)
+okversion() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; }
+okid() { case "$1" in sha256:*) okversion "${1#sha256:}" ;; *) return 1 ;; esac; }
+image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true; }
+# Is the local image the pinned slicer? As in printfarm-update: the classic image store gives the config ID as the
+# image's ID, the containerd image store (Docker Desktop) gives it in what "docker save" writes.
+is_pinned() {  # is_pinned <image> <config ID>
+  [ -n "$2" ] || return 1
+  [ "$(docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true)" = "$2" ] && return 0
+  docker image inspect "$1" >/dev/null 2>&1 || return 1
+  PINNED_CFG=$({ docker save --platform "linux/$ARCH" "$1" 2>/dev/null || docker save "$1" 2>/dev/null; } | tar xOf - manifest.json 2>/dev/null \
+    | grep -o '"Config": *"[^"]*"' | sed 's/.*\([0-9a-f]\{64\}\)[^"]*"$/sha256:\1/' | sort -u)
+  [ "$PINNED_CFG" = "$2" ]
+}
+# The slicer line of compose.ghcr.yaml carries a comment after the version
+slicer_in_compose() { sed -n 's|^    image: ghcr\.io/graabror/printfarm-slicer:\([A-Za-z0-9._-]*\)\([[:space:]].*\)\{0,1\}$|\1|p' compose.yaml | head -n 1; }
+
+# slicer_step MODE APP_IMAGE. MODE: auto (after an update: never fetches), update (may pull from ghcr.io) or back.
+slicer_step() {
+  mode=$1 appimg=$2
+  SOLD=$(slicer_in_compose)
+  if [ -z "$SOLD" ]; then
+    [ "$mode" = auto ] || sstatus failed "" "" "compose.yaml names no slicer from ghcr.io. Nothing has been changed."
+    return 0
+  fi
+  if [ -z "$(docker compose ps -q slicer 2>/dev/null || true)" ]; then
+    [ "$mode" = auto ] || sstatus failed "$SOLD" "" "The slicer is not running here. Nothing has been changed."
+    return 0
+  fi
+  if [ "$mode" = back ]; then
+    SNEW="" PIN=""
+    [ -f slicer.before ] && [ ! -L slicer.before ] && read -r SNEW PIN < slicer.before || true
+    if ! okversion "$SNEW" || ! okid "$PIN" || ! is_pinned "$SIMG:$SNEW" "$PIN"; then
+      sstatus failed "$SOLD" "$SNEW" "The slicer from before the last switch is no longer on this computer. Nothing has been changed."
+      return 0
+    fi
+  else
+    # The pin comes from the app's own image, which was checked by its signature, without a network
+    PINOUT=$(docker run --rm --network none --read-only --tmpfs /tmp --entrypoint /usr/local/bin/printfarm \
+             "$appimg" slicer-check --arch "$ARCH" 2>&1) || PINOUT=""
+    SNEW=$(printf '%s\n' "$PINOUT" | sed -n 's|^SLICER_VERSION=\([A-Za-z0-9._-]*\)$|\1|p' | head -n 1)
+    PIN=$(printf '%s\n' "$PINOUT" | sed -n 's|^SLICER_IMAGE_ID=\(sha256:[0-9a-f]*\)$|\1|p' | head -n 1)
+    if ! okversion "$SNEW" || ! okid "$PIN"; then
+      [ "$mode" = auto ] || sstatus failed "$SOLD" "" "This printfarm names no slicer for $ARCH. Nothing has been changed."
+      return 0
+    fi
+    if [ "$SNEW" = "$SOLD" ] && is_pinned "$SIMG:$SOLD" "$PIN"; then
+      sstatus skipped "$SOLD" "$SNEW" "The slicer is already $SNEW."
+      return 0
+    fi
+  fi
+  if ! is_pinned "$SIMG:$SNEW" "$PIN"; then
+    # From the USB stick (kept in .update-work, out of the app's reach) or uploaded with the update (copied first)
+    TAR="" SDIR=""
+    if [ "$mode" != back ] && [ -f "$WORK/slicer/printfarm-slicer-$SNEW-$ARCH.tar" ]; then
+      TAR="$WORK/slicer/printfarm-slicer-$SNEW-$ARCH.tar"
+    elif [ "$mode" != back ] && [ -f "$UPD/staged/printfarm-slicer-$SNEW-$ARCH.tar" ] && [ ! -L "$UPD/staged/printfarm-slicer-$SNEW-$ARCH.tar" ]; then
+      if SDIR=$(private_dir slicer) && safe_copy "$UPD/staged/printfarm-slicer-$SNEW-$ARCH.tar" "$SDIR/printfarm-slicer-$SNEW-$ARCH.tar"; then
+        TAR="$SDIR/printfarm-slicer-$SNEW-$ARCH.tar"
+      fi
+    fi
+    if [ -n "$TAR" ]; then
+      if ! docker run --rm --network none --read-only --tmpfs /tmp -v "$(dirname "$TAR"):/staged:ro" --entrypoint /usr/local/bin/printfarm \
+             "$appimg" slicer-check --arch "$ARCH" "/staged/$(basename "$TAR")" >/dev/null 2>&1; then
+        [ -z "$SDIR" ] || rm -rf "${SDIR:?}"
+        sstatus failed "$SOLD" "$SNEW" "The slicer file is not slicer $SNEW. Nothing has been changed."
+        return 0
+      fi
+      docker load -i "$TAR" >/dev/null 2>&1 || true
+      [ -z "$SDIR" ] || rm -rf "${SDIR:?}"
+    elif [ "$mode" = update ]; then
+      docker pull --platform "linux/$ARCH" "$SIMG:$SNEW" >/dev/null 2>&1 || true
+    else
+      sstatus skipped "$SOLD" "$SNEW" "The slicer stays on $SOLD: this version belongs with $SNEW. Put printfarm-slicer-$SNEW-$ARCH.tar on the USB stick in printfarm-update and press Check USB stick, then Update the slicer under Settings › Slicing."
+      return 0
+    fi
+    if ! is_pinned "$SIMG:$SNEW" "$PIN"; then
+      [ "$SNEW" = "$SOLD" ] || docker rmi "$SIMG:$SNEW" >/dev/null 2>&1 || true
+      sstatus failed "$SOLD" "$SNEW" "Could not get slicer $SNEW with the pinned image ID $PIN (no file, no network, or another image). Nothing has been changed."
+      return 0
+    fi
+  fi
+
+  hold on
+  sstatus running "$SOLD" "$SNEW" "Waiting until no slicing runs, then switching the slicer to $SNEW."
+  i=0
+  until docker compose exec -T printfarm printfarm slicer-busy >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ $i -ge 180 ]; then
+      hold off
+      sstatus failed "$SOLD" "$SNEW" "A slicing still ran after 15 minutes, so the slicer stays on $SOLD. Nothing has been changed."
+      return 0
+    fi
+    sleep 5
+  done
+  OLDID=$(image_id "$SIMG:$SOLD")
+  NEWID=$(image_id "$SIMG:$SNEW")
+  if [ -z "$NEWID" ] || ! is_pinned "$SIMG:$SNEW" "$PIN" || [ "$(image_id "$SIMG:$SNEW")" != "$NEWID" ]; then
+    hold off
+    sstatus failed "$SOLD" "$SNEW" "Slicer $SNEW was no longer the pinned image ($PIN) after the wait. Nothing has been changed."
+    return 0
+  fi
+  # The OrcaSlicer from the stick, kept out of the app's reach until now (usb_scan)
+  for a in "$WORK"/slicer/OrcaSlicer*.AppImage; do
+    [ -f "$a" ] && [ -d slicer-data ] && [ ! -L slicer-data ] || continue
+    an=$(basename "$a")
+    [ -e "slicer-data/$an" ] || [ -L "slicer-data/$an" ] || mv -f $MVT "$a" "slicer-data/$an" || true
+  done
+  cp compose.yaml compose.yaml.before-slicer
+  sed -e "s|^\(    image: ghcr\.io/graabror/printfarm-slicer:\)$SOLD\([[:space:]].*\)\{0,1\}\$|\1$SNEW\2|" \
+      compose.yaml.before-slicer > compose.yaml
+  docker compose up -d slicer || true
+  ok=no
+  i=0
+  while [ $i -lt 180 ]; do
+    sleep 5
+    scid=$(docker compose ps -q slicer || true)
+    if [ -n "$scid" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$scid" 2>/dev/null)" = healthy ] && \
+       [ "$(docker inspect -f '{{.Image}}' "$scid" 2>/dev/null)" = "$NEWID" ]; then
+      ok=yes
+      break
+    fi
+    i=$((i + 1))
+  done
+  if [ $ok = yes ]; then
+    if okid "$OLDID"; then printf '%s %s\n' "$SOLD" "$OLDID" > slicer.before; fi
+    in_dir "$UPD/staged" rm -f "printfarm-slicer-$SNEW-$ARCH.tar" || true
+    rm -f "$WORK/slicer/printfarm-slicer-$SNEW-$ARCH.tar"
+    hold off
+    sstatus ok "$SOLD" "$SNEW" "Switched the slicer from $SOLD to $SNEW. Previous compose.yaml: compose.yaml.before-slicer. $SOLD stays on this computer."
+    return 0
+  fi
+  cp compose.yaml.before-slicer compose.yaml
+  docker compose up -d slicer || true
+  hold off
+  sstatus rolled_back "$SOLD" "$SNEW" "Slicer $SNEW did not become healthy in 15 minutes, so $SOLD runs again. See: docker compose logs slicer"
+  return 0
+}
+
+running_image() {  # the image ID of the printfarm container that runs now
+  cid=$(docker compose ps -q printfarm 2>/dev/null || true)
+  [ -n "$cid" ] && docker inspect -f '{{.Image}}' "$cid" 2>/dev/null || true
+}
+env_tag() { sed -n 's/^PRINTFARM_TAG=\([A-Za-z0-9._-]*\)$/\1/p' .env 2>/dev/null | tail -n 1; }
+
+[ ! -f "$USBREQ" ] || usb_scan
+if [ -n "$NODOCKER" ]; then
+  if [ -f "$REQ" ]; then rm_req request.json; status failed "$NODOCKER"; fi
+  if [ -f "$SLREQ" ]; then rm_req slicer.json; sstatus failed "" "" "$NODOCKER"; fi
+  exit 1
+fi
+
+if [ ! -f "$REQ" ]; then
+  [ -f "$SLREQ" ] || exit 0
+  ACTION=update
+  read_req "$SLREQ" | grep -q '"action": *"back"' && ACTION=back
+  OLDREQ=$(find "$SLREQ" -prune -type f -mmin +60 2>/dev/null || true)
+  rm_req slicer.json
+  if [ -n "$OLDREQ" ]; then
+    sstatus skipped "" "" "The request to switch the slicer was more than an hour old, so it was not carried out. Ask again under Settings › Slicing."
+    exit 0
+  fi
+  APPIMG=$(running_image)
+  if [ -z "$APPIMG" ]; then
+    sstatus failed "" "" "printfarm is not running. Nothing has been changed."
+    exit 1
+  fi
+  slicer_step "$ACTION" "$APPIMG"
+  exit 0
+fi
+
+# --- "Install" ----------------------------------------------------------------------------------------------------
+# The app's answer only says which staged file was approved and which backup it took. What is loaded and started (the
+# payload, the tag, the version) is read from the package by the check below, never from the app.
+RCF=$(mktemp "$WORK/request.XXXXXX")
+OUT=$( { docker compose exec -T printfarm printfarm update-verify --request 2>&1 && echo 0 > "$RCF" || echo $? > "$RCF"; } | head -c 16384 )
+RC=$(cat "$RCF" 2>/dev/null || true); rm -f "$RCF"
+RC=${RC:-1}
+if [ "$RC" -eq 4 ]; then
+  status skipped "Not installed: this version or a newer one already runs. $OUT"
+  rm_req request.json
+  exit 0
+fi
+if [ "$RC" -ne 0 ]; then
+  status failed "The check rejected the package: $OUT"
+  rm_req request.json
+  exit 1
+fi
+value() { printf '%s\n' "$OUT" | sed -n "s|^$1=\\([A-Za-z0-9._+~/-]*\\)\$|\\1|p" | head -n 1; }
+FILE=$(value FILE) BACKUP=$(value BACKUP) APPTAG=$(value TAG) APPPAYLOAD=$(value PAYLOAD)
+rm_req request.json
+# One update file straight in updates/staged (app/updates.py BUNDLE); a backup straight in backups/, as the app makes them
+case "$FILE" in updates/staged/*/*) FILE= ;; updates/staged/printfarm-update-?*.tar) ;; *) FILE= ;; esac
+case "${FILE#updates/staged/}" in *[!A-Za-z0-9._+~-]*) FILE= ;; esac
+case "$BACKUP" in '') ;; backups/*/*|backups/.*) FILE= ;; backups/?*.zip) ;; *) FILE= ;; esac
+case "$FILE $BACKUP" in *..*) FILE= ;; esac
+if [ -z "$FILE" ] || [ -L "data/$FILE" ] || [ ! -f "data/$FILE" ]; then
+  status failed "The app's answer about the package is not valid. Nothing has been changed."
+  exit 1
+fi
+OLDIMG=$(running_image)
+if ! okid "$OLDIMG"; then
+  status failed "printfarm is not running, so the package cannot be checked. Nothing has been changed."
+  exit 1
+fi
+OLDTAG=$(env_tag)
+status running "Checking the package"
+if ! STAGE=$(private_dir update); then
+  status failed "Could not make a folder in $WORK. Nothing has been changed."
+  exit 1
+fi
+if ! safe_copy "data/$FILE" "$STAGE/package.tar"; then
+  status failed "Could not copy the package. Nothing has been changed."
+  exit 1
+fi
+# A new container from the image that runs, by itself, without a network: it checks the copy, which the app cannot
+# change, and prints its release.json; the tag, the payload and the version are taken from that
+if ! docker run --rm --network none --read-only --tmpfs /tmp -v "$STAGE:/staged:ro" \
+       --entrypoint /usr/local/bin/printfarm "$OLDIMG" update-verify /staged/package.tar > "$STAGE/check.out" 2>&1; then
+  status failed "The package did not pass the check (signature, checksum, processor or version). Nothing has been changed. $(head -c 16384 "$STAGE/check.out" | tail -n 1)"
+  exit 1
+fi
+CHECK=$(head -c 65536 "$STAGE/check.out" | grep '^{' | tail -n 1)
+field() { printf '%s\n' "$CHECK" | sed -n "s|.*\"$1\": *\"\\([A-Za-z0-9._+~-]*\\)\".*|\\1|p" | head -n 1; }
+KIND=$(field kind) TAG=$(field tag) PAYLOAD=$(field image) V=$(field version)
+[ -n "$V" ] && VERSION=$V
+if [ "$KIND" != docker ]; then
+  status failed "The package is not for Docker. Nothing has been changed."
+  exit 1
+fi
+case "$PAYLOAD" in [A-Za-z0-9]*.tar) ;; *) PAYLOAD= ;; esac
+if ! okversion "$TAG" || [ -z "$PAYLOAD" ]; then
+  status failed "The checked package names no valid image. Nothing has been changed."
+  exit 1
+fi
+# The app's answer has to name the same: a taken-over app could otherwise approve one package and name another image
+if [ "$APPTAG" != "$TAG" ] || [ "$APPPAYLOAD" != "$PAYLOAD" ]; then
+  status failed "The app's answer ($APPTAG) does not match the checked package ($TAG). Nothing has been changed."
+  exit 1
+fi
+status running "Loading the image $TAG"
+if ! tar -xOf "$STAGE/package.tar" -- "$PAYLOAD" | docker load > "$STAGE/load.out" 2>&1; then
+  status failed "docker load failed. Nothing has been changed."
+  exit 1
+fi
+# The image the package carries, by its ID: never another one that had the same name on this computer
+if ! grep -qxF "Loaded image: printfarm:$TAG" "$STAGE/load.out"; then
+  status failed "The package's image is not printfarm:$TAG. Nothing has been changed."
+  exit 1
+fi
+NEWID=$(image_id "printfarm:$TAG")
+if ! okid "$NEWID" || ! docker tag "$NEWID" "$IMG:$TAG"; then
+  status failed "Could not name the image $IMG:$TAG. Nothing has been changed."
+  exit 1
+fi
+docker rmi "printfarm:$TAG" >/dev/null 2>&1 || true  # only the name: the image keeps its name on ghcr.io
+# The image that runs keeps a name of its own (:previous), for a rollback by hand; then :latest is the new one
+docker tag "$OLDIMG" "$IMG:previous" >/dev/null 2>&1 || true
+if ! docker tag "$NEWID" "$IMG:latest"; then
+  status failed "Could not name the image $IMG:latest. Nothing has been changed."
+  exit 1
+fi
+
+# No version held in .env (as an install from a stick, since 1.0.27): a PRINTFARM_TAG there is taken out, and comes
+# back with the previous .env on a rollback
+HADENV=no PINNOTE=""
+if [ -f .env ]; then cp .env .env.before-update; HADENV=yes; else rm -f .env.before-update; fi
+if grep -q '^PRINTFARM_TAG=' .env 2>/dev/null; then
+  { grep -v '^PRINTFARM_TAG=' .env || true; } > .env.part
+  mv .env.part .env
+  PINNOTE=" PRINTFARM_TAG=$OLDTAG was taken out of .env, so docker compose pull brings the newest version."
+fi
+status running "Starting $TAG"
+docker compose up -d --pull never printfarm || true
+
+wait_healthy() {  # wait_healthy <image ID>: up to 2 minutes for printfarm to run that image and be "healthy"
+  _i=0
+  while [ $_i -lt 24 ]; do
+    sleep 5
+    cid=$(docker compose ps -q printfarm || true)
+    if [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null)" = healthy ] && \
+       [ "$(docker inspect -f '{{.Image}}' "$cid" 2>/dev/null)" = "$1" ]; then
+      return 0
+    fi
+    _i=$((_i + 1))
+  done
+  return 1
+}
+
+if wait_healthy "$NEWID"; then
+  # Older printfarm versions are of no use and are large. The one that runs and the one before it stay, so a rollback
+  # by hand is possible, and so does "latest". Docker refuses to remove an image a container still uses; that is fine.
+  gone=0
+  for img in $(docker images --format '{{.Repository}}:{{.Tag}}' "$IMG" 2>/dev/null | grep -E "^$IMG:[A-Za-z0-9._-]+\$" || true); do
+    case "$img" in "$IMG:$TAG"|"$IMG:${OLDTAG:-previous}"|"$IMG:latest"|"$IMG:previous") continue ;; esac
+    if docker rmi "$img" >/dev/null 2>&1; then gone=$((gone + 1)); fi
+  done
+  status running "Switched to $TAG. Now the slicer."
+  slicer_step auto "$IMG:$TAG"
+  status ok "Switched to $TAG (ghcr.io/graabror/printfarm:latest); the previous version stays as :previous. Older images removed: $gone.$PINNOTE$SLNOTE"
+  exit 0
+fi
+
+# Roll back to the image ID that ran before (kept here, not asked of the app): :latest and a PRINTFARM_TAG the
+# previous .env names both point at it again, then the data from before the update, then a start without pulling
+docker tag "$OLDIMG" "$IMG:latest" || true
+[ -z "$OLDTAG" ] || docker tag "$OLDIMG" "$IMG:$OLDTAG" || true
+if [ "$HADENV" = yes ]; then cp .env.before-update .env; else rm -f .env; fi
+docker compose stop printfarm || true
+RESTORED=no
+if [ -n "$BACKUP" ] && [ -f "data/$BACKUP" ] && [ ! -L "data/$BACKUP" ]; then
+  if docker compose run --rm --no-deps -T --pull never --entrypoint /usr/local/bin/printfarm printfarm restore "/data/$BACKUP" --yes; then
+    RESTORED=yes
+  fi
+fi
+docker compose up -d --pull never printfarm || true
+if [ "$RESTORED" = yes ] && wait_healthy "$OLDIMG"; then
+  status rolled_back "$TAG did not become \"healthy\" in 2 minutes. Back on the previous version with data from $BACKUP. See: docker compose logs printfarm"
+else
+  status failed "$TAG did not become \"healthy\" in 2 minutes, and going back did not finish (restore from the backup done: $RESTORED). See: docker compose logs printfarm. The backup is in data/${BACKUP:-backups}."
+fi
+exit 1

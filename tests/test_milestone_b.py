@@ -41,8 +41,12 @@ def test_support_levels():
     for m in ("X1C", "X1", "X1E", "P1P", "A1", "A1 mini"):
         p = models.profile(m)
         assert p.support == models.ASSUMED and p.nozzles == 1 and p.file_key and p.start_url == models.SDCARD, m
-    for m in ("H2D", "H2D Pro", "X2D", "A2L", "H3C"):
+    for m in ("A2L", "H3C"):
         assert models.read_only_model(m), m
+    # H2D, H2D Pro and X2D: assumed like the H2C since 2026-12-22 (operator), no print tried on a printer
+    for m in ("H2D", "H2D Pro", "X2D"):
+        p = models.profile(m)
+        assert p.support == models.ASSUMED and p.start_url == models.FTP_ROOT and not models.read_only_model(m), m
     # H2C: assumed since 2026-12-11 (two extruders, checked per side; docs/features/two-extruders.md)
     h2c = models.profile("H2C")
     assert h2c.support == models.ASSUMED and h2c.start_url == models.FTP_ROOT and not models.read_only_model("H2C")
@@ -59,7 +63,7 @@ def test_file_keys_are_unique():
 def test_read_only_model_is_read_only_even_if_not_set(services):
     from app.printers import PrinterInput
     repo = services.repo
-    pid = repo.create(PrinterInput(name="H2D", vendor="bambu", model="H2D", host="10.0.0.8", serial="01S00A000000002",
+    pid = repo.create(PrinterInput(name="A2L", vendor="bambu", model="A2L", host="10.0.0.8", serial="01S00A000000002",
                                    access_code="abcd1234", read_only=False))
     assert repo.to_config(repo.get(pid)).read_only is True
     pid2 = repo.create(PrinterInput(name="A1", vendor="bambu", model="A1", host="10.0.0.7", serial="01S00A000000003",

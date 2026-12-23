@@ -63,6 +63,7 @@ These are fetched by the user from their makers. printfarm does not distribute t
 | Docker Engine and its packages | Apache-2.0 | The USB installer can install them from Docker's own package source, or from a stick the build tool filled from that source |
 | `iptables` and `nftables` from Debian | GPL-2.0 | The build tool can fetch them from Debian for a machine without a network |
 | The `lscr.io/linuxserver/orcaslicer` image (the full OrcaSlicer in the browser) | The packaging is GPL-3.0; OrcaSlicer inside is AGPL-3.0 | An optional Compose profile. Docker fetches it from its source, or the build tool does to a stick |
+| ffmpeg (the camera add-on) | LGPL-3.0 (the BtbN build locked in `packaging/docker/ffmpeg.lock`); with the `.deb`, Linux's own package under its own licence | Optional, for the camera pictures from X1, H2 and P2S printers. The installer fetches it from the FFmpeg-Builds release page and checks it against the checksum, or the stick maker does to a stick |
 
 ## Printers
 

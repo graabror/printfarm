@@ -1,14 +1,14 @@
 # The door as the ready signal (design 2026-12-08)
 
-**Status:** design decided with the operator on 2026-12-08. Built 2026-12-08 for normal operation, simulated: [features/door-ready.md](../features/door-ready.md). In a project the door releases the printer, but the plate still needs a verdict. This changes when a print may start, so it is proposed
-first ([CLAUDE.md](../../CLAUDE.md)). The build starts only on the operator's OK.
+**Status:** design decided with the operator on 2026-12-08. Built 2026-12-08 for normal operation, simulated: [features/door-ready.md](../features/door-ready.md). In a project the door releases the printer, but the plate still needs a verdict. This changes when a print may start, so it was proposed
+first ([CLAUDE.md](../../CLAUDE.md)) and built after the operator's OK.
 
 ## The idea
 
 When a print is finished, someone opens the printer's door, takes the part off, and closes the door. If the printer
 reports its door, the app can see that cycle and take it as **"the plate is cleared"**, with no tap on a screen.
 
-It belongs with the Projects design (branch `claude/projects-design-a2c514`, not merged), where the operator taps
+It belongs with the Projects design (branch `claude/projects-design-a2c514`, not merged when this was written; Projects was built in 1.0.16, [features/projects.md](../features/projects.md)), where the operator taps
 **Accepted** or **Rejected** on a finished printer to clear it and let the next plate start. The door cycle would
 stand in for that tap. It also has a smaller use in normal operation without Projects ([below](#normal-operation-without-projects)).
 
@@ -182,7 +182,7 @@ With the setting on:
   across the finish, and a lost connection in the middle.
 - Tests from the real recordings: the H2S capture with door changes is anonymised, approved by the operator and added
   to `tests/fixtures/bambu/real/`.
-- Texts in `en.json`, `nb.json` and `uk.json`.
+- Texts in `en.json` and `uk.json` (`nb.json` too until Norwegian was dropped from the app, 2026-12-18).
 
 ## Risks
 

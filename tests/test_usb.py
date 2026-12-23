@@ -97,7 +97,7 @@ def test_the_linux_installer_carries_the_stick_maker_and_runs_it_for_option_2(tm
     assert "@RELEASE_KEY@" not in head and "BEGIN PUBLIC KEY" in head
     assert tool == usb_build.stick_tool("printfarm-stick.sh", "1.0.13")
     subprocess.run(["sh", "-n", str(inst)], check=True)
-    # The release ships it under its new name and, for one release, under the old one (S9)
+    # The release ships it under its new name and under the old one, kept so old links and guides still work (S9)
     assert usb_build.RELEASE_FILES[:3] == ("printfarm-install-linux.sh", "printfarm-installer.sh", "printfarm-deb-installer.sh")
     r = subprocess.run(["sh", str(inst), "--stick", "--help"], capture_output=True, text=True, check=True)
     assert "Make an installer USB stick: printfarm in Docker" in r.stdout

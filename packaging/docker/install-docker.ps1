@@ -56,7 +56,17 @@ function Test-Pinned($img, $pin, $arch) {
   return ($ids.Count -eq 1 -and $ids[0] -eq $pin)
 }
 function Note($t) { Write-Host "    $t" }
+# .env as it was before this run, until the new image is in place (Kvalitet 2 L1, 2026-12-22): on a stop, and on
+# Ctrl-C through the finally at the end
+function Restore-Env {
+  if ($script:EnvKeep -and (Test-Path -LiteralPath $script:EnvKeep)) {
+    Move-Item -Force -LiteralPath $script:EnvKeep -Destination ($script:EnvKeep -replace '\.before-install$', '')
+  }
+  $script:EnvKeep = $null
+}
+
 function Fail($lines) {
+  Restore-Env
   Write-Host ""
   Write-Host "!!  $($lines[0])" -ForegroundColor Red
   foreach ($l in $lines[1..($lines.Count)]) { if ($l) { Write-Host "    $l" } }
@@ -64,6 +74,14 @@ function Fail($lines) {
 }
 
 $script:Login = ''; $script:Admin = ''; $script:AdminOk = $false
+$script:EnvKeep = $null; $script:OldTagGone = $null
+
+# The new image is in place: .env stays as this run made it, and a hold it took out is named.
+function Env-Done {
+  if ($script:EnvKeep) { Remove-Item -Force -LiteralPath $script:EnvKeep -ErrorAction SilentlyContinue }
+  $script:EnvKeep = $null
+  if ($script:OldTagGone) { Note "Removed PRINTFARM_TAG=$($script:OldTagGone) from .env: printfarm is no longer held at version $($script:OldTagGone)." }
+}
 $script:HaveKeyboard = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
 # Who must log in, new install only: the same choices and default as the Linux installer
@@ -239,6 +257,33 @@ function Checked($file, $sums) {
     Fail @("$(Split-Path -Leaf $file) on the USB stick is missing or damaged.", 'Make the stick again with printfarm-stick, or use another USB stick. Nothing was installed.')
   }
 }
+# The update helper (printfarm-update-desktop.ps1, docs/operations/update.md): with it, Settings > Update takes a signed
+# update file from a USB stick or an upload, as on Linux. A shortcut in this user's Startup folder; no administrator.
+# From the stick, checked against its list, or fetched beside compose.yaml. A problem with it never stops the installation.
+function Setup-Helper($source, $stick) {
+  Step 'Setting up the update helper'
+  $dst = Join-Path (Get-Location) 'printfarm-update-desktop.ps1'
+  try {
+    if ($stick) {
+      $f = Join-Path $stick.Bundle 'printfarm-update-desktop.ps1'
+      $want = Listed $stick.Sums 'printfarm-update-desktop.ps1'
+      if (-not $want -or -not (Test-Path -LiteralPath $f) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower() -ne $want) {
+        Note 'The USB stick has no update helper (it is from before 1.0.27). Settings > Update shows docker compose pull instead.'
+        return
+      }
+      Copy-Item -LiteralPath $f -Destination "$dst.part" -Force
+    } else {
+      Invoke-WebRequest -UseBasicParsing -Uri "$source/files/printfarm-update-desktop.ps1" -OutFile "$dst.part"
+    }
+    Move-Item -Force "$dst.part" $dst
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $dst -Install | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'install' }
+    Note 'Settings > Update can now install an update file from a USB stick or an upload.'
+  } catch {
+    Remove-Item -LiteralPath "$dst.part" -Force -ErrorAction SilentlyContinue
+    Note "Could not set up the update helper. Do it later: powershell -ExecutionPolicy Bypass -File `"$dst`" -Install"
+  }
+}
 function Stick-Files($from, $port) {
   Step "Installing from the USB stick: $from"
   if (-not (Test-Path -LiteralPath $from -PathType Container)) { Fail @("There is no folder $from.", 'Nothing was installed.') }
@@ -276,8 +321,9 @@ function Stick-Files($from, $port) {
     $json = "{`n `"version`": `"$sv`",`n `"images`": {`n  `"amd64`": `"$($st['SLICER_IMAGE_ID_amd64'])`",`n  `"arm64`": `"$($st['SLICER_IMAGE_ID_arm64'])`"`n }`n}`n"
     [IO.File]::WriteAllText((Join-Path (Get-Location) 'slicer.version'), $json, $utf8)
   }
-  # The version on the stick, so that compose.yaml names the image loaded from it
-  $lines = @("PRINTFARM_TAG=$tag")
+  # No PRINTFARM_TAG: the image from the stick is also named "latest" (Stick-Images), so compose.yaml finds it, and a
+  # later update over the internet brings the newest printfarm (operator 2026-12-22). An old hold is gone (main).
+  $lines = @()
   if ($port -ne '8000') { $lines += "PRINTFARM_HOST_PORT=$port" }
   if (Test-Path '.env') { $lines += Get-Content '.env' | Where-Object { $_ -notmatch '^(PRINTFARM_HOST_PORT|PRINTFARM_TAG)=' } }
   [IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), (($lines -join "`n") + "`n"), $utf8)
@@ -289,6 +335,8 @@ function Stick-Images($s) {
   docker load -i $s.Tar | Out-Host  # Out-Host: into the log too (PowerShell 5.1's transcript misses native output)
   if ($LASTEXITCODE -ne 0) { Fail @('Could not load printfarm into Docker from the USB stick.', 'Nothing was started.') }
   docker tag "printfarm:$($s.Tag)" "ghcr.io/graabror/printfarm:$($s.Tag)"
+  if ($LASTEXITCODE -ne 0) { Fail @("Could not name the image printfarm $($s.Tag) in Docker.") }
+  docker tag "printfarm:$($s.Tag)" "ghcr.io/graabror/printfarm:latest"
   if ($LASTEXITCODE -ne 0) { Fail @("Could not name the image printfarm $($s.Tag) in Docker.") }
   Note "printfarm $($s.Tag) is loaded."
   # What the stick carries for this processor, checked against Docker's room before any of it is loaded
@@ -720,8 +768,29 @@ function Install-Printfarm {
     Fail @("Docker already runs a printfarm from another folder: $elsewhere", 'This line would replace it, so nothing was done.', 'To update that one, set $env:PRINTFARM_DIR to that folder first, or use Settings > Update in the app if it was installed from files.')
   }
   New-Item -ItemType Directory -Force -Path 'data' | Out-Null
-  # A new install is one without printfarm.env: only then is the login asked, before anything is fetched.
   $from = $env:PRINTFARM_INSTALL_FROM
+  # A port set in .env stays when none is given here, and the health check uses it (Kvalitet 2 L1); the last
+  # PRINTFARM_HOST_PORT line counts, as for Docker Compose, and one that is not a number stops the run here.
+  if (Test-Path '.env') {
+    if (-not $env:PRINTFARM_HOST_PORT) {
+      $l = Get-Content '.env' | Where-Object { $_ -match '^PRINTFARM_HOST_PORT=' } | Select-Object -Last 1
+      $v = if ($l) { ($l -split '=', 2)[1] } else { '' }
+      if ($v -ne '' -and $v -notmatch '^[0-9]+$') { Fail @("PRINTFARM_HOST_PORT in .env is not a number: $v.", 'Correct it and run this again.', 'Nothing was changed.') }
+      if ($v -ne '') { $port = $v }
+    }
+    # .env is kept as it was until the new image is in place: Fail puts it back (Kvalitet 2 L1).
+    Copy-Item -Force -LiteralPath '.env' -Destination '.env.before-install'
+    $script:EnvKeep = Join-Path (Get-Location) '.env.before-install'
+    # A version hold (PRINTFARM_TAG) this run was not given is taken out (operator 2026-12-22), so the newest is
+    # fetched; Env-Done names it once the image is in place.
+    $l = Get-Content '.env' | Where-Object { $_ -match '^PRINTFARM_TAG=.' } | Select-Object -Last 1
+    if ($l -and ($from -or -not $env:PRINTFARM_TAG)) {
+      $script:OldTagGone = ($l -split '=', 2)[1]
+      $rest = @(Get-Content '.env' | Where-Object { $_ -notmatch '^PRINTFARM_TAG=' })
+      [IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), (($rest -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+    }
+  }
+  # A new install is one without printfarm.env: only then is the login asked, before anything is fetched.
   $script:WantSlicing = $false; $script:WantCam = $false; $script:WantOrca = $false; $script:InInstall = $false
   if (-not (Test-Path 'printfarm.env')) { Ask-Login; if (-not $from) { Ask-Addons $dir } }
   $stick = $null
@@ -766,11 +835,13 @@ function Install-Printfarm {
   $orcaAdded = $false
   if ($stick) {
     $slicerAdded = Stick-Images $stick
+    Env-Done
     $orcaAdded = Stick-Extras $source $stick
   } else {
     Step 'Fetching printfarm'
     docker compose pull printfarm | Out-Host
     if ($LASTEXITCODE -ne 0) { Fail @('Could not fetch the image from ghcr.io.', 'Is this machine online?') }
+    Env-Done
     $orcaAdded = Net-Extras $source $dir
   }
 
@@ -831,6 +902,7 @@ function Install-Printfarm {
   try {
     $addr = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress
   } catch { }
+  Setup-Helper $source $stick
   Step 'printfarm is running'
   Note "On this machine:         http://localhost:$port"
   if ($addr) { Note "From other devices:      http://${addr}:$port" }
@@ -849,6 +921,7 @@ $logOn = $false
 try { Start-Transcript -Path $logTmp -Force | Out-Null; $logOn = $true } catch { }
 $failed = $null
 try { Install-Printfarm } catch { $failed = $_ } finally {
+  Restore-Env  # a stop with Ctrl-C before the image is in place leaves .env as it was
   if ($logOn) {
     try { Stop-Transcript | Out-Null } catch { }
     try {

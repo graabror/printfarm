@@ -5,7 +5,7 @@
 | Status | Phase 1 is built as an optional feature ([features/quality-records.md](../features/quality-records.md)). This document is the design it was built from, cut to what was built; the decisions the maintainer made are in section 13. |
 | Written | 2026-12-09 by the contributor (pull request 1, Grabbarne), against printfarm 1.0.13; revised 2026-12-11 when it was taken in |
 | Asked for by | An instructor and farm operator who qualifies sliced files for a course |
-| Feature name in the app | **Quality record** (EN), *Kvalitetslogg* (NO), *Протокол якості* (UK). The NO and UK words are suggestions for the translation round. |
+| Feature name in the app | **Quality record** (EN), *Kvalitetslogg* (NO), *Протокол якості* (UK). The NO and UK words are suggestions for the translation round. Norwegian was dropped from the app 2026-12-18. |
 
 > **About the name.** `app/domain/quality.py`, `app/web/quality_web.py` and `static/js/quality.js` already exist. They hold the
 > slicer's "print quality" intents (Standard, Fine, Strong, Fast). To keep the two apart, this feature uses **record** in
@@ -399,7 +399,7 @@ Stored in the `settings` table like the start rules. Every setting has a working
 ### 7.5 Texts (i18n)
 
 - All new texts go in `app/web/i18n/en.json` under `record.*`. Use the glossary's words: plate, job, send, observed start, Accepted/Rejected in Projects.
-- `nb.json` and `uk.json` are filled in by the translation round before release, as `CLAUDE.md` says. The release check refuses a release with a missing text.
+- `uk.json` is filled in by the translation round (`nb.json` too until Norwegian was dropped, 2026-12-18) before release, as `CLAUDE.md` says. The release check refuses a release with a missing text.
 - The report uses the same keys, rendered in the chosen report language.
 
 ### 7.6 Documents to update in the same commit (`docs/release-checklist.md`)

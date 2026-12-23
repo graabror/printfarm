@@ -9,7 +9,7 @@
   without an error,
   as when the operator cancels). Success rate = finished / (finished + failed); cancelled stands apart (the
   operator chose that).
-- Utilisation is calculated from the event log: the share of the time the printer is printing, is idle, has an
+- Utilization is calculated from the event log: the share of the time the printer is printing, is idle, has an
   error or pause, or
   is without contact. Time before the first known state does not count.
 - Statistics is a feature (app/features.py), off in a new installation. While it is off nothing is collected,
@@ -391,7 +391,7 @@ class PrintStats:
 
     def started(self, user: str) -> None:
         """The feature is switched on: count from now. Neither the log from before nor the time it was off is
-        used (utilisation is read from the log only after this moment)."""
+        used (utilization is read from the log only after this moment)."""
         self._set(BACKFILL_KEY, _iso(self.clock()), user)
         self._set("stats.purged_at", _iso(self.clock()), user)
         self._open.clear()
@@ -799,7 +799,7 @@ def compute_range(db: Any, since: float, until: float, *, text_for: Callable[[st
         more = g["more"] and {**g["more"], "printers": len(g["more"]["printers"])}
         error_rows.append({**g, "printers": len(g["printers"]), "routine": g["key"] == ROUTINE, "more": more})
 
-    # utilisation per printer, lowest first is least useful; sorted by name as on the wall
+    # utilization per printer, lowest first is least useful; sorted by name as on the wall
     util_rows = []
     for pid, u in util.items():
         tot = sum(u.values())

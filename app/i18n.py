@@ -148,6 +148,11 @@ class Translator:
                     return self._files[lg][key]
         return None
 
+    def override(self, key: str, lang: str) -> Optional[str]:
+        """The text saved for exactly this language under Settings, or None (no fallback to English or the file)."""
+        with self._lock:
+            return self._overrides.get((lang, key))
+
     def t(self, key: str, lang: str = DEFAULT_LANG, **params: Any) -> str:
         fn = self.dynamic.get(key)
         if fn is not None:

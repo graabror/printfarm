@@ -26,20 +26,21 @@ from app.i18n import Msg
 # Starting value for the colour distance (ΔE CIE76). A visible difference, but not another colour. Adjusted
 # after the tests.
 COLOR_LIMIT = 20.0
-# Models where multi-filament is turned on (F2: P1S and P2S, F4: H2S, H2C 2026-12-11).
-MULTI_MODELS = {"P1S", "P2S", "H2S", "H2C"}
+# Models where multi-filament is turned on (F2: P1S and P2S, F4: H2S, H2C 2026-12-11; H2D, H2D Pro and X2D
+# assumed like H2C 2026-12-22).
+MULTI_MODELS = {"P1S", "P2S", "H2S", "H2C", "H2D", "H2D Pro", "X2D"}
 # Models that get Bambu Studio's form of the start mapping (F4, chosen by the operator 2026-12-06; the external
-# spool as -1 with ``ams_mapping2`` 254/255, chosen 2026-12-11 after the H2C test). H2D and H2D Pro are read
-# only: the form is assumed from the same family.
-MAPPING2_MODELS = {"H2S", "H2C", "H2D", "H2D Pro"}
+# spool as -1 with ``ams_mapping2`` 254/255, chosen 2026-12-11 after the H2C test). H2D, H2D Pro and X2D: the
+# form is assumed from the H2C (operator 2026-12-22, not tried on a printer).
+MAPPING2_MODELS = {"H2S", "H2C", "H2D", "H2D Pro", "X2D"}
 # The one switch for Bambu Studio's form (operator 2026-12-11 for H2S): the external spool as -1 with
 # ``ams_mapping2`` 254/255, unused filaments 255/255 in ``ams_mapping2``, and ``ams_mapping2`` with a single
 # feeder. A model taken out of it starts exactly as in 1.0.19 (``ams_mapping`` 254 for the external spool,
 # -1/-1 for unused; tests/test_h2c_support.py). The models with two extruders need the form and stay in it.
-STUDIO_FORM_MODELS = {"H2S", "H2C", "H2D", "H2D Pro"}
+STUDIO_FORM_MODELS = {"H2S", "H2C", "H2D", "H2D Pro", "X2D"}
 # Models with two extruders: each filament is fed from the side of the extruder the file prints it with
 # (docs/features/two-extruders.md).
-SIDED_MODELS = {"H2C", "H2D", "H2D Pro"}
+SIDED_MODELS = {"H2C", "H2D", "H2D Pro", "X2D"}
 SIDES = ("left", "right")
 # The external spool in ``ams_mapping2``: 255 is the main (right) extruder's, and the only one on a model with
 # one; 254 is the left extruder's (Bambu Studio's VIRTUAL_TRAY_MAIN_ID / DEPUTY_ID; P2S and H2S report 255).

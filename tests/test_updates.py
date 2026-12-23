@@ -186,12 +186,17 @@ echo "$*" >> "$LOG"
 case "$1 $2" in
   "compose exec") cat "$VERIFY"; exit "${VERIFY_RC:-0}" ;;
   "compose ps") echo cid1 ;;
-  "inspect -f") cat "$HEALTH" ;;
-  "load ") cat > /dev/null ;;
+  "inspect -f") new=no; grep -q 'printfarm:0.4.0-beta.2.3-gbbb' "$PRINTFARM_DIR/compose.yaml" && new=yes
+    case "$*" in *Image*) [ $new = yes ] && echo sha256:new || echo sha256:old ;;
+                 *) if [ $new = yes ]; then cat "$HEALTH"; else echo "${OLD_HEALTH:-healthy}"; fi ;; esac ;;
+  "image inspect") [ -n "${NO_OLDID:-}" ] || case "$*" in *printfarm:0.4.0-beta.1*) echo sha256:old ;; esac ;;
+  "run --rm") case "$*" in *update-verify*)
+      echo '{"version": "0.4.0~beta.2.3+gbbb", "tag": "0.4.0-beta.2.3-gbbb", "kind": "docker", "arch": "amd64", "image": "printfarm-x-amd64.tar"}' ;; esac ;;
+  "load ") cat > /dev/null; echo "Loaded image: printfarm:${LOAD_TAG:-0.4.0-beta.2.3-gbbb}" ;;
   "images --format") printf 'printfarm:0.4.0-beta.2.3-gbbb\nprintfarm:0.4.0-beta.1\nprintfarm:0.3.0\nprintfarm:0.2.0\nprintfarm:<none>\n' ;;
 esac
 [ "$1 $2" = "rmi printfarm:0.2.0" ] && exit 1  # still used by a container
-[ "$1" = load ] && cat > /dev/null
+case "$*" in *"printfarm restore"*) exit "${RESTORE_RC:-0}" ;; esac
 exit 0
 """
 
@@ -573,7 +578,7 @@ def test_cli_request_says_not_newer_with_its_own_code(tmp_path, monkeypatch):
 @pytest.mark.parametrize("helper", ["packaging/docker/files/printfarm-update", "packaging/deb/files/printfarm-updater"])
 def test_helpers_skip_a_package_that_is_not_newer_calmly(helper):
     text = (ROOT / helper).read_text()
-    assert "&& RC=0 || RC=$?" in text  # set -e must not stop the helper before it reads the code
+    assert "&& RC=0 || RC=$?" in text or '&& echo 0 > "$RCF" || echo $? > "$RCF"' in text  # set -e must not stop the helper before it reads the code
     assert 'if [ "$RC" -eq 4 ]; then\n  # Not newer' in text and "status skipped" in text
 
 
@@ -619,3 +624,39 @@ def test_update_page_drops_the_old_request_and_closes_the_message(tmp_path, monk
         tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
         c.post("/admin/update/dismiss", data={"csrf": tok})
         assert store.status() is None and 'action="/admin/update/dismiss"' not in c.get("/admin/update").text
+
+
+def test_docker_helper_starts_only_the_image_the_checked_package_carries(tmp_path):
+    """Second opinion G1: a taken-over app could approve a newer signed package and answer the tag of an older
+    printfarm image still on this machine. The tag and payload have to be the checked package's, and the
+    loaded image has to be that tag."""
+    for i, (answer, extra) in enumerate((
+            (GOOD_ANSWER.replace("TAG=0.4.0-beta.2.3-gbbb", "TAG=0.3.0"), {}),
+            (GOOD_ANSWER.replace("PAYLOAD=printfarm-x-amd64.tar", "PAYLOAD=-x.tar"), {}),
+            (GOOD_ANSWER, {"LOAD_TAG": "0.3.0"}))):
+        t = tmp_path / str(i)
+        t.mkdir()
+        d, helper, env = _helper_farm(t, answer)
+        subprocess.run(["sh", str(helper)], env={**env, **extra}, capture_output=True, text=True)
+        st = json.loads((d / "data" / "updates" / "status.json").read_text())
+        assert st["state"] == "failed", (i, st)
+        assert "printfarm:0.4.0-beta.1\n" in (d / "compose.yaml").read_text() and "compose up" not in (t / "log").read_text()
+
+
+def test_docker_helper_says_rolled_back_only_when_the_previous_version_is_back(tmp_path):
+    """The old image healthy again and the restore done: rolled_back. Otherwise the page must not say so."""
+    for i, (extra, state) in enumerate((({}, "rolled_back"), ({"OLD_HEALTH": "starting"}, "failed"),
+                                        ({"RESTORE_RC": "1"}, "failed"),
+                                        ({"NO_OLDID": "1"}, "failed"))):  # which image runs cannot be told
+        t = tmp_path / str(i)
+        t.mkdir()
+        d, helper, env = _helper_farm(t, GOOD_ANSWER)
+        (d / "data" / "backups").mkdir()
+        (d / "data" / "backups" / "preupdate-1.zip").write_bytes(b"zip")
+        (t / "health").write_text("starting\n")
+        subprocess.run(["sh", str(helper)], env={**env, **extra}, capture_output=True, text=True)
+        st = json.loads((d / "data" / "updates" / "status.json").read_text())
+        assert st["state"] == state, (extra, st)
+        assert "printfarm:0.4.0-beta.1\n" in (d / "compose.yaml").read_text()
+        if state == "failed":
+            assert "going back to 0.4.0-beta.1 did not finish" in st["detail"]

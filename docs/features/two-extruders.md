@@ -1,7 +1,9 @@
 # Two extruders: starting a print on the H2C
 
-**Status:** built 2026-12-11 for the Bambu Lab H2C (support level "assumed"). The H2D and H2D Pro get the same
-code but stay read only until a test printer has tried it. The design behind it is option B in
+**Status:** built 2026-12-11 for the Bambu Lab H2C (support level "assumed"). Since 2026-12-22 (operator) the H2D,
+H2D Pro and X2D get the same handling, with no print tried on any of them. The X2D has two fixed nozzles and no rack;
+its AMS units sit behind a filament switch and may feed either side. On the H2D and X2D a mounted laser or cutter
+module (`device.ext_tool`) stops every start, and the tile says so under Attention. The design behind it is option B in
 [two-nozzle-send.md](../design/two-nozzle-send.md). The operator agreed to it on 2026-12-11.
 
 ## What the operator sees

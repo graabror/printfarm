@@ -201,5 +201,7 @@ def test_the_result_edge_fades_on_a_stale_tile_and_moves_nothing():
 
 def test_the_code_in_the_error_code_links_is_url_encoded():
     html = (WEB / "templates" / "admin_hms.html").read_text(encoding="utf-8")
-    assert "?code={{ r.code|urlencode }}" in html and "?code={{ found.code|urlencode }}" in html
+    assert "?code={{ r.code|urlencode }}" in html
+    # The own-text form posts the code to /admin/hms/text, which builds the way back with quote() (2026-12-22)
+    assert 'RedirectResponse(f"/admin/hms?code={quote(code)}"' in (WEB / "app.py").read_text(encoding="utf-8")
     assert "?code={{ r.code }}" not in html and "?code={{ found.code }}" not in html

@@ -1,6 +1,6 @@
 # First run, add-ons and the grouping of Settings (1.0.14)
 
-**Status:** decided 2026-12-09 (part 4). Built in 1.0.14 to 1.0.16: the setup wizard, Settings › Add-ons, the grouped Settings menu and the Features page; how they work now is in the [user guide](../../app/web/help/user-guide.md). This page keeps the decisions. A clickable sketch in
+**Status:** decided 2026-12-09 (part 4). Built in 1.0.14 to 1.0.16: the setup wizard, Settings › Add-ons, the grouped Settings menu and the Features page; how they work now is in the [user guide](../../app/web/help/user-guide.md). This page keeps the decisions. **Later changes (status 2026-12-22):** since 1.0.22 the Settings menu has four groups by task (Printers and power, Production, People and access, Administration, with General on top), not the six groups of 2d and Q5; the VPN setting is gone, as every private address, a VPN's too, counts as the local network; and who must log in is two questions under Settings › Remote access. A clickable sketch in
 the app's style is [sketches/first-run.html](sketches/first-run.html) (part 5).
 
 **Why:** features and optional add-ons have grown (projects, stock, slicing, slicer link, the full OrcaSlicer,

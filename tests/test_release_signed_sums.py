@@ -101,7 +101,7 @@ def _run_installer(tmp_path: Path, openssl_version: str, openssl_rc: int, list_r
 @pytest.mark.parametrize("source,name,listed", [
     ("installer.sh", "printfarm-deb-installer.sh", ""),
     ("install-linux.sh", "printfarm-install-linux.sh", ""),
-    # the same file under its old name for one release (S9): the list names it by its new name too
+    # the same file under its old name, kept so old links and guides still work (S9): the list names it by its new name too
     ("install-linux.sh", "printfarm-installer.sh", "printfarm-install-linux.sh"),
 ])
 def test_the_installer_checks_the_signed_sums_beside_it(tmp_path, source, name, listed):

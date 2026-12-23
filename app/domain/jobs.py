@@ -520,7 +520,8 @@ class JobService:
     def delete_hidden(self, days: float, user: str) -> int:
         """Delete hidden jobs (with events) that were hidden more than ``days`` days ago. Administrator only.
 
-        The files in the archive are not touched. Statistics and the log lose the jobs.
+        The files stay in the archive and Statistics keeps its counts (its own ``prints`` table), but the log loses
+        those jobs' events (it reads ``job_events``).
         """
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
         rows = self.db.all("SELECT id FROM jobs WHERE hidden_at IS NOT NULL AND hidden_at <= ?", (cutoff,))
@@ -946,6 +947,9 @@ class JobService:
             out.append(Msg("job.block.state_unknown"))
         elif state.value not in IDLE_STATES[cfg.vendor]:
             out.append(Msg("job.block.not_idle", state=Msg(f"state.{PrintState(state.value).value}").to_json()))
+        tool = snap.get("tool_mounted")
+        if tool.known and tool.value:  # a laser or cutter: never overridden (operator 2026-12-22)
+            out.append(Msg("job.block.tool_mounted"))
         blocking = [e for e in errors_list(snap.get("errors")) if e.severity == "error"]
         if cfg.vendor == "bambu" and state.known and state.value in (PrintState.FAILED, PrintState.FINISHED):
             # P2S keeps "The task was canceled." after a cancel, also after an acknowledgement on the screen

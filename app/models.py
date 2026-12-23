@@ -80,15 +80,17 @@ PROFILES: Tuple[ModelProfile, ...] = (
     ModelProfile("bambu", "H2C", "O1C2", "verified 2026-12-11: file sliced in Bambu Studio 02.09.01.70", nozzles=2,
                  chamber_sensor=True, storage=("sdcard",), start_url=FTP_ROOT,
                  start_url_source="verified 2026-12-11: H2C 01.01.05.00 started with ftp:///"),
-    # Read only until they are tested: two nozzles (a wrong nozzle or material is possible) and the newest
-    # models.
+    # Assumed (operator 2026-12-22): treated like the H2C, two extruders checked per side, with no print tried on
+    # a printer. The X2D has two fixed nozzles and no rack; its AMS units sit behind a filament switch and feed
+    # both sides. Over FTPS it takes files only with a USB stick in it (X2D test 2026-12-11).
     ModelProfile("bambu", "H2D", "O1D", STUDIO, nozzles=2, chamber_sensor=True, storage=("sdcard",),
-                 start_url=FTP_ROOT, start_url_source="assumed like H2S (family)", support=READ_ONLY),
+                 start_url=FTP_ROOT, start_url_source="assumed like H2S (family)"),
     ModelProfile("bambu", "H2D Pro", "O1E", STUDIO, nozzles=2, chamber_sensor=True, storage=("sdcard",),
-                 start_url=FTP_ROOT, start_url_source="assumed like H2S (family)", support=READ_ONLY),
+                 start_url=FTP_ROOT, start_url_source="assumed like H2S (family)"),
     ModelProfile("bambu", "X2D", "N6", STUDIO, nozzles=2, chamber_sensor=True,
                  chamber_sensor_source="recorded 2026-12-11: only device.ctc.info.temp, no chamber_temper",
-                 storage=("sdcard",), support=READ_ONLY),
+                 storage=("sdcard",), start_url=FTP_ROOT, start_url_source="assumed like H2C (two extruders)"),
+    # Read only until they are tested: the newest models.
     ModelProfile("bambu", "A2L", "N9", STUDIO, storage=("sdcard",), support=READ_ONLY),
     ModelProfile("bambu", "H3C", "N10", STUDIO, storage=("sdcard",), support=READ_ONLY),
     ModelProfile("prusa", "CORE One", "COREONE", "verified 2026-11-23: sliced bgcode and physical printer",

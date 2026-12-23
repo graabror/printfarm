@@ -487,3 +487,128 @@ def test_the_tile_says_warning_or_error_as_the_printer_does():
     assert 't("tile.err_code", { code: errCode(e.code) })' not in js.replace(body, "")
     en = json.loads((ROOT / "app/web/i18n/en.json").read_text())
     assert en["tile.warn_code"] == "warning {code}" and "Settings › Error codes" in en["tile.no_text_own"]
+
+
+def test_the_texts_page_can_override_english(clock, services):
+    """Feedback farm-51: English was in the list on Settings › Texts but the page turned it into Ukrainian, so
+    choosing it only reloaded the page. It can be chosen, and the page opens in the administrator's language."""
+    features_on(services.db, "texts")
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    with TestClient(app) as c:
+        login(c)
+        page = c.get("/admin/translations?tl=en&q=count.attention")
+        assert '<option value="en" selected>' in page.text and "count.attention" in page.text
+        assert '<input type="hidden" name="tl" value="en">' in page.text
+        c.post("/admin/translations", data={"tl": "en", "key": "count.attention", "text": "Look at this",
+                                            "csrf": csrf_of(page.text), "back": "/admin/translations?tl=en"})
+        c.get("/lang/en")
+        assert '"count.attention": "Look at this"' in c.get("/").text
+        assert '<option value="en" selected>' in c.get("/admin/translations").text  # opens in the language in use
+        c.get("/lang/uk")
+        assert '<option value="uk" selected>' in c.get("/admin/translations").text
+        assert '<option value="uk" selected>' in c.get("/admin/translations?tl=xx").text
+
+
+def test_error_codes_page_shows_and_keeps_an_english_override(clock, services):
+    """Kvalitet 2 (2026-12-22): in English, Settings › Error codes showed an empty field even when an English text was
+    saved, so saving it again deleted the text. The field shows the text saved for the language in use, and only it.
+    It is saved at /admin/hms/text, which also works with Settings › Texts switched off.
+    """
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    code = "HMS_0500_0600_0002_0074"
+    with TestClient(app) as c:
+        login(c)
+        c.get("/lang/en")
+        page = c.get(f"/admin/hms?code={code}")
+        assert page.status_code == 200 and '<input type="hidden" name="tl" value="en">' in page.text
+        # Settings › Texts is off here: the error code's own text is saved at its own address (Kvalitet 2)
+        r = c.post("/admin/hms/text", data={"tl": "en", "code": code, "text": "The USB stick cannot be read.",
+                                            "csrf": csrf_of(page.text)}, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        assert ">The USB stick cannot be read.</textarea>" in c.get(f"/admin/hms?code={code}").text
+        c.get("/lang/uk")
+        assert '<textarea name="text" rows="2" class="field"></textarea>' in c.get(f"/admin/hms?code={code}").text
+        bad = c.get(f"/admin/hms?code={code}")
+        assert c.post("/admin/hms/text", data={"tl": "uk", "code": "../x", "text": "y", "csrf": csrf_of(bad.text)},
+                      follow_redirects=False).status_code == 400
+
+
+def test_an_english_own_text_does_not_hide_bambus_ukrainian():
+    """Kvalitet 2 (2026-12-22): the order is the reader's own text in the language, Bambu's text in the language, the
+    own English text, then Bambu's English. Bambu's Ukrainian is only possible if a later import takes uk files."""
+    db = Database(":memory:")
+    hms = HmsCatalog(db)
+    hms.import_files([("hms_en_093.json", json.dumps({"ver": 1, "data": {"device_hms": {"en": []},
+                       "device_error": {"en": [{"ecode": "07008010", "intro": "The AMS assist motor is overloaded."}]}}}
+                                                 ).encode())], "test", "upload")
+    # Bambu ships no Ukrainian files today (LANG_MAP takes only en), so the catalogue's Ukrainian text is put in by hand
+    hms._dev[("PRINT_ERROR_0700_8010", "uk", "093")] = "Допоміжний двигун AMS перевантажено."
+    tr = Translator(db)
+    code = "PRINT_ERROR_0700_8010"
+    tr.set_override("en", f"hms.{code}", "Our English text.", "t", "now")
+    assert hms.text(code, "uk", tr, device="093") == "Допоміжний двигун AMS перевантажено."
+    assert hms.text(code, "en", tr, device="093") == "Our English text."
+    tr.set_override("uk", f"hms.{code}", "Наш текст.", "t", "now")
+    assert hms.text(code, "uk", tr, device="093") == "Наш текст."
+    other = "PRINT_ERROR_0700_8011"  # no Bambu text at all: the own English text stands in for Ukrainian readers
+    tr.set_override("en", f"hms.{other}", "Only in English.", "t", "now")
+    assert hms.text(other, "uk", tr, device="093") == "Only in English."
+
+
+
+def test_the_tile_marks_a_text_as_own_only_when_it_is_the_administrators():
+    """Kvalitet L2 (2026-12-22): with an own English text and Bambu's Ukrainian, a Ukrainian reader sees Bambu's text,
+    and it is not labelled as own; where Bambu has none, the own English text is shown and labelled as own."""
+    db = Database(":memory:")
+    hms = HmsCatalog(db)
+    hms.import_files([("hms_en_093.json", json.dumps({"ver": 1, "data": {"device_hms": {"en": []},
+                       "device_error": {"en": [{"ecode": "07008010", "intro": "The AMS assist motor is overloaded."}]}}}
+                                                 ).encode())], "test", "upload")
+    hms._dev[("PRINT_ERROR_0700_8010", "uk", "093")] = "Допоміжний двигун AMS перевантажено."
+    tr = Translator(db)
+    code, other = "PRINT_ERROR_0700_8010", "PRINT_ERROR_0700_8011"
+    tr.set_override("en", f"hms.{code}", "Our English text.", "t", "now")
+    tr.set_override("en", f"hms.{other}", "Only in English.", "t", "now")
+    v = view("PRINTING", errors=[{"code": code, "severity": "error", "message": None},
+                                 {"code": other, "severity": "error", "message": None}])
+    uk = tile(v, tr, "uk", hms=hms, device="093")["errors"]
+    assert (uk[0]["text"], uk[0]["own"]) == ("Допоміжний двигун AMS перевантажено.", False)
+    assert (uk[1]["text"], uk[1]["own"]) == ("Only in English.", True)
+    en = tile(v, tr, "en", hms=hms, device="093")["errors"]
+    assert (en[0]["text"], en[0]["own"]) == ("Our English text.", True)
+    v2 = view("PRINTING", errors=[{"code": code, "severity": "error", "message": "The printer's own words."}])
+    assert tile(v2, tr, "en", hms=hms, device="093")["errors"][0]["own"] is False  # the printer's text, not ours
+
+
+def test_error_codes_text_form_takes_the_code_as_the_tile_shows_it_and_is_admin_only(clock, services):
+    """Kvalitet 2: a code with dashes (as on the tile) is saved under its catalogue form; anything else is refused on
+    the page with a translated text. The save needs an administrator and the form's CSRF token."""
+    from app.hms import normal_code
+    assert normal_code("0500-0600-0002-0074") == normal_code("0500060000020074") == "HMS_0500_0600_0002_0074"
+    assert normal_code("0700 8010") == normal_code("0700-8010") == "PRINT_ERROR_0700_8010" and normal_code("../x") is None
+    assert normal_code("0700-8010".replace("-", "")) == "PRINT_ERROR_0700_8010"
+    services.auth.create_user("ola", "operator-password", "operator")
+    m, f = make_manager(clock)
+    app = create_app(m, services.auth, services.repo, start_manager=False)
+    form = {"tl": "en", "code": "0500-0600-0002-0074", "text": "Camera storage."}
+    with TestClient(app) as c:
+        anon = c.post("/admin/hms/text", data=form, follow_redirects=False)
+        assert anon.status_code == 303 and anon.headers["location"].startswith("/login")
+        login(c, "ola", "operator-password")
+        page = c.get("/")
+        assert c.post("/admin/hms/text", data={**form, "csrf": csrf_of(page.text)}, follow_redirects=False).status_code == 403
+        c.post("/logout", data={"csrf": csrf_of(c.get("/").text)})
+        login(c)
+        c.get("/lang/en")
+        page = c.get("/admin/hms?code=0500-0600-0002-0074")
+        assert 'name="code" value="HMS_0500_0600_0002_0074"' in page.text
+        assert c.post("/admin/hms/text", data=form, follow_redirects=False).status_code == 403  # no CSRF
+        assert c.post("/admin/hms/text", data={**form, "csrf": "wrong"}, follow_redirects=False).status_code == 403
+        r = c.post("/admin/hms/text", data={**form, "csrf": csrf_of(page.text)}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/admin/hms?code=HMS_0500_0600_0002_0074"
+        bad = c.post("/admin/hms/text", data={**form, "code": "../x", "csrf": csrf_of(page.text)}, follow_redirects=False)
+        assert bad.status_code == 400 and "That is not an error code." in bad.text
+        shown = c.get("/admin/hms?code=nonsense!")
+        assert "That is not an error code." in shown.text and 'action="/admin/hms/text"' not in shown.text

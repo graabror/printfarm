@@ -82,7 +82,7 @@ With nobody at the keyboard it only looks at the machine, as `--check` does, and
 
 Until the next release the same file is also on the release page under its old name, `printfarm-installer.sh`, so older links and printed guides still work.
 
-**Without Docker:** `printfarm-deb-installer.sh` installs printfarm from the `.deb` package, downloads nothing, and has no add-ons ([deb.md](deb.md)).
+**Without Docker:** `printfarm-deb-installer.sh` installs printfarm from the `.deb` package, downloads nothing, and has no add-ons ([deb.md](deb.md)). For the camera pictures from X1, H2 and P2S printers, add ffmpeg afterwards with `sudo apt install ffmpeg` ([deb.md](deb.md), "The camera add-on").
 
 ## Afterwards
 

@@ -131,7 +131,7 @@ server's folder path.
 | Sample interval | 10 s | 5–60 s |
 | Wait before the end photo | 20 s | 0–120 s |
 | Temperature band for "target held" | ±5 °C | 1–20 °C |
-| Report language | the app's default | EN / NO / UK |
+| Report language | the app's default | EN / UK |
 | Company or site name on the report | empty | text |
 | Store the printer's full serial number in new records | off | on/off |
 | Ticked by default when a report is exported | every part but the serial number | the parts above |
@@ -170,7 +170,7 @@ checks, `sha256sum -c`, Attention, the tile mark; record off; the feature off (n
 loop reads nothing) and switched off during a recording (it finishes); Failed pre-set and Approved refused;
 abandoned (without timing); restart with the gap; roles; correction v1 + v2 and history; the report (stands alone,
 Ukrainian text, escaping, the serial masked), the export (an extract that says so, the parts, the serial off by
-default) and the zip with a choice; the decimal comma in nb; Windows-safe names; qualification, revoke, badge and
+default) and the zip with a choice; the decimal comma in uk; Windows-safe names; qualification, revoke, badge and
 Qualified files; the feature switch; the settings page; the migration from the previous schema and from the
 contributor's build.
 

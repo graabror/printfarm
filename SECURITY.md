@@ -8,7 +8,7 @@ printfarm controls machines that heat up and move, and it holds the access codes
 
 Please include:
 
-- the printfarm version (Settings › About) and how it is installed (`.deb`, Docker or from source);
+- the printfarm version (Settings › About and setup) and how it is installed (`.deb`, Docker or from source);
 - what an attacker needs (to be on the local network, to be logged in, which role);
 - the steps, and what happens.
 

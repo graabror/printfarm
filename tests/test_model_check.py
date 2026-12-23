@@ -242,7 +242,7 @@ def test_an_unknown_read_only_or_maintenance_printer_is_never_corrected(farm):
     for name in ("WTM", "Z9", None):  # what the codec would never pass on, and a name not in PROFILES
         manager._snapshots[pid].apply(StatusDelta(reported_model=name), 0.0, datetime.now(timezone.utc))
         assert _fix(c).wanted(pid) is None
-    _reports(manager, pid, "H2D")  # a read-only model
+    _reports(manager, pid, "A2L")  # a read-only model
     assert _fix(c).wanted(pid) is None
     _reports(manager, pid, "P2S")
     c.app.state.maintenance.set(pid, True, "ola")

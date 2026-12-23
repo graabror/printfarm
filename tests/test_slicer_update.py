@@ -272,7 +272,11 @@ esac
 case "$1 $2" in
   "image inspect") v=${5:-$3}; v=${v##*:}; cat "$st/img-$v" 2>/dev/null || exit 1; exit 0 ;;
   "save --platform") v=${4##*:}; cat "$st/save-$v" 2>/dev/null || exit 1; exit 0 ;;
+  "load ") cat > /dev/null; echo "Loaded image: printfarm:1.0.21"; exit 0 ;;
   "run --rm")
+    case "$*" in *"update-verify /staged/package.tar"*)
+      echo '{"version": "1.0.21", "tag": "1.0.21", "kind": "docker", "arch": "amd64", "image": "printfarm-x-amd64.tar"}'; exit 0 ;;
+    esac
     case "$*" in *slicer-check*)
       case "$*" in *"/staged/slicer.tar"*) [ -z "${BADTAR:-}" ] || exit 1 ;; esac
       printf 'SLICER_VERSION=%s\nSLICER_IMAGE_ID=sha256:%s\n' "${SNEWV:-1.0.13}" "$PINHEX"; exit 0 ;;

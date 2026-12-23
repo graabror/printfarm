@@ -42,6 +42,10 @@ of the page open has no "…" (**+ New project**, **Choose on Status**). The sam
 | filament, material | filament, materiale | "Material" is the type (PLA, PETG …) |
 | needs attention, attention | trenger tilsyn, tilsyn | |
 | error code | feilkode | |
+| error category | feilkategori | A group of error codes on the Statistics page (**Error types**): Filament and feeding, AMS, Extruder and nozzle and so on, with **Routine** last for the prompts at every filament change, which are not faults |
+| objects printed | objekter skrevet ut | The objects on the plate, counted from the file: each copy is one. **Objects printed** on Statistics counts those in finished prints, and **lost** those in failed and cancelled ones |
+| printer label | skriveretikett | A label to stick on a printer, from **Print labels** under Settings › Printers: name, model, place, nozzle and a QR code. Not a stock label |
+| short name | kortnavn | A printer's short name, for example `1-01`, that fits on a small tile; printed extra large on the printer label. Not the model's short label on an S tile ("P2S", "C1L") |
 
 ## Files, jobs and starts
 
@@ -68,7 +72,7 @@ of the page open has no "…" (**+ New project**, **Choose on Status**). The sam
 
 ## Projects (P10)
 
-Phase 1 is built ([features/projects.md](features/projects.md)); the design is in [design/projects.md](design/projects.md). The Norwegian words for clearing and the verdicts were chosen by the operator on 2026-12-08. The door uses the same words: "Ryddet via døra" (cleared by the door). In Ukrainian a plate is «стіл», as in the app's other texts.
+All three phases are built ([features/projects.md](features/projects.md)); the design is in [design/projects.md](design/projects.md). The Norwegian words for clearing and the verdicts were chosen by the operator on 2026-12-08. The door uses the same words: "Ryddet via døra" (cleared by the door). In Ukrainian a plate is «стіл», as in the app's other texts.
 
 | English | Norwegian | Notes |
 |---|---|---|

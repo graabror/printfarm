@@ -198,7 +198,7 @@ def _hours(h: Any) -> str:
 
 
 def context(root: Path, t: Callable[..., str], options: Dict[str, Any], lang: str = "en") -> Dict[str, Any]:
-    """Everything the template shows, as finished strings. Numbers get a decimal comma in nb and uk."""
+    """Everything the template shows, as finished strings. Numbers get a decimal comma in uk."""
     def dec(s: str) -> str:
         return _DEC_POINT.sub(",", s) if lang == "uk" else s
 

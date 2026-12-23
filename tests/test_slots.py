@@ -118,7 +118,7 @@ def test_h2s_also_gets_ams_mapping2():
     assert p["ams_mapping2"] == [{"ams_id": 0, "slot_id": 0}, {"ams_id": 255, "slot_id": 255},
                                  {"ams_id": 255, "slot_id": 0}, {"ams_id": 1, "slot_id": 1}]
     assert S.multi_supported("bambu", "H2S") and S.multi_supported("bambu", "H2C")
-    assert not S.multi_supported("bambu", "H2D")
+    assert not S.multi_supported("bambu", "A2L")
 
 
 # --- the job --------------------------------------------------------------------------------------
@@ -322,3 +322,17 @@ def test_the_print_window_offers_no_empty_slot(web_ams):
                 break
             time.sleep(0.05)
         assert [t["source"] for t in pr["trays"]] == ["ams:0", "ams:1", "ams:2", "external"]
+
+
+def test_h2d_and_x2d_start_like_the_h2c():
+    """Operator 2026-12-22: H2D, H2D Pro and X2D are treated like the H2C: multi-filament on, a slot per side, and
+    Bambu Studio's start form (not tried on a printer). The X2D's AMS behind the filament switch reports no side
+    and may feed either extruder.
+    """
+    for m in ("H2D", "H2D Pro", "X2D"):
+        assert S.multi_supported("bambu", m) and m in S.SIDED_MODELS and m in S.STUDIO_FORM_MODELS, m
+    assert S.side_fits({"side": "left"}, {"side": None}) and S.side_fits({"side": "right"}, {"side": None})
+    rows = S.plan([BLACK_PETG], TRAYS)
+    p = project_file("1", name="a.gcode.3mf", subtask_name="a", plate_param="Metadata/plate_1.gcode", md5="x",
+                     feeder="ams:3", slots=rows, model="X2D")["print"]
+    assert p["ams_mapping2"] == [{"ams_id": 0, "slot_id": 0}]

@@ -15,9 +15,9 @@ Words the app uses in a particular way, such as *send*, *transfer* and *hold*, a
 
 ## 1. Open the app
 
-Open a browser on any device on the same network as the printfarm machine and go to its address. After a USB installation that is `http://printfarm.local`. Otherwise it is `http://<the machine's address>:8000`.
+Open a browser on any device on the same network as the printfarm machine and go to its address. The installer shows it at the end, for example `http://printfarm.local:8000` or `http://<the machine's address>:8000`. Use the address with numbers when `printfarm.local` does not open.
 
-The menu always has Status, Attention, Files, Jobs, Help and Settings. Projects, Stock and Statistics are there when an administrator has switched them on under **Settings › Features**; a new installation starts with them off.
+The menu always has Status, Attention, Files, Jobs, Help and Settings. Projects, Stock and Statistics are there when an administrator has switched them on under **Settings › Features**; a new installation starts with them off. **Records** is there while Quality records is on (see [Features you can switch off](#features-you-can-switch-off)).
 
 | Entry | What it is for |
 |---|---|
@@ -25,6 +25,7 @@ The menu always has Status, Attention, Files, Jobs, Help and Settings. Projects,
 | **Attention** | The printers that wait for a person, with the reason |
 | **Files** | The file archive: upload, sort and print |
 | **Jobs** | What is waiting, what is printing and what has finished |
+| **Records** | Quality records: the prints recorded to qualify a file, and their reports |
 | **Projects** | Orders with parts and counts, made by printers that pull one plate at a time |
 | **Stock** | Filament, printer parts, consumables and tools |
 | **Statistics** | How much the farm has printed, and how many objects, where the file says |
@@ -67,6 +68,15 @@ sudo printfarm setup-code
 
 **Settings › General** has the language (English or Ukrainian) and a light or dark theme. Both are saved on the device you are using, so the TV on the wall and your phone can differ.
 
+Under **This device** the same page also has:
+
+- **Start page when the app opens**: Status, Attention, Files, Queues or Jobs.
+- **Notifications**: tick **Show notifications on this device**, and the browser asks whether the site may show them. Then choose when: a printer needs attention, a print finishes, a print fails or is cancelled, or a printer goes in or out of maintenance. They arrive only while the Status page is open in a tab. If the browser has blocked them, allow them in the browser's own settings. Messages to a receiver elsewhere are under **Settings › Notifications**.
+- **Status on this device**: the tile size.
+- **Background messages**: **Show what the app does in the background** shows short messages, such as a start sent or a transfer that failed. Messages about printers that need you are always shown.
+- **Set up as a wall screen**: small tiles, Status as the start page and no notifications, for a TV. Full screen is started from its button on Status.
+- **Reset this device…** removes every choice on this device: theme, start page, notifications and full screen.
+
 **Custom** beside System, Light and Dark gives the app your own colours. Pick a ready palette or choose four colours: background, surroundings (panels and menus), tile surface and accent. **Advanced** also lets you choose the rack plane, edges, muted text and the colour of each state. The app works out the rest, so every text stays readable. If a chosen colour has to be made a little lighter or darker for that, it says so under the pickers. It also says when two state colours look alike, for everyone or for people with a colour vision deficiency. The tiles always say the state in words as well. **Try on the wall** shows the colours on Status first, with **Keep** and **Cancel** at the top. **Use on this device** keeps them. **Reset to standard** goes back to the app's own colours. An administrator can also choose **Use for the whole farm**: every screen that never chose a theme, such as a TV, then gets those colours.
 
 Where people read different languages, an administrator can put a language switch at the top of every page: under **Language** on the same page, tick the languages under **Language switch on every page** and save. The page then says that the switch is on and which languages it offers. Everyone then changes language with one click, on their own device. It is off until two or more languages are ticked.
@@ -75,7 +85,7 @@ Where people read different languages, an administrator can put a language switc
 
 ## 2. Add the printers
 
-You do this once per printer, as an administrator, under **Settings › Printers**.
+You do this once per printer, as an administrator, under **Settings › Printers**. printfarm works with **Bambu Lab** printers in LAN Only Mode and **Prusa** printers with PrusaLink, and nothing else. Other makes (Creality, Elegoo, Klipper or Moonraker printers and others) are not supported.
 
 1. **Get the printer onto the network.** **Connect a new printer** in the first setup shows how for each make. Later, while Settings › Printers is still empty, the line "Printer not on the network yet? See how to connect a new printer" there opens the same page; once you have printers it is at the address `/admin/printers/setup`. For Prusa printers it also makes the settings file you put on the printer's USB drive.
 2. **Register it.** Press **+ Add printer**, choose the make at the top of the form and fill it in:
@@ -83,7 +93,8 @@ You do this once per printer, as an administrator, under **Settings › Printers
    - the model. A Bambu Lab printer names its own model; if it names another model the app knows, the app corrects the model by itself as soon as the printer is idle and nothing is on its way to it, and the printer's panel says so for a day
    - the printer's IP address or host name. Give the printer a fixed address in your router, so that it does not change
    - **Bambu Lab:** the serial number and the access code. The printer shows both on its screen, and it must be in LAN Only mode with Developer Mode on
-   - **Prusa:** the PrusaLink user name and password from the printer's screen
+   - **Prusa:** the PrusaLink user name and password from the printer's screen. Keep a USB stick in the printer: printfarm puts the files there and starts them from it
+   - Press **Test connection** before you save. It tries what is in the form without saving, and says whether the printer answers or which part of the login was refused
 3. **Look at Status.** The printer's tile should show its state within a few seconds. "No connection" or "Access rejected" means the address or the code is wrong.
 
 Access codes and passwords are stored encrypted and are never shown again. Only an administrator can change a printer's address, and a new address needs the access code or password again; without it the stored one is removed, so it never goes to another machine.
@@ -167,7 +178,13 @@ Every tile size reads in the same order: the name and the model at the top, then
 
 Every tile has a stripe on its left side in the state's colour, and on M, L and XL the state is also written in a coloured label before the model: green printing, yellow paused or stopped, red error or failed, violet finished, grey idle; the racks are a darker or greyer plane under the tiles. A printer paused by a person keeps its bar, in yellow, with "Paused" where the end time would be. A printer that stopped for an error shows the error itself in red, for example "Paused: AMS slot 2 is empty", or only its code when the app has no text for it ("error 0300-8000", "warning …" for a warning); rest the pointer on it for the whole text and the code. An idle printer says what it printed last, "Last: benchy", and on L and XL also how it ended, "finished 14:02", "stopped" or "failed", with the plate picture when the app still has it; the line is left out when the app does not know. Right after a print the tile's left edge shows how it ended, green, yellow or red, and the state line adds how long it took, "Finished 14:02 · 3 h 12 min", or how far it came, "Stopped 10:40 · 41%", with the printer's reason under the job when it gave one. A print you stopped on a Bambu Lab printer says "Stopped" in yellow, although the printer itself calls it a failure.
 
-Click a tile to open the printer: temperatures, material, the job, error texts and the buttons for that printer. The tile itself has one button for the most likely next step: **Pause**, **Resume**, **Details** (on a printer with an error; it opens the printer and never resumes it), **Start** or **Print**. A printer with a camera has a camera button beside it, on M, L and XL.
+Click a tile to open the printer: temperatures, material, the job, error texts and the buttons for that printer. The panel also has:
+
+- **Files on printer**: the print files on the printer's own storage. **Print** beside one (operators) copies it to the archive and opens it with this printer chosen; the model and nozzle are checked before it is sent, as for any file.
+- **Chamber light** and **Speed** (Silent, Standard, Sport, Ludicrous) on Bambu Lab printers. An operator can change them; the speed only while a print runs or is paused. The panel says when the printer has not confirmed the change yet.
+- **Running hours**: the hours the app has counted printing. A start value for the hours from before the app is set on the printer's Edit page.
+
+The tile itself has one button for the most likely next step: **Pause**, **Resume**, **Details** (on a printer with an error; it opens the printer and never resumes it), **Start** or **Print**. A printer with a camera has a camera button beside it, on M, L and XL.
 
 The camera picture is a still picture, refreshed every 10 seconds. In the printer's panel, and in the picture the tile's camera icon opens, **Live** switches to live view on Bambu Lab printers: about 5 pictures a second. X1, H2 and P2S printers need the camera add-on for it (**Settings › Add-ons**), and "LAN-only liveview" turned on at the printer. A live view stops by itself after 5 minutes; **Keep watching** starts it again. On a phone, and when you are signed in from outside the local network, the live view comes at no more than 2 pictures a second, and smaller (640 px) when nobody else watches that camera full size, to save the connection. **Open in window** shows one printer's camera in a browser window of its own, with its state and progress on top, which you can move to another screen. The server shows a few cameras live at once (6, or 2 on a Raspberry Pi; an administrator changes it on the camera add-on's row), and each signed-in person 2; past that you get the still picture and a line that says why.
 
@@ -205,7 +222,7 @@ When an administrator has switched on **Slicer link** (Settings › Features), O
 
 1. Open **Settings › Slicer link** and press **Make a key**. The key stays the same, and stays on that page, until someone presses **Revoke the key**. With login off, everyone who uses printfarm shares the one key.
    The same page offers **Ready profiles for OrcaSlicer**: download one, or all of them, and open it in OrcaSlicer with File › Import › Import Configs. The printer "printfarm P1S 0.4 nozzle" is then in OrcaSlicer's printer list with the address and your key in it, and you can skip step 2. A profile file holds the key: give it only to those who may send to the farm.
-2. To set it up by hand instead: in OrcaSlicer, press the connection button beside the printer's name. Choose host type "Octo/Klipper", paste the address for the printer's model from the page, and paste the key as the API key. Press "Test". For a Bambu printer, first tick "Use 3rd-party print host" in the printer settings and save that as a preset of its own.
+2. To set it up by hand instead: in OrcaSlicer, press the connection button beside the printer's name. Choose host type "Octo/Klipper" (only the name of OrcaSlicer's connection type: printfarm does not run Klipper printers), paste the address for the printer's model from the page, and paste the key as the API key. Press "Test". For a Bambu printer, first tick "Use 3rd-party print host" in the printer settings and save that as a preset of its own.
 3. Slice and press "Print" in OrcaSlicer. "Upload" puts the file in the archive. "Upload and Print" also sends it to a free printer of that model, through the queue and with the same checks as Print in the app.
 
 If no printer is free, or printfarm would have asked you to confirm something, the file stays in the archive and OrcaSlicer shows why. Send it from the app then.
@@ -224,6 +241,8 @@ The other way: **Open in OrcaSlicer** on a file's page opens that file in OrcaSl
    - **Specific printers**: tick one or more. Each gets its own copy. The box beside a rack's name ticks every printer in that rack that can take the job now.
 3. Press **Print**.
 
+**Slots** (a file with several filaments on a P1S, P2S, H2S or a printer with two extruders, and every file on a printer with two extruders: the H2C, and the H2D, H2D Pro and X2D, which are assumed): when you tick printers, the dialog shows a table for each one, with each filament in the file and the slot it will print from, matched on material and colour. A slot with another colour, an unknown colour or no match is marked with the reason; choose the slot for it in the list before you press **Print**. The app never picks an empty slot. Other printers, files with one filament (except on a printer with two extruders), and **Any free printer** have no table: the app picks the feeder by itself.
+
 Only printers the file fits are shown. A file made for another model or nozzle is not sent to the wrong printer.
 
 You can also start from the printer: open its tile and choose "Print on this printer".
@@ -240,7 +259,7 @@ On an H2S or P2S the app can see the door. With "The door means the plate is cle
 
 It is off until you turn it on: for a whole printer type under **Settings › Start rules**, or for one printer in its settings, which can also turn it off for that printer alone. The printer itself does not check that the plate is empty, so a door opened and closed with the part still inside starts the next print onto it. If the printer shows another finished print than the one the door cleared (it printed while the app was away), the app asks about the part again.
 
-**A printer with two extruders (H2C).** A file sliced for the H2C in Bambu Studio says which extruder prints each filament. The app feeds each filament from its own side: the left external spool or an AMS on the left for the left extruder, the right external spool or an AMS on the right for the right one. When the material is loaded only on the other side, the print does not start, and the app says which filament and where it is loaded. The nozzle is checked for each side; on the right a nozzle in the rack counts, because the printer swaps it by itself. A file sliced for one nozzle cannot be started on the H2C: slice it for the H2C in Bambu Studio. See [features/two-extruders.md](../../../docs/features/two-extruders.md).
+**A printer with two extruders (the H2C, and the H2D, H2D Pro and X2D, which are assumed).** A file sliced for the printer in Bambu Studio says which extruder prints each filament. The app feeds each filament from its own side: the left external spool or an AMS on the left for the left extruder, the right external spool or an AMS on the right for the right one. When the material is loaded only on the other side, the print does not start, and the app says which filament and where it is loaded. The nozzle is checked for each side; on an H2C a nozzle in the rack counts on the right, because the printer swaps it by itself. A file sliced for one nozzle cannot be started on a printer with two extruders: slice it for that printer in Bambu Studio. See [features/two-extruders.md](../../../docs/features/two-extruders.md).
 
 ### Files that do not fit
 
@@ -257,11 +276,15 @@ Every place in the app that takes a file also takes files dragged onto it.
 - **Waiting**: files that are sent and have not started yet. The queue keeps trying until they start. An operator can move them up or down, or cancel them. A send that has waited one hour for its printer (no contact, or the wrong material loaded) is cancelled by the app, so it cannot start long after anyone looked at the plate. The file stays under Files: send it again when the printer is ready.
 - **Active**: what is being transferred or printed now.
 - **Finished**: what has ended, and how.
-- **Hidden**: finished jobs you have put away.
+- **Hidden**: finished jobs that are put away. Finished jobs older than 7 days are hidden every night by themselves, and **Clean up** on Finished hides older ones at once. **Show again** brings a hidden job back. An administrator can delete hidden jobs for good under **Delete hidden jobs** on this tab; the files stay in the archive and Statistics keeps its counts, but the log loses those jobs' events.
 
 A send can wait for an ordinary reason. The line says which: the printer is still printing, the file is being transferred, or a start rule holds it back for a few minutes so that not all printers heat up at once. When it waits for its power circuit, the printer is also listed under Attention, so you can see which fuse is full.
 
 To stop a print, open the printer and choose **Cancel print**. A cancelled print cannot be resumed.
+
+**Starts on several printers waiting for a person.** A send to several printers made the older way, where the file was transferred without starting, has a page of its own: the file, and one line per printer with its state, its place in the start queue or why it cannot start now, and a link to the job. Everyone who is logged in can open it. An operator ticks **Printers that are ready** and presses the start button, with a **Staggered start** (printers per round and minutes between rounds) in place of the start rules' batch rule; rack and heating rules still apply. **Cancel starts not sent** removes the starts not yet sent; running prints go on. The print dialog no longer makes such sends, so this page is only reached from the address of one that exists.
+
+**Statistics.** While Statistics is on (**Settings › Features**), the **Statistics** page in the menu shows how the farm has printed in a period: **Today**, **7 days** (the default), **30 days**, **This month** or **Custom…**, which has Yesterday, This week, Last week, Last month, This year, the last N days and a calendar; ‹ and › step to the period before or after. The figures are prints, success rate, utilization and cancelled, each compared with the period before, and **Objects printed**: the objects in finished prints, counted from the file, with those lost in failed and cancelled prints under it. Below are a graph of the prints, the figures **By model**, **Problem printers**, **Utilization by printer**, **By file**, and **Error types**: the error codes in categories such as Filament and feeding, AMS or Motion, each a fold with its count and printers, and last **Routine: loading and changing filament (not faults)**, folded. Prints started outside the app count too. How long statistics are kept is set under **Settings › Statistics**.
 
 **Quality records.** Not finished yet (see [Features you can switch off](#features-you-can-switch-off)). When an administrator has switched on **Quality records** (Settings › Features), the print dialog has a check box **Quality record (qualify this file)**. It is empty each time the dialog opens. Under it the dialog says whether the file is qualified for each printer type that fits.
 
@@ -295,11 +318,11 @@ The app sent a start and lost the answer. It does not send again, because that c
 
 - **No connection:** is the printer on, and on the network? Has its address changed? Correct the address under Settings › Printers.
 - **Access rejected:** the access code or password has changed on the printer. Enter the new one under Settings › Printers.
-- **Certificate changed** (Bambu Lab): the printer shows another certificate than when it was registered, and the app does not connect. This happens after a firmware update or a reset. When you know the reason, an administrator chooses "Accept new certificate" under Settings › Printers.
+- **Certificate changed** (Bambu Lab): the printer shows another certificate than when it was registered, and the app does not connect. This happens after a firmware update or a reset. When you know the reason, an operator or an administrator chooses **Accept new certificate** under Attention or on the printer's **Edit** page; it asks once more, and the log says who.
 
 ### An error on the printer
 
-The tile shows the error's text, or its code when the app has no text for it: "warning 0500-0600-0002-0070" in yellow for a warning, "error …" in red for an error. When Bambu gives no text for a code, the tile may say what the codes next to it on the same printer model are about, "warning: probably the camera"; that is a hint, not Bambu's text. **Details** opens the printer with the whole text and the code. Texts for Bambu Lab printers are added under **Settings › Error codes**. That page also lists the codes on your printers that have no text; choose one to write your own, and the printers show it from then on.
+The tile shows the error's text, or its code when the app has no text for it: "warning 0500-0600-0002-0070" in yellow for a warning, "error …" in red for an error. When Bambu gives no text for a code, the tile may say what the codes next to it on the same printer model are about, "warning: probably the camera"; that is a hint, not Bambu's text. **Details** opens the printer with the whole text and the code. Texts for Bambu Lab printers are added under **Settings › Error codes**. That page also lists the codes on your printers that have no text; choose one to write your own, and the printers show it from then on. Your own text is for the language you are using, English too, and works whether or not **Texts** is switched on.
 
 ### Maintenance
 
@@ -343,12 +366,12 @@ A page in several sections, such as Slicing, lists its sections under its name i
 
 | Page | What you do there |
 |---|---|
-| **Backup** | A backup is made every night at 03:00, and the last 14 are kept. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails. **Delete** beside a backup asks first, and says so when it is the newest one or has the key; **Delete older backups** takes a number of days or a date, shows which would go and how much space that frees, and keeps the newest backup, and those with the key unless you tick them too. Each deletion is written to the log |
-| **History** | How many days the app keeps old history: the events of ended jobs (365), who did what (730; 90, 365, 730 days or for ever), sends to many printers (365) and stock movements (730); 0 keeps it for ever. Older entries are deleted every night at 03:30, after the backup. Jobs themselves are always kept |
-| **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. See [operations/update.md](../../../docs/operations/update.md) |
+| **Backup** | A backup of the settings and the history is made every night at 03:00, and the last 14 are kept. The files in the archive are in a weekly backup on Sundays, and the last 2 of those are kept. The automatic backups do not hold the key to the access codes, since it is on the same machine; make one with a passphrase for that. "Back up now" makes one at once. Download a backup now and then and keep it somewhere else: a backup on the same machine does not help when the disk fails. **Delete** beside a backup asks first, and says so when it is the newest one or has the key; **Delete older backups** takes a number of days or a date, shows which would go and how much space that frees, and keeps the newest backup, and those with the key unless you tick them too. Each deletion is written to the log |
+| **History** | How many days the app keeps old history: the events of ended jobs (365), who did what (730; 90, 365, 730 days or for ever), sends to many printers (365) and stock movements (730); 0 keeps it for ever. Older entries are deleted every night at 03:30, after the backup. Jobs themselves are kept until an administrator deletes hidden jobs (the **Hidden** tab under Jobs) |
+| **Update** | Upload an update file, or put it on a USB stick. **Look for new versions** is off until you choose Stable or Beta: the app then asks GitHub once a day, tells you when a version is available and lets you download it. Update files that are no longer newer than the running version are removed automatically. The app checks the file's signature and installs nothing until you press **Install**. It makes a backup first. Prints in progress continue; the Status page is away for up to two minutes. On a Mac or a Windows PC with Docker Desktop this needs the small update helper the installer sets up (1.0.27 or newer). See [operations/update.md](../../../docs/operations/update.md) |
 | **Features** | Parts of the app you can switch on or off, listed below. A feature that is on and has settings gets its own page in the menu, in the group where its task belongs |
 | **Stock settings** | Locations and shelves (grouped in areas), the kinds, types, units and suppliers offered in the stock form (rename, merge or remove them), the label format, import and export, the low-stock warning in Attention and Notifications, and counting mode (off). Operators and administrators |
-| **Add-ons** | What can be installed beside printfarm (automatic slicing, the full OrcaSlicer in the browser): what it gives, its size, what is fetched and from where, and whether it is installed. To add one, it gives the line to paste in a terminal on the printfarm machine, or the way with a USB stick; the app itself installs nothing |
+| **Add-ons** | What can be installed beside printfarm (automatic slicing, the full OrcaSlicer in the browser, and the camera add-on for live view on X1, H2 and P2S printers, with how many cameras may be live at once): what it gives, its size, what is fetched and from where, and whether it is installed. To add one, it gives the line to paste in a terminal on the printfarm machine, or the way with a USB stick; the app itself installs nothing |
 | **Start rules** | How printers start, in plain words: "Start at most 3 printers, then wait 2 minutes", with a sentence that reads the numbers back for your farm ("30 printers take about 18 minutes to get going"). Each rack can have its own, stricter limit, simulated racks too, and you can limit how many printers heat at once. With **Power circuits** on (not finished yet), a bar shows the load on each fuse now; while the Features page does not offer them, Start rules does not mention them. Also how long a send may wait for its printer before it is cancelled (60 minutes; 0 means never), and for which printer types the door means the plate is cleared (off; the door must be open 5 seconds) |
 | **Power circuits** | The fuses the racks are on (10, 16 or 20 A) and how much each printer model draws while it heats up. A start waits when the printers heating on its fuse, plus the new one, would go over 80 % of the fuse; the tile and Attention say so, and name any printer without contact, which counts as heating until it answers. A printer in maintenance counts as nothing. Not finished: only while it is on under Features (see Features you can switch off) |
 | **Notifications** | Messages to a receiver inside the local network when a print finishes or a printer needs attention: your own receiver, and for an administrator the shared one, on one page. Nothing is sent until a receiver is filled in. Operators and administrators |
@@ -360,8 +383,8 @@ A page in several sections, such as Slicing, lists its sections under its name i
 | **Slicing** | The slicer service, and per printer type (model and nozzle) the default print quality, which filament profile slices each material ("PETG → Bambu PETG Basic"; the material itself comes from the print or the loaded filament) and the process profile; **Filament per material** is folded until you open it, and **Save the printer types** saves the cards above it. Also OrcaSlicer in the browser |
 | **Quality records** | How often a record samples the printer, how long it waits before the end photo, the temperature band, the report language, the site name on the report, whether the full serial number is stored, and what is ticked when a report is exported. Not finished: only while it is on under Features (see Features you can switch off) |
 | **Slicer link** | Your key and the addresses for sending files straight from OrcaSlicer on your PC. Off until it is switched on under Features |
-| **Texts** | Change any text in the app, per language. Each row shows the English text, with its key below it. Your changes survive updates. Off until it is switched on under Features |
-| **Log** | What the app and the users have done |
+| **Texts** | Change any text in the app, per language, English too. It opens in the language you are using; choose another in the list. Each row shows the English text, with its key below it. Your changes survive updates. Off until it is switched on under Features |
+| **Log** | Printer errors, state changes, job events and app errors, newest first. Filter by level (all, warnings and errors, errors only), by source (printer, job, app) and by printer. Everyone who is logged in can read it |
 | **Feedback** | Notes and error reports written with the Feedback button |
 | **About and setup** | The version and the licence, and **Run the setup wizard again**: it asks first, and what you have set up is kept |
 

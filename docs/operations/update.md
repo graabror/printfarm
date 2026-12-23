@@ -32,15 +32,17 @@ What was done after the update (new jobs, changes to the setup) is not in the ba
 
 ## Export and import of the setup
 
-Under Settings › Backup › "Move the setup to another farm", or from the command line:
+Under Settings › Backup › "Move the setup to another farm", or from the command line on the printfarm machine. With the `.deb`:
 
 ```bash
-python -m app.cli export-config setup.json --with-secrets
+sudo printfarm export-config /var/lib/printfarm/setup.json --with-secrets
 ```
 
 ```bash
-python -m app.cli import-config setup.json
+sudo systemctl stop printfarm && sudo printfarm import-config /var/lib/printfarm/setup.json; sudo systemctl start printfarm
 ```
+
+The import on the command line wants the app stopped; on a farm that runs, use Settings › Backup instead. In Docker, export in the folder with `compose.yaml`, with the file in the data folder: `docker compose exec printfarm printfarm export-config /data/setup.json --with-secrets`. In development it is `python -m app.cli export-config …` and `python -m app.cli import-config …`.
 
 **The export** includes:
 - printers with address and serial number
@@ -54,7 +56,7 @@ python -m app.cli import-config setup.json
 **Chosen printers only:** tick them under Settings › Printers and press "Export chosen", or give their ids on the command line:
 
 ```bash
-python -m app.cli export-config printers.json --with-secrets --printers bambu-1234,prusa-5678
+sudo printfarm export-config /var/lib/printfarm/printers.json --with-secrets --printers bambu-1234,prusa-5678
 ```
 
 That file has the printers with address, serial number and, with a passphrase, access code. It leaves out their place in a rack, whether they are archived, and every other part of the setup. The import is the same; the printers arrive unplaced and connected when they have their code. They are still connected on this farm too until you archive them here. An id on the command line that is not a printer here stops the export, and nothing is written.
@@ -78,8 +80,10 @@ Access codes, API keys and relay passwords are only included when you give a pas
 
 New versions are delivered as one signed file, `printfarm-update-<version>-<docker|deb>-<architecture>.tar`. The app only installs files that are signed with the release key (Ed25519), are for the same setup and architecture, and are newer than the running version.
 
+**Installed from ghcr.io** (the lines in [install-docker.md](install-docker.md), `install-docker.sh` and `install-docker.ps1`, and every installation on a Mac or a Windows PC): this section does not apply. The installation has `PRINTFARM_UPDATE_MODE=pull`, Settings › Update shows the commands `docker compose pull` and `docker compose up -d` to run in its folder, takes no update files, and has no helper. Pasting the install line again does the same. See [ghcr.md](ghcr.md). An installation from a USB stick on a Mac or a Windows PC is not held at the stick's version and updates the same way; a stick from before 1.0.27 wrote `PRINTFARM_TAG=<version>` into `.env`, which a newer stick or the line takes out (and says so), and which you delete yourself before a plain `docker compose pull`. Without internet, make a USB stick with the newer version and double-click its install file again: it loads the newer image and keeps `printfarm.env`, `compose.yaml` and the data.
+
 **How the operator updates:**
-1. Settings › Update › "Upload and check", or insert a USB stick with the file in the folder `printfarm-update/` and press "Check USB stick".
+1. Settings › Update › "Upload and check", or insert a USB stick with the file in the folder `printfarm-update/` and press "Check USB stick". The button is there only when `PRINTFARM_UPDATE_DIRS` names the folders to look in: Docker from files has it (`/usb`); with the `.deb`, remove the `#` in front of `PRINTFARM_UPDATE_DIRS=/media` in `/etc/printfarm/printfarm.env` and restart first ([configuration.md](configuration.md#updates)).
 2. The app checks the signature and checksum and shows "What's new".
 3. "Install" is blocked while the app is transferring a file to a printer or starting a print, and the page says which printers. Prints that are already running carry on during the restart; the app asks you to confirm when printers are printing, and the queue starts nothing new until the new version runs.
 4. The app takes a backup (`backups/preupdate-<time>.zip`) and asks the helper on the server to install. The wall is gone for up to 2 minutes. The five newest of these backups are kept.
@@ -92,9 +96,28 @@ New versions are delivered as one signed file, `printfarm-update-<version>-<dock
 
 **The helper** runs outside the app, because the app does not have the rights to replace itself:
 - **Docker:** `printfarm-update` is in the folder with `compose.yaml`. It is installed once with `sudo ./printfarm-update install`, which sets up `printfarm-update.path` in systemd. Since 1.0.21 it also brings the slicer along ([docker.md](docker.md), "The slicer after an update"); a server with an older helper gets that by copying the three helper files from the new Docker folder and running the install line again, since `printfarm-update.path` changed. It can also be run by hand with `sudo ./printfarm-update`. USB sticks are read from `/media` on the host (mounted as `/usb` in the container, read-only).
-- **.deb:** `printfarm-updater.path` comes with the package and is enabled on install. USB sticks are read from the folders in `PRINTFARM_UPDATE_DIRS` in `/etc/printfarm/printfarm.env`, for example `/media`.
+- **.deb:** `printfarm-updater.path` comes with the package and is enabled on install. USB sticks are read from the folders in `PRINTFARM_UPDATE_DIRS` in `/etc/printfarm/printfarm.env`, for example `/media`. The package's file has that line with a `#` in front, so USB sticks are not read until you remove it and restart.
+- **A Mac or a Windows PC with Docker Desktop:** see the next section.
 
 The helper first asks the installed version whether the package is in order (`printfarm update-verify --request`). A package that has been changed or is not signed is never installed.
+
+### A Mac or a Windows PC with Docker Desktop (from 1.0.27)
+
+printfarm installed with [install-docker.md](install-docker.md) or from a stick ([install-usb.md](install-usb.md)) is updated the same way: Settings › Update, "Check USB stick" or "Upload and check", then "Install". The file is the same as on Linux with Docker: `printfarm-update-<version>-docker-<architecture>.tar`, from the release page, in the folder `printfarm-update/` on the stick. `arm64` is a Mac with an Apple chip (M1 or newer); `amd64` an Intel Mac or a Windows PC. A file for the other processor is not copied, and the page says which file the computer needs.
+
+**The helper** is set up by the installer, in printfarm's folder (`printfarm` in the home folder). It runs as the user who installed printfarm, while that user is logged in, as Docker Desktop does, and needs no administrator:
+- **Mac:** `printfarm-update-desktop`, started by a LaunchAgent (`~/Library/LaunchAgents/printfarm.update.plist`) when the app writes a request, and every 30 seconds. Its messages are in `update-helper.log` in printfarm's folder. Removed with `sh ~/printfarm/printfarm-update-desktop uninstall`.
+- **Windows:** `printfarm-update-desktop.ps1`, started hidden from a shortcut in the user's Startup folder ("printfarm update helper"). It looks for a request every 3 seconds. Its messages are in `update-helper.log`. Removed with `powershell -ExecutionPolicy Bypass -File "$HOME\printfarm\printfarm-update-desktop.ps1" -Uninstall`.
+
+An installation from before 1.0.27 has no helper, and Settings › Update shows `docker compose pull` as before. Run the installer of 1.0.27 or newer once (the line in [install-docker.md](install-docker.md), or the file to double-click on a new stick): it installs that version and sets up the helper. The app sees the helper by `data/updates/helper.json`.
+
+**How "Check USB stick" works there:** the container cannot see a USB stick under Docker Desktop. The app writes a request, and the helper copies the update file for this processor from every stick (on a Mac the volumes under `/Volumes`, on Windows every USB or internal drive but the system drive) into `data/updates/usb/`. The app then checks the signature as for an upload and empties that folder; the helper deletes nothing there. At most 4 update files are taken from one check, and none when the disk of printfarm's folder would have less than 2 GiB free afterwards. Folders on the stick that are links are not read. While an update is being installed, the page says so instead of waiting. The page waits up to 3 minutes for the helper. A slicer file on the stick (`slicer/printfarm-slicer-<version>-<architecture>.tar`, as a stick from printfarm-stick has it, or the same name in `printfarm-update/`) is kept in `.update-work/` in printfarm's folder for the slicer switch, and the OrcaSlicer file beside it in `third-party/` waits there too: it goes into `slicer-data/` only when the slicer pinned by the new version is switched to, and that slicer checks it against its lock. The first time, macOS may ask whether the helper may open files on a removable volume: allow it. If the stick is still not found, use "Upload and check" with the same file.
+
+**Install** is as on Linux: the helper asks the app which file was approved, copies it to `.update-work/` where the app cannot write, and checks the copy with a new container from the version that runs, without a network: signature, checksum, setup, processor and version. A file that is not signed with the release key, or is for another processor, is never installed. What is loaded (the image in the package, its version and tag) is read from the checked package; when the app's answer names another tag or image, nothing is installed. The loaded image is named by its ID. Then it names that image `ghcr.io/graabror/printfarm:<version>` and as `ghcr.io/graabror/printfarm:latest`, which `compose.yaml` names, keeps the image that ran as `ghcr.io/graabror/printfarm:previous`, and restarts printfarm. If the new version is not healthy within 2 minutes, `latest` is put back on the image ID that ran before, the database comes back from the backup taken at the approval, and printfarm is started without fetching anything. The page says "rolled back" only when the restore worked and the previous version runs and is healthy again; otherwise it says that going back did not finish. After an update the slicer is switched as on Linux, from the slicer file the stick carried; without one, Settings › Slicing says which file it needs.
+
+**Everything under `data/` can be written by the app**, so the helper trusts nothing there: before each file it writes or deletes there it checks that the folder is the real one inside printfarm's folder and not a link put there, and it never writes through a link. On Windows that check comes right before each step, which leaves a very short moment in between; a fully watertight helper would need its own program, which printfarm does not have.
+
+**Nothing holds the version afterwards**, as after an install from a stick: a later `docker compose pull`, or the install line, brings the newest version. A `PRINTFARM_TAG` line in `.env` (from an older install from a stick, or set by hand) is taken out at the update, since it would keep the old version running; the page says so, and the previous `.env` is kept as `.env.before-update`. The helper removes printfarm images older than the previous version; the one that runs, `previous` and `latest` stay.
 
 **For the developers:** the packages are made with `python3 packaging/release.py bundle dist/<folder>` after the build. For the update channels, attach the `printfarm-update-….tar` files to the GitHub release of the tag `v<version>`, and mark a release candidate or a beta as pre-release. The secret key is in `secrets/release-signing.key` on the development machine, outside Git. Back it up. Without the key, servers can only be updated by hand.
 

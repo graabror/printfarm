@@ -154,7 +154,9 @@ def test_compose_and_env(tmp_path):
         "printfarm-update.service", "printfarm-x-amd64.tar", "printfarm.env", "slicer.txt",
         # A Mac or a Windows PC from a USB stick (operator 2026-12-18)
         "install-docker.sh", "install-docker.ps1", "printfarm-install-mac.command", "printfarm-install-windows.cmd",
-        "compose.addons.yaml"])
+        "compose.addons.yaml",
+        # The update helper for Docker Desktop (operator 2026-12-22)
+        "printfarm-update-desktop", "printfarm-update-desktop.ps1"])
     # slicer.txt names the slicer image compose.yaml asks for, and the locked AppImages (printfarm-stick reads it)
     txt = (folder / "slicer.txt").read_text()
     image = re.search(r"^SLICER_IMAGE=(.+)$", txt, re.M).group(1)

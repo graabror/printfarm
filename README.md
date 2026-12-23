@@ -4,7 +4,7 @@
 
 A local web app for a print farm of Bambu Lab and Prusa printers. It talks to the printers directly on the local network: Bambu Lab over the local interfaces (Developer Mode), Prusa over PrusaLink. It needs no cloud account and no internet connection: start-up, login and everything the browser loads come from the farm's own machine.
 
-Version 1.0.26. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Ukrainian can be chosen per device.
+Version 1.0.27. Download it from [Releases](https://github.com/graabror/printfarm/releases). What is not yet tried on real machines is in [docs/release-1.0.md](docs/release-1.0.md). The app is in English by default; Ukrainian can be chosen per device.
 
 > **Safety.** A 3D printer that prints without anyone watching is a fire hazard. printfarm is not a safety device: it shows what the printers report, and it can be wrong or late. Follow the printer maker's instructions, and have smoke detection where the printers are. The program comes without any warranty.
 
@@ -107,7 +107,7 @@ Optional environment variables:
 | `PRINTFARM_DATA_DIR` | `data/` | Database and key file (never in Git) |
 | `PRINTFARM_SECRET_KEY_FILE` | `data/secret.key` | Encryption key for the printer secrets |
 | `PRINTFARM_COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
-| `PRINTFARM_HOST` | `127.0.0.1` | Listen address. Use `0.0.0.0` to reach the app from other machines on the LAN |
+| `PRINTFARM_HOST` | `0.0.0.0` | Listen address. `0.0.0.0` answers on every network the machine is on; `127.0.0.1` keeps the app to this machine (`scripts/start-sim.sh` uses it unless set) |
 | `PRINTFARM_PORT` | `8000` | Port, or several separated by commas (`8000,80`) |
 
 ### Tests

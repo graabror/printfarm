@@ -2,6 +2,8 @@
 
 The app connects directly to the printers over the local network. This document shows how to turn on local access and register the printers **without access codes or passwords ending up in Git, logs or test data**.
 
+printfarm works with **Bambu Lab** printers in LAN Only Mode and **Prusa** printers with PrusaLink, and nothing else. Other makes (Creality, Elegoo, Klipper or Moonraker printers and others) are not supported.
+
 > Menu names can vary with the firmware version. Record deviations in [compat-matrix.md](compat-matrix.md).
 
 ## 1. First start-up
@@ -49,7 +51,15 @@ PRINTFARM_SIM_FLEET= ./scripts/start-sim.sh
 - Never take a screenshot of the printer's network menu for issues, chat or Git.
 - Back up `data/secret.key` and the database **separately**. Without the key the secrets cannot be read, not even by the app.
 
-## 3. Bambu Lab P1S
+## 3. Bambu Lab
+
+The same steps for every Bambu Lab model the app can send to ([compat-matrix.md](compat-matrix.md)):
+
+- tested on a printer: P1S, P2S and H2S;
+- assumed, like the tested ones: X1C, X1, X1E, P1P, A1, A1 mini and H2C.
+
+LAN Only Mode is recorded on the P1S, P2S, H2S, X1C and H2C. The menu path below is checked on the P1S; on the other
+models the names on the screen are not checked and may differ a little.
 
 1. Give the printer a fixed IP address, for example with a DHCP reservation in the router.
 2. Go to **Settings → Network** (WLAN/LAN) on the printer's screen:
@@ -57,25 +67,36 @@ PRINTFARM_SIM_FLEET= ./scripts/start-sim.sh
    - Turn on **Developer Mode**. It is needed for third-party access on newer firmware.
    - Read the **access code** (Access Code, 8 characters).
 3. Read the **serial number** under **Settings → Device**. The app uses it for the MQTT topics `device/<serial number>/report` and `.../request`.
-4. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Bambu Lab. Fill in the name, model P1S, IP address, serial number and access code.
+4. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Bambu Lab. Fill in the name, the model, IP address, serial number and access code.
 5. On the first connection the app stores the printer's TLS certificate, or more precisely its SHA-256 fingerprint. The fingerprint is shown under Printers and on the printer's settings page.
    - If the certificate changes later, the app shows **Certificate changed** and does not connect.
    - Only if you know the cause, for example a firmware update, a reset or a new board, press **Accept new certificate**
      (an operator or an administrator; it asks once more, and the log says who). The button is under Attention and on
      the printer's settings page, and for an administrator also in the printers list.
 
-6. **The feeder for PETG** is the external spool by default. If PETG is in the AMS, choose the slot under **Settings › Printers**, **Edit** on the printer. The app asks the printer to use exactly this feeder.
+6. **Preferred feeder** (optional), under **Settings › Printers**, **Edit** on the printer: the app uses it when it holds the material the file needs. Otherwise it picks another slot with the same material, matched on material and colour ([features/multi-filament.md](features/multi-filament.md)).
 
 Ports the app needs from the server to the printer:
 - TCP 8883 for MQTT over TLS (status and start)
 - TCP 990 for FTPS (transfer), plus the printer's passive data ports. FTPS uses the same certificate as MQTT, and the app checks the fingerprint on both
+- For camera pictures, if you use them: TCP 6000 on the P1S, P1P, A1 and A1 mini (JPEG over TLS), and TCP 322 (RTSPS)
+  on the X1C, X1, X1E, H2S, H2C and P2S. On the X1C, X1, X1E, H2S, H2C and P2S turn on **LAN-only liveview** on the
+  printer's screen, and install the camera add-on (ffmpeg) in printfarm, or those models show no picture
 
-## 4. Prusa CORE One
+## 4. Prusa (PrusaLink)
+
+Every Prusa model the app knows is reached through PrusaLink in the same way ([compat-matrix.md](compat-matrix.md)):
+
+- a start verified on a printer: CORE One;
+- status and transfer verified on a printer: CORE One L, MK4S and XL 2T;
+- not tried on a printer: MK4, XL, XL 5T, MINI, MK3.5, MK3.9, MK3.9S, HT90 and HT90 HT. The HT90 models run Klipper
+  inside, and whether they answer with PrusaLink is not confirmed.
+The menu paths below are checked on the CORE One.
 
 1. Give the printer a fixed IP address, either via Ethernet (**Settings → Network → ETH**) or Wi-Fi.
 2. Go to **Settings → Network → PrusaLink** on the printer. Turn on PrusaLink and read the **user name and password**.
-3. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Prusa. Fill in the name, model CORE One, IP address, user name and password.
-4. Insert a USB stick. The app puts files there and starts them from there. Feeder: one extruder, so PETG is loaded on the printer.
+3. Go to **Settings › Printers** in the app, press **+ Add printer** and choose Prusa. Fill in the name, the model, IP address, user name and password.
+4. Insert a USB stick. The app puts files there and starts them from there. Feeder: the filament loaded on the printer.
 
 Port: TCP 80 (HTTP with Digest authentication).
 
@@ -103,7 +124,7 @@ the printer at once, so there is no separate refresh.
 | The app shows | Probable cause |
 |---|---|
 | Code missing after a new address | A new address does not keep the stored code: enter it again under **Edit** (see "A new address" below) |
-| "Registered as P1S, but the printer reports P2S" | The printer was registered with the wrong model. Bambu Lab printers name their model when the app connects; change it under **Edit** (the page offers the model the printer names). Until then the file checks use the wrong model |
+| "Registered as P1S, but the printer reports P2S" | The printer was registered with the wrong model. Bambu Lab printers name their model when the app connects, and the app changes it by itself as soon as the printer is idle and nothing is on its way to it; the printer's panel says so for a day. A read-only printer, a read-only model, a printer in maintenance, or a model the app does not know is changed under **Edit** (the page offers the model the printer names). Until then the file checks use the wrong model |
 | Access rejected | Wrong access code or password. On Bambu it can also be the wrong serial number, or Developer Mode is off |
 | No connection | Wrong IP, the printer is off, a firewall, or VLAN routing from the server |
 | Certificate changed | A firmware update, a reset, or another device on the same IP |

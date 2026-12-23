@@ -1,8 +1,13 @@
 # Test plan: Bambu Lab H2C and H2D
 
 A plan for the first function test of an H2C in printfarm, written so that most of it also covers the H2D (and the
-H2D Pro, which shares the H2D's interface as far as is known). **Nothing in this plan has been run.** It is written
-before a test printer is available (2026-12-10).
+H2D Pro, which shares the H2D's interface as far as is known). Written 2026-12-10, before a test printer was available.
+
+> **Status 2026-12-22:** the H2C parts were run on a test printer on 2026-12-11, and the H2C is fully supported
+> ("assumed", [compat-matrix.md](../compat-matrix.md)). Since 2026-12-22 the H2D and H2D Pro are no longer read-only
+> either: they start like the H2C, and nothing has been tried on an H2D. Where this plan speaks of a read-only lock
+> on the model, read it as the per-printer read-only switch. Gap G10 (a mounted laser or cutter) is closed: it
+> blocks every start.
 
 Rules that apply to every step:
 
@@ -197,7 +202,7 @@ mapping per side (gaps G3–G7).
 | # | Do | Expect | Sim | H2D | Risk | Needs |
 |---|---|---|---|---|---|---|
 | K1 | Prints from phases 2–4 in Statistics | Counted under the model H2C (H2D); success, cancelled and failed right | Sim | Yes | None | – |
-| K2 | Utilisation for the test day | Printing, pause and idle time match the log | Sim | Yes | None | – |
+| K2 | Utilization for the test day | Printing, pause and idle time match the log | Sim | Yes | None | – |
 | K3 | Stock: filament used on both sides of one print | Both spools drawn from, by the grams in the file | Test | Yes | None | – |
 | K4 | A print started outside printfarm | Counted as on the other Bambu models | Sim | Yes | None | – |
 

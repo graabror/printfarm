@@ -281,7 +281,11 @@ if [ ! -f "$REQ" ]; then
   exit 0
 fi
 
-OUT=$(docker compose exec -T printfarm printfarm update-verify --request 2>&1) && RC=0 || RC=$?  # set -e: keep the code, do not stop here
+# Into a private file and cut, so a taken-over app cannot answer without end (second opinion G7)
+RCF=$(mktemp "${TMPDIR:-/var/tmp}/printfarm-request.XXXXXX")
+OUT=$( { docker compose exec -T printfarm printfarm update-verify --request 2>&1 && echo 0 > "$RCF" || echo $? > "$RCF"; } | head -c 16384 )
+RC=$(cat "$RCF" 2>/dev/null || true); rm -f "$RCF"
+RC=${RC:-1}  # set -e: the code is kept in a file, the answer is cut on the way
 if [ "$RC" -eq 4 ]; then
   # Not newer than what runs (app/updates.py NOT_NEWER): an old request, for example from before a hand update.
   status skipped "Not installed: this version or a newer one already runs. $OUT"
@@ -304,7 +308,9 @@ if [ "$KIND" != docker ]; then
   done_request
   exit 1
 fi
-case "$FILE" in updates/staged/*) ;; *) FILE= ;; esac
+# One update file straight in updates/staged (app/updates.py BUNDLE)
+case "$FILE" in updates/staged/*/*) FILE= ;; updates/staged/printfarm-update-?*.tar) ;; *) FILE= ;; esac
+case "${FILE#updates/staged/}" in *[!A-Za-z0-9._+~-]*) FILE= ;; esac
 case "$FILE $BACKUP $PAYLOAD $TAG" in *..*) FILE= ;; esac
 case "$PAYLOAD" in ''|/*|*/*) FILE= ;; esac
 case "$BACKUP" in /*) FILE= ;; esac
@@ -333,14 +339,28 @@ if [ -z "$OLD" ]; then
   status failed "Found no printfarm image in compose.yaml. Nothing has been changed."
   exit 1
 fi
-if ! CHECK=$(docker run --rm --network none --read-only --tmpfs /tmp -v "$STAGE:/staged:ro" \
-       --entrypoint /usr/local/bin/printfarm "printfarm:$OLD" update-verify /staged/package.tar 2>&1); then
-  status failed "The package did not pass the check (signature, checksum or version). Nothing has been changed. $(printf '%s' "$CHECK" | tail -n 1)"
+if ! docker run --rm --network none --read-only --tmpfs /tmp -v "$STAGE:/staged:ro" \
+       --entrypoint /usr/local/bin/printfarm "printfarm:$OLD" update-verify /staged/package.tar > "$STAGE/check.out" 2>&1; then
+  status failed "The package did not pass the check (signature, checksum or version). Nothing has been changed. $(head -c 16384 "$STAGE/check.out" | tail -n 1)"
   exit 1
 fi
+# The check prints the package's release.json. The tag and the payload the app named have to be the ones in it: a
+# taken-over app could otherwise approve a newer package and name an older printfarm image still on this machine
+CHECK=$(head -c 65536 "$STAGE/check.out" | grep '^{' | tail -n 1)
+field() { printf '%s\n' "$CHECK" | sed -n "s|.*\"$1\": *\"\([A-Za-z0-9._+~-]*\)\".*|\1|p" | head -n 1; }
+if [ -z "$TAG" ] || [ "$(field tag)" != "$TAG" ] || [ "$(field image)" != "$PAYLOAD" ] || [ "$(field kind)" != docker ]; then
+  status failed "The app's answer ($TAG) does not match the checked package ($(field tag)). Nothing has been changed."
+  exit 1
+fi
+OLDID=$(image_id "printfarm:$OLD")
 status running "Loading the image $TAG"
-if ! tar -xOf "$STAGE/package.tar" "$PAYLOAD" | docker load >/dev/null; then
+if ! tar -xOf "$STAGE/package.tar" -- "$PAYLOAD" | docker load > "$STAGE/load.out" 2>&1; then
   status failed "docker load failed. Nothing has been changed."
+  exit 1
+fi
+# printfarm:$TAG has to be the image just loaded, never one that had that name before
+if ! grep -qxF "Loaded image: printfarm:$TAG" "$STAGE/load.out"; then
+  status failed "The package's image is not printfarm:$TAG. Nothing has been changed."
   exit 1
 fi
 cp compose.yaml compose.yaml.before-update
@@ -392,11 +412,32 @@ if [ $healthy = yes ]; then
 fi
 
 # Roll back: the previous image and the data from before the update (the new version may have migrated the database).
+# "rolled_back" only when the restore worked and the previous version runs and is healthy again.
 cp compose.yaml.before-update compose.yaml
 docker compose stop printfarm || true
+RESTORED=no
 if [ -n "$BACKUP" ] && [ -f "data/$BACKUP" ] && [ ! -L "data/$BACKUP" ]; then
-  docker compose run --rm --no-deps -T --entrypoint /usr/local/bin/printfarm printfarm restore "/data/$BACKUP" --yes || true
+  if docker compose run --rm --no-deps -T --entrypoint /usr/local/bin/printfarm printfarm restore "/data/$BACKUP" --yes; then
+    RESTORED=yes
+  fi
 fi
-docker compose up -d printfarm
-status rolled_back "$TAG did not become \"healthy\" in 2 minutes. Back on $OLD with data from $BACKUP. See: docker compose logs printfarm"
+docker compose up -d printfarm || true
+back=no
+i=0
+# Without the previous image's ID the helper cannot tell which version runs, so it never says it is back
+while [ "$RESTORED" = yes ] && [ -n "$OLDID" ] && [ $i -lt 24 ]; do
+  sleep 5
+  cid=$(docker compose ps -q printfarm || true)
+  if [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null)" = healthy ] && \
+     [ "$(docker inspect -f '{{.Image}}' "$cid" 2>/dev/null)" = "$OLDID" ]; then
+    back=yes
+    break
+  fi
+  i=$((i + 1))
+done
+if [ "$back" = yes ]; then
+  status rolled_back "$TAG did not become \"healthy\" in 2 minutes. Back on $OLD with data from $BACKUP. See: docker compose logs printfarm"
+else
+  status failed "$TAG did not become \"healthy\" in 2 minutes, and going back to $OLD did not finish (restore from the backup done: $RESTORED). See: docker compose logs printfarm. The backup is in data/${BACKUP:-backups}."
+fi
 exit 1

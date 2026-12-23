@@ -75,6 +75,18 @@ def hms_code(ecode: str) -> Optional[str]:
     return None
 
 
+def normal_code(raw: str) -> Optional[str]:
+    """A code as a person types or copies it, in the form the catalogue uses, or None: "0500-0600-0002-0074" and
+    "0500 0600 0002 0074" become HMS_0500_0600_0002_0074, "0700-8010" PRINT_ERROR_0700_8010, a bare 16 or 8 hex digits go through hms_code()."""
+    s = re.sub(r"[\s-]+", "_", (raw or "").strip().upper())
+    if re.fullmatch(r"[0-9A-F]{4}(_[0-9A-F]{4}){3}", s):
+        s = "HMS_" + s
+    elif re.fullmatch(r"[0-9A-F]{4}_[0-9A-F]{4}", s):  # a print error as the tile shows it, 0700-8010
+        s = "PRINT_ERROR_" + s
+    s = hms_code(s) or s
+    return s if re.fullmatch(r"[A-Z0-9_]{1,64}", s) else None
+
+
 def device_of(serial: Optional[str]) -> Optional[str]:
     """The model key in Bambu Studio's file name: the first three characters of the serial number."""
     s = (serial or "").strip().upper()
@@ -143,21 +155,42 @@ class HmsCatalog:
              any_device: bool = False) -> Optional[str]:
         """Text for the code. ``device`` = the printer's model key (see device_of). ``any_device``: without a
         model, take the first model text when there is no shared one (only for searching in text, for example
-        the safety monitoring).
+        the safety monitoring). The order is that of ``lookup``."""
+        return self.lookup(code, lang, tr, device=device, any_device=any_device)[0]
+
+    def lookup(self, code: str, lang: str, tr: Optional[Translator] = None, *, device: Optional[str] = None,
+               any_device: bool = False) -> Tuple[Optional[str], bool]:
+        """The text for the code and whether it is the reader's own (saved under Settings), not Bambu's.
+
+        The order (Kvalitet 2, 2026-12-22): the reader's own text in this language, Bambu's text in this language,
+        the reader's own English text, Bambu's English. So an English own text never hides Bambu's Ukrainian,
+        and Bambu's text is never labelled as own (review L2).
         """
+        key = f"hms.{code}"
         if tr is not None:
-            ov = tr.raw(f"hms.{code}", lang)
+            ov = tr.override(key, lang)
             if ov is not None:
-                return ov
+                return ov, True
+        t = self._in(code, lang, device, any_device)
+        if t or lang == DEFAULT_LANG:
+            return t, False
+        if tr is not None:
+            ov = tr.override(key, DEFAULT_LANG)
+            if ov is not None:
+                return ov, True
+        return self._in(code, DEFAULT_LANG, device, any_device), False
+
+    def _in(self, code: str, lang: str, device: Optional[str], any_device: bool) -> Optional[str]:
+        """Bambu's text in one language: the model's own, then the shared one, then (any_device) any model's."""
         if device:
-            t = self._dev.get((code, lang, device)) or self._dev.get((code, DEFAULT_LANG, device))
+            t = self._dev.get((code, lang, device))
             if t:
                 return t
-        t = self._cache.get((code, lang)) or self._cache.get((code, DEFAULT_LANG))
+        t = self._cache.get((code, lang))
         if t or not any_device:
             return t
         for d in self._devices:
-            t = self._dev.get((code, lang, d)) or self._dev.get((code, DEFAULT_LANG, d))
+            t = self._dev.get((code, lang, d))
             if t:
                 return t
         return None

@@ -134,7 +134,16 @@ To install:
 3. It asks who must log in. **Login required is the default there** (press Enter for it), since under Docker Desktop even a device outside the local network may appear local to printfarm. With login required it asks for the first administrator's username; press Enter to create the account later in the browser.
 4. It adds what the stick carries (automatic slicing, the camera add-on, OrcaSlicer in the browser, each for this computer's processor). A problem with an add-on never stops the installation: the end says what was not added.
 
-It is the one-line installer of [install-docker.md](install-docker.md), with the stick as its source: it needs no internet, and checks every file against the stick's `SHA256SUMS` before it is used. When it is done, open the address it shows and create the first administrator account now, if you did not make one in step 3: until one exists, anyone who can open the address can make one. printfarm goes in the folder `printfarm` in your home folder, and a later run of the line from [install-docker.md](install-docker.md) updates it. OrcaSlicer in the browser needs about 4 GB of memory for Docker Desktop (Resources, then Memory, in its settings).
+It is the one-line installer of [install-docker.md](install-docker.md), with the stick as its source: it needs no internet, and checks every file against the stick's `SHA256SUMS` before it is used. When it is done, open the address it shows and create the first administrator account now, if you did not make one in step 3: until one exists, anyone who can open the address can make one. printfarm goes in the folder `printfarm` in your home folder. OrcaSlicer in the browser needs about 4 GB of memory for Docker Desktop (Resources, then Memory, in its settings).
+
+### Updating it later
+
+The installation is the same as one made with the line from [install-docker.md](install-docker.md): it writes no version into `.env`, so it is not held at the stick's version.
+
+- **Without internet:** put the update file `printfarm-update-<version>-docker-<architecture>.tar` from the release page in the folder `printfarm-update` on a stick (`arm64` for a Mac with an Apple chip, `amd64` for an Intel Mac or a Windows PC), insert it, and press "Check USB stick" under Settings › Update. A slicer file on the same stick goes with the update. The installer (from 1.0.27) sets up the small helper that does this ([update.md](update.md), "A Mac or a Windows PC with Docker Desktop"). Or make a USB stick with the newer version, the same way, and double-click its install file again: it loads the newer printfarm from the stick and keeps `printfarm.env`, `compose.yaml` and the data.
+- **With internet:** paste the line from [install-docker.md](install-docker.md) again, or run `docker compose pull` and `docker compose up -d` in that folder, as Settings › Update shows. Both bring the newest printfarm.
+
+A stick from before 1.0.27 wrote `PRINTFARM_TAG=<version>` into `.env`, which holds that version. Running a newer stick or the line takes it out and says so in one line, once the newer printfarm is in place (after a failed or interrupted run (Ctrl-C) before that, `.env` is left as it was); if you update with `docker compose pull` instead, delete that line from `.env` first. A port you set in `.env` (`PRINTFARM_HOST_PORT`) is kept by both.
 
 ## If it does not work
 
@@ -162,7 +171,7 @@ With `SHA256SUMS` and `SHA256SUMS.sig` from the release page beside it, the inst
 ## Good to know
 
 - **A backup to restore:** keep the `.zip` from Settings › Backup on the old printfarm, and restore it in the new one under Settings › Backup.
-- **A Mac or a Windows PC** has only been tried against a stand-in for Docker so far, not on a real Mac or Windows PC.
+- **A Mac or a Windows PC:** the install from a stick was tried on a real Mac and on a real Windows PC on 2026-12-20: installed to the end, opened in the browser, and the printers visible on both. The update helper has been tried only against a stand-in for Docker so far.
 - What the installer does step by step, and what the stick holds: [usb.md](usb.md).
 
 ## Afterwards

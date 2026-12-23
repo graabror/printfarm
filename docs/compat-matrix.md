@@ -10,9 +10,9 @@ Run the relevant tests again after firmware changes.
 
 | Model | Firmware | Local mode | Status | Transfer | Start | Date | Note |
 |---|---|---|---|---|---|---|---|
-| Bambu Lab P1S | 01.10.00.00 | LAN Only Mode | verified on printer | verified on printer (one-off script, not the app yet) | open | 2026-11-23 | 0.6 mm nozzle. Operator test M2 passed: state, progress, time remaining, job, pause, error codes and nozzle match the screen |
+| Bambu Lab P1S | 01.10.00.00 | LAN Only Mode | verified on printer | verified on printer (the app, 2026-11-23) | verified on printer (`file:///sdcard`, the app, 2026-11-23; see "Milestone 3") | 2026-11-23 | 0.6 mm nozzle. Operator test M2 passed: state, progress, time remaining, job, pause, error codes and nozzle match the screen |
 | Prusa CORE One L | 6.8.1+16182 | PrusaLink | verified on printer | verified on printer (one-off script, not the app yet) | open | 2026-11-22 | Part C and A3 passed. **In production from 2026-11-22, not used for testing** |
-| Prusa CORE One | 6.8.1+16182 | PrusaLink | verified on printer. A3 and C accepted from CORE One L (same firmware) | open | open | 2026-11-23 | Test printer for Prusa. 0.4 mm. The API does not report the model; it is confirmed by the operator |
+| Prusa CORE One | 6.8.1+16182 | PrusaLink | verified on printer. A3 and C accepted from CORE One L (same firmware) | verified on printer (the app, 2026-11-23) | verified on printer (the app, 2026-11-23; see "Milestone 3") | 2026-11-23 | Test printer for Prusa. 0.4 mm. The API does not report the model; it is confirmed by the operator |
 | Bambu Lab P2S | 01.01.02.00 / 01.03.00.00 | LAN Only Mode | verified on printer (filament, material lock) | verified on printer (P2S test printer, fw 01.01.02.00) | verified on printer (`ftp:///`, start observed, pause gives a note) | 2026-11-24 | Model key `N7` confirmed from a sliced file. Test printer: the P2S test printer (0.6 mm, from 2026-11-24). The other P2S is read-only |
 | Bambu Lab X1C | 01.11.02.00 | LAN Only Mode | verified on printer (one-off scripts, not the app yet): status, light, pause, resume, stop | verified on printer (one-off script, FTPS) | verified on printer (`file:///sdcard`, external spool, job name on the screen; one-off script) | 2026-12-11 | The X1C test printer, from 2026-12-11, 0.4 mm `HX01`, no AMS. Model key `BL-P001` confirmed from sliced files. See "H2C and X1-Carbon test" below |
 | Bambu Lab H2S | 01.03.00.00 | LAN Only Mode | verified on printer (filament) | verified on printer (426 after STOR accepted with SIZE) | verified on printer (`ftp:///`, start observed) | 2026-11-23 | Test printer H2S, 0.6 mm. Model key `O1S`. ASA |
@@ -73,6 +73,18 @@ the P2S (printing), firmware 01.03.00.00, report the door in `stat` bit `0x00800
 are not measured or have no door. The door signal is offered only for H2S and P2S
 ([features/door-ready.md](features/door-ready.md)).
 
+## Camera (2026-12-22)
+
+What has been seen of the camera picture on a printer, through the app ([camera-addon.md](features/camera-addon.md),
+[camera-and-remote.md](features/camera-and-remote.md)).
+
+| Model | Way | Still picture | Live view |
+|---|---|---|---|
+| P2S | RTSPS 322, the camera add-on | verified on printer (2026-12-20) | verified on printer (2026-12-20, 1.0.25): panel, tile picture and camera window, 5 pictures/s, several viewers at once |
+| H2C | RTSPS 322, the camera add-on | not recorded | verified on printer (2026-12-20, 1.0.25) |
+| P1S | Port 6000 | verified on printer (2026-11-29) | open |
+| X1, H2S, H2D, P1P, A1, A1 mini | | open | open |
+
 ## Overview: all models and what is verified (2026-12-06)
 
 Each model has three things that can be confirmed: the **key** the file check uses, the **interface** (status, transfer, start) and the **start** on a real printer. The levels for the key:
@@ -89,11 +101,12 @@ PrusaSlicer's command line could not be used for test cubes: it makes files with
 | P1S | tested | `C12` | file | **verified**: status, transfer, start |
 | P2S | tested | `N7` | file | **verified**: status, transfer, start |
 | H2S | tested | `O1S` | file | **verified**: status, transfer, start |
-| X1C | assumed | `BL-P001` | file | open (the only X1C is in production and read-only) |
+| X1C | assumed | `BL-P001` | file | status, pause, resume, stop, transfer and start verified on the X1C test printer from one-off scripts (2026-12-11); from the app open |
 | X1, X1E, P1P, A1, A1 mini | assumed | `BL-P002`, `C13`, `C11`, `N2S`, `N1` | profile file | open |
 | H2C | assumed | `O1C2` | file | start per side built and simulated; the start commands verified on the test printer from a script (2026-12-11) |
-| X2D | read-only | `N6` | profile file | status recorded 2026-12-11 (read only) |
-| H2D, H2D Pro, A2L, H3C | read-only | `O1D`, `O1E`, `N9`, `N10` | profile file | open |
+| X2D | assumed (2026-12-22) | `N6` | profile file | status recorded 2026-12-11 (read only); start simulated, not tried on a printer |
+| H2D, H2D Pro | assumed (2026-12-22) | `O1D`, `O1E` | profile file | start simulated, not tried on a printer |
+| A2L, H3C | read-only | `N9`, `N10` | profile file | open |
 
 All 15 models in Bambu Studio 02.09.01.70 are added.
 
@@ -143,9 +156,10 @@ Decided after three tested Bambu models (P1S, P2S and H2S). They use the same lo
 | Level | Models (key) | What the app does |
 |---|---|---|
 | Tested | P1S (`C12`), P2S (`N7`), H2S (`O1S`) | Everything; the material is confirmed by the printer |
-| Assumed | X1C (`BL-P001`), X1 (`BL-P002`), X1E (`C13`), P1P (`C11`), A1 (`N2S`), A1 mini (`N1`) | One nozzle. Start URL `file:///sdcard` like P1S. Slot choice and material lock are used, but the material is not counted as confirmed, so the operator checks the filament together with the plate. A wrong start URL gives a rejected start |
+| Assumed | X1C (`BL-P001`), X1 (`BL-P002`), X1E (`C13`), P1P (`C11`), A1 (`N2S`), A1 mini (`N1`) | One nozzle. Start URL `file:///sdcard` like P1S (an X1C started with it from a script, 2026-12-11). Slot choice and material lock are used, but the material is not counted as confirmed, so the operator checks the filament together with the plate. A wrong start URL gives a rejected start |
 | Assumed, two extruders (operator 2026-12-11) | H2C (`O1C2`) | Start URL `ftp:///`. Each filament from its own side, the nozzle checked per side, and the printer's nozzle mapping before a start on the right ([two-extruders.md](features/two-extruders.md)) |
-| Read-only | H2D (`O1D`), H2D Pro (`O1E`), X2D (`N6`), A2L (`N9`), H3C (`N10`) | Status is shown. Files and start are blocked whatever is chosen on the printer. Two nozzles (H2D, H2D Pro, X2D) or a new family (A2L, H3C) |
+| Assumed, two extruders (operator 2026-12-22) | H2D (`O1D`), H2D Pro (`O1E`), X2D (`N6`) | Handled as the H2C, with no print tried on a printer. The X2D has no nozzle rack, and its AMS units sit behind a filament switch and feed both sides. Over FTPS it takes files only with a USB stick in it (X2D test). A mounted laser or cutter module (`device.ext_tool`) blocks every start |
+| Read-only | A2L (`N9`), H3C (`N10`) | Status is shown. Files and start are blocked whatever is chosen on the printer. A new family |
 
 Simulated: tests in `tests/test_milestone_b.py`. Physically verified: only the tested models. Developer Mode and LAN mode must be available in each printer's firmware (Bambu wiki: the X series first, P and A later).
 
@@ -276,11 +290,11 @@ Read with the app and `scripts/capture_bambu.py`, reading only. No commands beyo
 | Finding | Applies to | Consequence | Status |
 |---|---|---|---|
 | FTPS answers `426 Failure reading network stream` after STOR, but the whole file is on the printer (SIZE matches) | H2S fw 01.03.00.00 | 426 is accepted only when SIZE confirms the full size. Otherwise the file is deleted as before | verified on printer |
-| `project_file` with `url: file:///sdcard/<name>` is rejected with "ERROR STATE" and PRINT_ERROR_0500_4002 "Unsupported print file path or name". Nothing is printed | H2S | The start URL is set per model. H2S, H2C and P2S use `ftp:///<name>` | **verified on printer (H2S, P2S)**: H2S rejected with `file:///sdcard`, started with `ftp:///` (job 7). The P2S test printer started with `ftp:///` (job 10, 2026-11-24). H2C not tested |
+| `project_file` with `url: file:///sdcard/<name>` is rejected with "ERROR STATE" and PRINT_ERROR_0500_4002 "Unsupported print file path or name". Nothing is printed | H2S | The start URL is set per model. H2S, H2C and P2S use `ftp:///<name>` | **verified on printer (H2S, P2S)**: H2S rejected with `file:///sdcard`, started with `ftp:///` (job 7). The P2S test printer started with `ftp:///` (job 10, 2026-11-24). The H2C started with `ftp:///` from a script (2026-12-11) |
 | The spool re-registered on the screen (ASA → PLA → ASA) | H2S, P2S | The material lock follows the printer's message in under 1 s | **verified on printer** 2026-11-24 (H2S job 9, P2S job 10) |
 | Pause from the screen after a start | H2S, P2S | "Started, but the printer stopped: Paused", the job list shows "Stopped". The note includes standing camera warnings | **verified on printer** 2026-11-24 (job 9) |
 | Cancelled on the screen after spaghetti (P2S test printer, job 15, 2026-11-24) | P2S fw 01.01.02.00 | The printer reported `FAILED` **without** `PRINT_ERROR_0300_400C` (job 10 the same day had the code). The app set the outcome to FAILED, and the queue held the printer with a message. A cancel therefore cannot be told apart from a failure reliably by the code alone | **verified on printer**: hold and message worked as intended |
-| The X1C in production has PLA (the operator) | X1C | Not registered in the app yet | – |
+| The X1C in production has PLA (the operator) | X1C | Not registered in the app yet | – (since 2026-12-11 an X1C test printer is used: see "H2C and X1-Carbon test") |
 
 ## Control from the app (docs/features/tiles-and-control.md, 2026-11-24)
 

@@ -2,6 +2,57 @@
 
 New entries are in English from 2026-12-06. Older entries are kept in Norwegian as they were written. The section for a version is used as the release notes ("What's new" in the app, `packaging/release.py`).
 
+## 1.0.27 (2026-12-23)
+
+- **Settings › Texts can change the English texts again.** Choosing English in the list only reloaded the page with
+  Ukrainian chosen. Now English can be chosen, and the page opens in the language you are using.
+- **The set-up guides cover every supported printer model.** The steps for Bambu Lab and Prusa now say which models
+  they apply to, and that other makes (Creality, Elegoo, Klipper printers and others) are not supported. The access
+  code help names both LAN Only Mode and Developer Mode. The guides also name the camera ports and LAN-only
+  liveview, the Test connection button, and the USB stick a Prusa printer needs.
+- **Bambu Lab H2D, H2D Pro and X2D can be sent to and started.** They were read-only; they are now handled like the
+  H2C (two extruders, each filament from its own side, Bambu Studio's start form), with the support level "assumed":
+  no print has been tried on one of them yet. The X2D takes files only with a USB stick in it.
+- **A mounted laser or cutter module stops every start.** On the H2D and X2D the printer reports the module; while one
+  is mounted, printfarm starts no job on that printer, not even with "Send anyway", and the tile shows it under
+  Attention.
+- **The user guide covers more of the app.** Settings › General explains the start page, notifications on this device, background messages, the wall screen set-up and resetting the device. The printer's panel explains Files on printer, the chamber light, the speed and the running hours. The print dialog's Slots table, the Records menu entry, the camera add-on, the Log page, the Statistics page and the page for starts on several printers are described. The text under Delete hidden jobs now says that Statistics keeps its counts.
+- **Corrections in the documents.** Operators may accept a changed certificate too; finished jobs are hidden after 7 days and hidden jobs can be deleted for good; the nightly backup holds settings and history, and the files are in the Sunday backup; the address after installing ends in :8000; the app corrects a wrong Bambu Lab model by itself; the preferred feeder is used when it holds the right material; `PRINTFARM_HOST` defaults to 0.0.0.0. The glossary has printer label, short name, objects printed and error category, and THIRD_PARTY.md names ffmpeg.
+- **The feature documents, roadmap, compatibility matrix and release checklist match the app again.** The report
+  language and decimal comma name English and Ukrainian only. Stock below its warn level is listed among the
+  notification events. The roles needed to send, force, release and discard are stated. The matrix records the
+  verified P1S, CORE One, X1C and H2C starts and has a new camera table. The roadmap marks the public ghcr.io images,
+  the Mac and Windows installers and the offline Docker installs on a Raspberry Pi 5 as done, and drops the VPN step
+  for access from outside. Older design records get dated status notes.
+- **The operations pages say where each installation keeps its settings, and how each is updated.** A USB stick
+  install on Linux uses `/opt/printfarm-docker/printfarm.env`; one from ghcr.io (the lines in install-docker.md,
+  `install-docker.sh` and `install-docker.ps1`, and a Mac or Windows PC) uses `printfarm.env` in the `printfarm` folder in the home folder, with the port in `.env`.
+- An installation from ghcr.io is updated with `docker compose pull`, not with update files, and a Mac or Windows
+  PC installed from a USB stick is updated with a newer stick, or over the internet after the version line in
+  `.env` is deleted (install-usb.md, "Updating it later").
+- The `.deb` pages say how to add ffmpeg for the camera pictures, and that "Check USB stick" needs
+  `PRINTFARM_UPDATE_DIRS`. The command-line export and import use `sudo printfarm` on an installed machine.
+- `printfarm.env` may hold the slicer's and the OrcaSlicer gate's keys, as the pages and the file now say.
+- The checklist marks the removed safety alarm and smoke input as removed, and the install pages say that a
+  USB stick install has been run to the end on a real Mac and a real Windows PC.
+- **Your own text for an error code is kept in English too.** On Settings › Error codes the field showed nothing in
+  English, so a saved English text could not be seen and was deleted when the form was saved again. It now shows the
+  text for the language in use, and saving works also when Settings › Texts is switched off. A code can be written as the tile shows it, with dashes.
+- **The panel no longer labels Bambu's text as your own.** With your own English text for a code, a reader in
+  Ukrainian who saw Bambu's Ukrainian text had it marked as your text.
+- **An installation from a USB stick on a Mac or a Windows PC is no longer held at the stick's version.** An update
+  over the internet (the line in install-docker.md, or `docker compose pull`) now brings the newest printfarm without
+  first deleting `PRINTFARM_TAG` from `.env`. Installing from the stick again takes out an old hold.
+- **The install line takes out an old version hold too, and says so.** Run again without `PRINTFARM_TAG`, the line
+  for a Mac, Linux or Windows removes a `PRINTFARM_TAG` from `.env` and names the version it held. After a failed or interrupted run (Ctrl-C) before the new
+  printfarm is in place (a damaged stick, no internet), `.env` is put back as it was.
+- **A port set in `.env` is kept.** Installing from a USB stick again moved printfarm to port 8000 without a word
+  when `PRINTFARM_HOST_PORT` was set in `.env`; the line and the stick now keep that port and check it. A port there that is not a number stops the run first.
+- **A Mac or a Windows PC with Docker Desktop can be updated from a USB stick, too.** Put the signed update file in `printfarm-update` on the stick and press Check USB stick under Settings › Update, then Install, as on Linux. A small helper does it, set up by the installer: run the installer of this version once to get it. The signature is checked, and the previous version comes back if the new one does not start within 2 minutes. A slicer file on the stick goes with the update. Nothing holds the version afterwards: docker compose pull brings the newest again.
+- **Updates on Linux with Docker check one more thing.** The update helper installs only the image the checked update file carries: if the app names another version or image, nothing is installed. A file with too many parts, or oversized metadata, is refused before its signature is read.
+- Simulated: tests/test_milestone_a.py (English chosen, an English override shown in the app, the page's default language). documents and texts only (tests/test_i18n and the docs checks). tests/test_tool_mounted.py, tests/test_slots.py, tests/test_milestone_b.py and the X2D recording. documents only; each statement checked against the code, templates and en.json; the documentation, design and language tests. python3 scripts/changelog.py check; the documentation, design, release, compat, roadmap and records tests. documents only; checked against the installers, compose files and app code, and with the docs, install, Docker, USB and packaging tests. tests/test_milestone_a.py (test_error_codes_page_shows_and_keeps_an_english_override, test_the_tile_marks_a_text_as_own_only_when_it_is_the_administrators) and tests/test_b1_b4_review_fixes.py. tests/test_install_lines.py (stick installs with install-docker.sh, a fake Docker); install-docker.ps1 checked by reading only (no PowerShell on the test machine). the helper for the Mac run against a stand-in for Docker (copying from a stick, links refused, install, a refused package, rollback), the update page with the helper and without it (tests/test_update_desktop.py), the installers' set-up of the helper (tests/test_install_lines.py); after the review: the app swapping its USB folder for a link during the copy (nothing written or deleted elsewhere), no docker command found, a second "Check USB stick" while the first waits, and a stick check while an update is installed; after a second opinion: the app naming another image, tag or payload than the checked package (ignored), a loaded image that is not the package's (refused), nested or odd file and backup names (refused), a rollback that does not finish (reported as failed), data/updates swapped for a link during an install (nothing written or deleted elsewhere), a stick with many files (only 4 taken), a package with too many members or big metadata (refused before its signature is read); the Windows helper only read, not run.
+- Physically verified: nothing on an H2D, H2D Pro or X2D. nothing (documents only). nothing; documentation only. 2026-12-20: the stick installed on a real Mac and a real Windows PC, opened in the browser, printers visible. nothing yet. Still to try on a real Mac and Windows PC: whether the LaunchAgent's /bin/sh may read a stick under /Volumes (macOS protects removable volumes), the Windows helper at all (PowerShell 5.1), and the install with Docker Desktop's containerd image store (the check that the new container runs the loaded image).
+
 ## 1.0.26 (2026-12-21)
 
 - **Labels for the printers.** Settings › Printers › Print labels makes a sheet of labels to stick on the printers: the name (and the short name extra large), the model, the place in the rack, the nozzle and a QR code that opens the printer in printfarm. Farm name, date and the serial number and address can be ticked on, and a colour band per rack or per model chosen; the access code is never printed.

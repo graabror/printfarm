@@ -45,7 +45,7 @@ from app.domain.jobs import JobService
 from app.domain.projects import ProjectError
 from app.domain.manager import StatusManager
 from app.domain.status import Connection
-from app.hms import HmsCatalog, HmsImportError, device_of
+from app.hms import HmsCatalog, HmsImportError, device_of, normal_code
 from app.domain.stock import qty_text as stock_qty_text, unit_text as stock_unit_text
 from app.i18n import DEFAULT_LANG, LANGS, Msg, Translator, pick_lang
 from app.models import BY_MODEL, PROFILES, READ_ONLY, display_model, model_labels, read_only_model
@@ -95,6 +95,10 @@ from app.domain.stats import KEEP_RANGE as STAT_KEEP_RANGE, PrintStats, compute_
 from app.domain.error_categories import CATEGORIES as ERROR_CATEGORIES, ROUTINE as ERROR_ROUTINE
 from app.domain import stats_period
 from app.web.tiles import last_print_for_tile, tile as build_tile
+
+# How long "Check USB stick" waits for the helper for Docker Desktop to copy from the stick (app/updates.py): a slow
+# stick with the update, the slicer and OrcaSlicer is about 1 GB.
+USB_WAIT_S = 180.0
 
 HERE = Path(__file__).parent
 KEEPALIVE_S = 15.0
@@ -3369,16 +3373,23 @@ def create_app(
 
     # Set up from ghcr.io (compose.ghcr.yaml): updated with docker compose pull, not with packages
     # (docs/operations/ghcr.md)
-    pull_mode = os.environ.get("PRINTFARM_UPDATE_MODE", "").strip().lower() == "pull"
+    # (docs/operations/ghcr.md). On a Mac or a Windows PC whose installer set up the helper for Docker Desktop, it
+    # takes packages as on Linux, from a file or a USB stick (operator 2026-12-22, docs/operations/update.md).
+    pull_env = os.environ.get("PRINTFARM_UPDATE_MODE", "").strip().lower() == "pull"
+
+    def pull_only() -> bool:
+        return pull_env and not update_store.desktop()
 
     def refuse_in_pull_mode(request: Request, s: Session) -> Optional[HTMLResponse]:
-        if not pull_mode:
+        if not pull_only():
             return None
         return update_page(request, s, error=tr.t("update.err.pull_mode", lang_of(request)), status_code=409)
 
     def update_page(request: Request, s: Session, *, error: Optional[str] = None, notice: Optional[str] = None,
                     found: Optional[List[Dict[str, Any]]] = None, status_code: int = 200) -> HTMLResponse:
         lang = lang_of(request)
+        pull_mode = pull_only()
+        desktop = pull_env and not pull_mode
         if not pull_mode:
             stale = update_store.drop_stale()
             if stale:
@@ -3400,7 +3411,7 @@ def create_app(
         return render(request, "admin_update.html", s, status_code=status_code, here_info=updates.installed(),
                       candidates=cands, request_info=update_store.request(), helper=update_store.status(),
                       blockers=update_blockers(), printing=printing_now(), error=error, notice=notice, found=found,
-                      usb=bool(update_store.usb_dirs), pull_mode=pull_mode,
+                      usb=bool(update_store.usb_dirs) or desktop, pull_mode=pull_mode, desktop=desktop,
                       old=0 if pull_mode else len(update_store.old()), channel=update_channel(),
                       channels=release_feed.CHANNELS, feed=fv, slicer_staged=slicer_store.staged_file(),
                       slicer_status=slicer_store.status())
@@ -3431,11 +3442,11 @@ def create_app(
         new = st.get("new") if isinstance(st.get("new"), dict) else None
         if new and updates.version_cmp(str(new.get("version") or ""), updates.installed()["version"]) <= 0:
             new = None
-        have = {c.get("version") for c in update_store.candidates()} if new and not pull_mode else set()
+        have = {c.get("version") for c in update_store.candidates()} if new and not pull_only() else set()
         at = st.get("at")
         return {"new": new, "error": st.get("error"), "at": at if isinstance(at, (int, float)) else None,
                 "have": bool(new and new.get("version") in have),
-                "can_download": bool(new and new.get("asset") and not pull_mode)}
+                "can_download": bool(new and new.get("asset") and not pull_only())}
 
     async def feed_check(by: str) -> Dict[str, Any]:
         """Ask for the list of releases now and remember the answer. The request runs in a thread."""
@@ -3510,7 +3521,7 @@ def create_app(
     async def warm_candidates() -> None:
         """Check new packages in a separate thread, so the rest of the app answers meanwhile (measured 2026-12-01).
         """
-        if not pull_mode:
+        if not pull_only():
             await asyncio.to_thread(update_store.candidates)
 
     @app.get("/admin/update", response_class=HTMLResponse)
@@ -3566,11 +3577,36 @@ def create_app(
         await form_with_csrf(request, s)
         if (refused := refuse_in_pull_mode(request, s)) is not None:
             return refused
+        lang = lang_of(request)
+        if pull_env:  # Docker Desktop: the helper on the computer copies from the stick (app/updates.py)
+            if update_store.installing():
+                return update_page(request, s, error=tr.t("update.usb_busy", lang), status_code=409)
+            rid = update_store.ask_usb(s.user.username)
+            answer = None
+            deadline = time.monotonic() + USB_WAIT_S
+            while answer is None and time.monotonic() < deadline:
+                await asyncio.sleep(0.5)
+                answer = update_store.usb_answer(rid)
+            if answer is None:
+                update_store.cancel_usb(rid)
+                audit(request, s, "update_usb_scan", None, "no answer")
+                return update_page(request, s, error=tr.t("update.usb_no_helper", lang), status_code=504)
+            found = await asyncio.to_thread(update_store.take_usb)
+            for name in str(answer.get("other") or "").split():
+                found.append({"file": name, "error": Msg("update.usb_other_arch", arch=updates.installed()["arch"])})
+            await warm_candidates()
+            audit(request, s, "update_usb_scan", None, str(len(found)))
+            notes = []
+            if answer.get("slicer") and any(not f.get("error") for f in found):
+                notes.append(tr.t("update.usb_slicer", lang, file=str(answer["slicer"])))
+            if not found:
+                notes.insert(0, tr.t("update.usb_none" if answer.get("sticks") else "update.usb_no_stick", lang))
+            return update_page(request, s, found=found, notice=" ".join(notes) or None)
         found = await asyncio.to_thread(update_store.scan_usb)
         await warm_candidates()
         audit(request, s, "update_usb_scan", None, str(len(found)))
         return update_page(request, s, found=found,
-                           notice=None if found else tr.t("update.usb_none", lang_of(request)))
+                           notice=None if found else tr.t("update.usb_none", lang))
 
     @app.post("/admin/update/install", response_class=HTMLResponse)
     async def admin_update_install(request: Request) -> Response:
@@ -3640,7 +3676,7 @@ def create_app(
         """At start-up: update files that are not newer than what now runs are of no use, so the store does not
         grow by one file per update. Not in development, where the files are somebody's test material."""
         try:
-            if updates.installed()["kind"] != "dev" and not pull_mode:
+            if updates.installed()["kind"] != "dev" and not pull_only():
                 stale = update_store.drop_stale()  # first, so its file is old too and goes with the rest
                 if stale:
                     eventlog.add("info", "app", Msg("log.ev.update_stale", version=stale))
@@ -4726,10 +4762,14 @@ def create_app(
 
     # --- administrasjon: tekster -------------------------------------------------
     @app.get("/admin/translations", response_class=HTMLResponse)
-    async def admin_translations(request: Request, tl: str = "uk", show: str = "all", q: str = "",
+    async def admin_translations(request: Request, tl: str = "", show: str = "all", q: str = "",
                                  page: int = 1) -> HTMLResponse:
         s = require(request, "admin")
-        tl = tl if tl in LANGS and tl != "en" else "uk"
+        # Every language in the list can be chosen, English too: a farm may word the app its own way (feedback
+        # farm-51: English was offered but turned into Ukrainian, so the page only flickered). It opens in the
+        # language the administrator is using.
+        if tl not in LANGS:
+            tl = lang_of(request)
         entries = tr.entries(tl)
         if show == "missing":
             entries = [e for e in entries if e["missing"]]
@@ -4765,10 +4805,14 @@ def create_app(
                  status_code: int = 200, code: str = "") -> HTMLResponse:
         lang = lang_of(request)
         found = None
-        if code.strip():
-            c = code.strip().upper()
+        c = normal_code(code) if code.strip() else None
+        if code.strip() and c is None and error is None:
+            error = tr.t("hms.err.code", lang)
+        if c:
             found = {"code": c, "en": hms.text(c, "en", any_device=True), "text": hms.text(c, lang, tr, any_device=True),
-                     "override": tr.raw(f"hms.{c}", lang) if lang != "en" else None}
+                     # The reader's own text in the language in use, English too (Kvalitet 2, 2026-12-22): the
+                     # field shows what is saved, so saving it unchanged keeps it.
+                     "override": tr.override(f"hms.{c}", lang)}
         farm: Dict[str, set] = {}
         for c in manager.configs.values():
             d = device_of(c.serial) if c.vendor == "bambu" else None
@@ -4806,6 +4850,21 @@ def create_app(
     async def admin_hms(request: Request, code: str = "") -> HTMLResponse:
         s = require(request, "admin")
         return hms_page(request, s, code=code)
+
+    @app.post("/admin/hms/text")
+    async def save_hms_text(request: Request) -> Response:
+        """The reader's own text for one error code, in one language. Its own address, so that it works when Settings ›
+        Texts is switched off (that page and /admin/translations then answer 404; Kvalitet 2, 2026-12-22)."""
+        s = require(request, "admin")
+        data = await form_with_csrf(request, s)
+        lang_code, code = data.get("tl", ""), normal_code(data.get("code", ""))
+        if lang_code not in LANGS or code is None:
+            return hms_page(request, s, error=tr.t("hms.err.code", lang_of(request)), status_code=400)
+        text = data.get("text", "")
+        tr.set_override(lang_code, f"hms.{code}", text[:2000] if text.strip() else None, s.user.username, now_iso())
+        audit(request, s, "translation_overridden" if text.strip() else "translation_reset", f"{lang_code}:hms.{code}")
+        bump_layout()
+        return RedirectResponse(f"/admin/hms?code={quote(code)}", status_code=303)
 
     @app.post("/admin/hms", response_class=HTMLResponse)
     async def import_hms(request: Request) -> Response:
@@ -4858,7 +4917,7 @@ def create_app(
                              lang_of=lang_of, err_text=err_text)
         from app.web import slicing_admin
         slicing_admin.register(app, jobs=jobs, require=require, render=render, forbidden=Forbidden, tr=tr,
-                               lang_of=lang_of, slicer_store=slicer_store, audit=audit, pull_mode=pull_mode)
+                               lang_of=lang_of, slicer_store=slicer_store, audit=audit, pull_mode=pull_only)
 
     # The OrcaSlicer gate (docs/design/orca-gui.md): tickets for "Open OrcaSlicer". Off without its key.
     from app.web import orca as orca_routes

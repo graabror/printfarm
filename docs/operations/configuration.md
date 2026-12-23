@@ -8,11 +8,13 @@ Everything a person changes day to day (printers, racks, start rules, users, tex
 
 | Installation | File | After a change |
 |---|---|---|
-| USB stick, simple, or `.deb` | `/etc/printfarm/printfarm.env` | `sudo systemctl restart printfarm` |
-| Docker | `printfarm.env` next to `compose.yaml` | `docker compose up -d` |
+| `.deb` (`printfarm-deb-installer.sh`, or the package by hand) | `/etc/printfarm/printfarm.env` | `sudo systemctl restart printfarm` |
+| Docker from `printfarm-install-linux.sh` (a USB stick on Linux, or the line in [install-linux.md](install-linux.md)) | `/opt/printfarm-docker/printfarm.env` | `cd /opt/printfarm-docker && sudo docker compose up -d` |
+| Docker from the lines in [install-docker.md](install-docker.md) (`install-docker.sh` and `install-docker.ps1`), or from a USB stick on a Mac or a Windows PC | `printfarm.env` in the folder `printfarm` in your home folder | `docker compose up -d` in that folder |
+| Docker set up by hand | `printfarm.env` next to `compose.yaml` | `docker compose up -d` |
 | Development | the shell, before `./scripts/start-sim.sh` | start again |
 
-You own the file: an update never overwrites it. It holds no printer secrets. The printers' access codes are stored encrypted in the database.
+You own the file: an update never overwrites it. It holds no printer secrets: the printers' access codes are stored encrypted in the database. It can hold the key for the slicer service (`PRINTFARM_SLICER_KEY`) and the key for the full OrcaSlicer's gate (`PRINTFARM_ORCA_GATE_KEY`): the Docker installers write them there when they add those add-ons, and on Linux and a Mac make the file readable by its owner only (mode 0600). Keep it that way, and keep the file out of Git and chat.
 
 A restart does not stop prints in progress. The status wall is away while the app starts.
 
@@ -40,7 +42,7 @@ How each rule works, and what counts as heating: [features/queue-and-start.md](.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PRINTFARM_HOST` | `0.0.0.0` | The address the app listens on. `127.0.0.1` makes it reachable only from the machine itself (the development script uses this) |
-| `PRINTFARM_PORT` | `8000` | The port, or several separated by commas. The `.deb` package uses `8000,80`. In Docker, change the port on the host in `compose.yaml` instead |
+| `PRINTFARM_PORT` | `8000` | The port, or several separated by commas. The `.deb` package uses `8000,80`. In Docker, change the port on the host instead: `PRINTFARM_HOST_PORT` in `.env` next to the compose file for an installation from ghcr.io (the lines in [install-docker.md](install-docker.md), `install-docker.sh` and `install-docker.ps1`, and a USB stick on a Mac or a Windows PC), or `ports` in `compose.yaml` for one from files (`printfarm-install-linux.sh`, or by hand) |
 | `PRINTFARM_DATA_DIR` | `data/` in development, `/var/lib/printfarm` with `.deb`, `/data` in Docker | The database, the file archive, backups and the key file |
 | `PRINTFARM_SECRET_KEY_FILE` | `secret.key` in the data folder | The key that encrypts the printers' access codes. Without this file the stored codes cannot be read |
 | `TZ` | the machine's time zone, `Etc/UTC` in Docker when unset | The time zone for times in logs and backup names (Docker) |
@@ -93,13 +95,14 @@ Remote access as a whole is described in [features/camera-and-remote.md](../feat
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PRINTFARM_UPDATE_DIRS` | empty (`/usb` in Docker, `/media` in the `.deb` example) | Folders where the app looks for an update on a USB stick, separated by colons. Empty turns "Check USB stick" off |
+| `PRINTFARM_UPDATE_DIRS` | empty (`/usb` in Docker from files) | Folders where the app looks for an update on a USB stick, separated by colons. Empty turns "Check USB stick" off. The `.deb`'s `printfarm.env` has the line `PRINTFARM_UPDATE_DIRS=/media` with a `#` in front: remove the `#` and restart to use USB sticks. An installation from ghcr.io (`compose.ghcr.yaml`) has no USB folder; it is updated with `docker compose pull` |
 | `PRINTFARM_UPDATE_FEED` | the project's GitHub Releases | The list of releases the app reads when an administrator has chosen an update channel under Settings › Update. Set it to a mirror in the same format to keep the request inside the house. Nothing is asked while the channel is Off |
-| `PRINTFARM_UPDATE_MODE` | empty | `pull` is set by `compose.ghcr.yaml`: Settings › Update then shows the `docker compose pull` command instead of taking update files |
-| `PRINTFARM_TAG` | `latest` | Which version `compose.ghcr.yaml` fetches from ghcr.io. In `.env` next to the compose file; the one-line Docker installer writes it there when it is set |
-| `PRINTFARM_HOST_PORT` | `8000` | The port on the machine with `compose.ghcr.yaml`. In `.env` next to the compose file; the one-line Docker installer writes it there when it is set ([install-docker.md](install-docker.md)) |
+| `PRINTFARM_UPDATE_MODE` | empty | `pull` is set by `compose.ghcr.yaml`: Settings › Update then shows the `docker compose pull` command instead of taking update files. On a Mac or a Windows PC whose installer set up the update helper (from 1.0.27), it takes update files as well, from a USB stick or an upload ([update.md](update.md), "A Mac or a Windows PC with Docker Desktop") |
+| `PRINTFARM_TAG` | `latest` | Which version `compose.ghcr.yaml` fetches from ghcr.io. In `.env` next to the compose file; the one-line Docker installer writes it there when it is set, and takes it out, saying so, when it runs without it |
+| `PRINTFARM_HOST_PORT` | `8000` | The port on the machine with `compose.ghcr.yaml`. In `.env` next to the compose file; the one-line Docker installer writes it there when it is set, and keeps the one there when it runs without it ([install-docker.md](install-docker.md)) |
 | `PRINTFARM_DIR` | the folder of the script | The folder with `compose.yaml`, for the Docker update helper `printfarm-update`. For the one-line Docker installer: the folder it installs to, `printfarm` in the home folder when it is not set |
 | `PRINTFARM_INSTALL_SOURCE` | the project's repository on GitHub | Where the one-line Docker installer fetches `compose.ghcr.yaml` and `printfarm.env`. It exists for the tests |
+| `PRINTFARM_USB_ROOT` | `/Volumes` on a Mac, every USB or internal drive but the system drive on Windows | Where the update helper for Docker Desktop (`printfarm-update-desktop`) looks for USB sticks. It exists for the tests |
 
 How updates work: [update.md](update.md).
 
@@ -174,7 +177,7 @@ The slicer service is a program of its own, in its own container or on its own m
 | `PRINTFARM_SLICER_ORCA_SPEC`, `PRINTFARM_SLICER_ORCA_DIR` | set in the ghcr.io image | Which OrcaSlicer the image fetches at its first start, and where it is unpacked |
 | `PRINTFARM_SLICER_VERSION` | read from the program | Overrides the OrcaSlicer version the service reports |
 
-On a Mac, OrcaSlicer (2.5.3) keeps its own profiles packed (`.opc`) in the app and in
+On a Mac, the OrcaSlicer app (2.5.3 when this was checked; the slicer image uses its own pinned version, 2.5.2, named in `packaging/docker/slicer.lock`) keeps its own profiles packed (`.opc`) in the app and in
 `~/Library/Application Support/OrcaSlicer/system`, so the slicer service cannot read them there. When you run the
 service directly on a Mac, point `PRINTFARM_SLICER_PROFILES` to the JSON profiles from OrcaSlicer's source for the
 same version (the `resources/profiles` folder at its release tag). The Docker image has not been checked for this.
@@ -237,7 +240,7 @@ The stick maker (`printfarm-install-linux.sh --stick`, `printfarm-stick.sh`, `pr
 | `PRINTFARM_STICK_CAMERA` | `yes`, `no` | "Add-on 3: the camera" (ffmpeg). Default `yes` |
 | `PRINTFARM_STICK_YES` | `1` | Go ahead without asking for confirmation |
 
-In PowerShell: `-System`, `-Arch`, `-Dest`, `-SubDir`, `-Slicer yes|no`, `-Orca yes|no`, `-DockerDesktop` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
+In PowerShell: `-System`, `-Arch`, `-Dest`, `-SubDir`, `-Slicer yes|no`, `-Orca yes|no`, `-Camera yes|no`, `-Desktop mac-arm64|mac-amd64|windows|any`, `-DockerDesktop no|yes|mac-arm64|mac-amd64|windows` and `-Yes`. `PRINTFARM_STICK_WAY` (`-Way`) is gone: the stick is for printfarm in Docker, and the PowerShell tool stops on any other value than `docker`.
 
 The whole USB procedure: [usb.md](usb.md).
 

@@ -75,6 +75,10 @@ def _hms_entry(e: Any) -> Optional[PrinterError]:
 # firmware 01.03.00.00, set this bit in "stat" (a hex string) while the door is open; "home_flag" did not change.
 # Other models are not read: a model joins this set only after the same measurement.
 DOOR_MODELS = frozenset({"H2S", "P2S"})
+# Models that can carry a laser or cutter module (device.ext_tool): a mounted one stops every start (operator
+# 2026-12-22, gap G10). Only these: the H2C reports mount_3d 1 and type "F000" for its own print head while printing
+# (recordings 2026-11-23), so the other fields say nothing about a laser.
+TOOL_MODELS = frozenset({"H2D", "H2D Pro", "X2D"})
 DOOR_BIT = 0x00800000
 
 
@@ -137,6 +141,7 @@ class BambuStatusParser:
         self._has_chamber = model in MODELS_WITH_CHAMBER_SENSOR
         self._multi_ext = model in MODELS_WITH_TWO_NOZZLES
         self._door = model in DOOR_MODELS
+        self._tool = model in TOOL_MODELS
         self._trays: Dict[str, Dict[str, Any]] = {}  # kilde → {type, color}
         self._tray_now: Optional[str] = None
         self._ams_units: Optional[int] = None  # multi-filament: number of AMS units, None = not reported
@@ -434,6 +439,12 @@ class BambuStatusParser:
             if self._multi_ext:
                 self._noz_inv = inv
                 out["nozzle_inventory"] = tuple(inv[k] for k in sorted(inv))
+        # A laser or cutter module (TOOL_MODELS; device.ext_tool.mount). Every recording has mount 0, the X2D's with
+        # nothing mounted. Any other value counts as mounted, and starts are refused (operator 2026-12-22, gap G10).
+        # The value a mounted laser gives is not recorded yet. Without the field nothing is blocked.
+        tool = dev.get("ext_tool")
+        if self._tool and isinstance(tool, dict) and "mount" in tool:
+            out["tool_mounted"] = bool(_int(tool.get("mount")))
         ctc = dev.get("ctc")
         if self._has_chamber and isinstance(ctc, dict) and isinstance(ctc.get("info"), dict):
             raw = _int(ctc["info"].get("temp"))

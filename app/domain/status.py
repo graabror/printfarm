@@ -98,6 +98,8 @@ STATUS_FIELDS = (
     # The door (docs/features/door-ready.md): True = open. Only models where it was measured (Bambu "stat" bit
     # 0x00800000 on H2S and P2S, 2026-12-08); unknown elsewhere.
     "door_open",
+    # A laser or cutter module is mounted (Bambu device.ext_tool, H2D and X2D): no job is sent or started.
+    "tool_mounted",
     # The model the printer names itself (Bambu get_version, the "ota" module's product_name), as one of our model
     # names; only set when we know the name. Compared with the registered model (feedback 2026-12-11).
     "reported_model",

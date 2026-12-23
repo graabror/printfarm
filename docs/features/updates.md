@@ -17,7 +17,7 @@ One file, `printfarm-update-<version>-<setup>-<architecture>.tar`, with `release
 ## Sources
 
 1. **Upload from a PC** under Settings › Update.
-2. **USB stick:** the app looks for `printfarm-update/` on mounted sticks (`PRINTFARM_UPDATE_DIRS`) and shows "New version on USB stick".
+2. **USB stick:** the app looks for `printfarm-update/` on mounted sticks (`PRINTFARM_UPDATE_DIRS`) and shows "New version on USB stick". Under Docker Desktop (a Mac or a Windows PC) the container sees no stick: the helper on the computer copies the file for this processor into `updates/usb/` when asked (`updates/approved/usb.json`, answered in `updates/usb/done.json`), and the app checks it the same way.
 3. **Docker pull** from the image on ghcr.io ([operations/ghcr.md](../operations/ghcr.md)).
 4. **Update channel** (off by default), described below.
 
@@ -49,12 +49,13 @@ The backups taken before an update (`preupdate-…zip`) are kept five back. With
 - The app runs without root and cannot replace itself. A helper does it, and checks the package again with `printfarm update-verify`:
   - **.deb:** `printfarm-updater.service` (root), started by a `.path` unit, runs `apt install ./package.deb`.
   - **Docker:** `printfarm-update` on the host runs `docker load`, sets the new tag in `compose.yaml` and runs `docker compose up -d`. The app has no access to the Docker socket.
+  - **Docker Desktop on a Mac or a Windows PC** (from 1.0.27, operator 2026-12-22): `printfarm-update-desktop` (a LaunchAgent) or `printfarm-update-desktop.ps1` (a shortcut in the Startup folder), set up by the installers, runs as the user. It does the same as `printfarm-update`, but names the image `ghcr.io/graabror/printfarm:<tag>` and `:latest` (the one before stays as `:previous`, and `:latest` goes back to it on a rollback), and takes a `PRINTFARM_TAG` out of `.env`, so nothing holds the version (as after an install from a stick). An installation from ghcr.io (`PRINTFARM_UPDATE_MODE=pull`) takes packages only while the helper has said it is there (`updates/helper.json`, `"desktop": 1`); without it, nothing changes.
 - A request whose version, or a newer one, already runs is old: for example one made before the helper was installed, after which the same version was installed by hand. The app removes it by itself when it starts and when the Update page opens, and says so; it is kept while the helper is installing it. If the helper meets one first, `update-verify --request` answers with code 4, and the helper writes "Not needed" instead of "Failed" (2026-12-08).
 - After the restart the helper checks `/healthz`. If the app does not answer within 2 minutes, the previous version and the backup are put back, and the app shows what happened.
 
 ## Verified
 
-- Simulated: signature, version and setup checks, staging from upload and USB, the approval flow. Update channels: against a stand-in for the release list in the tests (`tests/test_release_feed.py`). Not tried against GitHub, since the repository is not public yet.
+- Simulated: signature, version and setup checks, staging from upload and USB, the approval flow. Update channels: against a stand-in for the release list in the tests (`tests/test_release_feed.py`). Not yet tried against the release list on GitHub.
 - Verified on the Ubuntu VM (2026-11-26): beta.1 → beta.2 by the helper, and beta.2 → beta.3 with "Install" in the app while 44 printers were printing (`ok` in about 40 s).
 - Verified on the Ubuntu VM (2026-12-07): `1.0.0-rc.1` → `1.0.0` with the signed update file from the public release and "Install" in the app (`ok` in about 40 s).
 - Found on the Ubuntu VM (2026-12-07): the helper from 1.0.0 and 1.0.1 could not check a package where the app's service has a fixed network address. Corrected in 1.0.2: the check runs in a container of its own without a network.

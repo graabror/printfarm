@@ -92,7 +92,7 @@ slicer). How the choice is made per printer type: [slicing.md](slicing.md), "Pri
 
 ## Where the files live
 
-In the file archive, under a top folder the app shows as **Projects** (Prosjekter, Проєкти; on disk and in a backup it
+In the file archive, under a top folder the app shows as **Projects** (Проєкти in Ukrainian; on disk and in a backup it
 is `projects`, and it cannot be renamed; decided 2026-12-09, 1.0.16): one folder per project, named by its reference (by its name
 when it has no reference), and one folder per part inside it: `projects/<reference>/<part>`. Files keep the name they
 were uploaded with. A file that is already in the archive moves into the part's folder when it is added, since the

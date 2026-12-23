@@ -253,6 +253,9 @@ def classify(view: Dict[str, Any], *, start_uncertain: bool = False, maintenance
         # Registered as another model than the printer reports (feedback 2026-12-11): the tile's warning says which
         # and where to change it; here it also counts under Attention. An unknown name is never reported (codec).
         reasons.append("attn.model_mismatch")
+    tool = f.get("tool_mounted")
+    if tool and tool["known"] and tool["value"]:
+        reasons.append("attn.tool_mounted")  # a laser or cutter module: no job is started (G10)
     if maintenance:
         # To maintenance (P1): often turned off on purpose. Not attention, not idle. A print in progress is
         # shown as before.
@@ -461,20 +464,20 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
     items: List[Dict[str, Any]] = []
     notes: List[Dict[str, Any]] = []  # codes the app knows are no fault: the panel only (app/hms.py APP_NOTES)
     for e in (errs or []) if ke else []:
-        own = tr.raw(f"hms.{e['code']}", lang) is not None  # the app's or an administrator's text, not Bambu's
         if e["code"] in APP_NOTES:
             notes.append({"code": e["code"], "text": tr.t(APP_NOTES[e["code"]], lang), "severity": "info",
                           "hint": None, "own": True})
             continue
         text = e.get("message")
+        own = False  # the text is the administrator's own, not Bambu's or the printer's (review L2)
         if not text and hms is not None:
-            text = hms.text(e["code"], lang, tr, device=device)  # teksten for skriverens modell (#17)
+            text, own = hms.lookup(e["code"], lang, tr, device=device)  # the text for the printer's model (#17)
         hint = None
         if not text and hms is not None:
             fam = [t(f"hms.fam.{f}") for f in hms.families(e["code"], device)]
             hint = t("hms.fam_two", a=fam[0], b=fam[1]) if len(fam) == 2 else fam[0] if fam else None
         items.append({"code": e["code"], "text": text, "severity": e.get("severity", "error"), "hint": hint,
-                      "own": own and not e.get("message")})
+                      "own": own})
     # Corrected by the app in the last day (app/domain/model_fix.py): the panel says so, on a line of its own, not
     # among the notes from the printer (review N3)
     model_note = t("log.ev.model_corrected", old=model_changed[0], new=model_changed[1]) if model_changed else None
@@ -485,6 +488,9 @@ def tile(view: Dict[str, Any], tr: Translator, lang: str, *, hms: Optional[HmsCa
         items.append({"code": None, "severity": "warning", "hint": None,  # no code: not the printer's own
                       "text": t("printer.model_mismatch_auto" if model_auto else "printer.model_mismatch",
                                 registered=view["model"], reported=rep)})
+    kt, tool = val("tool_mounted")
+    if kt and tool:
+        items.append({"code": None, "severity": "warning", "hint": None, "text": t("job.block.tool_mounted")})
     # K2: what the tile's bottom line reads (wall.js wifiMark and metaLine): the connection and Wi-Fi always, then
     # maintenance and the operating hours when they apply. Since 1.0.16 no error or firmware badge: nothing has read
     # them since 1.0.15, and the errors are in ``errors``, the firmware in ``d.firmware`` (improvement 8, 2026-12-09).

@@ -5,7 +5,7 @@ Written at the operator's request on 2026-11-28: go through the improvements, th
 **Sources:**
 - the requirements ([requirements.md](requirements.md)) and the working rules of the development sessions
 - the roadmap (docs/roadmap.md)
-- 27 design documents in docs/design
+- 27 design documents in docs/design (12 are left after later clean-ups)
 - 135 commits from 2026-11-22 to 2026-11-28
 - the operator's decisions in the sessions, and the notes on how the operator wants to work
 - the references Bambuddy and Prusa Connect Local
@@ -148,12 +148,12 @@ The app and the installer must be usable by people with little technical knowled
 Two branches from 2026-12-06. Before that, everything was committed on `main`.
 
 - **`main` is what is in operation.** Every commit on `main` is, or can be, installed on the VM. Nothing is committed directly to `main`; it gets changes only by merging `dev` or a hotfix.
-- **`dev` is the working branch.** Daily work is committed here, or on a short branch (`feature/…`) that is merged into `dev`. The tests pass before a merge.
-- **Release:** when `dev` is ready, merge it into `main` without fast-forward (`git merge --no-ff dev`), so the history shows what went out, and tag the merge commit `v<version>` (for example `v0.4.0-beta.11`). Only `main` is built and installed on the VM: trial installation, build, update helper, smoke test, as before. A new version number (`app/__init__.py`) and its section in `CHANGELOG.md` are made on `dev` before the merge.
+- **`dev` is the working branch.** Daily work is done on a short branch from `dev`, one per item (for example `claude/<item>`), that is merged into `dev` on its own when it has passed review (operator 2026-12-10). The tests pass before a merge.
+- **Release:** when `dev` is ready, merge it into `main` without fast-forward (`git merge --no-ff dev`), so the history shows what went out, and tag the merge commit `v<version>` (for example `v1.0.26`). Only `main` is built and installed on the VM: trial installation, build, update helper, smoke test, as before. A new version number (`app/__init__.py`) and its section in `CHANGELOG.md` are made on `dev` before the merge.
 - **Hotfix:** branch from `main` (`hotfix/…`), merge into `main` with a new tag, then merge `main` back into `dev`.
-- **Versions:** a build from `main`, or from a release tag, is a release build (`0.4.0~beta.10.237+g…`). A build from any other branch is marked `~dev` before the number (`0.4.0~beta.10~dev.245+g…`, image tag `0.4.0-beta.10-dev.245-g…`). It sorts before every release build of the same version, so the self-update refuses it as older, and it is never installed on the VM. `PRINTFARM_CHANNEL=release|dev` overrides the branch (`packaging/deb/build.py`, `dev_build`).
+- **Versions:** a build from `main`, or from a release tag, is a release build (`1.0.26.25+g…`). A build from any other branch is marked `~dev` before the number (`1.0.27~dev.245+g…`, image tag `1.0.27-dev.245-g…`). It sorts before every release build of the same version, so the self-update refuses it as older, and it is never installed on the VM. `PRINTFARM_CHANNEL=release|dev` overrides the branch (`packaging/deb/build.py`, `dev_build`).
 - **The changelog in fragments** (operator 2026-12-11). Each branch writes its changelog lines in `changelog.d/<branch>.md`, with its own Simulated and Physically verified note, and leaves `CHANGELOG.md` alone; the release folds them into the version's section (`scripts/changelog.py fold`). Before, every branch edited the same section and nearly every merge conflicted on the Simulated line.
-- **The gate** before a merge to `main` is the local check; there is no CI. One command since 2026-12-07: `.venv/bin/python scripts/release_check.py` (the whole test suite, the changelog, documents against the code, and no private names in tracked files), then the list for a person in [release-checklist.md](release-checklist.md), with the trial installation when the database or the start-up changed.
+- **The gate** before a merge to `main` is the local check. GitHub Actions also runs the tests on every push to `main` and `dev` and on pull requests (`.github/workflows/tests.yml`), but the local check is the gate. One command since 2026-12-07: `.venv/bin/python scripts/release_check.py` (the whole test suite, the changelog, documents against the code, and no private names in tracked files), then the list for a person in [release-checklist.md](release-checklist.md), with the trial installation when the database or the start-up changed.
 - **On GitHub (the operator):** protect `main` against force-push and deletion. The published repository gets a snapshot of `main` at each release; a pull request from outside goes against `main` and is taken in by hand, as [CONTRIBUTING.md](../CONTRIBUTING.md) says.
 
 Claude commits on `dev`, and merges to `main`, tags and pushes only when the operator asks.

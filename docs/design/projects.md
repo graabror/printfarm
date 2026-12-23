@@ -359,7 +359,7 @@ farm that does not want projects (decided).
 - The clear tap on the tile and under "Waiting to be cleared", clearing several printers at once (Select on the wall
   and the list), undo, correction on the job page, the hold release.
 - `_pull_projects()` in the tick, the ready flag, expiry and re-pull, the failure block, counting.
-- Tile badge. Texts in `en.json`, `nb.json`, `uk.json`; user guide and feature document.
+- Tile badge. Texts in `en.json` and `uk.json` (`nb.json` too until 2026-12-18); user guide and feature document.
 - Tests in the simulator: several projects competing for the same model, restart with ready printers, outside start,
   expiry loop, undo, overproduction bound.
 
